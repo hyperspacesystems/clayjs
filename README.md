@@ -2,17 +2,17 @@
 
 **Site, tutorial, and docs: [clayjs.com](https://clayjs.com)** · hosted platform: [hyperclay.com](https://hyperclay.com)
 
-Self-saving HTML files from one classic `<script>`. Load `clay.js` on a page and it
+One script tag to make HTML file apps. Load `clay.js` on a page and it
 becomes editable in place, snapshots its own DOM, and saves that DOM back to the file it
 came from. No build step, no framework, no account.
 
 The HTML file is the app *and* the database. State lives in the DOM, and a save is one POST
-of the entire serialized document. There is no data layer, no JSON on a server, no schema.
+of the entire serialized HTML file. There is no data layer, no JSON on a server, no schema.
 Open the saved file in a text editor and your edit is right there in the HTML.
 
-## See it save itself
+## Try a small example
 
-[`examples/notes.html`](https://github.com/panphora/clayjs/blob/main/examples/notes.html) is a complete self-saving HTML file. Two
+[`examples/notes.html`](https://github.com/panphora/clayjs/blob/main/examples/notes.html) is a complete HTML file app. Two
 attributes do the work: `autosave` on `<html>`, and `editable` on the parts you type into.
 
 ```html
