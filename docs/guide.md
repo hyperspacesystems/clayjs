@@ -241,7 +241,7 @@ The test suite checks that this file opens clean, saves only the record and neve
 
 ### 1.1 Saved file and open page
 
-A self-saving HTML file exists in two forms: the saved file and the open page.
+An HTML file app exists in two forms: the saved file and the open page.
 
 - **The saved file** is the bytes on the host. A visitor downloads these exact bytes. They must be correct and complete with no JavaScript running: the content, its order, the state of every checkbox, and any totals the reader needs.
 - **The open page** is the live DOM in one browser tab. It holds the saved content plus everything the tab adds at runtime: editing toolbars, a filter box, an open dialog, selection, computed badges, and drag ghosts.
@@ -2388,7 +2388,7 @@ Hyperclay Local serves plain HTTP/1.1, where a browser opens at most six connect
 
 - **HTML Clay:** save the file as `name.htmlclay` and open it with HTML Clay 1.9.0 or newer. The extension changes nothing about the content. The file is ordinary HTML.
 - **Hyperclay Local:** put the file in the synced folder and open it from the app.
-- **hyperclay.com:** in your workspace, click **New**, choose **Import files…** and select the file. It becomes a self-saving HTML file. An upload does not do this: it stores the file as a static file.
+- **hyperclay.com:** in your workspace, click **New**, choose **Import files…** and select the file. It becomes an editable HTML file whose changes save back into it. An upload does not do this: it stores the file as a static file.
 
 ### 9.3 Privacy
 
@@ -2461,7 +2461,7 @@ Why the whole release and not a boot closure: a sap page loads much of its code 
 
 ## 10. What ClayJS does not do
 
-ClayJS gives you self-saving HTML files, one file per page or app. Here is what it does not do, so you can promise what the file can do and pick the right tool.
+ClayJS lets you build HTML file apps, one HTML file per page or app. Here is what it does not do, so you can promise what the file can do and pick the right tool.
 
 ### 10.1 What changed recently
 

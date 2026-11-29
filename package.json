@@ -2,7 +2,7 @@
   "name": "@panphora/clayjs",
   "version": "1.30.0",
   "type": "module",
-  "description": "clayjs: HTML file apps. Save lifecycle for self-saving HTML files.",
+  "description": "One script tag to make HTML file apps whose changes save back into the file.",
   "license": "MIT-0",
   "homepage": "https://clayjs.com",
   "repository": {
