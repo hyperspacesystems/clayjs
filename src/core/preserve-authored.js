@@ -3,6 +3,8 @@
 // always wave carries this so the record is made in view mode, before the reader or a
 // widget can paint over the authored form; leaving edit mode hands the spelling back.
 // Capturing is a pure read: this module imports no writer and no lifecycle engine.
+// A [freeze] region's record is then kept at what the newest file this tab has merged
+// holds there (sync/live-sync.js), so a save never puts older contents back.
 
 import Mutation from "../lib/mutation.js";
 import { FREEZE_SELECTOR } from "../lib/region-policy.js";
@@ -86,6 +88,10 @@ export function captureFrozen(el) {
 
 export function frozenOriginal(el) {
   return originals.get(el);
+}
+
+export function setFrozenOriginal(el, html) {
+  originals.set(el, html);
 }
 
 export function captureAll() {

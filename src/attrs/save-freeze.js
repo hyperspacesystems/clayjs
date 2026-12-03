@@ -2,8 +2,10 @@
  * [freeze] / [save-freeze] Custom Attribute
  *
  * Freezes an element's innerHTML for save purposes.
- * The live DOM can change freely, but the saved HTML always
- * contains the original content captured when the element first appeared.
+ * The live DOM can change freely, but the saved HTML always contains the
+ * contents the file holds there: those captured when the element first
+ * appeared, or those of a newer file this tab has merged since
+ * (sync/live-sync.js).
  *
  * Usage:
  *   <div clay="freeze">Content that JS will modify at runtime</div>

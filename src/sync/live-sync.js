@@ -40,7 +40,8 @@ import { createIdentityStore } from "../vendor/hyper-morph-identity.vendor.js";
 import { pageRelay } from "./page-relay.js";
 import { loadedEngine, mergeEngine } from "./merge-engine.js";
 import Mutation from "../lib/mutation.js";
-import { NO_DIRTY_SELECTOR, LIVE_SELECTOR } from "../lib/region-policy.js";
+import { NO_DIRTY_SELECTOR, LIVE_SELECTOR, FREEZE_SELECTOR } from "../lib/region-policy.js";
+import { frozenOriginal, setFrozenOriginal } from "../core/preserve-authored.js";
 import { EXTENSION_NODE_SELECTOR, EXTENSION_ATTR_PATTERN } from '../lib/extension-noise.js';
 import { isEditMode, modeState } from "../core/is-edit-mode.js";
 import { attributeMerge } from "./merge-declarations.js";
@@ -171,25 +172,95 @@ const SYNC_IGNORE_SELECTOR = [
 ].join(',');
 
 // A frozen element is a scratchpad: the element is part of the document and
-// merges like any other, but its contents belong to this tab. Every merge input
-// has its frozen elements emptied, and hyper-morph's opaque option leaves the
-// live contents alone. Painted output (lib/derived.js) is left out of every
-// input the same way, and the engine repaints it once the merge has applied.
-const FREEZE_SELECTOR = '[clay~="freeze"], [freeze], [save-freeze]';
+// merges like any other, but its live contents belong to this tab. Every merge
+// input has its frozen elements emptied, and hyper-morph's opaque option leaves
+// the live contents alone. Painted output (lib/derived.js) is left out of every
+// input too, and the engine repaints it once the merge has applied.
+//
+// The contents the file holds inside a frozen element are what a save writes back
+// (attrs/save-freeze.js), and something other than this tab can change them: an
+// agent, a code editor, a sync from another machine, a peer's save. A tab that kept
+// writing the contents it loaded with put the older markup back over that change,
+// and nothing told anyone. So every merge input has each frozen element's contents
+// folded into one attribute before the element is emptied: the base's and the
+// frame's from their own markup, this tab's from what it would save there. The three
+// agree wherever the file did not change, so the engine pairs, moves and deletes
+// frozen elements as it would without the attribute, and reads a difference only
+// where the file's contents moved. The attribute never reaches the page: whatever
+// puts a folded element there (the apply below, Revert to mine in
+// conflict-revert.js) records the value as what this tab's next save writes inside
+// the element, and takes the attribute off.
+const FROZEN_SAVED_ATTR = 'clay-frozen-saved';
 
-function emptyScratchpads(root) {
-  for (const el of root.querySelectorAll(FREEZE_SELECTOR)) el.replaceChildren();
+// `own` is this tab's capture: the value is the contents this tab would save there,
+// parsed in the element's own context as a frame's are. A parsed input's contents
+// are the value.
+function foldFrozen(root, own = false) {
+  for (const el of root.querySelectorAll(FREEZE_SELECTOR)) {
+    // A frozen element inside one already folded left the tree with its contents.
+    if (!root.contains(el)) continue;
+    let html = el.innerHTML;
+    const saved = own ? frozenOriginal(originalSnapshotNode(el)) : undefined;
+    if (saved !== undefined && html !== saved) {
+      el.innerHTML = saved;
+      html = el.innerHTML;
+    }
+    el.setAttribute(FROZEN_SAVED_ATTR, html);
+    el.replaceChildren();
+  }
+}
+
+// hyper-morph's ignoreAttribute, for the folded value. The merge asks about one
+// side's element alone, and the value takes part there. The apply asks with the
+// merged element beside the live one: that is the pairing, so the live element's
+// saved contents are recorded here and the attribute is kept off the page.
+function keepsFrozenSaved(liveEl, merged) {
+  if (!merged?.hasAttribute(FROZEN_SAVED_ATTR)) return false;
+  setFrozenOriginal(liveEl, merged.getAttribute(FROZEN_SAVED_ATTR));
+  return true;
+}
+
+// A conflict over the folded value is never this tab's loss to keep. The contents
+// are the file's: where this tab's record had drifted from its base and the file's
+// contents moved too, the frame's value won, and there is nothing to give back.
+const isThisTabsLoss = (conflict) => !(conflict.kind === 'attr' && conflict.name === FROZEN_SAVED_ATTR);
+
+// A frozen element new to the page arrives still folded. The value is what a save
+// writes there; the element stays empty for the page's own scripts to fill. Given
+// the node that arrived, or anything that holds it.
+export function unfoldArrived(node) {
+  if (!node.querySelectorAll) return;
+  const folded = [...node.querySelectorAll(`[${FROZEN_SAVED_ATTR}]`)];
+  if (node.nodeType === 1 && node.hasAttribute(FROZEN_SAVED_ATTR)) folded.push(node);
+  for (const el of folded) {
+    setFrozenOriginal(el, el.getAttribute(FROZEN_SAVED_ATTR));
+    el.removeAttribute(FROZEN_SAVED_ATTR);
+  }
+}
+
+function emptyOwnedAndPainted(root) {
   for (const { element } of ownedRootsIn(root)) element.replaceChildren();
   stripRepainted(root);
   return root;
 }
 
+// This tab's own capture, as a merge reads it.
+function emptyScratchpads(root) {
+  foldFrozen(root, true);
+  return emptyOwnedAndPainted(root);
+}
+
+// A frame or a base, as a merge reads it. Frozen contents are folded while each
+// <noscript> inside them still holds the elements the parser made: once it holds
+// text (noscriptsAsText), this document's serializer escapes that text, and the
+// folded value would go to disk escaped once more on every save.
 function scratchpadsEmptied(input) {
   if (input == null) return input;
   const doc = typeof input === 'string' ? new DOMParser().parseFromString(input, 'text/html') : input;
   canonicalizeReceived(doc);
+  foldFrozen(doc);
   noscriptsAsText(doc);
-  emptyScratchpads(doc);
+  emptyOwnedAndPainted(doc);
   return doc;
 }
 
@@ -2067,6 +2138,10 @@ class LiveSync {
         lineageCapture.finish(conflicts.list());
         throw error;
       } finally {
+        // The apply unfolds each element as it arrives (afterNodeAdded). This is for
+        // an apply that threw partway: a folded value left on the page would be
+        // saved into the file.
+        unfoldArrived(document);
         tellRewrittenFields();
       }
     };
@@ -2133,7 +2208,10 @@ class LiveSync {
       ignore: (el) => el.matches(SYNC_IGNORE_SELECTOR),
       opaque: (el) => el.matches(FREEZE_SELECTOR) || matchesOwnedSelector(el) || repaintsText(el),
       remoteWins: (el) => el.matches(REMOTE_WINS_SELECTOR),
-      ignoreAttribute: (el, name, merged) => isRootLocalAttr(el, name, merged) || repaintsAttr(merged || el, name),
+      ignoreAttribute: (el, name, merged) =>
+        name === FROZEN_SAVED_ATTR
+          ? keepsFrozenSaved(el, merged)
+          : isRootLocalAttr(el, name, merged) || repaintsAttr(merged || el, name),
       attributeMerge,
       protectFocusedValue: true,
       // Focus inside ClayJS's own UI (a shadow root) has nothing on the page to put back,
@@ -2141,7 +2219,9 @@ class LiveSync {
       restoreFocus: document.activeElement?.localName !== 'clay-editor-ui' && !ownedRootOf(document.activeElement),
       keepLiveOnly: source === 'peer',
       scripts: { mergeTags: loadedEngine().mergeTagRecognizers },
-      hooks: { beforeAttributeUpdated },
+      // Unfolded as each node lands, before the engine reports: a conflict's
+      // footprint is a witness of the page, and a later change to it reads as an edit.
+      hooks: { beforeAttributeUpdated, afterNodeAdded: unfoldArrived },
       ...extra,
     };
     // The gate token is taken before the capture so a clear can never swallow
@@ -2191,6 +2271,9 @@ class LiveSync {
       // Download my copy serializes the page as it was, painted values included;
       // the merge itself needs them stripped.
       const recoveryRoot = captured.cloneNode(true);
+      // The capture the ledger restores "mine" from keeps its frozen elements
+      // folded, so a block that goes back to the page brings the contents this tab
+      // would have saved inside them.
       localRoot = emptyScratchpads(captured);
       applyId = beginApply({
         source, seq, etag, root: localRoot, recoveryRoot,
@@ -2248,7 +2331,7 @@ class LiveSync {
     let conflictIds;
     try {
       lineageCapture.prepareComplete(report, conflicts.list());
-      conflictIds = applyId ? completeApply(applyId, report.conflicts, { ticket }) : [];
+      conflictIds = applyId ? completeApply(applyId, report.conflicts.filter(isThisTabsLoss), { ticket }) : [];
     } finally {
       lineageCapture.finish(conflicts.list());
     }
