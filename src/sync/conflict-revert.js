@@ -1,7 +1,7 @@
 import { HyperMorph } from "../vendor/hyper-morph.vendor.js";
 import { conflicts } from "./conflicts.js";
 import { protectionOf, protectionGeneration, captureFootprintWitnesses, footprintWitnessesValid } from "./conflict-footprints.js";
-import { SYNC_IGNORE_SELECTOR, REMOTE_WINS_SELECTOR } from "./live-sync.js";
+import { SYNC_IGNORE_SELECTOR, REMOTE_WINS_SELECTOR, unfoldArrived } from "./live-sync.js";
 import { savePage } from "../core/save.js";
 import { gateMarkDirty } from "../lib/dirty-gate.js";
 import { repaintDerived } from "../lib/derived.js";
@@ -478,6 +478,7 @@ function applyText(op) {
   if (op.fragment) {
     if (op.parsed) {
       const frag = document.importNode(op.parsed, true);
+      unfoldArrived(frag);
       const ws = wrappers(frag);
       for (let depth = 0; depth < op.peel; depth++) ws[depth].replaceWith(...ws[depth].childNodes);
       nodes = [...frag.childNodes];
@@ -643,6 +644,10 @@ function applyStructure(ops, parked) {
       op.node.replaceWith(fresh);
       op.node = fresh;
     } else op.node = place(fresh, op.parent, op.placement, op.apply);
+    // The clone the merge read as "mine" keeps each frozen element's saved contents
+    // folded into one attribute (live-sync.js): mine goes back with what it would
+    // have saved there.
+    unfoldArrived(op.node);
     op.check = () => onPage(op.node) && op.node.parentNode === kidsOf(op.parent);
   }
   for (const op of moves) {

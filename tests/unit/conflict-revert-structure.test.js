@@ -261,6 +261,24 @@ test("R8 an insert collision whose live root is gone is realized at the local pl
   sync.stop();
 });
 
+test("R8 a restored block's frozen element comes back as it was captured: empty, with nothing added to it", async () => {
+  const sync = makeSync();
+  const [id] = await lose(
+    sync,
+    `<div id="s"><i id="k">k</i></div>`,
+    `<div id="s"><i id="k">k</i><p id="p">LOCAL <span clay="freeze">mine</span></p></div>`,
+    `<div id="s"><i id="k">k</i><p id="p">REMOTE</p></div>`
+  );
+  byId("p").remove();
+  await Promise.resolve();
+
+  const result = await revert.revertConflicts([id]);
+
+  expect(result.revertedIds).toEqual([id]);
+  expect(body()).toBe(`<div id="s"><i id="k">k</i><p id="p">LOCAL <span clay="freeze"></span></p></div>`);
+  sync.stop();
+});
+
 // ---------------------------------------------------------------------------
 // R9: cycles and inline atoms
 // ---------------------------------------------------------------------------
