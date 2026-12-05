@@ -214,17 +214,19 @@ export function attachActions({ addItem, note, currentMode }) {
   // What the host offers for this document. A page opens in a new tab so this one keeps
   // whatever is unsaved; anything else the host does itself when asked, and may answer
   // with a page to open (a duplicate) or a reason it could not.
-  async function askHost(url) {
+  async function askHost(url, done, failed) {
     let body = null;
     try {
       const response = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Document-URL": location.href } });
       body = await response.json().catch(() => null);
       if (response.ok && body?.ok !== false) {
         if (typeof body?.href === "string") window.open(body.href, "_blank", "noopener");
+        done?.();
         return;
       }
     } catch {}
     note(typeof body?.message === "string" && body.message ? body.message : "Couldn't do that. Try again.");
+    failed?.();
   }
 
   const hostItem = (id, label, action) => {
@@ -233,6 +235,33 @@ export function attachActions({ addItem, note, currentMode }) {
   };
 
   const duplicateLabel = () => newDocumentLabels()?.duplicateLabel || "Duplicate as a new page";
+
+  // A desktop host can install the document as its own app. It asks the person in
+  // its own window, then opens the app; this tab stays open and the item becomes
+  // the way back to the app. The host offers neither inside the app's own window.
+  // COPY: the two labels and the note are placeholders until Carbon writes them.
+  const appItem = (host) => {
+    if (host.openApp?.post) {
+      addItem({ id: "clay.app", label: "Open in app", run: () => askHost(host.openApp.post, null, refreshAppItem) });
+    } else if (host.openApp) {
+      hostItem("clay.app", "Open in app", host.openApp);
+    } else if (host.installApp?.post) {
+      addItem({ id: "clay.app", label: "Install as app…", run: () => askHost(host.installApp.post, installed) });
+    }
+  };
+
+  async function refreshAppItem() {
+    try {
+      const { hostMeta, hostActions } = await import("../../core/host-meta.js");
+      await hostMeta({ fresh: true });
+      appItem(await hostActions());
+    } catch {}
+  }
+
+  async function installed() {
+    note("Installed. It opened in its own window.");
+    await refreshAppItem();
+  }
 
   import("../../core/host-meta.js")
     .then(({ hostActions }) => hostActions())
@@ -250,6 +279,7 @@ export function attachActions({ addItem, note, currentMode }) {
       hostItem("clay.export", "Export as zip", host.export);
       hostItem("clay.reveal", revealLabel(), host.reveal);
       hostItem("clay.versions", "Version history…", host.versions);
+      appItem(host);
     })
     .catch(() => {});
 

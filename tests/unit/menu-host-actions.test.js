@@ -297,3 +297,82 @@ test("New blank document is the first item when the page has an api rules tag, o
   await flush();
   expect(ids()).not.toContain("clay.new");
 });
+
+test("Install as app sits beside Show in Finder, asks the host, says the app opened, and becomes Open in app", async () => {
+  let meta = metaDocument({ actions: { reveal: { post: "/_/reveal/tok" }, versions: { href: "/_/versions/notes.html" }, installApp: { post: "/_/install-app/tok" } } });
+  await boot({ meta });
+  const posts = [];
+  window.fetch = jest.fn(async (url, options = {}) => {
+    const href = fetchSomewhere(url);
+    if (href.includes("/_/meta")) return metaResponse(meta);
+    if (options.method === "POST") {
+      posts.push(href);
+      meta = metaDocument({ actions: { openApp: { post: "/_/open-app/tok" } } });
+      return metaResponse({ ok: true });
+    }
+    return notFound();
+  });
+
+  gooOf().click();
+  expect(buttonOf("clay.app").textContent).toContain("Install as app");
+  expect(indexOf("clay.reveal")).toBeGreaterThanOrEqual(0);
+  expect(indexOf("clay.app")).toBe(indexOf("clay.reveal") + 1);
+  expect(indexOf("clay.versions")).toBeGreaterThan(indexOf("clay.app"));
+  buttonOf("clay.app").click();
+  await flush();
+  await flush();
+  expect(posts).toEqual([new URL("/_/install-app/tok", location.origin).href]);
+  expect($(".clay-menu-note", "menu").textContent).toBe("Installed. It opened in its own window.");
+
+  gooOf().click();
+  expect(buttonOf("clay.app").textContent).toContain("Open in app");
+  buttonOf("clay.app").click();
+  await flush();
+  expect(posts.at(-1)).toBe(new URL("/_/open-app/tok", location.origin).href);
+});
+
+test("a declined install keeps Install as app and shows why, and a host that offers no app shows no item", async () => {
+  const meta = metaDocument({ actions: { installApp: { post: "/_/install-app/tok" } } });
+  await boot({ meta });
+  window.fetch = jest.fn(async (url, options = {}) => {
+    const href = fetchSomewhere(url);
+    if (href.includes("/_/meta")) return metaResponse(meta);
+    if (options.method === "POST") return { ...metaResponse({ ok: false, message: "Not installed." }), ok: false, status: 403 };
+    return notFound();
+  });
+
+  gooOf().click();
+  buttonOf("clay.app").click();
+  await flush();
+  expect($(".clay-menu-note", "menu").textContent).toBe("Not installed.");
+  gooOf().click();
+  expect(buttonOf("clay.app").textContent).toContain("Install as app");
+
+  await boot({ meta: metaDocument({ actions: { reveal: { post: "/_/reveal/tok" } } }) });
+  gooOf().click();
+  expect(buttonOf("clay.reveal")).not.toBeNull();
+  expect(buttonOf("clay.app")).toBeNull();
+});
+
+test("the menu offers Install again after the app was thrown away", async () => {
+  let meta = metaDocument({ actions: { openApp: { post: "/_/open-app/tok" } } });
+  await boot({ meta });
+  window.fetch = jest.fn(async (url, options = {}) => {
+    const href = fetchSomewhere(url);
+    if (href.includes("/_/meta")) return metaResponse(meta);
+    if (options.method === "POST") {
+      meta = metaDocument({ actions: { installApp: { post: "/_/install-app/tok" } } });
+      return { ...metaResponse({ ok: false, message: "The app was removed. Install it again from this menu." }), ok: false, status: 403 };
+    }
+    return notFound();
+  });
+
+  gooOf().click();
+  expect(buttonOf("clay.app").textContent).toContain("Open in app");
+  buttonOf("clay.app").click();
+  await flush();
+  await flush();
+  expect($(".clay-menu-note", "menu").textContent).toBe("The app was removed. Install it again from this menu.");
+  gooOf().click();
+  expect(buttonOf("clay.app").textContent).toContain("Install as app…");
+});

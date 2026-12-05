@@ -29,7 +29,7 @@ const SECTIONS = [
   ["clay.undo", "clay.cms", "clay.ai", "clay.code"],
   ["clay.look", "clay.look.use"],
   ["seo", "clay.share", "clay.people"],
-  ["clay.download", "clay.export", "clay.reveal"],
+  ["clay.download", "clay.export", "clay.reveal", "clay.app"],
   ["clay.versions"],
   null,
   ["clay.mode"],
