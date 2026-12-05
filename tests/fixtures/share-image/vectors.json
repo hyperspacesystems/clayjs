@@ -1,0 +1,1989 @@
+{
+  "schema": 1,
+  "about": "Share image binding resolution (specification section 9, share-image). Each case is one HTML file; expect is the resolved plan. Parse with scripting enabled. Compare problems on i, attr and value only. options.starters holds the template a host uses for each default design in these cases; they bind the same fields in the same order as ClayJS starters. goPending stays true until a Go host runs the family.",
+  "goPending": true,
+  "options": {
+    "fileName": "vector-file.html",
+    "site": "host.example",
+    "starters": {
+      "split-folio": "<template share-image=\"split-folio\"><span share-field=\"site\"></span><h1 share-field=\"title\" dir=\"auto\"></h1><p share-field=\"description\" dir=\"auto\"></p><img share-field=\"image\" alt=\"\"></template>",
+      "leaf-frame": "<template share-image=\"leaf-frame\"><h1 share-field=\"title\" dir=\"auto\"></h1><p share-field=\"description\" dir=\"auto\"></p><span share-field=\"site\"></span></template>"
+    }
+  },
+  "cases": [
+    {
+      "name": "template-records-excluded",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"[data-item]\"></b></template></head><body><ul><li data-item>a</li><li data-item>b</li></ul><template><li data-item>c</li><li data-item>d</li></template></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "2"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "nested-template-in-card-excluded",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"li\"></b><template><li>z</li></template></template></head><body><li>a</li></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "1"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "malformed-p-div",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"p > [data-item]\"></b><b share-count=\"[data-item]\"></b></template></head><body><p><div data-item>x</div></p><p><span data-item>y</span></p></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "1"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "count",
+            "text": "2"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "table-foster-parenting",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"table [data-item]\"></b><b share-count=\"[data-item]\"></b></template></head><body><table><tr><td data-item>a</td></tr><div data-item>fostered</div></table></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "1"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "count",
+            "text": "2"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "whitespace-nbsp",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:title\" content=\"  Hello\n\t world&nbsp; \"><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Hello world "
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Hello world "
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "astral-title-boundary",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:title\" content=\"🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋\"><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋🍋"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "title-45-codepoints-md",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:title\" content=\"ééééééééééééééééééééééééééééééééééééééééééééé\"><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "ééééééééééééééééééééééééééééééééééééééééééééé"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "md"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "ééééééééééééééééééééééééééééééééééééééééééééé"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "pseudo-has-not-nth",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"li:has(> a):not(.x)\"></b><b share-count=\"li:nth-child(2n+1)\"></b><b share-count=\"ul > li:first-child\"></b><b share-count=\"li:only-child\"></b></template></head><body><ul><li><a>1</a></li><li class=\"x\"><a>2</a></li><li>3</li></ul><ol><li>solo</li></ol></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [
+          {
+            "attr": "share-count",
+            "i": 0,
+            "value": "li:has(> a):not(.x)"
+          }
+        ],
+        "slots": [
+          {
+            "hidden": true,
+            "i": 0,
+            "kind": "count",
+            "text": ""
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "count",
+            "text": "3"
+          },
+          {
+            "hidden": false,
+            "i": 2,
+            "kind": "count",
+            "text": "1"
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "count",
+            "text": "1"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "attribute-selectors",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"[data-x=&quot;a b&quot;]\"></b><b share-count=\"[data-y^=pre]\"></b><b share-count=\"[data-z~=two]\"></b><b share-count=\"[lang|=en]\"></b><b share-count=\"[data-c*=mid]\"></b></template></head><body><i data-x=\"a b\"></i><i data-y=\"prefix\"></i><i data-z=\"one two\"></i><i lang=\"en-US\"></i><i data-c=\"amidb\"></i></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "1"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "count",
+            "text": "1"
+          },
+          {
+            "hidden": false,
+            "i": 2,
+            "kind": "count",
+            "text": "1"
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "count",
+            "text": "1"
+          },
+          {
+            "hidden": false,
+            "i": 4,
+            "kind": "count",
+            "text": "1"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "case-insensitive-attr-flag",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"[data-t=yes i]\"></b></template></head><body><i data-t=\"YES\"></i><i data-t=\"yes\"></i></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "2"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "type-selector-case",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"LI\"></b><b share-count=\"Li.Item\"></b></template></head><body><li class=\"Item\">a</li><li class=\"item\">b</li></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "2"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "count",
+            "text": "1"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "is-where-refused",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\":is(li, p)\">fallback</b><b share-count=\"li:where(.a)\"></b></template></head><body><li class=\"a\">a</li><p>b</p></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [
+          {
+            "attr": "share-count",
+            "i": 0,
+            "value": ":is(li, p)"
+          },
+          {
+            "attr": "share-count",
+            "i": 1,
+            "value": "li:where(.a)"
+          }
+        ],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "fallback"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "count",
+            "text": ""
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "jquery-pseudos-refused",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-text=\"li:first\">none</b><b share-text=\"li:contains(b)\"></b><b share-text=\"input:checked\"></b></template></head><body><li>a</li><li>b</li><input type=\"checkbox\" checked></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [
+          {
+            "attr": "share-text",
+            "i": 0,
+            "value": "li:first"
+          },
+          {
+            "attr": "share-text",
+            "i": 1,
+            "value": "li:contains(b)"
+          },
+          {
+            "attr": "share-text",
+            "i": 2,
+            "value": "input:checked"
+          }
+        ],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "text",
+            "text": "none"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "text",
+            "text": ""
+          },
+          {
+            "hidden": true,
+            "i": 2,
+            "kind": "text",
+            "text": ""
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "invalid-selector",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"li[\">fb</b><b share-text=\"\">x</b></template></head><body><li>a</li></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [
+          {
+            "attr": "share-count",
+            "i": 0,
+            "value": "li["
+          },
+          {
+            "attr": "share-text",
+            "i": 1,
+            "value": ""
+          }
+        ],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "fb"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "text",
+            "text": "x"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "noscript-h1",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body><noscript><h1>No JS</h1></noscript><h1>Real</h1></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Real"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Real"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "hidden-h1-skipped",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body><div hidden><h1>Secret</h1></div><h1 hidden>Also secret</h1><h1>Shown</h1><img hidden src=\"/a.png\"><img src=\"/b.png\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Shown"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Shown"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "text-with-entities-comments-script",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><span share-text=\"h1\"></span></template></head><body><h1>Tom &amp; Jerry <!-- c --> <span>Show</span><script>var x = 1</script><style>h1{}</style>\n</h1></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Tom & Jerry Show"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "text",
+            "text": "Tom & Jerry Show"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "br-separates-words",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><span share-text=\".a\"></span></template></head><body><p class=\"a\">one<br>two</p></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "text",
+            "text": "one two"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "title-fallback-chain-h2",
+      "html": "<!doctype html><html><head><template share-image=\"v\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body><h2>Second level</h2></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Second level"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Second level"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "v"
+      },
+      "goPending": true
+    },
+    {
+      "name": "title-fallback-filename",
+      "html": "<!doctype html><html><head><template share-image=\"v\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body><p>x</p></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "vector-file"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "vector-file"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "v"
+      },
+      "goPending": true
+    },
+    {
+      "name": "og-description-and-site",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:description\" content=\"Desc A\"><meta name=\"description\" content=\"Desc B\"><meta property=\"og:site_name\" content=\"My Site\"><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body></body></html>",
+      "expect": {
+        "fields": {
+          "description": "Desc A",
+          "image": "",
+          "site": "My Site",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Doc title"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "field",
+            "text": "Desc A"
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "My Site"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "meta-description-fallback",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta name=\"description\" content=\"Only meta\"><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body></body></html>",
+      "expect": {
+        "fields": {
+          "description": "Only meta",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Doc title"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "field",
+            "text": "Only meta"
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "managed-og-image-is-not-hand-set",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:image\" content=\"/_/uploads/assets-document-42/share-image-7b4e19a2.png\"><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body><img src=\"/_/uploads/assets-document-42/photo.jpg\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "/_/uploads/assets-document-42/photo.jpg",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Doc title"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": false,
+            "i": 2,
+            "kind": "field",
+            "src": "/_/uploads/assets-document-42/photo.jpg"
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "hand-set-og-image-wins",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:image\" content=\"https://example.com/x.png\"><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body></body></html>",
+      "expect": {
+        "image": "https://example.com/x.png",
+        "mode": "hand-set"
+      },
+      "goPending": true
+    },
+    {
+      "name": "template-moved-to-body",
+      "html": "<!doctype html><html><head><title>x</title><div>oops</div><template share-image=\"v\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "x"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "default",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "x"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "hidden": false,
+            "i": 2,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "leaf-frame"
+      },
+      "goPending": true
+    },
+    {
+      "name": "no-head-element",
+      "html": "<title>Implied</title><meta property=\"og:title\" content=\"Implied head\"><template share-image=\"v\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template><p>body</p>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Implied head"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Implied head"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "v"
+      },
+      "goPending": true
+    },
+    {
+      "name": "escaped-selector",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"[data-k\\:v]\"></b><b share-count=\"#a\\.b\"></b></template></head><body><i data-k:v=\"1\"></i><i id=\"a.b\"></i></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "1"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "count",
+            "text": "1"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "fallback-text-and-empty-hide",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><span share-text=\"[data-missing]\">Fallback words</span><span share-text=\"[data-missing]\"></span><b share-count=\"[data-none]\">0</b><b share-count=\"[data-none]\"></b></template></head><body><p>x</p></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "text",
+            "text": "Fallback words"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "text",
+            "text": ""
+          },
+          {
+            "hidden": false,
+            "i": 2,
+            "kind": "count",
+            "text": "0"
+          },
+          {
+            "hidden": true,
+            "i": 3,
+            "kind": "count",
+            "text": ""
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "share-src-img",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><img share-src=\".avatar\"></template></head><body><img class=\"avatar\" src=\"/_/uploads/assets-document-42/me.png\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "/_/uploads/assets-document-42/me.png",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "src",
+            "src": "/_/uploads/assets-document-42/me.png"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "rtl-arabic",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:title\" content=\"دفتر الوصفات العائلية\"><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "دفتر الوصفات العائلية"
+        },
+        "hostAttrs": {
+          "data-missing-image": "",
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "دفتر الوصفات العائلية"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "disabled-template-none",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"leaf-frame\" disabled><h1 share-field=\"title\"></h1><img share-field=\"image\" alt=\"\"></template></head><body><h1>Real</h1></body></html>",
+      "expect": {
+        "mode": "none",
+        "starter": "leaf-frame"
+      },
+      "goPending": true
+    },
+    {
+      "name": "disabled-attribute-any-value",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"scoreboard\" disabled=\"false\"><h1 share-field=\"title\"></h1><img share-field=\"image\" alt=\"\"></template></head><body></body></html>",
+      "expect": {
+        "mode": "none",
+        "starter": "scoreboard"
+      },
+      "goPending": true
+    },
+    {
+      "name": "hand-set-wins-over-disabled",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:image\" content=\"https://cdn.example/poster.png\"><template share-image=\"leaf-frame\" disabled><h1 share-field=\"title\"></h1><img share-field=\"image\" alt=\"\"></template></head><body></body></html>",
+      "expect": {
+        "image": "https://cdn.example/poster.png",
+        "mode": "hand-set"
+      },
+      "goPending": true
+    },
+    {
+      "name": "starter-name-none-is-not-special",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"none\"><h1 share-field=\"title\"></h1></template></head><body></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Doc title"
+          }
+        ],
+        "starter": "none"
+      },
+      "goPending": true
+    },
+    {
+      "name": "external-page-image-skipped",
+      "html": "<!doctype html><html><head><title>Doc title</title></head><body><h1>Trip</h1><img src=\"https://cdn.example/a.jpg\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Trip"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "default",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Trip"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "hidden": false,
+            "i": 2,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "leaf-frame"
+      },
+      "goPending": true
+    },
+    {
+      "name": "upload-image-after-external",
+      "html": "<!doctype html><html><head><title>Doc title</title></head><body><h1>Trip</h1><img src=\"https://cdn.example/a.jpg\"><img src=\"/_/uploads/assets-document-42/b.jpg\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "/_/uploads/assets-document-42/b.jpg",
+          "site": "host.example",
+          "title": "Trip"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "default",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "host.example"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "field",
+            "text": "Trip"
+          },
+          {
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "src": "/_/uploads/assets-document-42/b.jpg"
+          }
+        ],
+        "starter": "split-folio"
+      },
+      "goPending": true
+    },
+    {
+      "name": "data-image-allowed",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"split-folio\"><h1 share-field=\"title\"></h1><img share-field=\"image\" alt=\"\"></template></head><body><img src=\"data:image/png;base64,iVBORw0KGgo=\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "data:image/png;base64,iVBORw0KGgo=",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Doc title"
+          },
+          {
+            "field": "image",
+            "hidden": false,
+            "i": 1,
+            "kind": "field",
+            "src": "data:image/png;base64,iVBORw0KGgo="
+          }
+        ],
+        "starter": "split-folio"
+      },
+      "goPending": true
+    },
+    {
+      "name": "protocol-relative-image-refused",
+      "html": "<!doctype html><html><head><title>Doc title</title></head><body><img src=\"//cdn.example/c.jpg\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "default",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Doc title"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "hidden": false,
+            "i": 2,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "leaf-frame"
+      },
+      "goPending": true
+    },
+    {
+      "name": "share-src-external-hidden",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><img share-src=\"#hero\"><img share-src=\"#own\"></template></head><body><img id=\"hero\" src=\"https://cdn.example/h.jpg\"><img id=\"own\" src=\"/_/uploads/assets-document-42/own.png\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "/_/uploads/assets-document-42/own.png",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [
+          {
+            "attr": "share-src",
+            "i": 0,
+            "value": "https://cdn.example/h.jpg"
+          }
+        ],
+        "slots": [
+          {
+            "hidden": true,
+            "i": 0,
+            "kind": "src",
+            "src": ""
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "src",
+            "src": "/_/uploads/assets-document-42/own.png"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "meta-inside-head-template-ignored",
+      "html": "<!doctype html><html><head><title>Doc title</title><template><meta property=\"og:image\" content=\"https://cdn.example/x.png\"><meta property=\"og:title\" content=\"Wrong\"></template></head><body><h1>Right</h1></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Right"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "default",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Right"
+          },
+          {
+            "hidden": true,
+            "i": 1,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "hidden": false,
+            "i": 2,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "leaf-frame"
+      },
+      "goPending": true
+    },
+    {
+      "name": "typed-headline-sizes-from-h1",
+      "html": "<!doctype html><html><head><title>Notes</title><template share-image=\"leaf-frame\"><h1 dir=\"auto\">Field notes from a slow summer of walking the coast path, with every tide table and bakery we found</h1><p share-field=\"description\" dir=\"auto\"></p><span share-field=\"site\"></span></template></head><body><h1>Notes</h1></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Notes"
+        },
+        "hostAttrs": {
+          "data-title-size": "lg"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": true,
+            "i": 0,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "field",
+            "text": "host.example"
+          }
+        ],
+        "starter": "leaf-frame"
+      },
+      "goPending": true
+    },
+    {
+      "name": "headline-size-counts-bound-text",
+      "html": "<!doctype html><html><head><title>T</title><template share-image=\"vector\"><h1>Notes: <span share-text=\".tagline\"></span></h1></template></head><body><p class=\"tagline\">Tide tables, campsites and bakeries along the coast path for a slow summer walk</p></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "T"
+        },
+        "hostAttrs": {
+          "data-title-size": "md"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "text",
+            "text": "Tide tables, campsites and bakeries along the coast path for a slow summer walk"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "title-90-codepoints-md",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:title\" content=\"üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü\"><template share-image=\"vector\"><span share-field=\"title\"></span></template></head><body></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+        },
+        "hostAttrs": {
+          "data-title-size": "md"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "noscript-text-skipped",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><span share-text=\".x\"></span></template></head><body><p class=\"x\">Hi<noscript>no script</noscript> there</p></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "text",
+            "text": "Hi there"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "template-text-skipped",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><span share-text=\".x\"></span></template></head><body><p class=\"x\">Hi<template>hidden words</template> there</p></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "text",
+            "text": "Hi there"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "hidden-page-image-skipped",
+      "html": "<!doctype html><html><head><title>Doc title</title></head><body><h1>Trip</h1><img hidden src=\"/_/uploads/assets-document-42/hidden.png\"><div hidden><img src=\"/_/uploads/assets-document-42/also-hidden.png\"></div><img src=\"/_/uploads/assets-document-42/shown.png\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "/_/uploads/assets-document-42/shown.png",
+          "site": "host.example",
+          "title": "Trip"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "default",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "host.example"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "field",
+            "text": "Trip"
+          },
+          {
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "src": "/_/uploads/assets-document-42/shown.png"
+          }
+        ],
+        "starter": "split-folio"
+      },
+      "goPending": true
+    },
+    {
+      "name": "managed-share-image-not-page-image",
+      "html": "<!doctype html><html><head><title>Doc title</title></head><body><h1>Trip</h1><img src=\"/_/uploads/assets-document-42/share-image-7b4e19a2.png\"><img src=\"/_/uploads/assets-document-42/photo.jpg\"></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "/_/uploads/assets-document-42/photo.jpg",
+          "site": "host.example",
+          "title": "Trip"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "default",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "host.example"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "field",
+            "text": "Trip"
+          },
+          {
+            "hidden": true,
+            "i": 2,
+            "kind": "field",
+            "text": ""
+          },
+          {
+            "field": "image",
+            "hidden": false,
+            "i": 3,
+            "kind": "field",
+            "src": "/_/uploads/assets-document-42/photo.jpg"
+          }
+        ],
+        "starter": "split-folio"
+      },
+      "goPending": true
+    },
+    {
+      "name": "unknown-share-field-problem",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><span share-field=\"subtitle\">Fallback</span><span share-field=\" Title \">x</span></template></head><body><h1>Real</h1></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Real"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [
+          {
+            "attr": "share-field",
+            "i": 0,
+            "value": "subtitle"
+          }
+        ],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Fallback"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "field",
+            "text": "Real"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "explicit-selector-counts-hidden",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"li\"></b><span share-text=\"li\"></span></template></head><body><ul><li hidden>first</li><li>second</li></ul></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "2"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "text",
+            "text": "first"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "disabled-with-managed-pointer",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:image\" content=\"/_/uploads/assets-document-42/share-image-7b4e19a2.png\"><meta name=\"twitter:card\" content=\"summary_large_image\"><meta name=\"twitter:image\" content=\"/_/uploads/assets-document-42/share-image-7b4e19a2.png\"><template share-image=\"split-folio\" disabled><h1 share-field=\"title\"></h1><img share-field=\"image\" alt=\"\"></template></head><body><img src=\"/_/uploads/assets-document-42/photo.jpg\"></body></html>",
+      "expect": {
+        "mode": "none",
+        "starter": "split-folio"
+      },
+      "goPending": true
+    },
+    {
+      "name": "disabled-first-card-wins",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"leaf-frame\" disabled><h1 share-field=\"title\"></h1></template><template share-image=\"scoreboard\"><h1 share-field=\"title\"></h1></template></head><body><h1>Real</h1></body></html>",
+      "expect": {
+        "mode": "none",
+        "starter": "leaf-frame"
+      },
+      "goPending": true
+    },
+    {
+      "name": "inherit-styles-flag",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\" inherit-styles><h1 share-field=\"title\"></h1></template></head><body><h1>Real</h1></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Real"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": true,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Real"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "headline-skips-nested-template",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><template><h1>Field notes from a slow summer of walking the coast path, with every tide table and bakery we found</h1></template><h1 share-field=\"title\"></h1></template></head><body><h1>Real</h1></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Real"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Real"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "svg-title-not-in-text",
+      "html": "<!doctype html><html><head><template share-image=\"vector\"><h1 share-field=\"title\"></h1></template></head><body><h1><svg><title>Acme logo</title><desc>A mark</desc></svg>Acme Notes</h1></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Acme Notes"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Acme Notes"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    },
+    {
+      "name": "hand-set-og-image-after-managed",
+      "html": "<!doctype html><html><head><title>Doc title</title><meta property=\"og:image\" content=\"/_/uploads/assets-document-42/share-image-7b4e19a2.png\"><meta property=\"og:image\" content=\"https://cdn.example/cover.jpg\"><template share-image=\"vector\"><span share-field=\"title\"></span><span share-field=\"description\"></span><img share-field=\"image\"><span share-field=\"site\"></span></template></head><body></body></html>",
+      "expect": {
+        "image": "https://cdn.example/cover.jpg",
+        "mode": "hand-set"
+      },
+      "goPending": true
+    },
+    {
+      "name": "nested-template-binding-not-numbered",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><template><b share-count=\"li\"></b></template><h1 share-field=\"title\"></h1></template></head><body><li>a</li><li>b</li></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "field",
+            "text": "Doc title"
+          }
+        ],
+        "starter": "vector"
+      },
+      "goPending": true
+    }
+  ]
+}
