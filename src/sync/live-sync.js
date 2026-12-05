@@ -51,7 +51,7 @@ import { autosaveActive } from '../lib/autosave-state.js';
 import { hostSupports } from '../core/host-meta.js';
 import { PAGE_FORMAT, PAGE_FORMAT_HEADER } from '../core/page-format-wire.js';
 import { knownPageFormatFloor, blockeditorFormatFloor, withPageFormatFloor } from '../core/page-format.js';
-import { onSaveAccepted } from '../core/save-accepted.js';
+import { onSaveAccepted, sentByThisTab } from '../core/save-accepted.js';
 import { servedDocumentEtag } from '../core/host-attrs.js';
 import { recordEtag, seedEtag, lastSeenEtag, conditionalSaves, representedEtag, forgetRepresentedEtag } from '../core/etag.js';
 import { pageMaybeDirty, pauseGate, resumeGate, gateCaptureToken, gateClearIfUnchanged, gateMarkDirty } from '../lib/dirty-gate.js';
@@ -1575,6 +1575,10 @@ class LiveSync {
     if (this.lane !== 'live') return false;
     const info = data.data;
     if (info && info.kind === 'external-change') {
+      if (sentByThisTab(info.saveId)) {
+        this._dropOwnSave(data.seq, info.saveId, info.html, info.etag);
+        return true;
+      }
       if (typeof info.html === 'string') {
         this._enqueueExternal(info.html, data.seq, info.etag, info.by, info.recalculate);
       } else {
@@ -1587,6 +1591,32 @@ class LiveSync {
       return true;
     }
     return false;
+  }
+
+  /**
+   * This page's own save, published back to every editing client of a file
+   * whose tabs cannot relay snapshots (an installed app). The frame can arrive
+   * before the save's response, and the page already holds those bytes and any
+   * typed since, so nothing is applied: the channel's watermark moves past it,
+   * and a queued disk change older than it is dropped, because the host stored
+   * this save over it. The response still moves the stamp. The base moves
+   * now, to the bytes the frame says the file holds, dated at the save's
+   * capture: a change from another client that arrives before the response
+   * then merges against this save, so a word corrected since it is kept
+   * rather than lost to the saved spelling. A frame whose save already
+   * landed (its stamp is the one this page holds) leaves the base the
+   * response set.
+   */
+  _dropOwnSave(seq, saveId, html, etag) {
+    if (typeof seq === 'number') {
+      if (seq > this._lastExternalSeq) this._lastExternalSeq = seq;
+      const pending = this._pendingExternal;
+      if (pending && typeof pending.seq === 'number' && pending.seq < seq) this._pendingExternal = null;
+    }
+    if (typeof html === 'string' && this._saveTicket !== 0 && etag !== lastSeenEtag()) {
+      this._setDiskBase(html, this._saveTicket);
+    }
+    this._log(`Dropping this page's own save: ${saveId}`);
   }
 
   _enqueueExternal(html, seq, etag, by, recalc = null) {

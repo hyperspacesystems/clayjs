@@ -110,6 +110,99 @@ test("an external-change notification with embedded html enqueues silently", asy
   sync.stop();
 });
 
+// C9: an installed app's save is published to every editing client, the page
+// that saved included, often before its own save response. That page must not
+// take its own bytes for an outside change: no morph, no merge (which loses
+// what was typed during the save in the same word), no toast, no event.
+test("an external change naming this page's own save is dropped and only moves the watermark", async () => {
+  const sentIds = await import("../../src/core/save-accepted.js");
+  sentIds.forgetSentIds();
+  sentIds.rememberSentId("own-1");
+  const sync = makeSync();
+  sync.start("index.html");
+  await sync._ready;
+  window.toast = jest.fn();
+  let applied = 0;
+  const onApplied = () => { applied += 1; };
+  document.addEventListener("clay:sync-applied", onApplied);
+  try {
+    // An older disk change still queued, then this page's own save over it.
+    sync._enqueueExternal("<html><body>older</body></html>", 11, "e11");
+    const sse = eventSourceInstances.at(-1);
+    sse.onmessage({
+      data: JSON.stringify({
+        type: "notification", msgType: "warning", msg: "index.html was saved", seq: 12,
+        data: { kind: "external-change", html: "<html><body>own</body></html>", etag: "e12", saveId: "own-1" },
+      }),
+    });
+    expect(window.toast).not.toHaveBeenCalled();
+    expect(sync._pendingExternal).toBeNull();
+    expect(sync._lastExternalSeq).toBe(12);
+
+    // Another client's save (an id this page never sent) still applies.
+    sse.onmessage({
+      data: JSON.stringify({
+        type: "notification", msgType: "warning", msg: "index.html was saved", seq: 13,
+        data: { kind: "external-change", html: "<html><body>theirs</body></html>", etag: "e13", saveId: "other-tab" },
+      }),
+    });
+    expect(sync._pendingExternal?.html).toBe("<html><body>theirs</body></html>");
+    expect(applied).toBe(0);
+  } finally {
+    document.removeEventListener("clay:sync-applied", onApplied);
+    sentIds.forgetSentIds();
+  }
+  sync.stop();
+});
+
+test("typing during this page's own in-flight save survives its frame and a peer's change before the response", async () => {
+  const sentIds = await import("../../src/core/save-accepted.js");
+  sentIds.forgetSentIds();
+  sentIds.rememberSentId("own-2");
+  window.clay = { testMode: true };
+  const sync = makeSync();
+  document.body.innerHTML = "<main><p>orig</p><p>peer0</p></main>";
+  save.setLastSavedContents(snapshot.captureForComparison());
+  sync._diskBase = captureDisk();
+  await Promise.resolve();
+  gate.gateClearIfUnchanged(gate.gateCaptureToken());
+  // The save captured "saved-word" and is still in flight.
+  sync._saveTicket = sync._ticket();
+
+  // The save sent "saved-word"; the person then corrected that same word.
+  document.querySelector("main p").textContent = "saved-wurd";
+  await Promise.resolve();
+  const consumed = sync._maybeAcceptExternalChange({
+    type: "notification", msg: "index.html was saved", seq: 50,
+    data: { kind: "external-change", html: diskDoc("<main><p>saved-word</p><p>peer0</p></main>"), etag: "e50", saveId: "own-2" },
+  });
+  expect(consumed).toBe(true);
+  for (let i = 0; i < 3; i += 1) await sync._runPending();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(document.querySelector("main p").textContent).toBe("saved-wurd");
+
+  // An own frame that arrives after its response landed (this page holds its
+  // stamp) and after the next save captured leaves the base alone: that
+  // capture's ticket belongs to the next save's bytes.
+  const baseAfterDrop = sync._diskBase;
+  sentIds.rememberSentId("own-late");
+  etag.recordEtag("e-late");
+  sync._saveTicket = sync._ticket();
+  sync._maybeAcceptExternalChange({
+    type: "notification", seq: 52,
+    data: { kind: "external-change", html: diskDoc("<main><p>late</p><p>peer0</p></main>"), etag: "e-late", saveId: "own-late" },
+  });
+  expect(sync._diskBase).toBe(baseAfterDrop);
+  etag.forgetEtag();
+
+  // Another client changes the second paragraph before this save's response:
+  // its file holds the saved spelling, which must not undo the correction.
+  await sync._doApplyExternal(diskDoc("<main><p>saved-word</p><p>peer1</p></main>"), 53);
+  expect([...document.querySelectorAll("main p")].map((p) => p.textContent)).toEqual(["saved-wurd", "peer1"]);
+  sentIds.forgetSentIds();
+  sync.stop();
+});
+
 test("an external-change notification without html falls back to a no-store fetch", async () => {
   const sync = makeSync();
   let resolveFetch;

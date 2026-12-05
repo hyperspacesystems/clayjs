@@ -7,7 +7,7 @@
  * For full save system with state management, use save.js instead.
  */
 
-import { notifySaveAccepted } from "./save-accepted.js";
+import { notifySaveAccepted, rememberSentId, sentByThisTab, forgetSentIds } from "./save-accepted.js";
 export { onSaveAccepted } from "./save-accepted.js";
 import { isEditMode, isDraftMode } from "./is-edit-mode.js";
 import { draftTransport } from "./draft-mode.js";
@@ -265,12 +265,9 @@ function successResult(data) {
 // save sent? A host that answers turns an indeterminate save into a determinate
 // one, and the person sees nothing at all.
 //
-// The ids this tab has sent, newest last. A 412 carrying one of them is the host
-// saying "your OWN earlier save is what moved this document", which is a late
-// duplicate and not a conflict with anybody. Bounded because it is only ever
-// searched for a recent send.
-const sentIds = [];
-const SENT_ID_MEMORY = 8;
+// The ids this tab has sent live in save-accepted.js: a 412 carrying one of them is
+// the host saying "your OWN earlier save is what moved this document", which is
+// a late duplicate and not a conflict with anybody.
 
 // The attempt whose answer never arrived, or null. It holds only what is needed to
 // ask about it later: which id it carried, and which stamp it was sent against.
@@ -312,28 +309,9 @@ export function mintSaveId() {
   return `${Date.now().toString(36)}-${segment()}${segment()}${segment()}`;
 }
 
-function rememberSentId(saveId) {
-  sentIds.push(saveId);
-  if (sentIds.length > SENT_ID_MEMORY) sentIds.shift();
-}
-
-/**
- * Did this tab send this id at all?
- *
- * The weaker of the two questions asked of a receipt, and it belongs only to the
- * late-duplicate rule: a 412 naming ANY id this tab sent means this tab's own
- * earlier save is what moved the document, which is enough to adopt that stamp and
- * send again, because sending again is all that follows. It is never enough to
- * conclude that a particular save landed. That needs identity with that save's own
- * id, which is what recoverUnknownSave asks.
- */
-function sentByThisTab(saveId) {
-  return typeof saveId === "string" && saveId !== "" && sentIds.includes(saveId);
-}
-
 /** Test-only: forget every id and any open question. */
 export function resetSaveAttempts() {
-  sentIds.length = 0;
+  forgetSentIds();
   unknownAttempt = null;
 }
 

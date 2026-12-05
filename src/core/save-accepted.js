@@ -30,3 +30,31 @@ export function notifySaveAccepted(html, captureId, artifact = null, siteData = 
   }
 }
 
+// The Save-IDs this page has sent, newest last, kept here beside the accepted
+// hook for the same reason: live sync recognises its own save coming back
+// without loading the save code. Bounded because it is only ever searched for a
+// recent send.
+const sentIds = [];
+const SENT_ID_MEMORY = 8;
+
+export function rememberSentId(saveId) {
+  sentIds.push(saveId);
+  if (sentIds.length > SENT_ID_MEMORY) sentIds.shift();
+}
+
+/**
+ * Did this page send this id at all?
+ *
+ * Two readers ask it. The late-duplicate rule: a 412 naming ANY id this page sent
+ * means its own earlier save is what moved the document, which is enough to adopt
+ * that stamp and send again. It is never enough to conclude that a particular save
+ * landed; that needs identity with that save's own id. And live sync: a published
+ * save naming one of these ids is this page's own, whose bytes it already holds.
+ */
+export function sentByThisTab(saveId) {
+  return typeof saveId === "string" && saveId !== "" && sentIds.includes(saveId);
+}
+
+export function forgetSentIds() {
+  sentIds.length = 0;
+}
