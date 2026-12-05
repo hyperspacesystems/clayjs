@@ -22,6 +22,7 @@ const TAB_LOCAL = [
   "htmlclayid",
   "documentetag",
   "sitevisibility",
+  "data-clay-app",
   "savestatus",
   "editmode",
   "pageowner",
@@ -41,6 +42,7 @@ function makeClone() {
   clone.setAttribute("htmlclayid", "pre-spec-file-uuid");
   clone.setAttribute("documentetag", "response-stamp-abc123");
   clone.setAttribute("sitevisibility", "private");
+  clone.setAttribute("data-clay-app", "0123456789abcdef");
   clone.setAttribute("savestatus", "unsaved");
   clone.setAttribute("editmode", "true");
   clone.setAttribute("pageowner", "true");

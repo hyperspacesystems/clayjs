@@ -13,6 +13,7 @@ test("the library's root attributes are stripped from the saved bytes", async ()
   // response's stamp into the file, where the next reader would read it as provenance
   // for bytes nobody built a response from.
   document.documentElement.setAttribute("documentetag", "response-stamp-abc123");
+  document.documentElement.setAttribute("data-clay-app", "0123456789abcdef");
   // The author's own attributes, on a child: `option:savestatus` reads the first, and
   // the second is simply the author's. The same names away from the root are page
   // content and must survive.
@@ -35,10 +36,12 @@ test("the library's root attributes are stripped from the saved bytes", async ()
   expect(root).not.toContain("editmode");
   expect(root).not.toContain("pageowner");
   expect(root).not.toContain("documentetag");
+  expect(root).not.toContain("data-clay-app");
   expect(body).toContain('savestatus="error"');
   expect(body).toContain('documentetag="child-owned"');
 
   // The live page keeps them; only the saved copy loses them.
   expect(document.documentElement.hasAttribute("savestatus")).toBe(true);
   expect(document.documentElement.getAttribute("documentetag")).toBe("response-stamp-abc123");
+  expect(document.documentElement.getAttribute("data-clay-app")).toBe("0123456789abcdef");
 });

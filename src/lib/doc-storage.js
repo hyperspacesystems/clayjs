@@ -1,6 +1,55 @@
 // Browser storage for one document. Two documents on one origin (every file on a
-// hyperclay.com subdomain) otherwise share every key an app writes.
-export const docKey = (key) => `clay:doc:${location.pathname}:${key}`;
+// hyperclay.com subdomain) otherwise share every key an app writes. An installed
+// HTML Clay app receives data-clay-app="<id>" on <html> so its keys survive file
+// renames on that origin, copying any pre-existing path-keyed entries once.
+
+const migrated = new WeakMap();
+
+function currentAppId() {
+  const raw = typeof document !== "undefined" ? document.documentElement?.getAttribute("data-clay-app") : null;
+  return raw ? raw.trim() : "";
+}
+
+function migrateAppArea(name, appId) {
+  try {
+    const store = window[name];
+    if (!store) return;
+    const marker = `clay:doc:app:${appId}`;
+    let seen = migrated.get(store);
+    if (seen?.has(appId) || store.getItem(marker) !== null) return;
+    const oldPrefix = `clay:doc:${location.pathname}:`;
+    const keys = [];
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k?.startsWith(oldPrefix)) keys.push(k);
+    }
+    for (const oldKey of keys) {
+      const nextKey = `${marker}:${oldKey.slice(oldPrefix.length)}`;
+      const val = store.getItem(nextKey) === null ? store.getItem(oldKey) : null;
+      if (val === null) continue;
+      try {
+        store.setItem(nextKey, val);
+      } catch {
+        store.removeItem(oldKey);
+        try { store.setItem(nextKey, val); } catch { try { store.setItem(oldKey, val); } catch {} }
+      }
+    }
+    try {
+      store.setItem(marker, "1");
+    } catch {
+      if (!seen) migrated.set(store, (seen = new Set()));
+      seen.add(appId);
+    }
+  } catch {}
+}
+
+export const docKey = (key) => {
+  const id = currentAppId();
+  if (!id) return `clay:doc:${location.pathname}:${key}`;
+  migrateAppArea("localStorage", id);
+  migrateAppArea("sessionStorage", id);
+  return `clay:doc:app:${id}:${key}`;
+};
 
 function area(name) {
   const memory = new Map();
