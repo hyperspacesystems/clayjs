@@ -53,6 +53,7 @@
         "toggleEditMode",
         "trash",
         "upload",
+        "use",
         "variants",
         "wire",
         "writeData"
@@ -142,6 +143,7 @@
         "theme",
         "toggleEditMode",
         "trash",
+        "use",
         "variants",
         "writeData"
       ],
@@ -221,6 +223,7 @@
         "undo",
         "unsent",
         "upload",
+        "use",
         "variants",
         "visitorDrafts",
         "writeData"
@@ -320,6 +323,7 @@
         "theme",
         "toggleEditMode",
         "trash",
+        "use",
         "variants",
         "visitorDrafts",
         "writeData"
@@ -403,6 +407,7 @@
         "toggleEditMode",
         "trash",
         "upload",
+        "use",
         "variants",
         "visitorDrafts",
         "writeData"
@@ -493,6 +498,7 @@
         "theme",
         "toggleEditMode",
         "trash",
+        "use",
         "variants",
         "visitorDrafts",
         "writeData"

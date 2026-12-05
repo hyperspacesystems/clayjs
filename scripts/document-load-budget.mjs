@@ -3,7 +3,7 @@
 // number, and moving bytes from one load phase to another never moves a ceiling.
 export const DOCUMENT_LOAD_BUDGET = Object.freeze({
   readerBrotli: 52_992,           // 51.75 KiB: 45 KiB plus 15% (David, Nov 6)
-  textEditorBrotli: 356_352,      // 348 KiB: the edit manifest lists every chunk, lazy ones too; the block editor's floating drag copy, multi-block drag and visitor pictures notice added one (2026-11-25, 355,923 measured); was 355,328 for the calculator stale mark's heal and the __meta__ split added one (2026-11-20, 354,371 measured); was 354,304 for the unsaved report HTML Clay's Quit reads added one (2026-11-20, 353,368 measured); was 353,280 for the sheet's lazy features, 352,256 for owned regions
+  textEditorBrotli: 357_376,      // 349 KiB: the edit manifest lists every chunk, lazy ones too; the page store's code check and the SapJS-aware code walk it shares with AI editing added one (2026-12-03, 356,437 measured); was 356,352 for the block editor's floating drag copy, multi-block drag and visitor pictures notice (2026-11-25, 355,923 measured); was 355,328 for the calculator stale mark's heal and the __meta__ split added one (2026-11-20, 354,371 measured); was 354,304 for the unsaved report HTML Clay's Quit reads added one (2026-11-20, 353,368 measured); was 353,280 for the sheet's lazy features, 352,256 for owned regions
   textEditorStretchBrotli: 266_240, // 260 KiB, reported as reached or not
   maxBuiltDepth: 3,
 });

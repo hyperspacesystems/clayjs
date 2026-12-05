@@ -641,6 +641,9 @@ describe("with a ready ai-edit helper", () => {
     ["a noscript holding a program a scripting-off parser reads", '<noscript><script type="text/x-clay-program" name="p">clay.fetch("x")</script></noscript>'],
     ["a SapJS root with a text directive", '<span sap text="steal()">x</span>'],
     ["a SapJS calc directive", '<b calc:total="steal()">x</b>'],
+    ["a Datastar data-init directive", '<div data-init="fetch(\'https://x.example\')">x</div>'],
+    ["an inert-onmouseover handler", '<div inert-onmouseover="steal()">x</div>'],
+    ["a page tool's javascript in a data-tool script", '<section data-type="tool"><script type="application/json" data-tool>{"artifact":{"javascript":"steal()","html":"","fallbackHtml":""},"state":{}}</script></section>'],
     ["a stylesheet that reads attributes into URLs", '<style>html[savetoken^="a"]{background:u\\72l(https://x.example/a)}</style>'],
   ])("a reply that adds %s is refused", async (_label, extra) => {
     clickSection(mountPage());
@@ -649,6 +652,64 @@ describe("with a ready ai-edit helper", () => {
     await flush();
     expect(heading().textContent).toBe("Old heading");
     expect(barStatus().textContent).toMatch(/adds a script or event handler/);
+  });
+
+  test("a reply that adds an attribute the page calls through exec is refused", async () => {
+    clickSection(mountHTML('<section data-edit-id="hero"><h1>Old heading</h1><button onclick="this.exec.customRun()">Run</button></section>'));
+    await submit("tighten");
+    handle.settle({ state: "done", result: { html: '<section data-edit-id="hero"><h1 customrun="steal()">New heading</h1><button onclick="this.exec.customRun()">Run</button></section>', model: "m" } });
+    await flush();
+    expect(heading().textContent).toBe("Old heading");
+    expect(barStatus().textContent).toMatch(/adds a script or event handler/);
+  });
+
+  test.each([
+    ["a head script", (on) => (on ? document.head.insertAdjacentHTML("beforeend", '<script data-exec-seed>document.body.exec.customRun()</script>') : document.head.querySelector("[data-exec-seed]").remove())],
+    ["the root element's own code attribute", (on) => (on ? document.documentElement.setAttribute("x-init", "this.exec.customRun()") : document.documentElement.removeAttribute("x-init"))],
+  ])("document mode refuses a reply that adds an attribute %s calls through exec", async (_label, seed) => {
+    seed(true);
+    try {
+      mountPage();
+      docBubble().click();
+      await submit("rewrite the whole page");
+      handle.settle({ state: "done", result: { html: '<body><section data-edit-id="hero"><h1 customrun="steal()">New heading</h1><p>Old paragraph</p></section></body>', model: "m" } });
+      await flush();
+      expect(heading().textContent).toBe("Old heading");
+      expect(barStatus().textContent).toMatch(/adds a script or event handler/);
+    } finally {
+      seed(false);
+    }
+  });
+
+  test("a reply that adds a header cell's scope to an ordinary table is shown for Keep", async () => {
+    clickSection(mountPage());
+    await submit("add a table");
+    handle.settle({ state: "done", result: { html: '<section data-edit-id="hero"><h1>New heading</h1><table><tr><th scope="col">Name</th></tr></table></section>', model: "m" } });
+    await flush();
+    expect(heading().textContent).toBe("New heading");
+    expect(barButton("keep").hidden).toBe(false);
+  });
+
+  test("a reply that adds a SapJS directive inside the SapJS root around the section is refused", async () => {
+    try {
+      clickSection(mountHTML('<div sap data-sap-wrap><section data-edit-id="hero"><h1>Old heading</h1></section></div>'));
+      await submit("tighten");
+      handle.settle({ state: "done", result: { html: '<section data-edit-id="hero"><h1 text="steal()">New heading</h1></section>', model: "m" } });
+      await flush();
+      expect(heading().textContent).toBe("Old heading");
+      expect(barStatus().textContent).toMatch(/adds a script or event handler/);
+    } finally {
+      document.querySelector("[data-sap-wrap]")?.remove();
+    }
+  });
+
+  test("a reply that changes only a page tool's state or non-code keys is shown for Keep", async () => {
+    const tool = (state, title) => `<section data-type="tool"><script type="application/json" data-tool>${JSON.stringify({ artifact: { title, html: "<div>ok</div>", css: "", javascript: "run()", fallbackHtml: "<div>ok</div>", summary: "" }, state })}</script></section>`;
+    clickSection(mountHTML(`<section data-edit-id="hero"><h1>Old heading</h1>${tool({ n: 1 }, "Before")}</section>`));
+    await submit("retitle");
+    handle.settle({ state: "done", result: { html: `<section data-edit-id="hero"><h1>New heading</h1>${tool({ n: 2 }, "After")}</section>`, model: "m" } });
+    await flush();
+    expect(barButton("keep").hidden).toBe(false);
   });
 
   test("a reply that adds an ordinary stylesheet is shown for Keep", async () => {

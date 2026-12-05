@@ -53,6 +53,7 @@ import wire from "./wire.js";
 import { set } from "../lib/hostile-css.js";
 import { bevelBox, bevelButton, bevelSurface, bevelText, bevelInput, bevelIconButton, pageScheme, paintLook, setShown, RUNTIME_ONLY } from "../ui/bevel-controls.js";
 import { TOKENS, GLYPHS, FONT_SANS, FONT_MONO, SHADOW } from "../ui/bevel.js";
+import { ACTIVE_ATTR, ACTIVE_TAGS, DATA_SCRIPT_TYPES, EXEC_CALL, SAP_ATTRS, SURROGATE_ESCAPE, TOOL_CODE_KEYS, isScriptURL, sapScope, sapStart, sapStateAt, sapWalk } from "../core/code-attrs.js";
 
 const HELPER = "ai-edit";
 const UNIT_SELECTOR = "h1,h2,h3,h4,h5,h6,p,figure";
@@ -426,32 +427,45 @@ async function sendTargetRequest(target, comment, quote) {
 // What a reply may not add: anything that runs code. Each part is counted, and the
 // reply is refused when it holds more of any part than the element the model was
 // given, so a page's own scripts and handlers are not a reason to refuse an edit
-// near them, while a copied handler or a changed script is.
-// SapJS (plugins/derive.js, loaded whenever a page has a [sap] root) compiles its
-// directive attributes with new Function, so they are code too.
-const ACTIVE_ATTR = /^(on|hx-on|x-|@|:|v-on:|v-bind:|data-on[-:]|(?:calc|text|attr|class|css|set|move|sort):|trigger-)/;
-const SAP_ATTRS = new Set(['sap', 'text', 'show', 'effect', 'invalid', 'confirm', 'detail', 'each', 'key', 'bind', 'scope', 'state', 'items']);
-const ACTIVE_TAGS = new Set(['iframe', 'frame', 'object', 'embed', 'base', 'link']);
+// near them, while a copied handler or a changed script is. What counts as code is
+// core/code-attrs.js.
 
-// URL parsing removes tab, CR and LF anywhere and controls and spaces at the start,
-// so "java&#9;script:" is still a javascript: URL.
-function isScriptURL(value) {
-  const url = value.replace(/[\t\n\r]/g, '').replace(/^[\u0000- ]+/, '').toLowerCase();
-  return url.startsWith('javascript:') || url.startsWith('vbscript:');
+function scriptMediaType(script) {
+  return (script.getAttribute('type') || '').trim().toLowerCase().split(';')[0].trim();
 }
 
-// A script whose type the browser does not run (JSON, a template) is data. Two inert
-// types count as code anyway: hidden agent instructions steer every agent request the
-// page sends, and an in-file program is code HTML Clay runs, so a reply must not add
-// or change either. Edit mode re-activates "inert/" scripts and inert-onclick
-// handlers (core/admin-attrs.js), so those are judged by what they become.
-const ACTIVE_INERT_TYPES = new Set(['text/x-clay-instructions', 'text/x-clay-program']);
-const ACTIVE_CLAY_ATTRS = new Set(['inert-onclick', 'editmode:onclick', 'editmode:resource']);
-
-function runsAsCode(script) {
-  const raw = (script.getAttribute('type') || '').trim().toLowerCase();
-  const essence = raw.replace(/^(?:inert\/)+/, '').split(';')[0].trim();
-  return !essence || /javascript|ecmascript|jscript|livescript/.test(essence) || ['module', 'importmap', 'speculationrules'].includes(essence) || ACTIVE_INERT_TYPES.has(essence);
+function countDataScript(text, attrs, add, codeTexts) {
+  if (SURROGATE_ESCAPE.test(text)) {
+    add('data-script ' + attrs + '|' + text.trim());
+    codeTexts.push(text);
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    add('data-script ' + attrs + '|' + text.trim());
+    codeTexts.push(text);
+    return;
+  }
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    const art = node.artifact;
+    if (art && typeof art === 'object' && !Array.isArray(art)) {
+      const fields = TOOL_CODE_KEYS.map((key) => {
+        const val = typeof art[key] === 'string' ? art[key] : '';
+        codeTexts.push(val);
+        return `${key}=${val}`;
+      });
+      add('tool ' + fields.join('\0'));
+    }
+    for (const val of Object.values(node)) visit(val);
+  };
+  visit(parsed);
 }
 
 // A stylesheet that selects on an attribute and fetches a URL can read the save token
@@ -469,24 +483,42 @@ function attrsOf(el) {
   return [...el.attributes].map(a => a.name.toLowerCase() + '=' + a.value).sort().join(' ');
 }
 
-// Every element under root, template content included: querySelectorAll stops at a
-// <template>, whose children live in a separate fragment the page clones later.
-function* allElements(root) {
-  for (const el of [root, ...root.querySelectorAll('*')]) {
-    yield el;
-    if (el.localName === 'template' && el.content) {
-      for (const child of el.content.children) yield* allElements(child);
-    }
-  }
-}
-
-function activeParts(root) {
-  const parts = new Map();
-  const add = (part) => parts.set(part, (parts.get(part) || 0) + 1);
-  for (const el of allElements(root)) {
+// The code of the page around an edit, whose exec calls name the attributes that are
+// code in the edit too. leaveOut is the body in doc mode, which the edit replaces.
+function pageCodeTexts(root, scope, leaveOut = null) {
+  const codeTexts = [];
+  if (!root) return codeTexts;
+  for (const { el, inSap } of sapWalk(root, scope, sapStart(scope), { self: true, skip: (el) => el === leaveOut })) {
+    if (el === leaveOut) continue;
     const tag = el.tagName.toLowerCase();
     if (tag === 'script') {
-      if (runsAsCode(el)) add('script ' + attrsOf(el) + '|' + el.textContent.trim());
+      if (DATA_SCRIPT_TYPES.has(scriptMediaType(el))) countDataScript(el.textContent, '', () => {}, codeTexts);
+      else codeTexts.push(el.textContent);
+    }
+    for (const attr of el.attributes) {
+      const name = attr.name.toLowerCase();
+      if (ACTIVE_ATTR.test(name) || (inSap && SAP_ATTRS.has(name)) || isScriptURL(attr.value)) codeTexts.push(attr.value);
+    }
+  }
+  return codeTexts;
+}
+
+// Every code part of root and what it holds, template content included. SapJS
+// directives count only where SapJS compiles them: st is the state root stands in.
+function activeParts(root, scope, st, extraCodeTexts = []) {
+  const parts = new Map();
+  const codeTexts = [];
+  const rest = [];
+  const add = (part) => parts.set(part, (parts.get(part) || 0) + 1);
+  for (const { el, inSap } of sapWalk(root, scope, st, { self: true })) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'script') {
+      if (DATA_SCRIPT_TYPES.has(scriptMediaType(el))) {
+        countDataScript(el.textContent, attrsOf(el), add, codeTexts);
+      } else {
+        add('script ' + attrsOf(el) + '|' + el.textContent.trim());
+        codeTexts.push(el.textContent);
+      }
     } else if (tag === 'noscript') {
       // Parsed here with scripting off, so its content reads as elements or text; a
       // browser running scripts reads it as raw text, where "</noscript>" inside an
@@ -501,20 +533,63 @@ function activeParts(root) {
     }
     for (const attr of el.attributes) {
       const name = attr.name.toLowerCase();
-      if (ACTIVE_ATTR.test(name) || ACTIVE_CLAY_ATTRS.has(name) || SAP_ATTRS.has(name)) add(tag + ' ' + name + '=' + attr.value.trim());
-      else if (name === 'srcdoc') add(tag + ' srcdoc=' + attr.value);
-      else if (isScriptURL(attr.value)) add(tag + ' ' + name + '=' + attr.value);
+      if (ACTIVE_ATTR.test(name) || (inSap && SAP_ATTRS.has(name))) {
+        add(tag + ' ' + name + '=' + (name === 'srcdoc' ? attr.value : attr.value.trim()));
+        codeTexts.push(attr.value);
+      } else if (isScriptURL(attr.value)) {
+        add(tag + ' ' + name + '=' + attr.value);
+        codeTexts.push(attr.value);
+      } else {
+        rest.push({ tag, name, value: attr.value });
+      }
+    }
+  }
+  const byName = new Map();
+  for (const item of rest) {
+    let list = byName.get(item.name);
+    if (!list) {
+      list = [];
+      byName.set(item.name, list);
+    }
+    list.push(item);
+  }
+  const seen = new Set();
+  const queue = [];
+  const scan = (text) => {
+    EXEC_CALL.lastIndex = 0;
+    let m;
+    while ((m = EXEC_CALL.exec(text)) !== null) {
+      const name = (m[1] || m[2] || m[3] || m[4]).toLowerCase();
+      if (!seen.has(name)) {
+        seen.add(name);
+        queue.push(name);
+      }
+    }
+  };
+  for (const text of extraCodeTexts) scan(text);
+  for (const text of codeTexts) scan(text);
+  while (queue.length) {
+    const name = queue.shift();
+    for (const item of byName.get(name) || []) {
+      add(item.tag + ' ' + item.name + '=' + item.value.trim());
+      scan(item.value);
     }
   }
   return parts;
 }
 
-function addsActiveContent(candidate, snapshot, docMode) {
+// live is the element the reply replaces: the body in doc mode, whose page code is
+// then the head's and the root element's own.
+function addsActiveContent(candidate, snapshot, docMode, live) {
   const original = docMode
     ? new DOMParser().parseFromString(snapshot, 'text/html').body
     : (() => { const t = document.createElement('template'); t.innerHTML = snapshot; return t.content.firstElementChild; })();
-  const before = original ? activeParts(original) : new Map();
-  for (const [part, count] of activeParts(candidate)) if (count > (before.get(part) || 0)) return true;
+  const page = document.documentElement;
+  const scope = sapScope(page, original, candidate);
+  const extra = pageCodeTexts(page, scope, docMode ? live : null);
+  const st = sapStateAt(live?.parentElement ?? null, scope);
+  const before = original ? activeParts(original, scope, st, extra) : new Map();
+  for (const [part, count] of activeParts(candidate, scope, st, extra)) if (count > (before.get(part) || 0)) return true;
   return false;
 }
 
@@ -538,7 +613,7 @@ function onDone(payload) {
     }
   }
   if (session.reassertId) candidate.setAttribute('data-edit-id', session.reassertId);
-  if (addsActiveContent(candidate, session.snapshot, session.docMode)) {
+  if (addsActiveContent(candidate, session.snapshot, session.docMode, session.el)) {
     onError(ACTIVE_REFUSED);
     return;
   }

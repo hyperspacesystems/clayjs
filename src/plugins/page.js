@@ -384,7 +384,12 @@ function listenForSaves(inst) {
   listen(inst, "clay:save-saved", (event) => {
     applySaveState(inst, saveStateFor({ ok: true }), null, event.detail?.msg ?? "");
     inst.savedRev = savedRevOf(inst);
-    inst.adoption?.saved(getLastSavedBytes());
+    const bytes = getLastSavedBytes();
+    if (typeof bytes === "string") {
+      const savedArticle = new DOMParser().parseFromString(bytes, "text/html").querySelector(ARTICLE_SEL);
+      if (savedArticle) inst.savedHtml = savedArticle.innerHTML;
+    }
+    inst.adoption?.saved(bytes);
   });
   listen(inst, "clay:live-notice", (event) => {
     if (event.detail?.name !== "blockeditor") return;
@@ -445,18 +450,36 @@ async function retryFirstWrite(inst, event) {
   }
 }
 
+const STORE_CODE_WARNING = "clayjs: page store carries code the article does not; using the article instead";
+
+function warnStoreCodeMismatch(inst) {
+  if (!inst || inst.warnedStoreCode) return;
+  inst.warnedStoreCode = true;
+  console.warn(STORE_CODE_WARNING);
+}
+
+// A store that has joined a room holds the room's page, which is newer than any file,
+// so the file's article is no record to check it against.
+const storeInRoom = (store) => store?.handle?.status?.mode === "fast";
+
 function restoreArticle(inst) {
   const article = inst.article;
   if (!article) return;
-  let html = inst.bootHtml;
-  let rev = inst.bootRev;
+  let html = inst.savedHtml ?? inst.bootHtml;
+  let rev = inst.savedRev ?? inst.bootRev;
   if (inst.store && pageCode) {
-    try {
-      const rendered = pageCode.renderFromTags([JSON.stringify(inst.store.value)]);
-      html = rendered.html;
-      rev = rendered.rev;
-    } catch (error) {
-      console.error("clayjs: page plugin could not render the saved article", error);
+    const recordArticle = article.ownerDocument.createElement("article");
+    recordArticle.innerHTML = html;
+    if (!storeInRoom(inst.store) && !pageCode.storeCodeMatches(inst.store.value, recordArticle)) {
+      warnStoreCodeMismatch(inst);
+    } else {
+      try {
+        const rendered = pageCode.renderFromTags([JSON.stringify(inst.store.value)]);
+        html = rendered.html;
+        rev = rendered.rev;
+      } catch (error) {
+        console.error("clayjs: page plugin could not render the saved article", error);
+      }
     }
   }
   article.innerHTML = html;
@@ -987,6 +1010,19 @@ export function createSteps(inst, options) {
         console.warn("clayjs: page plugin: the page tag is not a valid Yjs page, leaving the page as saved HTML", error);
         return { ok: false, reason: "invalid-blockeditor-json" };
       }
+      if (!code.storeCodeMatches(value, source.article)) {
+        warnStoreCodeMismatch(inst);
+        try {
+          value = source.seedValue = code.seedPageFromArticle(source.article.cloneNode(true));
+          source.blocks = code.blocksFromYValue(value);
+        } catch (error) {
+          console.warn("clayjs: page plugin could not rebuild the page it found, leaving the page as saved HTML", error);
+          return { ok: false, reason: "invalid-blockeditor-source" };
+        }
+        source.tags = [value];
+        source.persisted = false;
+        source.codeMismatch = true;
+      }
       return { ok: true };
     })();
     armLoadingStatus(inst, element);
@@ -1112,14 +1148,31 @@ export function createSteps(inst, options) {
     // file before anything mounts on it, and a store that cannot take it refuses the
     // entry rather than mounting a page the file does not state. A store that has joined
     // a room is the exception: the room is newer than any file, and its value stands.
-    const inRoom = storeOf("blockeditor")?.handle?.status?.mode === "fast";
-    if (!ownsStore && !inRoom && !mergeRepresentedPage(storeOf("blockeditor"), source.tags?.[0])) {
-      return { ok: false, reason: "stale-store" };
-    }
+    const inRoom = storeInRoom(storeOf("blockeditor"));
     code ??= await codePromise;
     if (!isCurrent(inst)) return { ok: false, cancelled: true };
     const store = storeOf("blockeditor");
     if (!store) return { ok: false, reason: "missing-blockeditor-store" };
+    if (!inRoom && (source.codeMismatch || !code.storeCodeMatches(store.value, source.article))) {
+      warnStoreCodeMismatch(inst);
+      let rebuilt = source.seedValue;
+      if (!rebuilt) {
+        try {
+          rebuilt = code.seedPageFromArticle(source.article.cloneNode(true));
+        } catch (error) {
+          console.warn("clayjs: page plugin could not rebuild the page it found, leaving the page as saved HTML", error);
+          return { ok: false, reason: "invalid-blockeditor-source" };
+        }
+      }
+      source.seedValue = rebuilt;
+      source.tags = [rebuilt];
+      source.blocks = code.blocksFromYValue(rebuilt);
+      source.codeMismatch = true;
+      const dropIds = store.pendingEntries().map((item) => item.id);
+      store.rebase(rebuilt, { source: "state", ...(dropIds.length && { dropIds }) });
+    } else if (!ownsStore && !inRoom && !mergeRepresentedPage(store, source.tags?.[0])) {
+      return { ok: false, reason: "stale-store" };
+    }
     inst.store = store;
 
     let flushFailed = false;
@@ -1422,7 +1475,7 @@ function mountAndAttach(inst, source, loaded) {
     // existing Yjs update: a valid nonempty frame that changes nothing) and then
     // waits for the election, so exactly one tab adopts.
     // A seeded page was built from this article: nothing to adopt.
-    const found = source.seeded ? { kind: "untouched" } : code.classifyFile(source.article, source.tags);
+    const found = source.seeded || source.codeMismatch ? { kind: "untouched" } : code.classifyFile(source.article, source.tags);
     const needsAdoption = found.kind === "adopt";
     const awaitWriter = async () => {
       const lane = await pageLaneReady();
@@ -1609,7 +1662,7 @@ function begin(options = {}, { activate = true, context = null } = {}) {
         options.onPhase?.(result);
       },
     }),
-    article: null, view: null, binding: null, adoption: null, source: null, store: null, toolHost: null, pageAi: null, bootHtml: "", bootRev: null, savedRev: null, staged: null, pageStore: null, releaseArticle: null, replaced: false, savesHeld: false, flush: null, loadFormatGate: null, listeners: [], retryTimer: null, retryShown: false, statusTimer: null, statusNote: null, notices: null, editorReadyResolve: null, context, inputOpen: false, sessionHeld: false, autosaveSuspended: false, staleRetry: false,
+    article: null, view: null, binding: null, adoption: null, source: null, store: null, toolHost: null, pageAi: null, bootHtml: "", bootRev: null, savedHtml: null, savedRev: null, warnedStoreCode: false, staged: null, pageStore: null, releaseArticle: null, replaced: false, savesHeld: false, flush: null, loadFormatGate: null, listeners: [], retryTimer: null, retryShown: false, statusTimer: null, statusNote: null, notices: null, editorReadyResolve: null, context, inputOpen: false, sessionHeld: false, autosaveSuspended: false, staleRetry: false,
   };
   active = inst;
   const boot = run(inst, options, { activate }).catch((error) => {
