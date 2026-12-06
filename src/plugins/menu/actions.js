@@ -239,7 +239,6 @@ export function attachActions({ addItem, note, currentMode }) {
   // A desktop host can install the document as its own app. It asks the person in
   // its own window, then opens the app; this tab stays open and the item becomes
   // the way back to the app. The host offers neither inside the app's own window.
-  // COPY: the two labels and the note are placeholders until Carbon writes them.
   const appItem = (host) => {
     if (host.openApp?.post) {
       addItem({ id: "clay.app", label: "Open in app", run: () => askHost(host.openApp.post, null, refreshAppItem) });
