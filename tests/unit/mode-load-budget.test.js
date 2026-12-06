@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DOCUMENT_LOAD_BUDGET } from "../../scripts/document-load-budget.mjs";
 
 /**
  * What the live-switch foundation costs a reader, measured on a scratch single-graph
@@ -28,7 +29,7 @@ let measureBuilt;
 let emitChunks;
 let emitBootstraps;
 const SEARCH = "?plugins=blockeditor";
-const CEILING = 52992;
+const CEILING = DOCUMENT_LOAD_BUDGET.readerBrotli;
 
 const declared = (html) => html.replace(/<html\b([^>]*)>/, '<html$1 clay-mode-switch="live">');
 const upgraded = (html) => html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="hyper-source" content="https://hyperclay.com/templates/document.html">');

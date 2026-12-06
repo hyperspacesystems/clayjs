@@ -111,7 +111,7 @@
 <script src="https://clayjs.com/v1/clay.js?plugins=sync,sortable,undo,upload,indicator"></script>
 <script src="https://clayjs.com/v1/clay-ui.js"></script>
 <script>
-clay.start(() => {
+clay.start("writer", (app) => {
 
   const blocks = document.getElementById("blocks");
   const newId = (prefix) => prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -128,9 +128,8 @@ clay.start(() => {
   const fromTemplate = (id) => document.getElementById(id).content.firstElementChild.cloneNode(true);
   const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
-  const chrome = document.createElement("div");
+  const chrome = app.editorUI(document.createElement("div"));
   chrome.id = "chrome";
-  chrome.setAttribute("clay", "editor-ui");
   chrome.append(document.getElementById("chrome-tpl").content.cloneNode(true));
   document.body.append(chrome);
   const menu = chrome.querySelector("#menu");
@@ -271,14 +270,17 @@ clay.start(() => {
     for (const body of blocks.querySelectorAll('.block[data-type="text"] > .body, .block[data-type="callout"] > .body')) {
       if (!body.hasAttribute("data-richclay-active") || watchedEditors.has(body)) continue;
       watchedEditors.add(body);
-      new clay.RichClay(body).squire.addEventListener("pasteImage", async (event) => {
+      const squire = new clay.RichClay(body).squire;
+      const onPasteImage = async (event) => {
         const item = [...(event.detail?.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
         const file = item?.getAsFile();
         if (!file) return;
         const spot = spotAfter(body.closest(".block"));
         const src = await imageSource(file);
         if (src) insertAt(spot, "image", src);
-      });
+      };
+      squire.addEventListener("pasteImage", onPasteImage);
+      app.cleanup(() => squire.removeEventListener("pasteImage", onPasteImage));
     }
   }
 
@@ -331,7 +333,7 @@ clay.start(() => {
       return;
     }
     if (!menu.hidden && !event.target.closest("#menu")) closeMenu();
-  });
+  }, { signal: app.signal });
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !menu.hidden) return closeMenu();
@@ -349,7 +351,7 @@ clay.start(() => {
       command("Remove to-do", () => item.remove());
       focusEnd(previous.querySelector("span"));
     }
-  });
+  }, { signal: app.signal });
 
   document.addEventListener("keyup", (event) => {
     if (event.key !== "/" || !clay.isEditMode) return;
@@ -358,7 +360,7 @@ clay.start(() => {
     if (!para || !para.closest(".block > .body") || para.textContent.trim() !== "/") return;
     openMenu(para.closest(".block"), "insert", para);
     slashParagraph = para;
-  });
+  }, { signal: app.signal });
 
   clay.effect(render);
 });

@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // Load entries/clay.js's clay.start without booting: only the bootstrap block
-// that defines it is evaluated, against a stub clay whose ready has resolved.
+// that defines it is evaluated, against a stub clay whose ready has resolved. Without
+// clay.__startCall (the version registry, installed at boot) it falls back to running
+// fn once per name, which is what these first tests see.
 const ROOT = new URL("../../", import.meta.url).pathname;
 const src = readFileSync(join(ROOT, "entries/clay.js"), "utf8");
 
@@ -78,4 +80,32 @@ test("a start made before a failed boot waits for the retried boot", async () =>
   clay.start("app", () => seen.push("g"));
   await flush();
   expect(seen).toEqual(["fn"]);
+});
+
+
+test("after boot, a call goes to the version registry with the calling script", () => {
+  const clay = mount();
+  const calls = [];
+  clay.__startCall = (name, fn, script) => {
+    calls.push([name, script]);
+    return "ran";
+  };
+  expect(clay.start("x", () => {})).toBe("ran");
+  expect(clay.start(() => {})).toBe("ran");
+  expect(calls).toEqual([["x", null], ["", null]]);
+});
+
+test("a call made before boot reaches the registry once ready resolves", async () => {
+  const clay = {};
+  let settle;
+  clay.ready = new Promise((resolve) => {
+    settle = resolve;
+  });
+  new Function("clay", block)(clay);
+  const calls = [];
+  clay.start("early", () => {});
+  clay.__startCall = (name) => calls.push(name);
+  settle(clay);
+  await flush();
+  expect(calls).toEqual(["early"]);
 });

@@ -20,6 +20,14 @@ const PLUGIN_NAMES = Object.fromEntries(
   )
 );
 
+// clay.start's hand-off: the version registry loads on the first call, and calls share
+// one fetch so they arrive in order. Once loaded, the registry takes over (takeStart).
+let versions = null;
+function startLater(name, fn, script) {
+  versions ??= import("./lib/app-versions.js");
+  return versions.then((m) => m.takeStart(window.clay)(name, fn, script));
+}
+
 // Every namespace this page imported, boot's plan and a live entry's alike: one record,
 // so an entry skips what boot has and the edit members find their modules.
 const loaded = {};
@@ -191,6 +199,10 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   else scheduleMarkHeal(loaded);
 
   installViewModeNotice(editMode);
+  // From here the bootstrap's clay.start hands calls to the version registry. Not earlier:
+  // app code expects edit mode and every plugin in place, and calls made before this wait
+  // in the bootstrap for clay.ready. Not enumerable: it is the bootstrap's, not the API.
+  Object.defineProperty(window.clay, "__startCall", { value: startLater, configurable: true, writable: true });
   readyResolve(window.clay);
   document.dispatchEvent(new CustomEvent("clay:ready", { detail: { clay: window.clay } }));
   if (plan.late.length) loadLate(plan.late, editMode).then(settleLate, settleLate);

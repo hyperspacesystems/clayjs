@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { PLUGIN_PATHS } from "../../../src/loader-logic.js";
 import { emitBootstraps, emitChunks } from "../../../scripts/build-chunks.mjs";
 import { measureBuilt } from "../../../scripts/measure-load.mjs";
+import { DOCUMENT_LOAD_BUDGET } from "../../../scripts/document-load-budget.mjs";
 
 const root = path.resolve(new URL("../../..", import.meta.url).pathname);
 const fixtures = path.join(root, "tests/fixtures/load");
@@ -19,7 +20,7 @@ const htmlOf = async (name) => readFile(path.join(fixtures, name), "utf8");
 const OWNER = "isAdminOfCurrentResource=1";
 // A path only an editor's plan can name, so its entry lives in the supplement.
 const EDIT_ONLY = PLUGIN_PATHS.blockeditor.path;
-const CEILING = 52992;
+const CEILING = DOCUMENT_LOAD_BUDGET.readerBrotli;
 
 let outdir;
 let built;

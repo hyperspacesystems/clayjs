@@ -44,7 +44,7 @@
 <script src="https://clayjs.com/v1/clay-options.js"></script>
 <script src="https://clayjs.com/v1/clay-ui.js"></script>
 <script>
-clay.start(() => {
+clay.start("reading-list", (app) => {
   const items = document.getElementById("items");
   const newId = (prefix) => prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const command = (label, fn) => (clay.undo ? clay.undo.commit(label, fn) : fn());
@@ -59,8 +59,7 @@ clay.start(() => {
   });
   const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
-  const chrome = document.createElement("div");
-  chrome.setAttribute("clay", "editor-ui");
+  const chrome = app.editorUI(document.createElement("div"));
   chrome.append(document.getElementById("chrome-tpl").content.cloneNode(true));
   items.before(chrome);
   const filter = chrome.querySelector("#filter");
@@ -92,16 +91,16 @@ clay.start(() => {
       const li = button.closest("li");
       clay.confirm("Remove this book?").then(() => command("Remove book", () => li.remove()), () => {});
     }
-  });
+  }, { signal: app.signal });
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target.matches?.('[contenteditable="plaintext-only"]')) {
       event.preventDefault();
       event.target.blur();
     }
-  });
+  }, { signal: app.signal });
 
-  window.addEventListener("hashchange", () => { filter.value = new URLSearchParams(location.hash.slice(1)).get("q") || ""; render(); });
+  window.addEventListener("hashchange", () => { filter.value = new URLSearchParams(location.hash.slice(1)).get("q") || ""; render(); }, { signal: app.signal });
   clay.effect(render);
 });
 </script>

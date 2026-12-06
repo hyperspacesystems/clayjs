@@ -131,11 +131,11 @@ The script tags load core with `sync,sortable,undo,indicator`, `exclude=richclay
 
 ```html
 <script>
-clay.start(() => {
+clay.start("reading-list", (app) => {
   const items = document.getElementById("items");
 ```
 
-`clay.start` runs the app code once, after boot. A live-sync merge can re-insert the script, and the repeat call does nothing. ([Starting the app once](https://clayjs.com/docs/guide/architecture/#starting-the-app-once))
+`clay.start` runs the app after boot. When live sync runs a changed copy of the script, ClayJS stops the previous version (aborting `app.signal`, removing its editor UI, and stopping its `onSnapshot` hook and `clay.effect`) and starts the new one without a reload. ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app))
 
 ```html
   const newId = (prefix) => prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -166,8 +166,7 @@ The `onSnapshot` hook strips Sortable's drag residue (`draggable="false"`, empty
 ```html
   const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
-  const chrome = document.createElement("div");
-  chrome.setAttribute("clay", "editor-ui");
+  const chrome = app.editorUI(document.createElement("div"));
   chrome.append(document.getElementById("chrome-tpl").content.cloneNode(true));
   items.before(chrome);
   const filter = chrome.querySelector("#filter");
@@ -179,7 +178,7 @@ The `onSnapshot` hook strips Sortable's drag residue (`draggable="false"`, empty
 
 ```
 
-`chrome-tpl` is cloned once into a `clay="editor-ui"` wrapper. Because the summary, the filter and `#view-state` live there, none of them is saved, synced or undone. ([Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute))
+`chrome-tpl` is cloned into a wrapper that `app.editorUI` marks `clay="editor-ui"` and removes when this version stops. Because the summary, the filter and `#view-state` live there, none of them is saved, synced or undone. ([Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute))
 
 #### Keeping derived text in step
 
@@ -211,16 +210,16 @@ The `onSnapshot` hook strips Sortable's drag residue (`draggable="false"`, empty
       const li = button.closest("li");
       clay.confirm("Remove this book?").then(() => command("Remove book", () => li.remove()), () => {});
     }
-  });
+  }, { signal: app.signal });
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target.matches?.('[contenteditable="plaintext-only"]')) {
       event.preventDefault();
       event.target.blur();
     }
-  });
+  }, { signal: app.signal });
 
-  window.addEventListener("hashchange", () => { filter.value = new URLSearchParams(location.hash.slice(1)).get("q") || ""; render(); });
+  window.addEventListener("hashchange", () => { filter.value = new URLSearchParams(location.hash.slice(1)).get("q") || ""; render(); }, { signal: app.signal });
   clay.effect(render);
 ```
 
@@ -273,7 +272,29 @@ Follow these rules to keep record, chrome, and derived state separate.
 7. **Adopt the file as it is on load.** Never rewrite the record at boot. Doing so makes the page dirty, can fall outside the save baseline, and races peers.
 8. **Reconcile after changes you did not make.** A peer's frame, an agent's disk edit, and an undo replay change the DOM under you. Rebuild derived and chrome state on `clay:sync-applied` and on undo and redo.
 
-### 1.4 What the host does
+### 1.4 Your code and live sync
+
+When the HTML file changes, live sync merges the saved file into every open tab without a reload. Saved markup and styles update in place.
+
+| Change in the file | In an open tab |
+|---|---|
+| Text, elements, attributes, `persist` checkbox and field values, or the page's own `<style>` text | Updates right away in every open tab without a reload |
+| New `<script>` tag | Runs once after the merge |
+| Removed `<script>` tag | Leaves the page. When its app uses `app`, ClayJS stops the running version: it aborts `app.signal`, runs `app.cleanup`, removes `app.editorUI` elements, and stops the version's effects and snapshot hooks. Without `app`, its UI and listeners stay until a reload |
+| Changed inline `<script>` | Runs again after the merge |
+| Changed app code inside `clay.start` | Starts the app's next version without a reload when the app uses `app` (`app.signal`, `app.cleanup`, or `app.editorUI`). ClayJS stops the running version and starts the new one. If the new code fails, ClayJS runs the previous code again with the same `app.memory` and shows a notice with the error. An app that never uses `app` keeps its old code and shows a notice asking for a reload |
+| Change inside a separate `.js` or `.css` file | On HTML Clay, Hyperclay Local, and hyperclay.com (there, only files the page's own HTML names), a changed `.css` stylesheet reloads in place without a page reload. A changed classic `.js` script whose app uses `app` reloads and starts the app's next version (if the new file fails to load or throws before `clay.start`, the running version stays). Any other code file (a module script, a file a module imports, or a script whose app does not use `app`) shows a notice asking for a reload |
+| Editor UI (`clay="editor-ui"`, `app.editorUI(el)`) | Never touched by a merge. When an app swaps to a new version, ClayJS removes every element passed to `app.editorUI` so the new version can build fresh editor UI. While a pointer is down, an input method composition is open, or focus is inside the running version's editor UI, the swap waits up to 10 seconds, then moves focus, the typed value, and the selection to the control with the same `id` or `name` in the new editor UI |
+
+`clay.start` turns each run of your script into a version of the app, stopping the old version before starting the new one ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)). Call `clay.start` at the top level of the script, after the `clay.js` script tag (or in a `<script type="module">`).
+
+When a code change cannot be applied in place or new code fails, ClayJS shows a small notice with a Reload button (cleared if a later swap of the same app succeeds, and never replaced by a less serious notice). Reload saves first and refuses with the reason when unsaved changes cannot be saved. A background tab with nothing unsaved reloads itself 2 quiet seconds after a change it cannot apply in place (at most once every 30 seconds per page), except after a failed update, where the previous code keeps running and the notice waits.
+
+`clay.effect(render)` runs `render` once, then again after every change to the page: typing, a drag, undo, redo, and every merge. Its own writes never re-trigger it, never start an autosave, and never enter undo. Keep `render` synchronous. The `clay:sync-applied` event fires after each merge for work only a merge needs, such as closing a view whose record someone else deleted. Pages built with sap.js repaint by themselves. See [Reconciling in app code](https://clayjs.com/docs/guide/live-sync/#reconciling-in-app-code) for details.
+
+**Draw what a script builds in `clay.effect`, start app code with `clay.start`, and wire editor UI and listeners through `app` so code changes apply without a reload.**
+
+### 1.5 What the host does
 
 ClayJS runs in the page, while a **host** serves the file and accepts saves. The client never decides who may write: it sends the save, and the host accepts or refuses it. Hosts that run ClayJS pages today:
 
@@ -377,16 +398,17 @@ In Hyperclay Local and HTML Clay, an HTML file needs no special loading to work 
 
 ### 2.4 `clay.ready`
 
-`clay.ready` is a promise that resolves with `window.clay` once boot is done and every plugin that loads at boot has started; the late plugins ([Plugins that load late](#plugins-that-load-late)) arrive after it. `clay:ready` fires on `document` at the same moment. Before it resolves, members like `clay.save` and `clay.undo` do not exist. Start app code with `clay.start(...)`: it waits for `clay.ready` and runs once per page ([Starting the app once](https://clayjs.com/docs/guide/architecture/#starting-the-app-once)).
+`clay.ready` is a promise that resolves with `window.clay` once boot is done and every plugin that loads at boot has started; the late plugins ([Plugins that load late](#plugins-that-load-late)) arrive after it. `clay:ready` fires on `document` at the same moment. Before it resolves, members like `clay.save` and `clay.undo` do not exist. Start app code with `clay.start(...)`: it waits for `clay.ready` and swaps in a new version when the script changes ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)).
 
 `clay.plugins` is the frozen list of plugin names in the plan the loader resolved, late plugins included. It says what the page asked for, not what has finished loading.
 
-`clay.ready` means the loader is done, not that a plugin has finished its own startup. The `blockeditor` plugin keeps going: it exports no `ready`, so `clay.ready` fires while the person still sees the article's saved content. `clay.blockeditor.ready` is that plugin's boot, and `clay.blockeditor.status` is its current result, `{ phase, reason, installId, at }`. Await it before touching `clay.blockeditor`:
+`clay.ready` means the loader is done, not that a plugin has finished its own startup. The `blockeditor` plugin keeps going: it exports no `ready`, so `clay.ready` fires while the person still sees the article's saved content. `clay.blockeditor.ready` is that plugin's boot, and `clay.blockeditor.status` is its current result, `{ phase, reason, installId, at }`. Await it before touching `clay.blockeditor`, reading `app.signal` before the first `await`:
 
 ```js
-clay.start("document-ui", async () => {
+clay.start("document-ui", async (app) => {
+  const { signal } = app;
   const boot = await clay.blockeditor?.ready;
-  if (boot?.phase !== "ready") return;
+  if (signal.aborted || boot?.phase !== "ready") return;
   document.documentElement.setAttribute("document-ready", "true");
 });
 ```
@@ -868,7 +890,7 @@ A table's column resize handle is a focusable vertical separator named for its c
 A save writes the current DOM with these changes:
 
 - Subtrees marked `no-save`, `no-snapshot`, or `editor-ui` are removed.
-- `freeze` elements write the inner HTML they had when they first appeared (at load or on insertion). Their live contents are a per-tab scratchpad.
+- `freeze` elements write the inner HTML the file holds for them: what they had when they first appeared (at load or on insertion), or what a newer version of the file holds once live sync has merged it into this tab. Their live contents are a per-tab scratchpad.
 - Mode attributes go inert ([Mode attributes: one file for editors and viewers](https://clayjs.com/docs/guide/edit-mode/#mode-attributes-one-file-for-editors-and-viewers)). Root attributes `editmode`, `pageowner`, `canedit`, `draftmode`, `savestatus`, `unsaved`, `savetoken`, and `documentetag` are removed.
 - `persist` controls write their live values ([`persist`: form controls](https://clayjs.com/docs/guide/record/#persist-form-controls)).
 - Runtime residue from ClayJS editors (richclay attributes, toolbars) and browser extensions (password managers, Grammarly, Dark Reader) is stripped.
@@ -892,7 +914,7 @@ Region tokens on the `clay` attribute control how ClayJS saves, syncs, watches, 
 | `editor-ui` | removed | no | no | no | no | **UI a script fills or changes at runtime, and tab-only derived values** ([Chrome](https://clayjs.com/docs/guide/architecture/#chrome)) |
 | `no-save` | removed | carried in the bytes, never applied | no | no | yes | rarely; prefer `editor-ui` |
 | `no-snapshot` | removed | no (each tab keeps its own) | no | no | yes | part of `editor-ui` |
-| `freeze` | element current, contents as when it appeared | element yes, contents never | no | no | yes | a scratchpad: per-tab generated content in a saved element ([Derived values](https://clayjs.com/docs/guide/architecture/#derived-values)) |
+| `freeze` | element current, contents as the file holds them | element yes, contents never | no | no | yes | a scratchpad: per-tab generated content in a saved element ([Derived values](https://clayjs.com/docs/guide/architecture/#derived-values)) |
 | `no-dirty` | current | yes, **remote wins** | no | no | yes | derived values the saved file must show ([Derived values](https://clayjs.com/docs/guide/architecture/#derived-values)) |
 | `no-trigger-autosave` | current | yes | no | **yes** | yes | a heavy editor whose saves you batch yourself ([Manual-save pages and batching](https://clayjs.com/docs/guide/saving/#manual-save-pages-and-batching)) |
 | `no-watch` | current | yes, remote wins | no | no | no | rarely: high-frequency content that is disposable |
@@ -907,7 +929,7 @@ Legacy spellings still work: `save-remove` is `no-save no-undo`, `save-ignore` i
 Traps in this table:
 
 - **An edit inside `no-watch` or `no-dirty` is invisible to `clay.save()` and the close warning.** `save()` answers "No changes to save" and closing the tab loses it silently. It is saved only when another change triggers a save, or by `clay.save.force()`. Never put typed work there.
-- **`freeze` is a scratchpad.** The element belongs to the HTML file: its attributes save, and it syncs, moves, and merges like any element. Its contents belong to this tab: a runtime change inside is never saved, not even by `clay.save.force()`, and never reaches a peer. Every save restores the contents the element had when it first appeared.
+- **`freeze` is a scratchpad.** The element belongs to the HTML file: its attributes save, and it syncs, moves, and merges like any element. Its contents belong to this tab: a runtime change inside is never saved, not even by `clay.save.force()`, and never reaches a peer. Every save writes the contents the file holds there: those the element had when it first appeared, until the file changes. When an agent, a code editor or another tab's save rewrites them and live sync merges the new file into this tab, this tab's next save writes the new contents, and the tab keeps showing its own until it reloads.
 - **A scratchpad from a peer arrives empty.** When a peer adds a record that contains a frozen element, it is inserted without contents. Fill scratchpads from code that runs on every change (a sap `effect` or your render function), never once at boot.
 - **Fill a scratchpad after `clay.ready`, and insert new ones empty.** The contents are captured when the element first appears. Content written before boot, or present in a cloned element when inserted, becomes its saved contents. Empty the scratchpads in a copied record before inserting it.
 - **Create `editor-ui` roots at runtime from an unmarked `<template>` on every load.** An `editor-ui` root disappears from the saved file, so it cannot be authored in the file. Do not mark the blueprint inside the `<template>` as `editor-ui`, or the first save empties the template and leaves no chrome to clone on the next load. Leave the blueprint unmarked and set `clay="editor-ui"` on each clone as you insert it.
@@ -1384,9 +1406,10 @@ More engine rules:
 
 - Text merges word by word inside a block, and formatting merges per character. Inline `<style>` text merges word by word, while a `<textarea>` merges as one value. Scripts and comments merge as whole values.
 - Matched live nodes are moved, not recreated, so listeners, focus, caret, and iframes survive. An element that matches nothing (re-keyed, or changed beyond recognition among similar siblings) is removed and inserted fresh, and listeners attached directly to it are gone. **Use delegated listeners** on `document` or a stable root.
-- A new or changed inline `<script>` in the frame runs once after the merge. Guard one-time setup with `clay.start` ([Starting the app once](https://clayjs.com/docs/guide/architecture/#starting-the-app-once)).
+- A new or changed inline `<script>` in the frame runs once after the merge. Start app code with `clay.start` so a changed script replaces the running version instead of doubling its listeners ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)).
 - Window scroll is restored. Inner scroll containers are not, except the focused element's own.
 - The merge runs with the mutation hub, the dirty gate, and undo paused: incoming changes never autosave and never enter undo history. `clay.effect` re-runs after it through `clay:sync-applied`, which is how the examples re-render ([Reconciling in app code](https://clayjs.com/docs/guide/live-sync/#reconciling-in-app-code)).
+- For scripts, separate `.js` and `.css` files, and editor UI, see [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync) for what updates in place and what asks for a reload.
 
 #### Declared attribute merges
 
@@ -1408,7 +1431,7 @@ Separate multiple attribute names with spaces. `data-id` is never merged this wa
 `clay` region attributes and `<script type="application/json">` tags control how parts of the page merge:
 
 - `editor-ui`, `no-save`, `no-snapshot`: **ignored on every side.** Your copy is never touched, and the incoming copy is never read.
-- `freeze`: **the element merges, its contents never do.** A frozen element pairs, moves, is inserted and removed with its record, and merges its attributes. Your copy's contents are never touched, the incoming contents are never read, and a frozen element new to this tab arrives empty.
+- `freeze`: **the element merges, its contents never do.** A frozen element pairs, moves, is inserted and removed with its record, and merges its attributes. Your copy's contents are never touched, and a frozen element new to this tab arrives empty. The incoming contents are read for one thing: they become what your next save writes inside the element, so a save never puts older contents back over a newer file.
 - `no-dirty`, `no-watch`: **remote wins.** The incoming copy replaces yours with no merge and records no conflict. Use this for derived values that every tab recomputes.
 - `no-trigger-autosave`: merged like ordinary content.
 - `live`: **ignored by the merge on every side.** The `live` plugin takes the value itself ([Live data: `clay="live"`](https://clayjs.com/docs/guide/live-sync/#live-data-clay-live)).
@@ -1995,7 +2018,7 @@ A status that sets text, color, and a label, with the state stored once:
 Rules for sapjs in an HTML file:
 
 - **Store each record once as an element, and derive everything else.** Counts, totals, and card faces computed only from records are ordinary saved content. Paint them into the record markup and ship the file pre-painted so the first pass writes nothing (`mount writes 0`). A stale painted value repaints at mount; under ClayJS the paint heal saves it, and on other hosts sapjs logs `W30` and the value goes out with the next real save.
-- **Per-tab values go in `clay="freeze"`.** This includes today's date, the locale, the URL hash, the search box, or runtime data. Freeze saves an element's contents as they were at load, so put per-tab values inside the frozen element or fill it from an `effect`, which re-runs every pass.
+- **Per-tab values go in `clay="freeze"`.** This includes today's date, the locale, the URL hash, the search box, or runtime data. Freeze saves an element's contents as the file holds them, never as the tab changed them, so put per-tab values inside the frozen element or fill it from an `effect`, which re-runs every pass.
 - **Per-tab state is `transient`** (`state="q:transient open:transient"`, and `transient` on the bound search input), or the URL hash through `clay-router.js`.
 - **Filter with an `each=` view or a frozen stylesheet**, never with `show=` on saved records. `show=` paints `hidden`, which ClayJS treats as derived and never syncs, but a save still writes the saving tab's filter into the file.
 - **Every `detail=` panel and `<dialog>` sits inside a `clay="freeze"` wrapper.** Its controls are painted with the open record's values and would save a second copy outside freeze. Do not use `editor-ui`, which removes the element from the file. Sapjs logs `W31` for a dialog without the wrapper.
@@ -2303,17 +2326,46 @@ if (size.state === "over") return;
 store.append(fragment);
 ```
 
-### 8.11 Starting the app once
+### 8.11 Starting the app
 
-Start the app with `clay.start` so initialization runs once per page. A live-sync merge can re-insert an inline script and run it again, which doubles every listener and every chrome element. `clay.start` runs its function once after `clay.ready`, and a repeat call does nothing:
+Start the app with `clay.start`. It runs `fn(app)` after `clay.ready` and returns a promise. The first load starts version 1. When live sync runs a changed copy of the script, or a separate classic `.js` file reloads, that copy's `clay.start` call becomes the app's next version. ClayJS stops the running version and starts the new one without a reload.
 
 ```js
-clay.start(() => {
-  …
+clay.start("board", (app) => {
+  const toolbar = app.editorUI(document.createElement("div"));
+  document.body.prepend(toolbar);
+
+  document.addEventListener("click", onClick, { signal: app.signal });
+
+  const observer = new ResizeObserver(layout);
+  observer.observe(document.body);
+  app.cleanup(() => observer.disconnect());
+
+  clay.effect(render);
 });
 ```
 
-A page with more than one app script names each one so they do not share a slot: `clay.start("board", fn)`.
+Only an app that uses `app` (`app.signal`, `app.cleanup`, or `app.editorUI`) is replaced in place. Without one of those, ClayJS cannot remove the old version's listeners, so the tab keeps its old code and shows a notice asking for a reload. Removing a `<script>` tag also stops its app when the app uses `app`.
+
+- **Call `clay.start` at the top level, after `clay.js`.** Never call it inside a `load` or `DOMContentLoaded` listener or `clay.ready.then`, because ClayJS can tell which script made the call only while that script runs. Place a classic script after the `clay.js` tag, or use `<script type="module">` (each run of a changed module is also the app's next version).
+- **Pass `{ signal: app.signal }` to listeners.** Stopping a version aborts `app.signal`, so the browser removes every listener registered with it.
+- **Wrap version chrome in `app.editorUI(el)`.** It marks `el` as editor UI (`clay="editor-ui"`, never saved), removes it when the version stops, and returns `el`. While a pointer is down, an input method composition is open, or focus is inside the running version's editor UI, the swap waits up to 10 seconds. It then moves focus, the typed value, and the selection to the control with the same `id` or `name` in the new version's editor UI.
+- **Register other teardown with `app.cleanup(fn)`.** Cleanup functions run last one first when the version stops, or at once if it already stopped. Stopping a version also stops the `clay.effect`, `clay.onSnapshot`, and `clay.addDocumentTransform` registrations made while its function ran (or given `{ signal: app.signal }`).
+- **Keep cross-version state on `app.memory`.** Every version of the app in this tab shares one `app.memory` object:
+
+```js
+clay.start("board", (app) => {
+  app.memory.openCard ??= null;
+  // read and write app.memory.openCard instead of a variable
+});
+```
+
+- **Keep declarations inside the function.** A changed copy of a classic script that repeats a top-level `let`, `const`, or `class` does not run at all because the browser refuses to declare the name twice. The previous version keeps running and a notice shows the browser's error. Put declarations inside `fn`, or use a module script.
+- **Read `app.signal` before the first `await`.** In an `async` start function, the version does not count as using `app` until it reads `app.signal` ([`clay.ready`](https://clayjs.com/docs/guide/loading/#clay-ready)).
+
+When the new code throws while starting, or its promise rejects while it is the running version, ClayJS stops it, runs the previous code again with the same `app.memory`, and shows a notice with the error. If the previous code fails too, the notice says nothing is running and offers a reload.
+
+The name in `clay.start(name, fn)` is optional. Unnamed calls share one name, so a page with several app scripts gives each app its own name. A second call with the same name from a different script is ignored with a console warning in edit mode.
 
 ### 8.12 File size and record limits
 
@@ -2442,7 +2494,32 @@ A host announces `data-guard-v1` in `/_/meta` `extensions` and gives each editor
 
 A host should announce `data-guard-v1` only after the conformance rows for this capability pass.
 
-### 9.5 Offline in a local host
+### 9.5 Separate .js and .css files
+
+HTML Clay, Hyperclay Local, and hyperclay.com tell open tabs when a separate `.js` or `.css` file that the page uses changes ([Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync)). A host sends this message to each open document that uses the file, on both the live and the saved lane:
+
+```json
+{
+  "type": "notification",
+  "msgType": "info",
+  "msg": "A file this page uses changed, so reload to get the update.",
+  "data": {
+    "kind": "file-changed",
+    "path": "/css/site.css",
+    "change": "change",
+    "stamp": "1733450000000"
+  }
+}
+```
+
+- `path` is the changed file's URL path on the page's origin.
+- `change` is `"add"`, `"change"` or `"unlink"`. ClayJS ignores `"unlink"`.
+- `stamp` changes whenever the file changes, such as its modification time in milliseconds. ClayJS puts it in the reloaded URL (`?v=`) so the browser fetches the new file.
+- hyperclay.com tells a tab only about files that its page's own HTML names, so a file loaded only through another script's `import` or a stylesheet's `@import` is not reported there. HTML Clay and Hyperclay Local report every script and stylesheet the page loaded.
+
+ClayJS waits 300 ms per path so a burst of writes reloads once. A changed stylesheet reloads in place (when no `<link>` on the page matches `path`, every same-origin stylesheet reloads), a changed classic script whose app uses `app` reloads as the app's next version, and any other code file shows a notice asking for a reload. An older ClayJS shows `msg` as an ordinary notification.
+
+### 9.6 Offline in a local host
 
 Hyperclay Local and HTML Clay each bundle one exact, published ClayJS release, chosen in their `offline-runtime.lock.json`. They ship the whole release listed in `dist/offline-manifest.json` in the npm package, not only what one HTML file boots with. That index lists about 550 files: every module, plugin, satellite such as `sap.js` and `clay-router.js`, vendored library, theme sheet and font, plus the exact library builds older Journals load from other CDNs. A plugin, the merge engine, a drag library or a font that a page uses for the first time offline still loads.
 
@@ -2833,7 +2910,7 @@ The `:legacy` marker is what stops a reset from coming back: once ClayJS has cop
 11. Derived values are sapjs paints, in `editor-ui`, or `no-dirty` when the file must show them; every hand-written derived write is guarded, and no script copies a record into a second attribute.
 12. When `undo` is loaded, commands are wrapped in `clay.undo?.commit(label, fn)` (falling back to `fn()` when `undo` is absent); derived views are drawn in `clay.effect`, with no effect warnings in the console.
 13. Views whose record a peer deleted are closed, in the effect or a `clay:sync-applied` handler.
-14. The app script starts with `clay.start`; all listeners are delegated.
+14. The app script calls `clay.start` at the top level, keeps declarations inside the start function, and reads `app.signal` before any `await`. All listeners are delegated with `{ signal: app.signal }`.
 15. Nothing writes the record at boot.
 16. Edit-only calls are guarded for view mode, and edit actions check `clay.isEditMode`.
 17. `clay.confirm` calls have a rejection handler.
@@ -2843,6 +2920,7 @@ The `:legacy` marker is what stops a reset from coming back: once ClayJS has cop
 21. The file opens in view mode with JavaScript disabled and shows correct content and no edit controls.
 22. With sap: `Sap.status().ok`, the live root matches the file after load (no computed value rewritten), no `[sap-error]`, rows with your own ids.
 23. An HTML file app whose script opens an editor at load (a journal, a notes pad) declares `<html opens-in="edit">`. Without it the page opens in view, accepts typing and saves none of it.
+24. Any script that builds UI in `clay="editor-ui"` draws it inside a synchronous `clay.effect`. The script that calls `clay.start` comes after the `clay.js` script tag (or is a module script). Chrome a version builds goes through `app.editorUI`, and listeners pass `{ signal: app.signal }`.
 
 ### 13.2 Testing a page that changes modes
 
@@ -2898,7 +2976,10 @@ Each check names the clayjs test that proves the library side.
 | `onaftersave` writing to the live DOM loops autosave | [Hooks](https://clayjs.com/docs/guide/saving/#hooks) |
 | Without autosave, collaborators see nothing until a save | [What sync is](https://clayjs.com/docs/guide/live-sync/#what-sync-is) |
 | Listeners attached to records are lost when a merge recreates them | [What a merge does](https://clayjs.com/docs/guide/live-sync/#what-a-merge-does) |
-| A peer's frame re-runs inline scripts | [What a merge does](https://clayjs.com/docs/guide/live-sync/#what-a-merge-does), [Starting the app once](https://clayjs.com/docs/guide/architecture/#starting-the-app-once) |
+| A changed inline script runs again after a merge, and top-level `let`, `const`, or `class` in a classic script fails to redeclare | [What a merge does](https://clayjs.com/docs/guide/live-sync/#what-a-merge-does), [Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app) |
+| UI a script built stays stale after a merge unless `clay.effect` draws it | [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync) |
+| A removed script tag leaves its UI and listeners until a reload unless its app uses `app` | [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync) |
+| Changed app code inside `clay.start` asks for a reload unless the app reads `app.signal` (before the first `await`) or calls `app.cleanup` or `app.editorUI` | [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync), [Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app) |
 | Same-key JSON edits under `merge`: incoming wins, yours goes to the notice | [Regions and JSON under sync](https://clayjs.com/docs/guide/live-sync/#regions-and-json-under-sync) |
 | Two tabs changing one shared `data-*` attribute (labels, a counter) conflict unless a container declares `merge-tokens` or `merge-max` | [Declared attribute merges](https://clayjs.com/docs/guide/live-sync/#declared-attribute-merges) |
 | Rewriting the record at boot makes incoming frames hold | [Focus, typing and long-running editors](https://clayjs.com/docs/guide/live-sync/#focus-typing-and-long-running-editors) |

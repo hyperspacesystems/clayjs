@@ -254,11 +254,29 @@ export function canonicalizeReceived(doc) {
  * Use for: syncing form values to the clone.
  *
  * @param {Function} callback - Receives the cloned document element
- * @param {{required?: boolean}} [options] - required: a throw stops the save instead of being skipped
+ * @param {{required?: boolean, signal?: AbortSignal}} [options] - required: a throw stops the save instead of being skipped; signal: removed when it aborts
+ * @returns {() => void} removes the hook. Registered while a clay.start version starts, it is removed when that version stops.
  */
-export function onSnapshot(callback, { required = false } = {}) {
+// A hook stops with its signal, or with the clay.start version now starting (shared
+// key, see lib/effect.js).
+const STARTING = Symbol.for("clay.startingSignals");
+function stopWithVersion(signal, off) {
+  signal ??= globalThis[STARTING]?.at(-1);
+  if (signal?.aborted) off();
+  else signal?.addEventListener("abort", off, { once: true });
+  return off;
+}
+
+export function onSnapshot(callback, { required = false, signal } = {}) {
   snapshotHooks.push(callback);
   if (required) requiredHooks.add(callback);
+  return stopWithVersion(signal, () => removeHook(snapshotHooks, callback));
+}
+
+function removeHook(list, callback) {
+  const i = list.indexOf(callback);
+  if (i >= 0) list.splice(i, 1);
+  if (!snapshotHooks.includes(callback) && !documentTransforms.includes(callback)) requiredHooks.delete(callback);
 }
 
 /**
@@ -439,11 +457,13 @@ function ownedSaveBytes(rendered, today) {
  * different visibility rules, which is why neither run can be skipped.
  *
  * @param {Function} callback - Receives the cloned document element
- * @param {{required?: boolean}} [options] - required: a throw stops the save instead of being skipped
+ * @param {{required?: boolean, signal?: AbortSignal}} [options] - required: a throw stops the save instead of being skipped; signal: removed when it aborts
+ * @returns {() => void} removes the transform. Registered while a clay.start version starts, it is removed when that version stops.
  */
-export function addDocumentTransform(callback, { required = false } = {}) {
+export function addDocumentTransform(callback, { required = false, signal } = {}) {
   documentTransforms.push(callback);
   if (required) requiredHooks.add(callback);
+  return stopWithVersion(signal, () => removeHook(documentTransforms, callback));
 }
 
 // =============================================================================

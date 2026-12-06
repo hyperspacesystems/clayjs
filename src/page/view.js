@@ -373,6 +373,7 @@ function createReader({ doc, article, represented = null, feed = null, documentU
       represented: receipt.bytes ? receipt : null,
       onSnapshot: commit,
       onStatus: onStreamStatus,
+      onFileChange: (info) => import("../sync/file-change.js").then((m) => m.onFileChanged(info)),
     });
     stream.start();
   }

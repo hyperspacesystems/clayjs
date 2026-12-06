@@ -122,7 +122,7 @@ function normalizeReceipt(represented) {
  * @param {function(Object)} [options.onStatus]
  * @returns {{start: function(): Object, adopt: function(Object): Object, stop: function(), ready: ?Promise, represented: Object}}
  */
-export function createSavedStream({ documentURL, servedEtag = null, represented = null, onSnapshot, onStatus } = {}) {
+export function createSavedStream({ documentURL, servedEtag = null, represented = null, onSnapshot, onStatus, onFileChange } = {}) {
   if (typeof onSnapshot !== 'function') {
     throw new TypeError('createSavedStream: onSnapshot must be a function');
   }
@@ -399,6 +399,11 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
 
   function onNotification(data, seq) {
     const info = data.data;
+    // A separate file the page uses changed (sync/file-change.js); the reader decides.
+    if (info && info.kind === 'file-changed') {
+      if (typeof onFileChange === 'function') onFileChange(info);
+      return;
+    }
     if (info && info.kind === 'external-change') {
       if (typeof info.html === 'string') onFrame(info.html, info.etag, seq);
       else requestRepair({ kind: 'notice', seq });

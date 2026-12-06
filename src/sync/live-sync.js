@@ -60,6 +60,13 @@ import { SyncStream, pageHidden } from './stream.js';
 import { streamOpened, streamClosed, streamEvent, streamMessage, hostFlush, LIVE_EVENTS } from '../live/stream-bridge.js';
 import { conflicts, conflictLedger, loadConflicts } from './conflicts-facade.js';
 import { upgradeReplaces, stopForUpgrade } from './version-guard.js';
+// The clay.start registry, fetched off the boot path. Any app a merge could switch
+// started through it, so a merge before it arrives has nothing to switch.
+let appVersions = null;
+import('../lib/app-versions.js').then((m) => { appVersions = m; });
+import { keepsRuntimeUrl } from '../lib/authored-url.js';
+// A separate file this page uses changed. Rare, so its handler is fetched on the first one.
+const onFileChanged = (info) => import('./file-change.js').then((m) => m.onFileChanged(info));
 import { repaintsAttr, repaintsText, stripRepainted, repaintDerived, paintSignatureOfHtml, carriesStaleMark } from '../lib/derived.js';
 
 // The edit-only half of live sync (save, admin and editing-sender code) is a
@@ -1198,6 +1205,7 @@ class LiveSync {
       // content (data.kind === 'external-change'). They apply silently —
       // Google-Docs-style — so a handled one never reaches the toast branch.
       if (data.type === "notification") {
+        if (data.data?.kind === "file-changed") return onFileChanged(data.data);
         if (this._maybeAcceptExternalChange(data)) return;
         this.handleNotification(data);
         return;
@@ -2159,11 +2167,14 @@ class LiveSync {
     const mergeDocument = (options) => {
       lineageCapture = beginLineageCapture(conflicts.list());
       const tellRewrittenFields = editorFieldsBeforeApply();
+      // The scripts the apply runs call clay.start; those calls wait for settleMerge.
+      appVersions?.beginMerge();
       try {
         const pending = loadedEngine().HyperMorph.mergeDocument({ ...options, lineage: lineageCapture.lineage });
         lineageCapture.returned();
         return pending;
       } catch (error) {
+        appVersions?.settleMerge(null);
         lineageCapture.invalidate(conflicts.list());
         lineageCapture.finish(conflicts.list());
         throw error;
@@ -2241,7 +2252,7 @@ class LiveSync {
       ignoreAttribute: (el, name, merged) =>
         name === FROZEN_SAVED_ATTR
           ? keepsFrozenSaved(el, merged)
-          : isRootLocalAttr(el, name, merged) || repaintsAttr(merged || el, name),
+          : isRootLocalAttr(el, name, merged) || repaintsAttr(merged || el, name) || keepsRuntimeUrl(el, name, merged),
       attributeMerge,
       protectFocusedValue: true,
       // Focus inside ClayJS's own UI (a shadow root) has nothing on the page to put back,
@@ -2329,56 +2340,66 @@ class LiveSync {
     // loads are still pending. This is the moment the frame's bytes were true
     // of the document, so the lane dates its base here, not after the await:
     // a save that captures during the wait is newer than this frame.
-    const owned = finishOwned ? finishOwned() : null;
-    if (owned?.failed) {
-      if (unmergedBase === null && typeof base === 'string') this._ownedUnmerged.set(source, base);
-      edit?.holdForOwnedMerge(etag);
-    } else if (owned) {
-      this._ownedUnmerged.clear();
-    }
-    const ownedAt = owned && !owned.failed ? syncOwnedRevisions() : null;
-    const ticket = this._ticket();
-    this._morphTicket = ticket;
+    // Settled in finally: a throw anywhere between the apply and the settle must still
+    // settle the apps the merge touched, or every later clay.start call waits for the next
+    // merge. Settling twice is a no-op.
     let report;
     try {
-      report = await pending;
-      if (owned?.diverged) report.localDiverged = true;
-    } catch (err) {
-      lineageCapture.invalidate(conflicts.list());
+      const owned = finishOwned ? finishOwned() : null;
+      if (owned?.failed) {
+        if (unmergedBase === null && typeof base === 'string') this._ownedUnmerged.set(source, base);
+        edit?.holdForOwnedMerge(etag);
+      } else if (owned) {
+        this._ownedUnmerged.clear();
+      }
+      const ownedAt = owned && !owned.failed ? syncOwnedRevisions() : null;
+      const ticket = this._ticket();
+      this._morphTicket = ticket;
       try {
-        if (applyId) failApply(applyId, err, { ticket });
+        report = await pending;
+        if (owned?.diverged) report.localDiverged = true;
+      } catch (err) {
+        appVersions?.settleMerge(null);
+        lineageCapture.invalidate(conflicts.list());
+        try {
+          if (applyId) failApply(applyId, err, { ticket });
+        } finally {
+          lineageCapture.finish(conflicts.list());
+        }
+        throw err;
+      }
+      if (ownedAt && ownedMovedSince(ownedAt)) gateMarkDirty();
+      const typedDuringWait = gateCaptureToken().gen !== token.gen;
+
+      // What the frame won over this tab's unsaved edits goes to the ledger with
+      // the clone the merge read as "mine". Earlier losses live in the ledger,
+      // not in the page's dirty state.
+      let conflictIds;
+      try {
+        lineageCapture.prepareComplete(report, conflicts.list());
+        conflictIds = applyId ? completeApply(applyId, report.conflicts.filter(isThisTabsLoss), { ticket }) : [];
       } finally {
         lineageCapture.finish(conflicts.list());
       }
-      throw err;
-    }
-    if (ownedAt && ownedMovedSince(ownedAt)) gateMarkDirty();
-    const typedDuringWait = gateCaptureToken().gen !== token.gen;
-
-    // What the frame won over this tab's unsaved edits goes to the ledger with
-    // the clone the merge read as "mine". Earlier losses live in the ledger,
-    // not in the page's dirty state.
-    let conflictIds;
-    try {
-      lineageCapture.prepareComplete(report, conflicts.list());
-      conflictIds = applyId ? completeApply(applyId, report.conflicts.filter(isThisTabsLoss), { ticket }) : [];
+      if (this.lane === 'live' && report.localDiverged) {
+        gateMarkDirty();
+      } else if (dirty && !report.localDiverged) {
+        gateClearIfUnchanged(token);
+      }
+      // Synthetic ids converge: every live element the frame named takes the
+      // sender's id, whether the frame named it by that id or by an authored id
+      // the sender's map also covers. Never an authored data-id or id itself.
+      const mapIds = new Set(isIdMap(identityMap) ? Object.values(identityMap) : []);
+      for (const [el, id] of report.identities) {
+        const synthetic = mapIds.has(id) ? id : syntheticByAuthored.get(id);
+        if (synthetic) store.adopt(el, synthetic);
+      }
+      return { report, ticket, typedDuringWait, conflictIds, ownedFailed: owned ? owned.failed : null };
     } finally {
-      lineageCapture.finish(conflicts.list());
+      // Inside the caller's mutation pause and before clay:sync-applied: a changed app's
+      // next version starts on the page the merge left.
+      appVersions?.settleMerge(report ?? null);
     }
-    if (this.lane === 'live' && report.localDiverged) {
-      gateMarkDirty();
-    } else if (dirty && !report.localDiverged) {
-      gateClearIfUnchanged(token);
-    }
-    // Synthetic ids converge: every live element the frame named takes the
-    // sender's id, whether the frame named it by that id or by an authored id
-    // the sender's map also covers. Never an authored data-id or id itself.
-    const mapIds = new Set(isIdMap(identityMap) ? Object.values(identityMap) : []);
-    for (const [el, id] of report.identities) {
-      const synthetic = mapIds.has(id) ? id : syntheticByAuthored.get(id);
-      if (synthetic) store.adopt(el, synthetic);
-    }
-    return { report, ticket, typedDuringWait, conflictIds, ownedFailed: owned ? owned.failed : null };
   }
 
   /**

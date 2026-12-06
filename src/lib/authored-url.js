@@ -42,9 +42,13 @@ export function urlAttrFor(el) {
  * stamps and the restore puts back a stale URL. It also makes the two helpers
  * compose: when refetch clones an element cacheBust already touched, the clone
  * carries the original authored value and keeps it.
+ *
+ * The memory holds only while the element still carries the URL clay wrote. When the
+ * URL changed since (a peer's merge keeps the memory attributes, since they are
+ * live-only), the current URL is the authored one, or a save would put back the old URL.
  */
 export function writeRuntimeUrl(el, attr, value) {
-  if (!el.hasAttribute(AUTHORED)) {
+  if (!el.hasAttribute(AUTHORED) || el.getAttribute(attr) !== el.getAttribute(RUNTIME)) {
     el.setAttribute(AUTHORED, el.getAttribute(attr) ?? '');
     el.setAttribute(ATTR, attr);
   }
@@ -93,4 +97,59 @@ export function restoreAuthoredUrls(clone) {
 
     for (const name of OWNED) el.removeAttribute(name);
   }
+}
+
+/**
+ * For live sync's ignoreAttribute. While the merged file still says the URL this element
+ * was authored with, the file has not changed it: keep the runtime URL clay wrote and the
+ * attributes that remember the authored one. Without this, a merge that touches the tag
+ * writes the authored URL back (a script then runs again) and drops the memory, so the
+ * next save would write the runtime URL into the file.
+ */
+export function keepsRuntimeUrl(el, name, merged) {
+  if (!merged || !el.hasAttribute(AUTHORED)) return false;
+  const attr = el.getAttribute(ATTR);
+  if (!attr || merged.getAttribute(attr) !== el.getAttribute(AUTHORED)) return false;
+  if (name === attr) return el.getAttribute(attr) === el.getAttribute(RUNTIME);
+  return OWNED.includes(name);
+}
+
+// Clay's own writes, kept out of autosave and undo. Through window.clay rather than an
+// import, so snapshots (which import this module) and node-only tests never load the
+// mutation hub.
+function quietly(fn) {
+  const Mutation = window.clay?.Mutation;
+  Mutation?.pause();
+  try {
+    return fn();
+  } finally {
+    Mutation?.resume();
+  }
+}
+
+// Remove an element without letting the removal read as a user edit.
+function removeQuietly(el) {
+  if (el.parentNode) quietly(() => el.remove());
+}
+
+/**
+ * Put a copy of el after it with a runtime URL carrying stamp, and remove el once the
+ * copy loads (or after two seconds). Used by refetch-on-save and sync/file-change.js. Returns the copy.
+ */
+export function reloadElement(el, stamp = Date.now()) {
+  const attr = urlAttrFor(el);
+  if (!attr || isSuperseded(el)) return null;
+  const url = new URL(el.getAttribute(attr), location.href);
+  url.searchParams.set("v", String(stamp));
+  const runtimeValue = url.origin === location.origin ? url.pathname + url.search + url.hash : url.href;
+  return quietly(() => {
+    const copy = document.createElement(el.tagName);
+    for (const { name, value } of el.attributes) copy.setAttribute(name, value);
+    writeRuntimeUrl(copy, attr, runtimeValue);
+    markSuperseded(el);
+    el.insertAdjacentElement("afterend", copy);
+    copy.addEventListener("load", () => removeQuietly(el), { once: true });
+    setTimeout(() => removeQuietly(el), 2000);
+    return copy;
+  });
 }

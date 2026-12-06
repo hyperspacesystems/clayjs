@@ -200,3 +200,27 @@ describe("edit-mode warnings", () => {
     stop();
   });
 });
+
+
+test("options.signal stops the effect when it aborts", async () => {
+  await setBody("");
+  const controller = new AbortController();
+  const fn = jest.fn();
+  effect(fn, { signal: controller.signal });
+  await tick();
+  expect(fn).toHaveBeenCalledTimes(1);
+  controller.abort();
+  document.dispatchEvent(new CustomEvent("clay:sync-applied"));
+  await tick();
+  expect(fn).toHaveBeenCalledTimes(1);
+});
+
+test("an effect given an aborted signal never runs", async () => {
+  await setBody("");
+  const controller = new AbortController();
+  controller.abort();
+  const fn = jest.fn();
+  effect(fn, { signal: controller.signal });
+  await tick();
+  expect(fn).not.toHaveBeenCalled();
+});

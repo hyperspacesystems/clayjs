@@ -35,20 +35,24 @@ import { noteBootParams } from "./core/draft-mode.js";
 
   if (!clay.ready) mintReady();
 
-  // clay.start runs app code once per page, after boot. A live-sync merge can
-  // re-insert an inline script and run it again; the repeat call is a no-op.
-  // It lives in the bootstrap so an inline script can call it before boot ends.
+  // clay.start runs app code after boot; a changed copy of the app's script becomes its
+  // next version (src/lib/app-versions.js). The browser sets currentScript only while
+  // the calling script runs, so the bootstrap reads it.
   if (!clay.start) {
-    var started = Object.create(null);
+    var early = Object.create(null);
     clay.start = function (name, fn) {
       if (typeof name === "function") { fn = name; name = ""; }
-      if (started[name]) return;
-      started[name] = true;
+      var script = document.currentScript;
+      if (clay.__startCall) return clay.__startCall(name, fn, script);
+      if (early[name]) return;
+      early[name] = true;
       // A failed boot rejects the old promise after minting a new one, so a call
       // made before the failure waits for the corrected tag's boot instead.
       var wait = function () {
         var ready = clay.ready;
-        return ready.then(fn, function (err) {
+        return ready.then(function () {
+          return clay.__startCall ? clay.__startCall(name, fn, script) : fn(clay);
+        }, function (err) {
           if (clay.ready === ready) throw err;
           return wait();
         });

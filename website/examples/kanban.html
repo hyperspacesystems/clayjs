@@ -183,7 +183,7 @@
 <script src="https://clayjs.com/v1/clay-options.js"></script>
 <script src="https://clayjs.com/v1/clay-ui.js"></script>
 <script>
-clay.start(() => {
+clay.start("kanban", (app) => {
 
   const board = document.getElementById("board");
   const newId = (prefix) => prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -282,9 +282,8 @@ clay.start(() => {
   }
 
   function mountChrome() {
-    const chrome = document.createElement("div");
+    const chrome = app.editorUI(document.createElement("div"));
     chrome.id = "chrome";
-    chrome.setAttribute("clay", "editor-ui");
     chrome.append(document.getElementById("chrome-tpl").content.cloneNode(true));
     board.querySelector(".board-head").append(chrome);
     const filter = chrome.querySelector("#filter");
@@ -341,7 +340,7 @@ clay.start(() => {
     if (!card || card.dataset.id === readHash().card) return;
     if (event.target.closest("[contenteditable], [sortable-handle], input, a")) return;
     writeHash({ card: card.dataset.id });
-  });
+  }, { signal: app.signal });
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target.matches?.('[contenteditable="plaintext-only"]')) {
@@ -351,15 +350,15 @@ clay.start(() => {
     if (event.key === "Escape" && readHash().card && !event.target.closest?.("[contenteditable]")) {
       writeHash({ card: "" });
     }
-  });
+  }, { signal: app.signal });
 
   document.addEventListener("clay:sorted", (event) => {
     const { item, from, to } = event.detail;
     if (!item.matches(".card") || from === to) return;
     logActivity(item, "Moved to " + to.closest(".column").querySelector("h2").textContent.trim());
-  });
+  }, { signal: app.signal });
 
-  window.addEventListener("hashchange", render);
+  window.addEventListener("hashchange", render, { signal: app.signal });
 
   mountChrome();
   clay.effect(render);

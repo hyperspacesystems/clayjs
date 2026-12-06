@@ -149,47 +149,54 @@
 <script src="https://clayjs.com/v1/clay-ui.js"></script>
 <script src="https://clayjs.com/v1/sap.js"></script>
 <script>
-clay.start(async () => {
+clay.start("finance", async (app) => {
   await clay.loaded.sap;
+  if (!app.active) return;
 
-  const app = document.getElementById("app");
+  const root = document.getElementById("app");
   const newId = (prefix) => prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
   function claimRowIds() {
-    for (const row of app.querySelectorAll("[items] > [item]:not([template])")) {
+    for (const row of root.querySelectorAll("[items] > [item]:not([template])")) {
       if (!row.id || /^row-/.test(row.id)) row.id = newId(row.parentElement.getAttribute("items") === "txns" ? "t" : "cat");
     }
   }
-  new MutationObserver(claimRowIds).observe(app, { subtree: true, childList: true });
+  const rowIds = new MutationObserver(claimRowIds);
+  rowIds.observe(root, { subtree: true, childList: true });
+  app.cleanup(() => rowIds.disconnect());
 
   document.addEventListener("clay:sync-applied", () => {
     const derived = clay.conflicts.list().filter((c) =>
       c.detail === "remote-wins" && [c.el, c.local].some((n) => n?.closest?.('[clay~="no-dirty"]')));
     if (derived.length) clay.conflicts.acknowledge(derived.map((c) => c.id), { reason: "reconciled" });
-  });
+  }, { signal: app.signal });
 
   function syncControls({ keepFocused = false } = {}) {
-    for (const input of app.querySelectorAll("input[persist]")) {
+    for (const input of root.querySelectorAll("input[persist]")) {
       if (keepFocused && input === document.activeElement) continue;
       const value = input.getAttribute("value") ?? "";
       if (input.value !== value) input.value = value;
     }
     Sap.refresh();
   }
-  clay.undo?.on("undo", () => syncControls());
-  clay.undo?.on("redo", () => syncControls());
-  document.addEventListener("clay:sync-applied", () => syncControls({ keepFocused: true }));
+  const resync = () => syncControls();
+  clay.undo?.on("undo", resync);
+  clay.undo?.on("redo", resync);
+  app.cleanup(() => {
+    clay.undo?.off("undo", resync);
+    clay.undo?.off("redo", resync);
+  });
+  document.addEventListener("clay:sync-applied", () => syncControls({ keepFocused: true }), { signal: app.signal });
 
-  const chrome = document.createElement("div");
-  chrome.setAttribute("clay", "editor-ui");
+  const chrome = app.editorUI(document.createElement("div"));
   chrome.innerHTML = '<datalist id="cat-list"></datalist><input type="file" id="csv-picker" accept=".csv,text/csv" hidden>';
   document.body.append(chrome);
 
   document.addEventListener("focusin", (event) => {
     if (!event.target.matches?.('input[list="cat-list"]')) return;
-    const names = [...new Set(Sap(app).categories.map((c) => c.name.trim()).filter(Boolean))];
+    const names = [...new Set(Sap(root).categories.map((c) => c.name.trim()).filter(Boolean))];
     chrome.querySelector("#cat-list").replaceChildren(...names.map((name) => Object.assign(document.createElement("option"), { value: name })));
-  });
+  }, { signal: app.signal });
 
   function parseCSV(text) {
     const rows = [];
@@ -222,7 +229,7 @@ clay.start(async () => {
     const pick = (r, name) => (col[name] === undefined ? "" : (r[col[name]] || "").trim());
     Sap.batch("Import CSV", () => {
       for (const r of body) {
-        const row = Sap(app).$add("txns");
+        const row = Sap(root).$add("txns");
         row.date = pick(r, "date");
         row.memo = pick(r, "memo");
         row.cat = pick(r, "category");
@@ -243,13 +250,13 @@ clay.start(async () => {
     const action = event.target.closest("[data-action]")?.dataset.action;
     if (action === "import" && clay.isEditMode) picker.click();
     if (action === "export") {
-      const rows = Sap(app).txns.map((t) => [t.date, t.memo, t.cat, t.amount]);
+      const rows = Sap(root).txns.map((t) => [t.date, t.memo, t.cat, t.amount]);
       const blob = new Blob([toCSV([["date", "memo", "category", "amount"], ...rows])], { type: "text/csv" });
       const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "transactions.csv" });
       link.click();
       URL.revokeObjectURL(link.href);
     }
-  });
+  }, { signal: app.signal });
 });
 </script>
 </body>

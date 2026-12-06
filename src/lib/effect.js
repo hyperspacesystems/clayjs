@@ -13,16 +13,11 @@
 // undo plugin through effect.running), and an effect that keeps re-running.
 import { isTabLocalAttr } from "./root-attrs.js";
 
-const LOOP_RUNS = 50;
-const LOOP_WINDOW_MS = 1000;
+// Which change in a batch of mutation records writes saved, dirty-tracked content: saved
+// with the file, but never marking the page unsaved. clay.effect and clay.start warn with it.
 const NO_SNAPSHOT = '[clay~="no-snapshot"], [no-snapshot], [snapshot-remove]';
 
-let running = 0;
-// How many clay.effects are live, on a shared key so save.js can read it without
-// loading this module at boot (EFFECTS_LIVE in src/core/save.js).
-const LIVE = Symbol.for("clay.effectsLive");
-
-const describe = (node) => {
+export const describeNode = (node) => {
   const el = node.nodeType === 1 ? node : node.parentElement;
   if (!el) return "a detached node";
   let s = el.localName;
@@ -31,7 +26,7 @@ const describe = (node) => {
   return "<" + s + ">";
 };
 
-function savedWrite(records) {
+export function savedWrite(records) {
   const policy = window.clay?.region?.resolveRegionPolicy;
   if (!policy) return null;
   const tracked = (el) => !!el && !el.closest(NO_SNAPSHOT) && policy(el).dirtyTracked;
@@ -46,8 +41,33 @@ function savedWrite(records) {
   }
   return null;
 }
+const describe = describeNode;
 
-export function effect(fn) {
+// Shared with the clay.start registry (lib/app-versions.js) on global keys, because an
+// import from that lazy module would split this one out of the loader's chunk: the
+// signals of starting versions, and savedWrite for its warning.
+const STARTING = Symbol.for("clay.startingSignals");
+globalThis[Symbol.for("clay.savedWrite")] = savedWrite;
+
+// Run off once signal aborts; with no signal, when the version now starting stops.
+function stopWithVersion(signal, off) {
+  signal ??= globalThis[STARTING]?.at(-1);
+  if (signal?.aborted) off();
+  else signal?.addEventListener("abort", off, { once: true });
+  return off;
+}
+
+const LOOP_RUNS = 50;
+const LOOP_WINDOW_MS = 1000;
+
+let running = 0;
+// How many clay.effects are live, on a shared key so save.js can read it without
+// loading this module at boot (EFFECTS_LIVE in src/core/save.js).
+const LIVE = Symbol.for("clay.effectsLive");
+
+// options.signal stops the effect when it aborts. Created while a clay.start version
+// starts, an effect stops with that version on its own.
+export function effect(fn, { signal } = {}) {
   const clay = window.clay;
   const Mutation = clay.Mutation;
   const warned = new Set();
@@ -142,6 +162,7 @@ export function effect(fn) {
   };
 
   globalThis[LIVE] = (globalThis[LIVE] || 0) + 1;
+  stopWithVersion(signal, stop);
   schedule();
   return stop;
 }
