@@ -1984,6 +1984,45 @@
         "starter": "vector"
       },
       "goPending": true
+    },
+    {
+      "name": "selector-list-counts-records",
+      "html": "<!doctype html><html><head><title>Doc title</title><template share-image=\"vector\"><b share-count=\"[item]:not([data-done]), [data-item]:not([data-done])\"></b><b share-count=\"[item][data-done], [data-item][data-done]\"></b><b share-count=\"[item][data-gone], [data-item][data-gone]\">0</b></template></head><body><ul><li item>a</li><li item data-done>b</li><li data-item>c</li><li data-item data-done>d</li><li item data-item>e</li></ul></body></html>",
+      "expect": {
+        "fields": {
+          "description": "",
+          "image": "",
+          "site": "host.example",
+          "title": "Doc title"
+        },
+        "hostAttrs": {
+          "data-title-size": "sm"
+        },
+        "inherit": false,
+        "mode": "card",
+        "problems": [],
+        "slots": [
+          {
+            "hidden": false,
+            "i": 0,
+            "kind": "count",
+            "text": "3"
+          },
+          {
+            "hidden": false,
+            "i": 1,
+            "kind": "count",
+            "text": "2"
+          },
+          {
+            "hidden": false,
+            "i": 2,
+            "kind": "count",
+            "text": "0"
+          }
+        ],
+        "starter": "vector"
+      }
     }
   ]
 }
