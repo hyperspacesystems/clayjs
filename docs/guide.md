@@ -283,7 +283,7 @@ When the HTML file changes, live sync merges the saved file into every open tab 
 | Removed `<script>` tag | Leaves the page. When its app uses `app`, ClayJS stops the running version: it aborts `app.signal`, runs `app.cleanup`, removes `app.editorUI` elements, and stops the version's effects and snapshot hooks. Without `app`, its UI and listeners stay until a reload |
 | Changed inline `<script>` | Runs again after the merge |
 | Changed app code inside `clay.start` | Starts the app's next version without a reload when the app uses `app` (`app.signal`, `app.cleanup`, or `app.editorUI`). ClayJS stops the running version and starts the new one. If the new code fails, ClayJS runs the previous code again with the same `app.memory` and shows a notice with the error. An app that never uses `app` keeps its old code and shows a notice asking for a reload |
-| Change inside a separate `.js` or `.css` file | On HTML Clay, Hyperclay Local, and hyperclay.com (there, only files the page's own HTML names), a changed `.css` stylesheet reloads in place without a page reload. A changed classic `.js` script whose app uses `app` reloads and starts the app's next version (if the new file fails to load or throws before `clay.start`, the running version stays). Any other code file (a module script, a file a module imports, or a script whose app does not use `app`) shows a notice asking for a reload |
+| Change inside a separate `.js` or `.css` file | On HTML Clay, Hyperclay Local, and hyperclay.com (there, only files the page loads from its own site, directly or through an `import` or `@import`), a changed `.css` stylesheet reloads in place without a page reload. A changed classic `.js` script whose app uses `app` reloads and starts the app's next version (if the new file fails to load or throws before `clay.start`, the running version stays). Any other code file (a module script, a file a module imports, or a script whose app does not use `app`) shows a notice asking for a reload |
 | Editor UI (`clay="editor-ui"`, `app.editorUI(el)`) | Never touched by a merge. When an app swaps to a new version, ClayJS removes every element passed to `app.editorUI` so the new version can build fresh editor UI. While a pointer is down, an input method composition is open, or focus is inside the running version's editor UI, the swap waits up to 10 seconds, then moves focus, the typed value, and the selection to the control with the same `id` or `name` in the new editor UI |
 
 `clay.start` turns each run of your script into a version of the app, stopping the old version before starting the new one ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)). Call `clay.start` at the top level of the script, after the `clay.js` script tag (or in a `<script type="module">`).
@@ -566,27 +566,29 @@ Draft mode always answers `not-allowed`: a draft stays local.
 Keep the control on the committed value while a switch is pending, and show the code when it refuses:
 
 ```js
-const toggle = document.querySelector("[clay-mode-toggle]");
-const status = document.querySelector("[data-mode-status]");
-let busy = false;
+clay.start("mode-toggle", (app) => {
+  const toggle = document.querySelector("[clay-mode-toggle]");
+  const status = document.querySelector("[data-mode-status]");
+  let busy = false;
 
-function paint() {
-  toggle.setAttribute("aria-checked", clay.mode === "edit" ? "true" : "false");
-}
-paint();
-document.addEventListener("clay:modechange", paint);
+  function paint() {
+    toggle.setAttribute("aria-checked", clay.mode === "edit" ? "true" : "false");
+  }
+  paint();
+  document.addEventListener("clay:modechange", paint, { signal: app.signal });
 
-toggle.addEventListener("click", async () => {
-  if (busy) return;
-  busy = true;
-  toggle.disabled = true;
-  status.textContent = "";
-  const result = await clay.setMode(clay.mode === "edit" ? "view" : "edit");
-  // A reload is coming: stay busy until the page goes.
-  if (result.reloading) return;
-  busy = false;
-  toggle.disabled = false;
-  if (result.ok === false) status.textContent = `Stayed in ${clay.mode}: ${result.code}`;
+  toggle.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    toggle.disabled = true;
+    status.textContent = "";
+    const result = await clay.setMode(clay.mode === "edit" ? "view" : "edit");
+    // A reload is coming: stay busy until the page goes.
+    if (result.reloading) return;
+    busy = false;
+    toggle.disabled = false;
+    if (result.ok === false) status.textContent = `Stayed in ${clay.mode}: ${result.code}`;
+  }, { signal: app.signal });
 });
 ```
 
@@ -2515,7 +2517,7 @@ HTML Clay, Hyperclay Local, and hyperclay.com tell open tabs when a separate `.j
 - `path` is the changed file's URL path on the page's origin.
 - `change` is `"add"`, `"change"` or `"unlink"`. ClayJS ignores `"unlink"`.
 - `stamp` changes whenever the file changes, such as its modification time in milliseconds. ClayJS puts it in the reloaded URL (`?v=`) so the browser fetches the new file.
-- hyperclay.com tells a tab only about files that its page's own HTML names, so a file loaded only through another script's `import` or a stylesheet's `@import` is not reported there. HTML Clay and Hyperclay Local report every script and stylesheet the page loaded.
+- hyperclay.com tells a tab only about the scripts and stylesheets its page loads from its own site: the files its HTML names, and the files those load through `import` or `@import`, up to 64 files per page. A file whose address a script builds while it runs is not reported there, and neither is a file the person viewing the page may not fetch. HTML Clay and Hyperclay Local report every script and stylesheet the page loaded, except that an HTML file app installed from somewhere else into an HTML Clay served folder hears only about its own uploads.
 
 ClayJS waits 300 ms per path so a burst of writes reloads once. A changed stylesheet reloads in place (when no `<link>` on the page matches `path`, every same-origin stylesheet reloads), a changed classic script whose app uses `app` reloads as the app's next version, and any other code file shows a notice asking for a reload. An older ClayJS shows `msg` as an ordinary notification.
 
