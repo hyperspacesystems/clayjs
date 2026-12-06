@@ -121,8 +121,9 @@ test("the fields sit in the approved order, with the rest inside More", async ()
     "description",
     "ogTitle",
     "ogDescription",
-    "ogImage",
   ]);
+  // The Preview image field lives in the link preview column, under the image mode switch.
+  expect($(".clay-share-col", "seo").contains(fieldOf("ogImage"))).toBe(true);
   expect(keys(more)).toEqual(["canonical", "lang", "ogImageAlt", "siteName", "twitterSite", "index", "follow"]);
 });
 
@@ -202,6 +203,8 @@ test("Tab is not trapped in the panel", async () => {
 test("the link preview follows the image", async () => {
   await boot();
   await openSheet();
+  // This host does not make share images, so once it has said so the sheet is in Upload image mode.
+  await settle();
   const image = () => $(".clay-og-image", "seo");
   const head = () => $(".clay-seo-preview-head span", "seo");
 

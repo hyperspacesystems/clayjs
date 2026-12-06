@@ -264,10 +264,12 @@ function canonicalValue(doc, wanted) {
   return value && !canonicalProblem(value) ? value : "";
 }
 
-function writeAutomatic(doc, wanted) {
+// largeImage: true or false when the share image decides the card size (a share image on, or None),
+// undefined when the Preview image field does.
+function writeAutomatic(doc, wanted, largeImage) {
   const previewSet = PREVIEW_KEYS.some((key) => key in wanted && filled(wanted[key]));
   const canonicalSet = "canonical" in wanted && filled(wanted.canonical);
-  if (!previewSet && !canonicalSet && !("ogImage" in wanted)) return;
+  if (!previewSet && !canonicalSet && !("ogImage" in wanted) && typeof largeImage !== "boolean") return;
 
   if (previewSet || canonicalSet) {
     if (!metas(doc, "property", "og:type").length) setMetaContent(doc, "property", "og:type", "website");
@@ -276,7 +278,8 @@ function writeAutomatic(doc, wanted) {
   }
 
   const image = "ogImage" in wanted ? wanted.ogImage : SPECS.ogImage.read(doc);
-  setMetaContent(doc, "name", "twitter:card", filled(image) ? "summary_large_image" : "summary");
+  const large = typeof largeImage === "boolean" ? largeImage : filled(image);
+  setMetaContent(doc, "name", "twitter:card", large ? "summary_large_image" : "summary");
 }
 
 export function readHead(doc) {
@@ -290,7 +293,7 @@ export function readHead(doc) {
   return { values, present };
 }
 
-export function applyHead(doc, changes) {
+export function applyHead(doc, changes, { largeImage } = {}) {
   const wanted = changes || {};
   const keys = Object.keys(SPECS).filter((key) => key in wanted);
   const errors = {};
@@ -317,7 +320,7 @@ export function applyHead(doc, changes) {
   }
 
   for (const key of keys) SPECS[key].write(doc, wanted[key]);
-  writeAutomatic(doc, wanted);
+  writeAutomatic(doc, wanted, largeImage);
 
   return { normalized, errors: {} };
 }

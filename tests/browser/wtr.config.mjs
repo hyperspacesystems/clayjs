@@ -127,7 +127,8 @@ const staleSatellite = {
 // two builds in standalone.test.js depends on both running in one browser.
 export default {
   nodeResolve: true,
-  files: 'tests/browser/**/*.test.js',
+  // The share image panel test needs a dark colour scheme; it runs under its own config.
+  files: ['tests/browser/**/*.test.js', '!tests/browser/share-image-panel.test.js'],
   browsers: [playwrightLauncher({ product: 'chromium', launchOptions: chromeOptions() })],
   testFramework: { config: { timeout: '20000' } },
   plugins: [chunkRoutes, mixedReleases, mixedFiles, staleSatellite],

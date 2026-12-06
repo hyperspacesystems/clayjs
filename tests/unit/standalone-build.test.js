@@ -93,7 +93,9 @@ test("carries the core, every plugin and every satellite", () => {
   // save chip and recovery panel plus C10 and sapjs Lane R (2026-11-20, 8.96 MB measured), then to
   // 9.15 MB for the visitor menu's New, Duplicate and Previous, the intro's storage rescue card and
   // the re-vendored hypercms and sapjs (2026-11-25, 9.06 MB measured on the box).
-  expect(bundle.length).toBeLessThan(9_150_000);
+  // 9.3 MB for the SEO sheet's Share image section, with its seven starter designs and the card
+  // renderer (2026-12-05, 9.22 MB measured on the box).
+  expect(bundle.length).toBeLessThan(9_300_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

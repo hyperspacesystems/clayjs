@@ -13,6 +13,8 @@ import { documentTitle } from "../../page/document-title.js";
 import { registerUnsavedState } from "../../lib/unsaved-state.js";
 import { modeRefusalText } from "../../core/mode-refusal.js";
 import { dismissPersistent, toastPersistent } from "../../ui/toast-lazy.js";
+import { createShareSection, SHARE_CSS } from "./share-image-panel.js";
+import { MANAGED_IMAGE } from "../../share-image/resolve.js";
 
 const REOPEN_KEY = "reopen-seo";
 const LABEL = "SEO and social sharing";
@@ -97,7 +99,7 @@ textarea.clay-seo-input.is-short { min-height: 32px; }
 .clay-og-host { font: 400 11px/1.3 var(--bevel-font-mono); color: var(--bevel-muted); }
 .clay-og-title { font: 600 14px/1.3 var(--bevel-font-sans); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .clay-og-desc { font-size: 12.5px; line-height: 1.4; color: var(--bevel-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.clay-seo-cardsize { margin: 0; font: 400 11px/1.3 var(--bevel-font-mono); color: var(--bevel-muted); }
+.clay-seo-cardsize { margin: 0; font: 400 12px/1.4 var(--bevel-font-sans); color: var(--bevel-muted); }
 
 @container (max-width: 680px) {
   .clay-seo-inner { padding: 12px 14px 16px; }
@@ -248,13 +250,22 @@ function save() {
 // same shape, booleans for index and follow and "custom"/"derived" for the title mode.
 const restoreOf = (before) => ({ ...before });
 
-function offerUndo(before) {
+// The head's values as the fields show them: a share image address the host manages is not a
+// Preview image someone set, so the field shows it empty.
+function headValues() {
+  const values = readHead(document).values;
+  if (MANAGED_IMAGE.test(text(values.ogImage).trim())) values.ogImage = "";
+  return values;
+}
+
+function offerUndo(before, restoreShare) {
   toastPersistent(APPLIED_TEXT, "success", {
     actions: [
       {
         label: "Undo",
         onClick: () => {
           dismissPersistent(APPLIED_TEXT);
+          restoreShare?.();
           applyHead(document, restoreOf(before));
           save();
         },
@@ -266,7 +277,7 @@ function offerUndo(before) {
 export function open({ returnFocus } = {}) {
   if (document.querySelector('clay-editor-ui[data-clay-ui="seo"]')) return;
 
-  const opened = readHead(document).values;
+  const opened = headValues();
   const restoreTo = returnFocus ?? deepActiveElement();
   const inputs = new Map();
   const errors = new Map();
@@ -276,6 +287,7 @@ export function open({ returnFocus } = {}) {
   let ui = null;
   let uploadAvailable = false;
   let pendingTitleMode = "";
+  let share = null;
 
   // Fields typed and not applied are work this page holds that its saved bytes cannot
   // show. The registry is the edit boot's own, so the sheet is pending whether or not
@@ -283,10 +295,10 @@ export function open({ returnFocus } = {}) {
   // value on screen rather than closing over them.
   const pending = registerUnsavedState({
     id: "seo",
-    isPending: () => !closed && Object.keys(changes()).length > 0,
+    isPending: () => !closed && (Object.keys(changes()).length > 0 || !!share?.changed()),
   });
 
-  const root = element("div", "clay-seo");
+  const root = element("div", "clay-seo clay-share-sheet");
   root.setAttribute("clay", "editor-ui");
   root.setAttribute("role", "region");
   root.setAttribute("aria-labelledby", "clay-seo-heading");
@@ -376,7 +388,7 @@ export function open({ returnFocus } = {}) {
     conflicts.set(key, { row: conflict, theirs });
 
     theirsButton.addEventListener("click", () => {
-      const value = readHead(document).values[key];
+      const value = headValues()[key];
       if (spec.kind === "checkbox") input.checked = value !== false;
       else input.value = text(value);
       chosen.add(key);
@@ -449,6 +461,25 @@ export function open({ returnFocus } = {}) {
 
   const grid = element("div", "clay-seo-grid");
   grid.append(form, preview);
+  share = createShareSection({
+    column: preview,
+    head: previewHead,
+    ogCard,
+    box: previewImageBox,
+    cardSize,
+    imageField: inputs.get("ogImage").closest(".clay-seo-field"),
+    fields: form,
+    prepare: (doc) => {
+      // Only fields that would save: one bad address must not keep the others off the card.
+      const wanted = changes();
+      for (const key of Object.keys(problemsFor(wanted))) delete wanted[key];
+      if (Object.keys(wanted).length) applyHead(doc, wanted);
+    },
+    onChange: () => {
+      refresh();
+      pending.changed();
+    },
+  });
   const inner = element("div", "clay-seo-inner");
   inner.append(bar, grid);
   root.append(inner);
@@ -519,6 +550,7 @@ export function open({ returnFocus } = {}) {
     previewState.textContent = image ? "Large image card \u00b7 1.91:1" : "Summary card";
     cardSize.textContent = image ? "Shared links show the large image." : "Add an image for the large card.";
     derivedButton.hidden = !(isDocumentPage() && FIELDS.titleMode.read(document) === "custom");
+    share?.refresh();
   }
 
   function changes() {
@@ -527,6 +559,8 @@ export function open({ returnFocus } = {}) {
       const now = input.type === "checkbox" ? input.checked : input.value;
       if (now !== opened[key]) out[key] = now;
     }
+    // The Preview image field is in effect only in Upload image mode.
+    if (share && !share.usesImageField()) delete out.ogImage;
     return out;
   }
 
@@ -544,7 +578,7 @@ export function open({ returnFocus } = {}) {
   }
 
   function conflictsFor(wanted) {
-    const current = readHead(document).values;
+    const current = headValues();
     const found = {};
     for (const key of Object.keys(wanted)) {
       if (chosen.has(key)) continue;
@@ -596,7 +630,8 @@ export function open({ returnFocus } = {}) {
     const marker = documentPage ? pendingTitleMode || ("title" in wanted ? "custom" : "") : "";
     for (const entry of conflicts.values()) entry.row.hidden = true;
     showProblems({});
-    if (!Object.keys(wanted).length && !marker) {
+    const shareChanged = !!share?.changed();
+    if (!Object.keys(wanted).length && !marker && !shareChanged) {
       close();
       return;
     }
@@ -611,13 +646,21 @@ export function open({ returnFocus } = {}) {
       return;
     }
     const next = marker ? { ...wanted, titleMode: marker } : wanted;
+    // The share image's card and image tags change in the same step as the head fields, so one
+    // undo takes both back.
+    const largeImage = shareChanged ? share.largeImage() : undefined;
+    let restoreShare = null;
+    const write = () => {
+      if (shareChanged) restoreShare = share.write(document);
+      applyHead(document, next, { largeImage });
+    };
     const undo = window.clay && window.clay.undo;
     if (undo && typeof undo.commit === "function") {
-      undo.commit(UNDO_LABEL, () => applyHead(document, next));
+      undo.commit(UNDO_LABEL, write);
     } else {
       const before = readHead(document).values;
-      applyHead(document, next);
-      offerUndo(before);
+      write();
+      offerUndo(before, restoreShare);
     }
     close();
     // Apply is an explicit save of these settings: a page that does not autosave its markup
@@ -641,6 +684,7 @@ export function open({ returnFocus } = {}) {
     editButton.hidden = editing;
     cancelButton.hidden = !editing;
     applyUploadVisibility();
+    share?.setEditing(editing);
   }
 
   // A live entry commits edit without this page going anywhere, so the sheet's own
@@ -656,6 +700,7 @@ export function open({ returnFocus } = {}) {
     if (closed) return;
     closed = true;
     pending.dispose();
+    share?.destroy();
     document.removeEventListener("clay:modechange", followMode);
     if (heightObserver) heightObserver.disconnect();
     heightVars.remove();
@@ -691,7 +736,8 @@ export function open({ returnFocus } = {}) {
     layout();
   }
 
-  form.addEventListener("input", () => {
+  // On the grid, not the fields column: the Preview image field sits in the link preview column.
+  grid.addEventListener("input", () => {
     refresh();
     pending.changed();
   });
@@ -777,7 +823,7 @@ export function open({ returnFocus } = {}) {
   if (skin) root.setAttribute("part", "dock");
   lookAt(root, { x: 0, y: 0, width: innerWidth, height: Math.min(200, innerHeight) }, MENU_SURFACE);
   if (skin) root.style.removeProperty("--bevel-surface");
-  ui = mountEditorUI({ name: "seo", content: root, css: skin ? [MENU_CSS, SHEET_CSS, skin, SKINNED_SHEET] : [MENU_CSS, SHEET_CSS], before: document.body.firstChild });
+  ui = mountEditorUI({ name: "seo", content: root, css: skin ? [MENU_CSS, SHEET_CSS, SHARE_CSS, skin, SKINNED_SHEET] : [MENU_CSS, SHEET_CSS, SHARE_CSS], before: document.body.firstChild });
   writeHeight();
   if (typeof ResizeObserver === "function") {
     heightObserver = new ResizeObserver(() => {
