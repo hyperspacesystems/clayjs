@@ -20,8 +20,10 @@ class FakeEventSource extends EventTarget {
 const ROOT = new URL("../../", import.meta.url).pathname;
 const entry = readFileSync(join(ROOT, "entries/clay.js"), "utf8");
 const from = entry.indexOf("if (!clay.start) {");
-const to = entry.indexOf("    };\n  }", from);
-const stub = entry.slice(from, to + "    };\n  }".length);
+const end = "      return wait();\n    };\n  }";
+const to = entry.indexOf(end, from);
+if (from < 0 || to < 0) throw new Error("clay.start block not found in entries/clay.js");
+const stub = entry.slice(from, to + end.length);
 
 let LiveSync, save, snapshot, gate;
 

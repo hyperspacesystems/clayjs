@@ -10,17 +10,36 @@
 // Calls made while a merge runs its scripts wait for settleMerge, inside the merge's
 // mutation pause, so the new version starts after the merge has placed every node and
 // before clay:sync-applied. A swap waits while someone is mid-gesture in the old
-// version's editor UI, for at most appVersionOptions.waitMs.
+// version's editor UI, for at most appVersionOptions.waitMs, and for a running entry or
+// exit with no limit.
+//
+// app.editSession(open) hands ClayJS the function that opens the app's editor. The edit
+// session belongs to the version: registered for the next entry in view, opened in the
+// running session in edit, and closed when the version stops. A swap while that editor is
+// open asks it to let go first and waits, with no limit, while it holds typing it cannot
+// hand over yet. The page's first clay.start calls run before Sap draws the page
+// (runEarlyStarts, called by src/loader.js).
+import { registerModeParticipant, releaseModeParticipants, modeState } from "../core/is-edit-mode.js";
 
 // waitMs: how long a swap waits for someone to finish in the old version's editor UI.
 export const appVersionOptions = { waitMs: 10000 };
+// How long a swap an editor refused waits before it asks again, unless the person pauses
+// (pointer up, composition end, focus moving) sooner.
+const RETRY_MS = 1000;
+// An app's editor opens after ClayJS's own (orders 10 to 960) and closes before them.
+const APP_SESSION_ORDER = 1000;
 const RAPID_SWAPS = 5;
 const RAPID_MS = 10000;
 
 const slots = new Map();
+// Edit session id -> the version holding it, so two live apps never share one.
+const claimed = new Map();
+let lifecycle = null;
 let merge = null;
 let moduleRuns = 0;
 let gestures = null;
+// Set once the loader runs the page's first clay.start calls (runEarlyStarts).
+let earlyStarted = false;
 
 // Shared with lib/effect.js and core/snapshot.js on global keys, not imports (lib/effect.js
 // says why): the stack of starting versions' signals, and effect.js's savedWrite.
@@ -53,6 +72,13 @@ function emit(detail) {
 }
 const errorDetail = (err) => (err == null ? undefined : { message: String(err?.message ?? err) });
 
+const editing = () => modeState().mode !== "view";
+// No entry or exit is running. A refused entry leaves the page `blocked`, which is settled.
+const settled = () => ["idle", "blocked"].includes(modeState().phase);
+// The mode controller, fetched only when an edit session is open or a transition runs.
+const loadLifecycle = async () => (lifecycle ??= await import("../core/mode-lifecycle.js"));
+const liveSessions = (version) => !!version && version.sessions.length > 0 && editing();
+
 function paused(fn) {
   const Mutation = window.clay?.Mutation;
   Mutation?.pause();
@@ -78,7 +104,7 @@ function runCleanup(fn) {
 
 function makeVersion(slot, fn, script) {
   const controller = new AbortController();
-  const version = { slot, fn, script, number: ++slot.count, controller, cleanups: [], ui: new Set(), adopted: false, stopped: false, moduleRuns };
+  const version = { slot, fn, script, number: ++slot.count, controller, cleanups: [], ui: new Set(), adopted: false, stopped: false, moduleRuns, sessions: [], attached: false, reason: null, joined: null };
   const adopt = () => { version.adopted = true; };
   version.app = Object.create(window.clay, {
     name: { value: slot.name, enumerable: true },
@@ -94,6 +120,24 @@ function makeVersion(slot, fn, script) {
         else version.cleanups.push(cleanup);
       },
     },
+    editSession: {
+      value(open, options = {}) {
+        adopt();
+        if (typeof open !== "function") throw new TypeError(`${label(slot.name)}: app.editSession needs the function that opens the app's editor`);
+        if (version.stopped) return;
+        const id = options.id ?? (slot.name || "app");
+        const order = options.order ?? APP_SESSION_ORDER;
+        if (typeof id !== "string" || !id || id.startsWith("clay:")) throw new TypeError(`${label(slot.name)}: app.editSession needs an id that is a non-empty string not starting with "clay:"`);
+        if (!Number.isFinite(order)) throw new TypeError(`${label(slot.name)}: app.editSession's order must be a number`);
+        const holder = claimed.get(id);
+        if (holder && !holder.stopped) throw new TypeError(`${label(slot.name)}: another edit session already uses the id "${id}". Give each app its own name, or pass { id }.`);
+        claimed.set(id, version);
+        // A version that stopped never opens its editor, even for an entry that collected it first.
+        const participant = { id, order, prepare: (context) => (version.stopped ? null : open(context)) };
+        version.sessions.push(participant);
+        if (version.attached) attachOne(version, participant, version.reason);
+      },
+    },
     editorUI: {
       value(el) {
         adopt();
@@ -107,9 +151,15 @@ function makeVersion(slot, fn, script) {
   return version;
 }
 
-function stop(version) {
+function stop(version, reason = "code-changed") {
   if (!version || version.stopped) return;
   version.stopped = true;
+  // The editor closes first, in the state a mode exit leaves it in: its lease is disposed
+  // while the rest of the version still runs, and its id is free for the next version.
+  if (version.sessions.length) {
+    releaseModeParticipants(version.sessions, { reason });
+    for (const { id } of version.sessions) if (claimed.get(id) === version) claimed.delete(id);
+  }
   version.controller.abort();
   for (const cleanup of version.cleanups.splice(0).reverse()) runCleanup(cleanup);
   for (const el of version.ui) el.remove();
@@ -150,6 +200,7 @@ function first(slot, fn, script) {
     throw err;
   }
   const { version, result } = started;
+  attach(version, reason);
   emit({ name: slot.name, version: version.number, kind: "started", reason });
   if (result && typeof result.then === "function") {
     result.then(null, () => {
@@ -194,37 +245,141 @@ function focusedIn(version) {
   return null;
 }
 
-function handOver(focused, version) {
-  const id = focused.id;
-  const name = focused.getAttribute("name");
-  if (!id && !name) return;
-  const same = (el) => (id ? el.id === id : el.getAttribute("name") === name);
-  for (const root of version.ui) {
-    const target = same(root) ? root : [...root.querySelectorAll(id ? "[id]" : "[name]")].find(same);
-    if (!target) continue;
-    if ("value" in focused && "value" in target) target.value = focused.value;
-    target.focus();
-    try { target.setSelectionRange(focused.selectionStart, focused.selectionEnd); } catch {}
+// The caret in a text control or an editable element, as text offsets that survive the
+// element being drawn again.
+function caretOf(el) {
+  try {
+    if (typeof el.selectionStart === "number") return { start: el.selectionStart, end: el.selectionEnd };
+  } catch {}
+  if (!el.isContentEditable && !el.hasAttribute("contenteditable")) return null;
+  const selection = document.getSelection?.();
+  if (!selection?.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (!el.contains(range.startContainer)) return null;
+  const before = document.createRange();
+  before.selectNodeContents(el);
+  before.setEnd(range.startContainer, range.startOffset);
+  const start = before.toString().length;
+  return { start, end: start + range.toString().length };
+}
+
+function placeCaret(el, caret) {
+  if (!caret) return;
+  try {
+    if (typeof el.selectionStart === "number") {
+      el.setSelectionRange(caret.start, caret.end);
+      return;
+    }
+  } catch {
     return;
   }
+  const selection = document.getSelection?.();
+  if (!selection) return;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(false);
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  let placed = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const next = seen + node.length;
+    if (!placed && caret.start <= next) {
+      range.setStart(node, caret.start - seen);
+      placed = true;
+    }
+    if (placed && caret.end <= next) {
+      range.setEnd(node, caret.end - seen);
+      break;
+    }
+    seen = next;
+  }
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+// The record an unsent field belongs to, named the way the unsent plugin names it.
+const recordOf = (el) => el.closest("[unsent-key]")?.getAttribute("unsent-key") || el.closest("[data-id]")?.getAttribute("data-id") || null;
+
+// Where the person's focus and caret were, taken before a version stops: in its editor UI
+// for a plain swap, anywhere on the page for a swap inside an edit session, whose fields
+// are page content the new editor may draw again.
+function focusSnapshot(version, anywhere) {
+  const el = anywhere ? document.activeElement : focusedIn(version);
+  if (!el || el === document.body || el === document.documentElement) return null;
+  return {
+    el,
+    inUI: !!focusedIn(version),
+    session: anywhere,
+    id: el.id || null,
+    name: el.getAttribute("name"),
+    unsent: el.getAttribute("unsent"),
+    record: el.hasAttribute("unsent") ? recordOf(el) : null,
+    tag: el.tagName,
+    label: el.getAttribute("aria-label"),
+    caret: caretOf(el),
+  };
+}
+
+// The element that took the place of a focused one the swap removed: the same id, else
+// the same name, else the same unsent field of the same record, else the same tag and
+// aria-label. Only a single match counts. A control in the editor UI is looked for in the
+// new version's editor UI only.
+function counterpart(snapshot, version) {
+  const roots = snapshot.inUI ? [...version.ui] : [...version.ui, document];
+  const find = (selector, test) => {
+    for (const root of roots) {
+      const found = [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)].filter(test);
+      if (found.length) return found.length === 1 ? found[0] : null;
+    }
+    return null;
+  };
+  const { id, name, unsent, record, tag, label } = snapshot;
+  return (
+    (id && find("[id]", (el) => el.id === id)) ||
+    (name && find("[name]", (el) => el.getAttribute("name") === name)) ||
+    (unsent && find("[unsent]", (el) => el.getAttribute("unsent") === unsent && recordOf(el) === record)) ||
+    (label && find("[aria-label]", (el) => el.tagName === tag && el.getAttribute("aria-label") === label)) ||
+    null
+  );
+}
+
+// Focus and caret go back where the person was: on the same element if it survived, else
+// on its counterpart. A control in the editor UI keeps its value too, because nothing else
+// holds it. Page content never does, and nothing does after a swap inside an edit session:
+// the new editor opened on the record and its unsent drafts, which already hold every
+// character the old editor's quiesce let go of, so copying a value could only bring back
+// older text.
+function handOver(snapshot, version) {
+  if (!snapshot) return;
+  let target = snapshot.el;
+  if (target.isConnected) {
+    if (document.activeElement === target) return;
+  } else {
+    target = counterpart(snapshot, version);
+    if (!target) return;
+    if (snapshot.inUI && !snapshot.session && "value" in snapshot.el && "value" in target) target.value = snapshot.el.value;
+  }
+  target.focus();
+  placeCaret(target, snapshot.caret);
 }
 
 function swap(slot, fn, script, reason) {
   const old = slot.current;
-  const focused = focusedIn(old);
+  const focused = focusSnapshot(old, false);
   noteRapid(slot);
-  stop(old);
+  stop(old, reason);
   const done = savedWriteWatch(slot);
   let started;
   try {
     started = begin(slot, fn, script);
   } catch (err) {
     done();
-    keepOld(slot, old, script, reason, err);
+    keepOld(slot, old, script, reason, err, focused);
     return;
   }
   done();
-  if (focused) handOver(focused, started.version);
+  attach(started.version, reason);
+  handOver(focused, started.version);
   emit({ name: slot.name, version: started.version.number, kind: "swapped", reason });
   const { result, version } = started;
   if (result && typeof result.then === "function") {
@@ -235,12 +390,13 @@ function swap(slot, fn, script, reason) {
 }
 
 // The new code failed to start: stop what it built and run the previous code again on
-// the same memory. The slot keeps the new script element, so the next fix is a new version.
-function keepOld(slot, old, script, reason, err) {
-  stop(slot.current);
+// the same memory, with its editor and the person's focus back. The slot keeps the new
+// script element, so the next fix is a new version. `held`: as for attach.
+function keepOld(slot, old, script, reason, err, focused = null, held = false) {
+  stop(slot.current, reason);
   console.error(`${label(slot.name)}: the new code failed to start, so the previous version is running again.`, err);
   const bothFailed = (again) => {
-    stop(slot.current);
+    stop(slot.current, reason);
     slot.current = null;
     console.error(`${label(slot.name)}: the previous code failed to start too. Reload the page.`, again);
     emit({ name: slot.name, version: slot.count, kind: "failed", reason, error: errorDetail(err) });
@@ -250,15 +406,20 @@ function keepOld(slot, old, script, reason, err) {
     restarted = begin(slot, old.fn, script);
   } catch (again) {
     bothFailed(again);
-    return;
+    return Promise.resolve({ ok: false });
   }
   const { version, result } = restarted;
+  const joined = attach(version, reason, held).then((answer) => {
+    if (slot.current === version) handOver(focused, version);
+    return answer;
+  });
   emit({ name: slot.name, version: version.number, kind: "kept", reason, error: errorDetail(err) });
   if (result && typeof result.then === "function") {
     result.then(null, (again) => {
       if (slot.current === version) paused(() => bothFailed(again));
     });
   }
+  return joined;
 }
 
 function stale(slot, script, reason) {
@@ -278,9 +439,16 @@ function removed(slot) {
     stale(slot, null, "script-removed");
     return;
   }
-  stop(version);
-  slot.current = null;
   slot.script = null;
+  // An open editor is asked to let go first, as for a swap, after the same quiet moment,
+  // and a running entry or exit is waited out.
+  if (liveSessions(version) || (version.sessions.length && !settled())) {
+    const turn = ++slot.turn;
+    whenQuiet(slot, () => removeInSession(slot, version, turn));
+    return;
+  }
+  stop(version, "script-removed");
+  slot.current = null;
   emit({ name: slot.name, version: null, kind: "stopped", reason: "script-removed" });
 }
 
@@ -309,33 +477,47 @@ function trackGestures() {
   return gestures;
 }
 
+// Focus in an open edit session's editor is no reason to wait: that editor hands its typing
+// over through quiesce. A pointer or a composition still is, because quiesce cannot see either.
 function busy(version) {
   const g = trackGestures();
-  return g.pointers.size > 0 || g.composing || !!focusedIn(version);
+  return g.pointers.size > 0 || g.composing || (!liveSessions(version) && !!focusedIn(version));
 }
 
-// Runs the swap now when nobody is mid-gesture in the old version's editor UI, or else
-// when they finish, or after appVersionOptions.waitMs (then focus and value move to the
-// control with the same id or name in the new version's editor UI). A newer change while waiting replaces the waiting one.
+// Runs the swap now when nobody is mid-gesture in the old version's editor UI and no
+// entry or exit is running, or else when they finish. A gesture is waited out for at most
+// appVersionOptions.waitMs (then focus and value move to the control with the same id or
+// name in the new version's editor UI), or with no limit while the app's editor is open;
+// a transition with no limit, because it has a deadline of its own. A newer change while
+// waiting replaces the waiting one.
 function whenQuiet(slot, run) {
-  if (!busy(slot.current)) return run();
+  if (!busy(slot.current) && settled()) return run();
   if (slot.waiting) {
     slot.waiting.run = run;
     return;
   }
   const waiting = (slot.waiting = { run });
   const g = trackGestures();
+  const afterTransition = (then) => loadLifecycle().then((lc) => lc.whenIdle()).then(then, then);
   // removed() drops a waiting swap: its app is gone, so the wait ends with nothing to run.
   const go = () => {
     clearTimeout(timer);
     g.waiters.delete(check);
     if (slot.waiting !== waiting) return;
+    if (!settled()) return afterTransition(go);
     slot.waiting = null;
     if (slot.current) paused(waiting.run);
   };
-  const check = () => { if (slot.waiting !== waiting || !busy(slot.current)) go(); };
-  const timer = setTimeout(go, appVersionOptions.waitMs);
+  const check = () => { if (slot.waiting !== waiting || (!busy(slot.current) && settled())) go(); };
+  // An app whose editor is open waits out a pointer or a composition with no time limit:
+  // cutting either short would lose what the person is in the middle of.
+  const expire = () => {
+    if (slot.waiting === waiting && liveSessions(slot.current) && busy(slot.current)) timer = setTimeout(expire, appVersionOptions.waitMs);
+    else go();
+  };
+  let timer = setTimeout(expire, appVersionOptions.waitMs);
   g.waiters.add(check);
+  if (!settled()) afterTransition(check);
 }
 
 function isDuplicate(slot, script) {
@@ -355,13 +537,136 @@ function handle(call) {
   // A swap may wait for a quiet moment. Point the slot at its new script now, so a merge
   // during the wait sees the app's script on the page and does not stop the app.
   if (script) slot.script = script;
-  whenQuiet(slot, () => swap(slot, fn, script, reason));
+  // Each change takes a turn: a swap waiting for an editor gives up once a newer one came.
+  const turn = ++slot.turn;
+  whenQuiet(slot, () => (liveSessions(slot.current) ? swapInSession(slot, fn, script, reason, turn) : swap(slot, fn, script, reason)));
   return undefined;
+}
+
+// Hands the version's edit sessions to the mode controller once its start function has
+// returned, so a start that throws leaves none behind: registered for the next entry in
+// view, opened in the running session in edit. `held`: the caller already holds the
+// controller's transition slot (a swap), and taking it again would wait on itself.
+function attach(version, reason, held = false) {
+  version.attached = true;
+  version.reason = reason;
+  version.joined = version.sessions.length
+    ? (async () => {
+        for (const participant of version.sessions) {
+          const answer = await attachOne(version, participant, reason, held);
+          if (!answer.ok) return answer;
+        }
+        return { ok: true };
+      })()
+    : Promise.resolve({ ok: true });
+  return version.joined;
+}
+
+async function attachOne(version, participant, reason, held = false) {
+  try {
+    if (!held && !settled()) await (await loadLifecycle()).whenIdle();
+    if (version.stopped) return { ok: false, code: "stopped" };
+    if (!editing()) {
+      registerModeParticipant(participant);
+      return { ok: true };
+    }
+    const lc = await loadLifecycle();
+    const join = () => (version.stopped ? { ok: false, code: "stopped" } : lc.joinParticipant(participant, reason));
+    const answer = await (held ? join() : lc.holdTransitions(join));
+    // The session ended while this waited for the slot: the page is in view, so register.
+    if (answer.code === "not-editing") return attachOne(version, participant, reason, held);
+    if (!answer.ok && !version.stopped) console.error(`${label(version.slot.name)}: its editor could not open (${answer.code}).`, answer.message ?? "");
+    return answer;
+  } catch (err) {
+    console.error(`${label(version.slot.name)}: its editor could not open.`, err);
+    return { ok: false, code: "load-failed", message: String(err?.message ?? err) };
+  }
+}
+
+// Asks again after an editor refused: at the person's next pause, or after RETRY_MS,
+// unless a newer change to the app took the slot's turn meanwhile.
+function later(slot, turn, again) {
+  const g = trackGestures();
+  const go = () => {
+    clearTimeout(timer);
+    g.waiters.delete(go);
+    if (slot.turn === turn && slot.current) again();
+  };
+  const timer = setTimeout(go, RETRY_MS);
+  g.waiters.add(go);
+}
+
+// A swap while the old version's editor is open in the edit session. The transition slot
+// is held throughout, so no entry or exit runs between the old editor closing and the new
+// one opening. The old editor is asked to let go first; one holding typing it cannot hand
+// over yet refuses, and the swap asks again at the next pause, with no time limit.
+async function swapInSession(slot, fn, script, reason, turn) {
+  const lc = await loadLifecycle();
+  const answer = await lc.holdTransitions(async () => {
+    const old = slot.current;
+    if (slot.turn !== turn || !old) return { ok: true };
+    // An exit ran while this waited for the slot: nothing is open, so it is a plain swap.
+    if (!liveSessions(old)) {
+      paused(() => swap(slot, fn, script, reason));
+      return { ok: true };
+    }
+    const quiet = await lc.quiesceParticipants(old.sessions, { reason });
+    if (quiet.ok === false) return { waiting: true };
+    const focused = focusSnapshot(old, true);
+    noteRapid(slot);
+    const done = savedWriteWatch(slot);
+    let started;
+    try {
+      started = paused(() => {
+        stop(old, reason);
+        return begin(slot, fn, script);
+      });
+    } catch (err) {
+      done();
+      await paused(() => keepOld(slot, old, script, reason, err, focused, true));
+      return { ok: false };
+    }
+    done();
+    const joined = await attach(started.version, reason, true);
+    if (slot.current !== started.version) return { ok: false };
+    if (!joined.ok) {
+      await paused(() => keepOld(slot, old, script, reason, joined.message ?? joined.code, focused, true));
+      return { ok: false };
+    }
+    handOver(focused, started.version);
+    emit({ name: slot.name, version: started.version.number, kind: "swapped", reason });
+    const { result, version } = started;
+    if (result && typeof result.then === "function") {
+      result.then(null, (err) => {
+        if (slot.current === version) paused(() => keepOld(slot, old, script, reason, err));
+      });
+    }
+    return { ok: true };
+  });
+  if (answer?.waiting) later(slot, turn, () => whenQuiet(slot, () => swapInSession(slot, fn, script, reason, turn)));
+}
+
+// The app's script left the page while its editor is open: the editor is asked to let go
+// as for a swap, then the version stops.
+async function removeInSession(slot, version, turn) {
+  const lc = await loadLifecycle();
+  const answer = await lc.holdTransitions(async () => {
+    if (slot.turn !== turn || slot.current !== version) return { ok: true };
+    if (liveSessions(version)) {
+      const quiet = await lc.quiesceParticipants(version.sessions, { reason: "script-removed" });
+      if (quiet.ok === false) return { waiting: true };
+    }
+    paused(() => stop(version, "script-removed"));
+    slot.current = null;
+    emit({ name: slot.name, version: null, kind: "stopped", reason: "script-removed" });
+    return { ok: true };
+  });
+  if (answer?.waiting) later(slot, turn, () => removeInSession(slot, version, turn));
 }
 
 function slotFor(name) {
   let slot = slots.get(name);
-  if (!slot) slots.set(name, (slot = { name, memory: {}, count: 0, current: null, script: null, next: null, nextReason: null, swapTimes: [], waiting: null }));
+  if (!slot) slots.set(name, (slot = { name, memory: {}, count: 0, current: null, script: null, next: null, nextReason: null, swapTimes: [], waiting: null, turn: 0 }));
   return slot;
 }
 
@@ -386,13 +691,45 @@ export function startCall(name, fn, script) {
 }
 
 /**
+ * The page's first clay.start calls, which the bootstrap queued, run here: the loader calls
+ * this after the plugins are ready and before Sap draws the page, so what a start function
+ * defines (helpers a Sap expression reads) exists by the first paint. Each start runs now,
+ * and the bootstrap hands its result to the caller once clay.ready resolves. Resolves once
+ * the edit sessions these starts handed over have registered, or joined the boot's session
+ * within the transition deadline. It never waits for an async start function to finish:
+ * one that awaits clay.ready would be waiting for itself.
+ */
+export async function runEarlyStarts(queue) {
+  earlyStarted = true;
+  trackGestures();
+  while (queue.length) {
+    const joins = [];
+    for (const call of queue.splice(0)) {
+      const slot = slotFor(String(call.name));
+      call.ran = true;
+      try {
+        call.value = handle({ slot, fn: call.fn, script: call.script ?? null, reload: false });
+      } catch (err) {
+        call.threw = true;
+        call.value = err;
+      }
+      if (slot.current?.joined) joins.push(slot.current.joined);
+    }
+    await Promise.all(joins);
+  }
+}
+
+/**
  * Point the bootstrap's clay.start straight at startCall. The loader's hand-off fetches this
  * module on the first call, but a call made while a merge or a reloaded file runs must be
- * claimed with no fetch in between, so both take the hand-off over first. Before
- * clay.ready there is no hand-off, and calls keep waiting in the bootstrap.
+ * claimed with no fetch in between, so both take the hand-off over first. Once the loader
+ * runs the page's first calls they take it even before the loader installs its own: a
+ * changed app's call left in the bootstrap would read as a repeated name, and the merge
+ * that ran it would stop the version it meant to replace. Before that, calls keep waiting
+ * in the bootstrap.
  */
 export function takeStart(clay = window.clay) {
-  if (clay?.__startCall && clay.__startCall !== startCall) {
+  if (clay && (clay.__startCall || earlyStarted) && clay.__startCall !== startCall) {
     Object.defineProperty(clay, "__startCall", { value: startCall, configurable: true, writable: true });
   }
   return startCall;
@@ -504,6 +841,8 @@ export function expectScript(old, fresh, reason) {
 export function resetAppVersions() {
   for (const slot of slots.values()) stop(slot.current);
   slots.clear();
+  claimed.clear();
   merge = null;
   moduleRuns = 0;
+  earlyStarted = false;
 }

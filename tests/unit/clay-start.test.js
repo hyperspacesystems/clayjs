@@ -9,7 +9,8 @@ const ROOT = new URL("../../", import.meta.url).pathname;
 const src = readFileSync(join(ROOT, "entries/clay.js"), "utf8");
 
 const startMarker = "if (!clay.start) {";
-const endMarker = "    };\n  }";
+// The block's own lines are indented further, so the first two-space closing brace ends it.
+const endMarker = "\n  }\n";
 const from = src.indexOf(startMarker);
 const to = src.indexOf(endMarker, from);
 if (from < 0 || to < 0) throw new Error("clay.start block not found in entries/clay.js");
@@ -108,4 +109,54 @@ test("a call made before boot reaches the registry once ready resolves", async (
   settle(clay);
   await flush();
   expect(calls).toEqual(["early"]);
+});
+
+test("a second early call with the same name returns a promise and does not run", async () => {
+  const clay = {};
+  let settle;
+  clay.ready = new Promise((resolve) => {
+    settle = resolve;
+  });
+  new Function("clay", block)(clay);
+  const seen = [];
+  clay.start("a", () => seen.push("a"));
+  const second = clay.start("a", () => seen.push("again"));
+  expect(typeof second?.then).toBe("function");
+  settle(clay);
+  await flush();
+  expect(seen).toEqual(["a"]);
+  await expect(second).resolves.toBeUndefined();
+});
+
+test("a call the loader already ran hands its result to the caller instead of running again", async () => {
+  const clay = {};
+  let settle;
+  clay.ready = new Promise((resolve) => {
+    settle = resolve;
+  });
+  new Function("clay", block)(clay);
+  const seen = [];
+  const p = clay.start("x", () => seen.push("ran here"));
+  const [call] = clay.__starts.splice(0);
+  call.ran = true;
+  call.value = 42;
+  settle(clay);
+  await expect(p).resolves.toBe(42);
+  expect(seen).toEqual([]);
+
+  const other = {};
+  let settleOther;
+  other.ready = new Promise((resolve) => {
+    settleOther = resolve;
+  });
+  new Function("clay", block)(other);
+  const seenOther = [];
+  const rejected = other.start("x", () => seenOther.push("ran here"));
+  const [failed] = other.__starts.splice(0);
+  failed.ran = true;
+  failed.threw = true;
+  failed.value = new Error("boom");
+  settleOther(other);
+  await expect(rejected).rejects.toThrow("boom");
+  expect(seenOther).toEqual([]);
 });

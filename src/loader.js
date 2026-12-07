@@ -195,14 +195,30 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // clay.ready until they finish. allSettled: a failed plugin degrades, never blocks boot.
   await Promise.allSettled(plan.plugins.map((path) => loaded[path]?.ready).filter(Boolean));
 
+  // The page's first clay.start calls run here, after the plugins and before Sap draws the
+  // page: what a start function defines (helpers a Sap expression reads) exists by the
+  // first paint, and an edit session it hands over joins this boot's session before
+  // clay.ready resolves. A page that never called clay.start fetches nothing new.
+  if (window.clay.__starts?.length) {
+    await window.clay.loaded?.router?.catch(() => {});
+    versions ??= import("./lib/app-versions.js");
+    try {
+      await (await versions).runEarlyStarts(window.clay.__starts);
+    } catch (err) {
+      console.error("clayjs: the page's first clay.start calls could not run:", err);
+    }
+  }
+
   if (hasSap) mountDerivedEngine(loaded);
   else scheduleMarkHeal(loaded);
 
   installViewModeNotice(editMode);
   // From here the bootstrap's clay.start hands calls to the version registry. Not earlier:
   // app code expects edit mode and every plugin in place, and calls made before this wait
-  // in the bootstrap for clay.ready. Not enumerable: it is the bootstrap's, not the API.
-  Object.defineProperty(window.clay, "__startCall", { value: startLater, configurable: true, writable: true });
+  // in the bootstrap's queue, which runEarlyStarts drained above. A merge during those
+  // starts already handed calls to the registry itself (takeStart), and keeps that.
+  // Not enumerable: it is the bootstrap's, not the API.
+  if (!window.clay.__startCall) Object.defineProperty(window.clay, "__startCall", { value: startLater, configurable: true, writable: true });
   readyResolve(window.clay);
   document.dispatchEvent(new CustomEvent("clay:ready", { detail: { clay: window.clay } }));
   if (plan.late.length) loadLate(plan.late, editMode).then(settleLate, settleLate);

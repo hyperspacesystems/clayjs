@@ -15,8 +15,10 @@ import { HyperMorph } from "../../src/vendor/hyper-morph.vendor.js";
 const ROOT = new URL("../../", import.meta.url).pathname;
 const src = readFileSync(join(ROOT, "entries/clay.js"), "utf8");
 const from = src.indexOf("if (!clay.start) {");
-const to = src.indexOf("    };\n  }", from);
-const stub = src.slice(from, to + "    };\n  }".length);
+const end = "      return wait();\n    };\n  }";
+const to = src.indexOf(end, from);
+if (from < 0 || to < 0) throw new Error("clay.start block not found in entries/clay.js");
+const stub = src.slice(from, to + end.length);
 
 const page = (body) => `<!doctype html><html><head></head><body>${body}</body></html>`;
 const APP = (v, cls, extra = "") => `<script>clay.start("board", (app) => {

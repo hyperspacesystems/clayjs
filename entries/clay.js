@@ -23,23 +23,36 @@
 
   if (!clay.ready) mintReady();
 
-  // clay.start runs app code after boot; a changed copy of the app's script becomes its
-  // next version (src/lib/app-versions.js). The browser sets currentScript only while
+  // clay.start runs app code once the plugins are ready; a changed copy of the app's script
+  // becomes its next version (src/lib/app-versions.js). The browser sets currentScript only while
   // the calling script runs, so the bootstrap reads it.
   if (!clay.start) {
-    var early = Object.create(null);
+    // Names this bootstrap ran itself, when no version registry took the calls.
+    var ranHere = Object.create(null);
     clay.start = function (name, fn) {
       if (typeof name === "function") { fn = name; name = ""; }
       var script = document.currentScript;
       if (clay.__startCall) return clay.__startCall(name, fn, script);
-      if (early[name]) return;
-      early[name] = true;
+      // The loader runs queued calls after the plugins and before Sap draws the page
+      // (runEarlyStarts in src/lib/app-versions.js), and records each call's result. A
+      // repeated name is queued too, so the registry ignores it with its edit-mode warning.
+      var call = { name: name, fn: fn, script: script };
+      (clay.__starts = clay.__starts || []).push(call);
       // A failed boot rejects the old promise after minting a new one, so a call
       // made before the failure waits for the corrected tag's boot instead.
       var wait = function () {
         var ready = clay.ready;
         return ready.then(function () {
-          return clay.__startCall ? clay.__startCall(name, fn, script) : fn(clay);
+          if (call.ran) {
+            if (call.threw) throw call.value;
+            return call.value;
+          }
+          var queued = clay.__starts.indexOf(call);
+          if (queued !== -1) clay.__starts.splice(queued, 1);
+          if (clay.__startCall) return clay.__startCall(name, fn, script);
+          if (ranHere[name]) return undefined;
+          ranHere[name] = true;
+          return fn(clay);
         }, function (err) {
           if (clay.ready === ready) throw err;
           return wait();

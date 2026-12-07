@@ -217,6 +217,23 @@ export function registerModeParticipant(participant) {
   };
 }
 
+// An app version that stopped takes its participants back whatever the mode: out of the
+// queue, and out of the controller's roster with any live lease disposed. Unlike an
+// unregister it never refuses, because an editor whose code no longer runs must not stay
+// open. The controller fills in its half when it loads (lib/app-versions.js calls this).
+let releaseFromController = () => {};
+export const noteParticipantRelease = (fn) => (releaseFromController = fn);
+
+export function releaseModeParticipants(participants, detail) {
+  for (const participant of participants) {
+    const index = queue.indexOf(participant);
+    if (index === -1) continue;
+    queue.splice(index, 1);
+    registered.delete(participant.id);
+  }
+  releaseFromController(participants, detail);
+}
+
 const siteVisibility = servedSiteVisibility;
 
 export {

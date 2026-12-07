@@ -16,6 +16,7 @@ import {
   commitModeFacts,
   modeState,
   noteParticipantForget,
+  noteParticipantRelease,
   takeModeParticipants,
 } from "./is-edit-mode.js";
 import { supportFor } from "./mode-support.js";
@@ -36,6 +37,11 @@ let adopting = null;
 // The file the session was built from. An exit that saved nothing hands it back to the
 // reader, so a second entry has a receipt without waiting for a frame.
 let entryReceipt = null;
+// The lease each participant holds in the running session, so one app version's editor can
+// be quiesced and disposed on its own (lib/app-versions.js), and the joins still preparing,
+// so a version that stops meanwhile cancels its preparation.
+const leaseOf = new Map();
+const joining = new Map();
 
 // One deadline covers the whole transition: every import a participant prepares from,
 // the preparation itself, and the commit.
@@ -58,10 +64,10 @@ function refuse(code, phase = "idle", extra = {}) {
 
 // A lease handed nothing back has nothing to take back. Reverse order is the exit's, so a
 // lease enabled last is disposed first.
-function disposeInReverse(list) {
+function disposeInReverse(list, detail) {
   for (const lease of [...list].reverse()) {
     try {
-      lease.dispose?.();
+      lease.dispose?.(detail);
     } catch {}
   }
 }
@@ -147,6 +153,7 @@ export function forgetParticipant(id) {
 }
 
 noteParticipantForget(forgetParticipant);
+noteParticipantRelease(disposeParticipants);
 
 // A reader that now represents a different file than the session was built from: the seq
 // decides it when both name one, and a different stamp is a different file when it cannot.
@@ -173,6 +180,7 @@ async function enter(handle = null) {
     represented: null,
     reader: null,
     initial: false,
+    reason: "enter",
     // Abandonment is cancellation as well as a newer generation: a lease that resolves
     // after the deadline belongs to no session and must not be kept.
     isCurrent: () => context.generation === generation && !controller.signal.aborted,
@@ -187,6 +195,7 @@ async function enter(handle = null) {
   }
 
   const prepared = [];
+  const pairs = [];
   const fresh = [];
   let save = null;
   // The reader a declared document already runs: it hands over the file this session is
@@ -222,6 +231,7 @@ async function enter(handle = null) {
         const lease = await participant.prepare(context);
         if (!lease) continue;
         prepared.push(lease);
+        pairs.push([participant, lease]);
         if (!context.isCurrent()) throw fault(`"${participant.id}" prepared for a stale generation`, "stale-document");
         if (lease.ready) await lease.ready;
         if (!context.isCurrent()) throw fault(`"${participant.id}" became ready for a stale generation`, "stale-document");
@@ -317,6 +327,7 @@ async function enter(handle = null) {
     return refuse(err?.code || "load-failed", "blocked", { message: err?.message });
   }
   leases = prepared;
+  for (const [participant, lease] of pairs) leaseOf.set(participant, lease);
   commitModeFacts({ phase: "idle", reason: null });
   announceMode();
   // One announcement per plugin this entry loaded, after the mode change: a plugin is
@@ -459,7 +470,7 @@ async function leaveWithin(handle, deadline) {
       // A quiesce that never settles is the deadline's business: past it the exit fails
       // and every lease it already asked resumes, so the tab stays in edit rather than
       // stuck in `leaving`.
-      const answer = await Promise.race([Promise.resolve(lease.quiesce?.()), deadline.expired]);
+      const answer = await Promise.race([Promise.resolve(lease.quiesce?.({ reason: "exit" })), deadline.expired]);
       if (answer === EXPIRED) throw fault("the exit deadline passed while a lease quiesced", "timeout");
       // A refusal is a refusal whether it was thrown or answered.
       if (answer && answer.ok === false) {
@@ -480,8 +491,9 @@ async function leaveWithin(handle, deadline) {
   } finally {
     if (operation) transition.releaseOperation(operation);
   }
-  disposeInReverse(held);
+  disposeInReverse(held, { reason: "exit" });
   leases = [];
+  leaseOf.clear();
   initialSession = false;
   adoptedInitial = false;
   adopting = null;
@@ -506,6 +518,8 @@ async function leaveWithin(handle, deadline) {
 // the mode still committed — and leaves the running transition untouched.
 export function requestMode(target, handle = null) {
   if (target !== "edit" && target !== "view") throw new TypeError(`clay.modeLifecycle: unknown mode "${target}"`);
+  // An app swapping its editor holds the slot briefly: the switch runs right after it.
+  if (inFlight?.target === "swap") return inFlight.promise.then(() => requestMode(target, handle));
   if (inFlight) return inFlight.target === target ? inFlight.promise : { ok: false, mode: current(), code: "busy" };
   if (target === current()) return { ok: true, mode: current(), changed: false };
   if (isDraftMode || (target === "edit" && !canEdit)) return { ok: false, mode: current(), code: "not-allowed" };
@@ -524,6 +538,7 @@ export async function switchMode(target, plan) {
   // failed import is not kept: the next ask asks again.
   const decision = await import("./mode-switch.js").catch(() => null);
   if (!decision || !decision.liveAllowed(plan)) return null;
+  while (inFlight?.target === "swap") await inFlight.promise;
   // A transition already running answers for itself: it joins or refuses, and this call
   // touches nothing on the way there.
   if (inFlight || target === current()) return requestMode(target, plan);
@@ -535,10 +550,169 @@ export async function switchMode(target, plan) {
 // switches. The preboot queue is drained, prepared and enabled before input instead.
 export async function activateInitial() {
   if (current() === "view") return { ok: true, mode: "view", changed: false };
+  if (inFlight?.target === "swap") return inFlight.promise.then(() => activateInitial());
   if (inFlight) return inFlight.promise;
   const promise = enter().finally(() => {
     inFlight = null;
   });
   inFlight = { target: "edit", promise };
   return promise;
+}
+
+// ---- One app version's edit session, inside the running session (lib/app-versions.js) ----
+
+// Resolves once no entry, exit or app swap is running.
+export async function whenIdle() {
+  while (inFlight) {
+    try {
+      await inFlight.promise;
+    } catch {}
+  }
+}
+
+// Runs fn with the transition slot held, so an entry or exit asked for meanwhile waits for
+// it (requestMode) instead of running under a half-swapped app. The wait and the claim
+// share one synchronous step, so two holders never both take the slot.
+export async function holdTransitions(fn) {
+  while (inFlight) {
+    try {
+      await inFlight.promise;
+    } catch {}
+  }
+  let release;
+  const held = { target: "swap", promise: new Promise((resolve) => (release = resolve)) };
+  inFlight = held;
+  try {
+    return await fn();
+  } finally {
+    if (inFlight === held) inFlight = null;
+    release();
+  }
+}
+
+// Asks the live leases of these participants to stop taking input, last first, each within
+// the transition deadline. A refusal (thrown, answered or out of time) resumes the leases
+// already asked and is answered as it came.
+export async function quiesceParticipants(participants, detail) {
+  const asked = [];
+  for (const participant of [...participants].reverse()) {
+    const lease = leaseOf.get(participant);
+    if (!lease) continue;
+    asked.push(lease);
+    let timer = null;
+    const expired = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(EXPIRED), DEADLINE_MS);
+    });
+    let answer;
+    try {
+      answer = await Promise.race([Promise.resolve(lease.quiesce?.(detail)), expired]);
+    } catch (err) {
+      answer = { ok: false, code: err?.code || "pending-input" };
+    } finally {
+      clearTimeout(timer);
+    }
+    if (answer === EXPIRED) answer = { ok: false, code: "timeout" };
+    if (answer && answer.ok === false) {
+      for (const quiet of asked.reverse()) {
+        try {
+          quiet.resume?.();
+        } catch {}
+      }
+      return answer;
+    }
+  }
+  return { ok: true };
+}
+
+// Takes these participants out of the session and the roster, last first: their live leases
+// are disposed and a join still preparing is cancelled, so the next entry does not prepare
+// them. Synchronous, so the app version that owned them stops in one step.
+export function disposeParticipants(participants, detail) {
+  for (const participant of [...participants].reverse()) {
+    joining.get(participant)?.abort();
+    const at = roster.indexOf(participant);
+    if (at !== -1) roster.splice(at, 1);
+    const lease = leaseOf.get(participant);
+    if (!lease) continue;
+    leaseOf.delete(participant);
+    const index = leases.indexOf(lease);
+    if (index !== -1) leases.splice(index, 1);
+    try {
+      lease.dispose?.(detail);
+    } catch {}
+  }
+}
+
+// One participant into the running edit session, outside any entry: an app version that
+// started, or replaced the one before it, while the page edits. It never touches the boot's
+// session or the save baseline. The roster takes it, so the next entry prepares it again,
+// and its lease is recorded before `enable`, so an exit that follows disposes it. The
+// caller holds the transition slot; the deadline bounds the preparation.
+export async function joinParticipant(participant, reason = "load") {
+  if (current() === "view") return { ok: false, code: "not-editing" };
+  const holder = roster.find(({ id }) => id === participant.id);
+  if (holder && holder !== participant) {
+    return { ok: false, code: "duplicate-id", message: `another participant already uses the id "${participant.id}"` };
+  }
+  if (!holder) roster.push(participant);
+  const abort = new AbortController();
+  joining.set(participant, abort);
+  const joined = generation;
+  const context = {
+    generation,
+    destination: modeState().destination,
+    signal: abort.signal,
+    represented: null,
+    reader: null,
+    initial: false,
+    reason,
+    isCurrent: () => joined === generation && !abort.signal.aborted && current() !== "view" && roster.includes(participant),
+  };
+  let lease = null;
+  const drop = () => {
+    try {
+      lease?.dispose?.({ reason });
+    } catch {}
+  };
+  const preparing = (async () => {
+    lease = await participant.prepare(context);
+    if (lease?.ready) await lease.ready;
+  })();
+  let timer = null;
+  const expired = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(EXPIRED), DEADLINE_MS);
+  });
+  try {
+    if ((await Promise.race([preparing, expired])) === EXPIRED) {
+      abort.abort();
+      // What the preparation builds after the deadline belongs to no session.
+      preparing.then(drop, drop);
+      return { ok: false, code: "timeout", message: `"${participant.id}" took longer than ${DEADLINE_MS / 1000} seconds to open` };
+    }
+  } catch (err) {
+    abort.abort();
+    drop();
+    return { ok: false, code: err?.code || "load-failed", message: err?.message };
+  } finally {
+    clearTimeout(timer);
+    joining.delete(participant);
+  }
+  if (!lease) return { ok: true };
+  if (!context.isCurrent()) {
+    abort.abort();
+    drop();
+    return { ok: false, code: "stale-document", message: `"${participant.id}" opened for a session that ended` };
+  }
+  leases.push(lease);
+  leaseOf.set(participant, lease);
+  try {
+    lease.enable();
+  } catch (err) {
+    leases.splice(leases.indexOf(lease), 1);
+    leaseOf.delete(participant);
+    abort.abort();
+    drop();
+    return { ok: false, code: err?.code || "load-failed", message: err?.message };
+  }
+  return { ok: true };
 }

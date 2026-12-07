@@ -135,7 +135,7 @@ clay.start("reading-list", (app) => {
   const items = document.getElementById("items");
 ```
 
-`clay.start` runs the app after boot. When live sync runs a changed copy of the script, ClayJS stops the previous version (aborting `app.signal`, removing its editor UI, and stopping its `onSnapshot` hook and `clay.effect`) and starts the new one without a reload. ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app))
+`clay.start` runs the app once the plugins are ready, just before Sap draws the page and before `clay.ready` resolves. When live sync runs a changed copy of the script, ClayJS stops the previous version (aborting `app.signal`, removing its editor UI, and stopping its `onSnapshot` hook and `clay.effect`) and starts the new one without a reload. ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app))
 
 ```html
   const newId = (prefix) => prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -280,11 +280,11 @@ When the HTML file changes, live sync merges the saved file into every open tab 
 |---|---|
 | Text, elements, attributes, `persist` checkbox and field values, or the page's own `<style>` text | Updates right away in every open tab without a reload |
 | New `<script>` tag | Runs once after the merge |
-| Removed `<script>` tag | Leaves the page. When its app uses `app`, ClayJS stops the running version: it aborts `app.signal`, runs `app.cleanup`, removes `app.editorUI` elements, and stops the version's effects and snapshot hooks. Without `app`, its UI and listeners stay until a reload |
+| Removed `<script>` tag | Leaves the page. When its app uses `app`, ClayJS stops the running version: in edit mode it asks any open `app.editSession` editor to let go first, then aborts `app.signal`, runs `app.cleanup`, removes `app.editorUI` elements, and stops the version's effects and snapshot hooks. Without `app`, its UI and listeners stay until a reload |
 | Changed inline `<script>` | Runs again after the merge |
-| Changed app code inside `clay.start` | Starts the app's next version without a reload when the app uses `app` (`app.signal`, `app.cleanup`, or `app.editorUI`). ClayJS stops the running version and starts the new one. If the new code fails, ClayJS runs the previous code again with the same `app.memory` and shows a notice with the error. An app that never uses `app` keeps its old code and shows a notice asking for a reload |
+| Changed app code inside `clay.start` | Starts the app's next version without a reload when the app uses `app` (`app.signal`, `app.cleanup`, `app.editorUI`, or `app.editSession`). ClayJS stops the running version and starts the new one. If the new code fails, ClayJS runs the previous code again with the same `app.memory` and shows a notice with the error. An app that never uses `app` keeps its old code and shows a notice asking for a reload |
 | Change inside a separate `.js` or `.css` file | On HTML Clay, Hyperclay Local, and hyperclay.com (there, only files the page loads from its own site, directly or through an `import` or `@import`), a changed `.css` stylesheet reloads in place without a page reload. A changed classic `.js` script whose app uses `app` reloads and starts the app's next version (if the new file fails to load or throws before `clay.start`, the running version stays). Any other code file (a module script, a file a module imports, or a script whose app does not use `app`) shows a notice asking for a reload |
-| Editor UI (`clay="editor-ui"`, `app.editorUI(el)`) | Never touched by a merge. When an app swaps to a new version, ClayJS removes every element passed to `app.editorUI` so the new version can build fresh editor UI. While a pointer is down, an input method composition is open, or focus is inside the running version's editor UI, the swap waits up to 10 seconds, then moves focus, the typed value, and the selection to the control with the same `id` or `name` in the new editor UI |
+| Editor UI (`clay="editor-ui"`, `app.editorUI(el)`) | Never touched by a merge. When an app swaps to a new version, ClayJS removes every element passed to `app.editorUI` so the new version can build fresh editor UI. While a pointer is down, an input method composition is open, or focus is inside the running version's editor UI, the swap waits up to 10 seconds, then moves focus, the typed value, and the selection to the control with the same `id` or `name` in the new editor UI. An open editor from `app.editSession` waits with no time limit for a quiet moment and for `quiesce` to let go, then reopens in the same edit session with focus and the caret on the matching field (and lets go the same way before stopping when its script is removed) |
 
 `clay.start` turns each run of your script into a version of the app, stopping the old version before starting the new one ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)). Call `clay.start` at the top level of the script, after the `clay.js` script tag (or in a `<script type="module">`).
 
@@ -398,7 +398,7 @@ In Hyperclay Local and HTML Clay, an HTML file needs no special loading to work 
 
 ### 2.4 `clay.ready`
 
-`clay.ready` is a promise that resolves with `window.clay` once boot is done and every plugin that loads at boot has started; the late plugins ([Plugins that load late](#plugins-that-load-late)) arrive after it. `clay:ready` fires on `document` at the same moment. Before it resolves, members like `clay.save` and `clay.undo` do not exist. Start app code with `clay.start(...)`: it waits for `clay.ready` and swaps in a new version when the script changes ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)).
+`clay.ready` is a promise that resolves with `window.clay` once boot is done, every plugin that loads at boot has started, the first `clay.start` calls have run, and Sap has drawn the page; the late plugins ([Plugins that load late](#plugins-that-load-late)) arrive after it. `clay:ready` fires on `document` at the same moment. In a plain inline script, `await clay.ready` before using members like `clay.save` and `clay.undo`. Start app code with `clay.start(...)`: on first load it runs once the plugins are ready, just before Sap draws the page and before `clay.ready` resolves, and it swaps in a new version when the script changes ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)).
 
 `clay.plugins` is the frozen list of plugin names in the plan the loader resolved, late plugins included. It says what the page asked for, not what has finished loading.
 
@@ -603,6 +603,8 @@ Every page answers Cmd+Shift+E (Ctrl+Shift+E elsewhere) with `setMode` for a per
 `<html clay-mode-switch="live">` is the author's promise that every edit resource can be taken back. Without it, `setMode` takes the guarded reload: it saves, writes the receipt and reloads.
 
 A page registers participants with `clay.modeLifecycle.register(...)`, or before the loader runs through the `window.clay.modeParticipants` array, which survives the boot and is drained by the first entry.
+
+Inside `clay.start`, use `app.editSession(open, options)` instead, because it follows code changes without a reload ([An app with its own editor: app.editSession](https://clayjs.com/docs/guide/architecture/#an-app-with-its-own-editor-app-editsession)). `clay.modeLifecycle.register(...)` while idle in view mode and pushing onto `window.clay.modeParticipants` before ClayJS loads both keep working. `app.editSession` needs ClayJS 1.31 or later ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)).
 
 A participant is `{ id, order, prepare }`. `order` decides prepare order and defaults to `0`. `prepare(context)` returns a lease:
 
@@ -1411,7 +1413,7 @@ More engine rules:
 - A new or changed inline `<script>` in the frame runs once after the merge. Start app code with `clay.start` so a changed script replaces the running version instead of doubling its listeners ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)).
 - Window scroll is restored. Inner scroll containers are not, except the focused element's own.
 - The merge runs with the mutation hub, the dirty gate, and undo paused: incoming changes never autosave and never enter undo history. `clay.effect` re-runs after it through `clay:sync-applied`, which is how the examples re-render ([Reconciling in app code](https://clayjs.com/docs/guide/live-sync/#reconciling-in-app-code)).
-- For scripts, separate `.js` and `.css` files, and editor UI, see [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync) for what updates in place and what asks for a reload.
+- For scripts, separate `.js` and `.css` files, and editor UI, see [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync) for what updates in place and what asks for a reload. When an app has an open editor from `app.editSession`, a code change or a removed `<script>` waits for a quiet moment and asks the editor to let go without losing typed text before opening the new version's editor in place or stopping the app ([An app with its own editor: app.editSession](https://clayjs.com/docs/guide/architecture/#an-app-with-its-own-editor-app-editsession)).
 
 #### Declared attribute merges
 
@@ -2330,7 +2332,7 @@ store.append(fragment);
 
 ### 8.11 Starting the app
 
-Start the app with `clay.start`. It runs `fn(app)` after `clay.ready` and returns a promise. The first load starts version 1. When live sync runs a changed copy of the script, or a separate classic `.js` file reloads, that copy's `clay.start` call becomes the app's next version. ClayJS stops the running version and starts the new one without a reload.
+Start the app with `clay.start`. From ClayJS 1.31, `clay.start` runs `fn(app)` on first load once the plugins are ready, just before Sap draws the page and before `clay.ready` resolves, and returns a promise. Helpers, globals, and Sap formats defined in `fn` exist for the first paint, and on a page that opens in edit mode, an editor handed over with `app.editSession` is already open when `clay.ready` resolves. Calls made after boot run at once. The first load starts version 1. When live sync runs a changed copy of the script, or a separate classic `.js` file reloads, that copy's `clay.start` call becomes the app's next version. ClayJS stops the running version and starts the new one without a reload. An older ClayJS runs `fn` only after the page has started and passes `clay` itself, so an app that uses `app` needs ClayJS 1.31 or later. HTML Clay and Hyperclay Local serve their bundled ClayJS for `clayjs.com/v1` links, so a page opened in a desktop app that has not updated gets the older one.
 
 ```js
 clay.start("board", (app) => {
@@ -2347,11 +2349,11 @@ clay.start("board", (app) => {
 });
 ```
 
-Only an app that uses `app` (`app.signal`, `app.cleanup`, or `app.editorUI`) is replaced in place. Without one of those, ClayJS cannot remove the old version's listeners, so the tab keeps its old code and shows a notice asking for a reload. Removing a `<script>` tag also stops its app when the app uses `app`.
+Only an app that uses `app` (`app.signal`, `app.cleanup`, `app.editorUI`, or `app.editSession`) is replaced in place. Without one of those, ClayJS cannot remove the old version's listeners, so the tab keeps its old code and shows a notice asking for a reload. Removing a `<script>` tag also stops its app when the app uses `app`.
 
 - **Call `clay.start` at the top level, after `clay.js`.** Never call it inside a `load` or `DOMContentLoaded` listener or `clay.ready.then`, because ClayJS can tell which script made the call only while that script runs. Place a classic script after the `clay.js` tag, or use `<script type="module">` (each run of a changed module is also the app's next version).
 - **Pass `{ signal: app.signal }` to listeners.** Stopping a version aborts `app.signal`, so the browser removes every listener registered with it.
-- **Wrap version chrome in `app.editorUI(el)`.** It marks `el` as editor UI (`clay="editor-ui"`, never saved), removes it when the version stops, and returns `el`. While a pointer is down, an input method composition is open, or focus is inside the running version's editor UI, the swap waits up to 10 seconds. It then moves focus, the typed value, and the selection to the control with the same `id` or `name` in the new version's editor UI.
+- **Wrap version chrome in `app.editorUI(el)`.** It marks `el` as editor UI (`clay="editor-ui"`, never saved), removes it when the version stops, and returns `el`. When the app has no `app.editSession` editor open, the swap waits up to 10 seconds while a pointer is down, an input method composition is open, or focus is inside the running version's editor UI. It then moves focus, the typed value, and the selection to the control with the same `id` or `name` in the new version's editor UI. When the app's `app.editSession` editor is open in edit mode, focus in editor UI does not hold the swap, a pointer or composition holds it with no time limit, and focus and the caret move without copying the typed value ([An app with its own editor: app.editSession](https://clayjs.com/docs/guide/architecture/#an-app-with-its-own-editor-app-editsession)).
 - **Register other teardown with `app.cleanup(fn)`.** Cleanup functions run last one first when the version stops, or at once if it already stopped. Stopping a version also stops the `clay.effect`, `clay.onSnapshot`, and `clay.addDocumentTransform` registrations made while its function ran (or given `{ signal: app.signal }`).
 - **Keep cross-version state on `app.memory`.** Every version of the app in this tab shares one `app.memory` object:
 
@@ -2364,10 +2366,44 @@ clay.start("board", (app) => {
 
 - **Keep declarations inside the function.** A changed copy of a classic script that repeats a top-level `let`, `const`, or `class` does not run at all because the browser refuses to declare the name twice. The previous version keeps running and a notice shows the browser's error. Put declarations inside `fn`, or use a module script.
 - **Read `app.signal` before the first `await`.** In an `async` start function, the version does not count as using `app` until it reads `app.signal` ([`clay.ready`](https://clayjs.com/docs/guide/loading/#clay-ready)).
+- **First-run timing.** During the first run, `clay.ready` has not resolved, `clay:ready` has not fired, and Sap has not drawn the page yet. An `async` start function may `await clay.ready`. ClayJS never waits for an `async` start function to finish before drawing.
 
-When the new code throws while starting, or its promise rejects while it is the running version, ClayJS stops it, runs the previous code again with the same `app.memory`, and shows a notice with the error. If the previous code fails too, the notice says nothing is running and offers a reload.
+On first load, a start function that throws does not stop the page from loading; the promise `clay.start` returned rejects with the error. On a swap, when the new code throws while starting, or its promise rejects while it is the running version, ClayJS stops it, runs the previous code again with the same `app.memory`, and shows a notice with the error. If the previous code fails too, the notice says nothing is running and offers a reload.
 
 The name in `clay.start(name, fn)` is optional. Unnamed calls share one name, so a page with several app scripts gives each app its own name. A second call with the same name from a different script is ignored with a console warning in edit mode.
+
+#### 8.11.1 An app with its own editor: app.editSession
+
+An app with its own editor, such as a text editor or a card editor, hands ClayJS the function that opens it: `app.editSession(open, options)`. ClayJS calls `open(context)` each time the person enters edit mode, and right away when the app starts or its code changes while the page is already in edit mode. `open` returns `{ ready?, enable(), quiesce(detail), resume(), dispose(detail) }`, the same lease shape `prepare` returns in [Switching without a reload: clay-mode-switch="live"](https://clayjs.com/docs/guide/edit-mode/#switching-without-a-reload-clay-mode-switch-live), or `null` when there is nothing to open.
+
+```js
+clay.start("notes", (app) => {
+  const host = document.getElementById("editor"); // <div id="editor" clay="freeze">
+
+  app.editSession((context) => {
+    const editor = createEditor(host);
+    return {
+      enable: () => editor.open(context.reason),
+      quiesce: () => {
+        if (editor.hasPendingInput()) return { ok: false };
+      },
+      resume: () => editor.resume(),
+      dispose: () => {
+        editor.destroy();
+        host.replaceChildren();
+      },
+    };
+  });
+});
+```
+
+- **Reasons.** `context.reason` says why `open` ran: `"enter"` (the person entered edit mode), `"load"` (the app started while the page was already editing), or `"code-changed"` (a new version of the app's code started while editing). `quiesce` and `dispose` receive `{ reason }` with `"exit"` (leaving edit mode), `"code-changed"`, or `"script-removed"` (the app's script left the page).
+- **Options and errors.** `options.id` defaults to the app's name (`"app"` for an unnamed `clay.start`), and ids starting with `"clay:"` are reserved. `options.order` defaults to `1000`, so the app's editor opens after ClayJS's own editors and closes before them. The call returns nothing. It throws a `TypeError` when `open` is not a function, when `id` is empty or starts with `"clay:"`, or when another running app already uses that `id`.
+- **Version lifetime.** The edit session belongs to that version of the app. A start function that throws after calling `app.editSession` leaves no editor registered. When the version stops, ClayJS closes its editor first, before aborting `app.signal`, running `app.cleanup` functions, and removing `app.editorUI` elements.
+- **Where the editor's DOM lives.** What `open` builds in the page counts as an edit unless it sits in a region that never saves (`clay="freeze"`) or in editor UI (`clay="editor-ui"`, `app.editorUI`). This matters most after a code change while editing, because the new editor opens after the page's save baseline was taken.
+- **15 second open deadline.** Opening an editor has the same 15 second deadline an edit entry has. An editor that takes longer is closed, an error is logged, and the page stays in edit mode. Never wait for `clay.ready` inside `open`: it would wait for itself until the 15 second deadline.
+- **Code changes while editing.** ClayJS waits with no time limit for a quiet moment (no pointer pressed, no input method composition open, and no mode switch running), then calls `quiesce({ reason: "code-changed" })` on the old editor. Focus inside the app's editor UI does not hold the change: ClayJS asks the editor right away, and the editor's own `quiesce` answer protects typing. If the editor still holds typing it cannot hand over yet, it answers `{ ok: false }`. ClayJS then calls `resume()` and asks again at the person's next pause (pointer up, composition end, or focus moving) or after one second, with no time limit, so no typed text is lost. Once the editor lets go, ClayJS disposes it, stops the old version, starts the new one, and opens the new version's editor in the same edit session with no reload and the save state unchanged. Focus and the caret move to the matching field in the new editor or editor UI (same `id`, else same `name`, else the same unsent field of the same record, else the same tag and `aria-label`). No field's text is copied into the new editor, including fields in the app's editor UI: the new editor opens on the saved record, which already holds every character. If the new version fails to start, or its editor fails to open, ClayJS runs the previous code again with its editor open and shows the `"kept"` notice. Leaving edit mode while a swap runs waits for the swap instead of failing.
+- **Script removed while editing.** When the app's script is removed from the page while editing, ClayJS waits for the same quiet moment first, calls `quiesce({ reason: "script-removed" })` with the same waiting until the editor lets go, and then stops the app.
 
 ### 8.12 File size and record limits
 
@@ -2981,7 +3017,7 @@ Each check names the clayjs test that proves the library side.
 | A changed inline script runs again after a merge, and top-level `let`, `const`, or `class` in a classic script fails to redeclare | [What a merge does](https://clayjs.com/docs/guide/live-sync/#what-a-merge-does), [Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app) |
 | UI a script built stays stale after a merge unless `clay.effect` draws it | [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync) |
 | A removed script tag leaves its UI and listeners until a reload unless its app uses `app` | [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync) |
-| Changed app code inside `clay.start` asks for a reload unless the app reads `app.signal` (before the first `await`) or calls `app.cleanup` or `app.editorUI` | [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync), [Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app) |
+| Changed app code inside `clay.start` asks for a reload unless the app reads `app.signal` (before the first `await`) or calls `app.cleanup`, `app.editorUI`, or `app.editSession` | [Your code and live sync](https://clayjs.com/docs/guide/model/#your-code-and-live-sync), [Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app) |
 | Same-key JSON edits under `merge`: incoming wins, yours goes to the notice | [Regions and JSON under sync](https://clayjs.com/docs/guide/live-sync/#regions-and-json-under-sync) |
 | Two tabs changing one shared `data-*` attribute (labels, a counter) conflict unless a container declares `merge-tokens` or `merge-max` | [Declared attribute merges](https://clayjs.com/docs/guide/live-sync/#declared-attribute-merges) |
 | Rewriting the record at boot makes incoming frames hold | [Focus, typing and long-running editors](https://clayjs.com/docs/guide/live-sync/#focus-typing-and-long-running-editors) |

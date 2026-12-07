@@ -46,6 +46,6 @@ test("the failed-boot retry path is the same in both bootstraps", () => {
 
 test("clay.start is the same in both bootstraps", () => {
   const start = "if (!clay.start) {";
-  const end = "return wait();";
+  const end = "      return wait();\n    };\n  }";
   expect(piece(standalone, start, end)).toBe(piece(clayjs, start, end));
 });
