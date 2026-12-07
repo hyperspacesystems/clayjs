@@ -94,8 +94,9 @@ test("carries the core, every plugin and every satellite", () => {
   // 9.15 MB for the visitor menu's New, Duplicate and Previous, the intro's storage rescue card and
   // the re-vendored hypercms and sapjs (2026-11-25, 9.06 MB measured on the box).
   // 9.3 MB for the SEO sheet's Share image section, with its seven starter designs and the card
-  // renderer (2026-12-05, 9.22 MB measured on the box).
-  expect(bundle.length).toBeLessThan(9_300_000);
+  // renderer (2026-12-05, 9.22 MB measured on the box), then to 9.33 MB for sapjs 0.12.0's
+  // larger core (2026-12-07, 9,330,590 measured).
+  expect(bundle.length).toBeLessThan(9_330_688);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the
