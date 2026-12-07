@@ -197,6 +197,21 @@ test("the supplement preloads the presence store its edit half fetches", async (
   expect(supplement.entries["sync/presence-store.js"]).toBe(entry);
 });
 
+// clay.start asks the version registry off the boot path (src/loader.js) and live sync
+// loads it as it evaluates, both through a dynamic import no static closure sees: the
+// supplement's own list is the only preload the app versions chunk gets before ready.
+test("the supplement preloads the app versions chunk a boot's clay.start fetch reaches", async () => {
+  const supplement = await runtimeOf(built.manifest.edit);
+  const loader = built.manifest.entries["loader.js"];
+  const entry = built.manifest.entries["lib/app-versions.js"];
+
+  expect(entry).toBeTruthy();
+  expect(built.manifest.files[loader].dynamicImports).toContain(entry);
+  expect(built.manifest.files[loader].imports).not.toContain(entry);
+  expect(supplement.editBootImports).toContain("lib/app-versions.js");
+  expect(supplement.entries["lib/app-versions.js"]).toBe(entry);
+});
+
 // A reader downloads the main manifest and nothing else, so every path its plan can
 // name has to preload from it, and so does every import that plan reaches. The paths
 // only an editor asks for live in the supplement the bootstrap fetches when the page
