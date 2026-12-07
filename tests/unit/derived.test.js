@@ -84,3 +84,28 @@ test("afterDerivedMount waits for the engine's first pass on a page with an app,
   afterDerivedMount(after, 1000);
   expect(after).toHaveBeenCalledTimes(1);
 });
+
+test("isDerivedChange: what a mount: handler draws inside its element is never an edit", () => {
+  document.body.innerHTML = `<main sap><div id="m" mount:chart><svg id="s"><g id="g"></g></svg></div><ul id="u" mount:sortable><li item data-id="a"></li></ul><p id="q"></p></main><div id="o" mount:chart><i id="oi"></i></div>`;
+  const { isDerivedChange } = derivedLib;
+  const $ = (id) => document.getElementById(id);
+  expect(isDerivedChange({ type: "add", element: $("s"), parent: $("m") })).toBe(true);
+  expect(isDerivedChange({ type: "remove", element: $("g"), parent: $("s") })).toBe(true);
+  expect(isDerivedChange({ type: "attribute", element: $("g"), attribute: "transform" })).toBe(true);
+  expect(isDerivedChange({ type: "characterData", element: $("g") })).toBe(true);
+  expect(isDerivedChange({ type: "attribute", element: $("m"), attribute: "data-x" })).toBe(false);
+  expect(isDerivedChange({ type: "add", element: $("q"), parent: $("q").parentElement })).toBe(false);
+  expect(isDerivedChange({ type: "add", element: $("u").firstElementChild, parent: $("u") })).toBe(false);
+  expect(isDerivedChange({ type: "add", element: $("oi"), parent: $("o") })).toBe(false);
+  // A handler tears down a node inside its old drawing, then replaces the drawing.
+  const old = $("s");
+  const g = $("g");
+  old.removeChild(g);
+  $("m").replaceChildren();
+  expect(isDerivedChange({ type: "remove", element: g, parent: old })).toBe(true);
+  // A removal from the page itself is still an edit.
+  const q = $("q");
+  const parent = q.parentElement;
+  q.remove();
+  expect(isDerivedChange({ type: "remove", element: q, parent })).toBe(false);
+});

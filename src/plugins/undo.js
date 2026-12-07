@@ -6,7 +6,7 @@
 import { undo } from '../vendor/hyper-undo.vendor.js'
 import { isEditMode, startsAtImport } from '../core/is-edit-mode.js'
 import { isTabLocalAttr } from '../lib/root-attrs.js'
-import { isDerivedAttr } from '../lib/derived.js'
+import { isDerivedAttr, insideDrawing, drawingHosts } from '../lib/derived.js'
 import { PERSIST } from '../lib/attr-aliases.js'
 import { isGestureItem, isRuntimeAttribute } from '../lib/undo/capture-move.js'
 import { gateMarkDirty } from '../lib/dirty-gate.js'
@@ -85,9 +85,9 @@ const withTabLocal = (opts = {}) => {
   const own = opts.ignoreAttribute
   return {
     ...opts,
-    ignoreAttribute: (name, target, host) => pageIgnored.has(name) || isTabLocalAttr(name, target) || isDerivedAttr(target, name, host) || isRuntimeAttribute(name, target) || (own ? own(name, target, host) : false),
+    ignoreAttribute: (name, target, host) => pageIgnored.has(name) || isTabLocalAttr(name, target) || isDerivedAttr(target, name, host) || insideDrawing(target?.parentNode) || isRuntimeAttribute(name, target) || (own ? own(name, target, host) : false),
     isProtected: opts.isProtected || keepsOwnHistory,
-    ignoreNode: opts.ignoreNode || isGestureItem,
+    ignoreNode: (node) => (opts.ignoreNode || isGestureItem)(node) || insideDrawing(node?.parentNode),
     durableForm: opts.durableForm || durableFormOf,
   }
 }
@@ -405,7 +405,7 @@ const announceSession = () => {
 }
 
 function ownership() {
-  return { started: false, admitted: false, subscriptions: [] }
+  return { started: false, admitted: false, subscriptions: [], untrack: [] }
 }
 
 const isStale = (context) => {
@@ -442,6 +442,9 @@ function undoLease(record) {
         holdReplay: () => holds.size > 0,
         ...(recording ? { recording } : {}),
       }))
+      // What a mount: handler draws is never an undo step: its element is tracked as
+      // content whose value never changes.
+      for (const el of drawingHosts()) record.untrack.push(undo.trackContent(el, { read: () => '', write: () => {} }))
       for (const type of ['undo', 'redo']) {
         undo.on(type, afterReplay)
         record.subscriptions.push({ type, handler: afterReplay })
@@ -473,6 +476,7 @@ function undoLease(record) {
       if (!record.started) return
       record.started = false
       for (const { type, handler } of record.subscriptions.splice(0)) undo.off(type, handler)
+      for (const untrack of record.untrack.splice(0)) untrack()
       undo.stop()
       announceChange()
       announceSession()

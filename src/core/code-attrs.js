@@ -5,7 +5,7 @@
 export const ACTIVE_ATTR_FORMS = [
   'on', 'inert-on', 'editmode:on', 'hx-', 'data-hx-', 'x-', '@', ':', 'v-',
   'data-on-', 'data-on:', 'data-init', 'data-effect', 'calc:', 'text:', 'attr:',
-  'class:', 'css:', 'set:', 'move:', 'sort:', 'trigger-',
+  'class:', 'css:', 'set:', 'move:', 'sort:', 'trigger-', 'from:', 'mount:', 'with:', 'bind:',
 ];
 export const ACTIVE_EXACT_ATTRS = new Set(['srcdoc', 'editmode:resource']);
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -14,7 +14,7 @@ export const ACTIVE_ATTR = new RegExp(
 );
 export const SAP_ATTRS = new Set([
   'sap', 'text', 'show', 'effect', 'invalid', 'confirm', 'detail',
-  'each', 'key', 'bind', 'scope', 'state', 'items', 'plugins',
+  'each', 'key', 'bind', 'scope', 'state', 'items', 'plugins', 'use',
 ]);
 export const ACTIVE_TAGS = new Set(['iframe', 'frame', 'object', 'embed', 'base', 'link']);
 // The keys of a page tool's artifact whose strings run: its javascript and html, and

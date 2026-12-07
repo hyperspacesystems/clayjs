@@ -1,4 +1,4 @@
-import { ownsAttr, paintsOf, stripPaints, eachPainted } from "../vendor/sap-ownership.vendor.js";
+import { ownsAttr, paintsOf, stripPaints, eachPainted, insideHandlerDrawing, handlerOwnsInside } from "../vendor/sap-ownership.vendor.js";
 import { bootPhase } from "../core/boot-phase.js";
 import { ownedRootsIn } from "./owned-regions.js";
 
@@ -16,6 +16,20 @@ import { ownedRootsIn } from "./owned-regions.js";
 export const isDerivedAttr = (el, name, host = null) => ownsAttr(el, name, host);
 
 export const ownsDerivedText = (el) => !!el && el.nodeType === 1 && !!paintsOf(el)?.text;
+
+/** True when node sits inside what a sapjs mount: handler draws: the handler's, never an edit. */
+export const insideDrawing = (node) => insideHandlerDrawing(node);
+
+/** The elements in root whose insides a sapjs mount: handler draws. */
+export function drawingHosts(root = document) {
+  const out = [];
+  for (const app of root.querySelectorAll("[sap]")) {
+    for (const el of [app, ...app.querySelectorAll("*")]) {
+      if ([...el.attributes].some((a) => a.name.startsWith("mount:")) && insideHandlerDrawing(el.firstChild || el) && handlerOwnsInside(el)) out.push(el);
+    }
+  }
+  return out;
+}
 
 /** Remove every painted value from a detached tree, in place. Never the live page. */
 export const stripDerived = (root) => stripPaints(root);
@@ -86,6 +100,12 @@ export function isDerivedChange(change) {
     } else if (change.type === "characterData") {
       derived = ownsDerivedText(el);
     }
+    // The element's own attributes are the file's; everything under it is the handler's.
+    if (!derived) derived = insideHandlerDrawing(change.type === "attribute" ? el.parentElement : (change.parent || el));
+    // A change inside a subtree already taken off the page (a handler tearing down its
+    // old drawing) changes nothing the page holds.
+    const at = change.parent || el;
+    if (!derived && at.isConnected === false && el.isConnected === false) derived = true;
   }
   change.__derived = derived;
   return derived;

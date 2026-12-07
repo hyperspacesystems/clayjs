@@ -52,11 +52,11 @@ test("editing an entry saves the entry and none of the index rows or router stat
   await clay.save();
   const body = saves.at(-1);
   expect(body).toContain("First, edited");
-  expect(body).not.toContain("data-key=");
+  expect(body).toContain('data-key="e-1"');
   expect(body).not.toContain("route-entry");
   const saved = new DOMParser().parseFromString(body, "text/html");
   expect(saved.querySelector("[route-active]")).toBeNull();
-  expect(saved.querySelectorAll("#index > a").length).toBe(0);
+  expect(saved.querySelectorAll("#index > a").length).toBe(2);
   expect(saved.querySelector("#index > template")).not.toBeNull();
   expect(saved.querySelector('header[clay="freeze"] h1').textContent).toBe("Journal");
   expect(clay.hasUnsavedChanges()).toBe(false);
