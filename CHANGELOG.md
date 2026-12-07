@@ -136,6 +136,32 @@
 
 ## [Unreleased]
 
+## [1.31.0] - 2026-12-07
+
+### Added
+- `clay.start(name, fn)` runs an app's first code before the page draws and passes `fn` an app handle.
+- `app.editSession(open, { id, order })` opens an app's own editor in edit mode, and it stays open across code changes without a reload.
+- `app.signal` aborts when the app's code is replaced, so what the old version started stops with it: listeners added with `{ signal }`, `clay.effect`, `onSnapshot` and `addDocumentTransform` hooks, and editor UI made with `app.editorUI`.
+- `clay.use` lets a page use the powers a host or an app brings to it.
+- Live code swap: a changed copy of an app's script runs its new version in open tabs, with no reload.
+- A Share image section in the SEO sheet, with seven starter designs to step through, a card photo, a headline you type over, and an HTML and CSS editor.
+- The Share image section previews the card live and shows the host's render status.
+- An Install as app item in the menu installs the HTML file app.
+
+### Changed
+- `clay.start` now runs before the page draws and hands the callback an app handle. On an older ClayJS the callback runs after the page has started and receives `clay` itself.
+- A changed stylesheet reloads in place.
+- A code swap waits while a pointer is held down.
+- If a swapped-in app script throws, the old version keeps running and a notice shows the error.
+- A changed script that no app adopted shows a notice with Reload. Reload saves first and refuses while there is unsaved work, and a hidden tab with nothing unsaved reloads before it is shown again.
+- SapJS 0.12: rows saved in the file stay out of merges, and a drawing made by `mount:` stays out of undo.
+- The code attribute list (`clay-codeset-v3`) counts `use`, `bind:`, `with:`, `from:` and `mount:`.
+- An app's stored data is kept by its app id, so renaming an app keeps what it stored.
+
+### Fixed
+- A tab no longer takes its own save back through live sync, so a save does not come back as another person's change.
+- The Scoreboard share image design counts a page's item records as well as `data-item`, and hides a number with no matches instead of showing 0.
+
 ## [1.30.0] - 2026-11-28
 
 ### Added
