@@ -181,7 +181,7 @@ export async function hostVersions() {
   return meta.document?.versions === true;
 }
 
-const HOST_ACTIONS = ["codeEditor", "versions", "duplicate", "reveal", "open", "commands", "export", "newDocument", "installApp", "openApp"];
+const HOST_ACTIONS = ["codeEditor", "versions", "duplicate", "reveal", "open", "commands", "agent", "export", "newDocument", "installApp", "openApp"];
 
 function httpUrl(value) {
   if (typeof value !== "string" || !value) return null;
@@ -214,7 +214,13 @@ export async function hostActions() {
       continue;
     }
     const post = httpUrl(block[name]?.post);
-    if (post && post.origin === location.origin) actions[name] = { post: post.href };
+    if (post && post.origin === location.origin) {
+      const entry = { post: post.href };
+      if (typeof block[name]?.label === "string" && block[name].label) {
+        entry.label = block[name].label;
+      }
+      actions[name] = entry;
+    }
   }
   return actions;
 }

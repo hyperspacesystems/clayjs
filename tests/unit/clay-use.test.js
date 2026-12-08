@@ -109,3 +109,61 @@ test("live-room is null on a host without ordered rooms, even with the plugin lo
   window.clay = { liveRoom: room };
   expect(await withRooms.use("live-room")).toBe(room);
 });
+
+// A fresh clay.use whose host advertises the given `document.actions` block.
+async function freshUseWithActions(actions) {
+  jest.resetModules();
+  const meta = actions === undefined
+    ? { spec: 1, extensions: [] }
+    : { spec: 1, extensions: [], document: { actions } };
+  global.fetch = jest.fn(async () => ({
+    ok: true,
+    text: async () => JSON.stringify(meta),
+  }));
+  return import("../../src/core/use.js");
+}
+
+// Guards: a page that offers "Ask the agent" only when clay.use("agent") is
+// non-null stays quiet on a host that advertises no agent action. Bug that fails
+// it: warning about an unknown feature, or answering with a stub the page would
+// call and fail on.
+test("agent is null without a warning when the host names no agent action", async () => {
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const none = await freshUseWithActions(undefined);
+    expect(await none.use("agent")).toBeNull();
+
+    const other = await freshUseWithActions({ open: { post: location.origin + "/_/open/tok" } });
+    expect(await other.use("agent")).toBeNull();
+
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Guards: a host cannot point the page at another origin to carry the notice.
+// Bug that fails it: handing back a handle for a cross-origin post URL.
+test("agent is null when the agent action posts to another origin", async () => {
+  const { use } = await freshUseWithActions({
+    agent: { post: "http://elsewhere.localhost:1/_/agent/tok", label: "Claude Code" },
+  });
+  expect(await use("agent")).toBeNull();
+});
+
+// Guards: a bound page gets exactly a way to notify, named for the agent that
+// holds the session, and no way to enumerate sessions. Bug that fails it:
+// exposing a list of sessions, or dropping the host's label.
+test("agent offers notify, bound and the host's label, with no list", async () => {
+  const { use } = await freshUseWithActions({
+    agent: { post: location.origin + "/_/agent/tok", label: "Claude Code" },
+  });
+  const agent = await use("agent");
+
+  expect(Object.isFrozen(agent)).toBe(true);
+  expect(agent.available).toBe(true);
+  expect(agent.bound).toBe(true);
+  expect(agent.label).toBe("Claude Code");
+  expect(typeof agent.notify).toBe("function");
+  expect("list" in agent).toBe(false);
+});

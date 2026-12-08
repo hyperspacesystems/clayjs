@@ -1,6 +1,6 @@
 import { hostActions, hostSupports } from "./host-meta.js";
 
-const HOST_FEATURES = new Set(["wire", "ai-edit", "data", "live-room", "open"]);
+const HOST_FEATURES = new Set(["wire", "ai-edit", "data", "live-room", "open", "agent"]);
 const APP_POWERS = new Set(["app", "ai", "notifications", "clipboard", "shortcuts", "menu-bar", "always-on-top", "files", "full-access"]);
 const warned = new Set();
 
@@ -50,6 +50,11 @@ async function feature(name) {
       const action = (await hostActions()).open;
       if (!action?.post) return null;
       return (await import("./page-open.js")).pageOpen(action.post);
+    }
+    case "agent": {
+      const action = (await hostActions()).agent;
+      if (!action?.post) return null;
+      return (await import("./page-agent.js")).pageAgent(action);
     }
   }
   return null;
