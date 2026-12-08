@@ -26,7 +26,7 @@ const blobText = (blob) => new Promise((resolve, reject) => {
 test("the conformance fixtures are all here", () => {
   expect(Array.isArray(CASES)).toBe(true);
   expect(CASES.length).toBeGreaterThan(0);
-  expect(CASES.length).toBe(18);
+  expect(CASES.length).toBe(33);
 });
 
 for (const { name, input, expected } of CASES) {

@@ -88,5 +88,80 @@
     "name": "no-markers-at-all",
     "input": "<body>\n  <p>Hello</p>\n</body>\n",
     "expected": "<body>\n  <p>Hello</p>\n</body>\n"
+  },
+  {
+    "name": "analytics-plugin-among-others",
+    "input": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=cms,analytics,indicator\" defer></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=cms,indicator\" defer></script>\n</head>\n"
+  },
+  {
+    "name": "analytics-plugin-only-plugin",
+    "input": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=analytics\"></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js\"></script>\n</head>\n"
+  },
+  {
+    "name": "analytics-plugin-encoded-comma",
+    "input": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=analytics%2Ccms&amp;v=2\"></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=cms&amp;v=2\"></script>\n</head>\n"
+  },
+  {
+    "name": "analytics-plugin-only-plugin-more-params",
+    "input": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=analytics&amp;v=2\"></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?v=2\"></script>\n</head>\n"
+  },
+  {
+    "name": "analytics-plugin-last-param",
+    "input": "<head>\n  <script src=\"/js/clay.min.js?v=2&plugins=cms%2Canalytics\"></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"/js/clay.min.js?v=2&plugins=cms\"></script>\n</head>\n"
+  },
+  {
+    "name": "standalone-analytics-bundle",
+    "input": "<body>\n  <p>Keep</p>\n  <script src=\"https://clayjs.com/v1/analytics.js\" defer></script>\n</body>\n",
+    "expected": "<body>\n  <p>Keep</p>\n</body>\n"
+  },
+  {
+    "name": "relative-analytics-bundle-only-marker",
+    "input": "<body>\n  <script src=\"/_/analytics.js?v=1\"></script>\n  <p>Keep</p>\n</body>\n",
+    "expected": "<body>\n  <p>Keep</p>\n</body>\n"
+  },
+  {
+    "name": "injected-site-analytics-tag",
+    "input": "<body>\n  <p>Keep</p>\n  <script data-clay-analytics src=\"/_/analytics.js?v=1.30.0\" defer clay=\"no-save no-snapshot no-watch no-copy\"></script>\n</body>\n",
+    "expected": "<body>\n  <p>Keep</p>\n</body>\n"
+  },
+  {
+    "name": "analytics-lookalikes-kept",
+    "input": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=analytics-lite\"></script>\n  <script src=\"/js/my-analytics.js\"></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=analytics-lite\"></script>\n  <script src=\"/js/my-analytics.js\"></script>\n</head>\n"
+  },
+  {
+    "name": "data-clay-analytics-on-non-script-kept",
+    "input": "<body data-clay-analytics>\n  <p>Keep</p>\n</body>\n",
+    "expected": "<body data-clay-analytics>\n  <p>Keep</p>\n</body>\n"
+  },
+  {
+    "name": "analytics-plugin-spaces-around-comma",
+    "input": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=cms, analytics\"></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=cms\"></script>\n</head>\n"
+  },
+  {
+    "name": "analytics-plugin-leading-with-space",
+    "input": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=analytics, cms\"></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=cms\"></script>\n</head>\n"
+  },
+  {
+    "name": "analytics-plugin-duplicate-tokens-with-space",
+    "input": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=analytics, analytics\"></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js\"></script>\n</head>\n"
+  },
+  {
+    "name": "analytics-plugin-duplicate-params",
+    "input": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js?plugins=analytics&plugins=analytics\"></script>\n</head>\n",
+    "expected": "<head>\n  <script src=\"https://clayjs.com/v1/clay.js\"></script>\n</head>\n"
+  },
+  {
+    "name": "third-party-analytics-bundle-kept",
+    "input": "<body>\n  <script src=\"https://other.example/v1/analytics.js\"></script>\n  <p>Keep</p>\n</body>\n",
+    "expected": "<body>\n  <script src=\"https://other.example/v1/analytics.js\"></script>\n  <p>Keep</p>\n</body>\n"
   }
 ]
