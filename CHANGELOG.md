@@ -136,6 +136,11 @@
 
 ## [Unreleased]
 
+## [1.31.1] - 2026-12-07
+
+### Changed
+- No user-facing changes.
+
 ## [1.31.0] - 2026-12-07
 
 ### Added
