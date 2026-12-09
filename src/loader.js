@@ -424,6 +424,8 @@ function attachPluginMember(path, mod, namespaces = loaded) {
     clay.like = mod.like;
   } else if (path === "plugins/comments.js") {
     clay.comments = mod.comments;
+  } else if (path === "plugins/newsletter.js") {
+    clay.newsletter = mod.newsletter;
   } else if (path === "live-room/client.js") {
     clay.liveRoom = mod.liveRoom;
   } else if (path === "plugins/wire.js") {
