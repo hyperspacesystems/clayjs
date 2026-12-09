@@ -32,10 +32,10 @@ function clayTokensOf(node) {
 // Site analytics never travels with a copy: the platform's injected tag (data-clay-analytics), a
 // standalone analytics bundle, and the `analytics` plugin on the clay.js tag all go. The plugin is
 // cut out of the src attribute's own bytes, so the rest of the tag and the file stay as written.
-const CLAY_SRC = /\bclay(?:\.min)?\.js\?/;
+const CLAY_SRC = /\bclay(?:\.(?:min|standalone))?\.js\?/;
 const ANALYTICS_ATTR = "data-clay-analytics";
 // Matches standalone ClayJS/Hyperclay analytics bundles without catching unrelated third-party scripts.
-const ANALYTICS_BUNDLE = /^(?:(?:https?:)?\/\/(?:(?:[\w-]+\.)?clayjs\.com\/v1|(?:[\w-]+\.)?hyperclay\.com\/_)|\/_)\/analytics\.js(?:[?#][^\s]*)?$/i;
+const ANALYTICS_BUNDLE = /^(?:(?:https?:)?\/\/(?:(?:[\w-]+\.)?clayjs\.com\/v\d+|[^/\s]+\/_)|\/_)\/analytics\.js(?:[?#][^\s]*)?$/i;
 const ATTR_PARTS = /^([^=]+=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]*))$/;
 const PLUGINS_PARAM = /(\?|&amp;|&)(plugins)=([^&#]*)/gi;
 const PLUGIN_SEPARATOR = /,|%2C/i;

@@ -67,6 +67,15 @@ test("a feature list keeps the conditional region and still drops the unconditio
   expect(stripCopyContent(html, ["forms"])).toBe('<body>\n</body>\n');
 });
 
+test("a copy drops the analytics plugin from a standalone clay bundle as well as clay.js and clay.min.js", () => {
+  const html =
+    '<head>\n  <script src="https://clayjs.com/v1/clay.standalone.js?plugins=analytics"></script>\n  <script src="https://clayjs.com/v1/clay.min.js?plugins=analytics,comments"></script>\n  <script src="https://mysite.example/_/analytics.js"></script>\n</head>\n';
+  const expected =
+    '<head>\n  <script src="https://clayjs.com/v1/clay.standalone.js"></script>\n  <script src="https://clayjs.com/v1/clay.min.js?plugins=comments"></script>\n</head>\n';
+
+  expect(stripCopyContent(html)).toBe(expected);
+});
+
 test("a document with no marker comes back as the very same string", () => {
   const html = '<!doctype html>\n<html><body><p>Nothing marked</p></body></html>';
   const kept = stripCopyContent(html);

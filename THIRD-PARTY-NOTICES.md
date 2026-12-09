@@ -96,6 +96,12 @@ or carry third-party code, and keep their original licenses.
 - Copyright (c) 2014-2019 Guyon Roche
 - https://github.com/exceljs/exceljs
 
+## web-vitals 6.2.3 (Apache-2.0)
+
+- File: src/vendor/web-vitals.vendor.js, also carried inside dist/analytics.js and dist/clay.standalone.js
+- Copyright 2020 Google LLC
+- https://github.com/GoogleChrome/web-vitals
+
 ## First-party vendored modules
 
 The remaining files in src/vendor/ (hypercms, hyper-morph, hyper-undo, quickcrop,

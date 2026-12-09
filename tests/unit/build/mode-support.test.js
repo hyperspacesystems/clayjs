@@ -30,6 +30,7 @@ const UNSUPPORTED = {
   "plugins/like.js": "unreviewed",
   "plugins/comments.js": "unreviewed",
   "plugins/newsletter.js": "unreviewed",
+  "plugins/analytics.js": "unreviewed",
   "live-room/client.js": "a stub until step C4 builds the room client and decides its lifecycle",
   "sheet/sheet.js": "the sheet shell; its live-switch lifecycle is decided with its editing (C7)",
   "sheet/sheet-view.js": "the sheet's reader half; decided with the editor's lifecycle (C7)",

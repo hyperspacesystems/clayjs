@@ -98,8 +98,11 @@ test("carries the core, every plugin and every satellite", () => {
   // larger core (2026-12-07, 9,330,590 measured), then to 9.34 MB for M0's copy-content
   // analytics stripping (2026-12-08, 9,333,827 measured on the box), then to 9.38 MB for M1b's
   // comments plugin combined with page-agent (2026-12-08, 9,370,834 measured), then to 9.40 MB
-  // for M3's Mode 2 live-session picker/turn bar in ai-edit plus M2's newsletter plugin.
-  expect(bundle.length).toBeLessThan(9_400_000);
+  // for M3's Mode 2 live-session picker/turn bar in ai-edit plus M2's newsletter plugin, then to
+  // 9.43 MB for M3b's analytics plugin and the standalone analytics.js (2026-12-08, 9,429,916
+  // measured on the box), then to 9.46 MB for M3's critical-review fixes combined with Lane B's
+  // headless-services host action (2026-12-09, 9,446,163 measured).
+  expect(bundle.length).toBeLessThan(9_460_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the
@@ -112,7 +115,7 @@ const BOOTSTRAPS = ["all.js", "clay-dom.js", "clay-events.js", "clay-internals.j
 // part of the output and the unversioned-URL guard derives from this same listing.
 // offline-manifest.json is the release inventory local hosts package from (Document 09).
 test("writes exactly the files the unversioned-URL guard pins", () => {
-  expect(readdirSync(DIST).sort()).toEqual([...BOOTSTRAPS, "clay.standalone.js", "m", "offline-manifest.json", "blockeditor", "server"].sort());
+  expect(readdirSync(DIST).sort()).toEqual([...BOOTSTRAPS, "clay.standalone.js", "analytics.js", "m", "offline-manifest.json", "blockeditor", "server"].sort());
   for (const name of BOOTSTRAPS) {
     expect(readFileSync(join(DIST, name), "utf8")).toContain('"dir":"m/"');
   }

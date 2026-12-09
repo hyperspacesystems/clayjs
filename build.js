@@ -179,7 +179,7 @@ async function emitStandalone() {
     metafile: true,
     banner: {
       js: `/* clayjs ${pkg.version} standalone build: every clayjs module in one file. https://clayjs.com/offline\n` +
-        `   Third-party code inside keeps its own license (Sortable MIT, Squire MIT, DOMPurify Apache-2.0 OR MPL-2.0, MicroModal MIT, parse5 MIT, Highlights from Pierre Apache-2.0): https://clayjs.com/THIRD-PARTY-NOTICES.md */`,
+        `   Third-party code inside keeps its own license (Sortable MIT, Squire MIT, DOMPurify Apache-2.0 OR MPL-2.0, MicroModal MIT, parse5 MIT, Highlights from Pierre Apache-2.0, web-vitals Apache-2.0): https://clayjs.com/THIRD-PARTY-NOTICES.md */`,
     },
   });
   // An external import survives only as a dynamic import(). A STATIC import of an
@@ -193,6 +193,28 @@ async function emitStandalone() {
     }
   }
   return result.metafile;
+}
+
+// The analytics tracker on its own (src/analytics-standalone.js): one small minified classic
+// script that Hyperclay serves at /_/analytics.js and injects into pages whose owner turned
+// analytics on. Built in both the full and the --standalone runs, after emitStandalone has
+// cleared dist/, so every tarball carries it.
+const ANALYTICS = 'analytics.js';
+
+async function emitAnalytics() {
+  await esbuild({
+    entryPoints: [join(ROOT, 'src/analytics-standalone.js')],
+    outfile: join(DIST, ANALYTICS),
+    bundle: true,
+    format: 'iife',
+    minify: true,
+    legalComments: 'none',
+    target: ['es2020'],
+    banner: {
+      js: `/* clayjs ${pkg.version} analytics: first-party site analytics for HTML files on Hyperclay. ` +
+        'Includes web-vitals 6.2.3 (Apache-2.0, Copyright 2020 Google LLC): https://clayjs.com/THIRD-PARTY-NOTICES.md */',
+    },
+  });
 }
 
 // Everything else in "files" is served once, at the site root.
@@ -501,6 +523,7 @@ if (!/^\d+\.\d+\.\d+$/.test(pkg.version)) {
 // single-file build has to exist before the copy below. `--standalone` stops here,
 // for a rebuild of that one file with no site and no registry lookup.
 const standaloneMeta = await emitStandalone();
+await emitAnalytics();
 await buildServerRooms(join(DIST, 'server'));
 await buildServerCheckpoint(join(DIST, 'server'));
 await buildServerMarkdown(join(DIST, 'server'));
@@ -529,7 +552,7 @@ await buildOfflineManifest({ root: ROOT, dist: DIST });
 
 if (process.argv.includes('--standalone')) {
   console.log(
-    `built dist/${STANDALONE}, dist/server/{rooms,checkpoint}.cjs, ` +
+    `built dist/${STANDALONE}, dist/${ANALYTICS}, dist/server/{rooms,checkpoint}.cjs, ` +
       `dist/m (${Object.keys(chunks.manifest.files).length} files) and the bootstraps`
   );
   process.exit(0);

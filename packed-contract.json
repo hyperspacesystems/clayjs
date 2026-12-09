@@ -20,6 +20,7 @@
   ],
   "members": [
     "THIRD-PARTY-NOTICES.md",
+    "dist/analytics.js",
     "dist/server/core.cjs",
     "dist/server/rooms.cjs",
     "dist/server/rooms.mjs",
