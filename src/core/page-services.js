@@ -14,6 +14,9 @@ const SLOTS = { call: 2, meta: 1 };
 const RECONNECT_WAITS = [250, 1000, 2000, 4000, 8000];
 // HELLO_WAIT is how long a fresh stream may take to say hello.
 const HELLO_WAIT = 10000;
+// IDLE_CLOSE_MS is how long an idle event stream stays open after the last call
+// finishes before closing so idle tabs do not hold an HTTP/1.1 connection.
+const IDLE_CLOSE_MS = 5000;
 
 export const SERVICE_SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 
@@ -63,23 +66,66 @@ function makeTabServiceClient(post) {
   const headers = () => ({ "Content-Type": "application/json", "Document-URL": location.href });
 
   const slots = { call: { open: 0, waiting: [] }, meta: { open: 0, waiting: [] } };
-  async function postJSON(kind, payload) {
+  function releaseSlot(slot) {
+    while (slot.waiting.length > 0) {
+      const next = slot.waiting.shift();
+      if (next.onAbort) next.signal.removeEventListener("abort", next.onAbort);
+      if (next.signal?.aborted) {
+        next.reject(new ServiceError("cancelled", "The call was cancelled."));
+        continue;
+      }
+      // Hand the open slot directly to the next queued caller so a fresh call
+      // cannot jump ahead and open an extra concurrent POST.
+      next.resolve();
+      return;
+    }
+    slot.open--;
+  }
+
+  async function postJSON(kind, payload, signal) {
+    if (signal?.aborted) throw new ServiceError("cancelled", "The call was cancelled.");
     const slot = slots[kind];
-    if (slot.open >= SLOTS[kind]) await new Promise((go) => slot.waiting.push(go));
-    slot.open++;
+    if (slot.open >= SLOTS[kind]) {
+      await new Promise((resolve, reject) => {
+        const waiter = { resolve, reject, signal, onAbort: null };
+        if (signal) {
+          waiter.onAbort = () => {
+            const at = slot.waiting.indexOf(waiter);
+            if (at >= 0) {
+              slot.waiting.splice(at, 1);
+              reject(new ServiceError("cancelled", "The call was cancelled."));
+            }
+          };
+          signal.addEventListener("abort", waiter.onAbort, { once: true });
+        }
+        slot.waiting.push(waiter);
+      });
+    } else {
+      slot.open++;
+    }
+    if (signal?.aborted) {
+      releaseSlot(slot);
+      throw new ServiceError("cancelled", "The call was cancelled.");
+    }
     try {
       let res;
       try {
-        res = await fetch(post, { method: "POST", credentials: "same-origin", headers: headers(), body: JSON.stringify(payload) });
+        res = await fetch(post, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: headers(),
+          body: JSON.stringify(payload),
+          signal,
+        });
       } catch {
+        if (signal?.aborted) throw new ServiceError("cancelled", "The call was cancelled.");
         throw new ServiceError("host_stopped", "HTML Clay is not running.");
       }
       const reply = await res.json().catch(() => null);
       if (reply?.ok === true) return reply.value;
       throw new ServiceError(reply?.code || "service_failed", reply?.message);
     } finally {
-      slot.open--;
-      slot.waiting.shift()?.();
+      releaseSlot(slot);
     }
   }
 
@@ -88,15 +134,60 @@ function makeTabServiceClient(post) {
   // so a reconnect must not ask for its result.
   const watched = new Map();
 
+  let listening = null;
+  let currentStream = null;
+  let idleTimer = null;
+  let failures = 0;
+  let dropped = false;
+
+  function cancelIdleClose() {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  }
+
+  function scheduleIdleClose() {
+    if (watched.size > 0 || !currentStream || idleTimer) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (watched.size > 0 || !currentStream) return;
+      const s = currentStream;
+      s.idle = true;
+      currentStream = null;
+      listening = null;
+      s.stop.abort();
+      s.reader?.cancel().catch(() => {});
+    }, IDLE_CLOSE_MS);
+  }
+
+  function closeStream() {
+    cancelIdleClose();
+    if (!currentStream) return;
+    const s = currentStream;
+    s.idle = true;
+    currentStream = null;
+    listening = null;
+    s.stop.abort();
+    s.reader?.cancel().catch(() => {});
+  }
+
   function watch(id, onProgress) {
-    const w = { onProgress, started: false, missed: false };
+    cancelIdleClose();
+    const w = { onProgress, started: false, missed: false, settled: false };
     w.done = new Promise((resolve, reject) => {
       w.resolve = (value) => {
+        if (w.settled) return;
+        w.settled = true;
         watched.delete(id);
+        scheduleIdleClose();
         resolve(value);
       };
       w.reject = (error) => {
+        if (w.settled) return;
+        w.settled = true;
         watched.delete(id);
+        scheduleIdleClose();
         reject(error);
       };
     });
@@ -134,15 +225,13 @@ function makeTabServiceClient(post) {
   // listening resolves once the host said hello on a fresh stream. After any
   // drop, the first hello asks for the result of every started call, since
   // progress and results sent while the stream was closed are gone.
-  let listening = null;
-  let failures = 0;
-  let dropped = false;
-
   function listen() {
     if (listening) return listening;
     listening = new Promise((ready, fail) => {
       let said = false;
       const stop = new AbortController();
+      const stream = { stop, idle: false, reader: null };
+      currentStream = stream;
       const late = setTimeout(() => {
         if (!said) stop.abort();
       }, HELLO_WAIT);
@@ -150,6 +239,11 @@ function makeTabServiceClient(post) {
         const res = await fetch(eventsURL, { credentials: "same-origin", headers: { "Document-URL": location.href }, signal: stop.signal });
         if (!res.ok || !res.body) throw new Error("refused");
         const reader = res.body.getReader();
+        stream.reader = reader;
+        if (stream.idle) {
+          reader.cancel().catch(() => {});
+          return;
+        }
         const decoder = new TextDecoder();
         let buf = "";
         for (;;) {
@@ -190,7 +284,14 @@ function makeTabServiceClient(post) {
         .catch(() => {})
         .finally(() => {
           clearTimeout(late);
-          listening = null;
+          if (currentStream === stream) {
+            currentStream = null;
+            listening = null;
+          }
+          if (stream.idle) {
+            if (!said) fail(new ServiceError("host_stopped", "HTML Clay is not running."));
+            return;
+          }
           dropped = true;
           if (!said) {
             failures++;
@@ -216,20 +317,26 @@ function makeTabServiceClient(post) {
     }, RECONNECT_WAITS[Math.min(failures, RECONNECT_WAITS.length - 1)]);
   }
 
-  function onAbort(id, signal, done) {
-    if (!signal) return;
-    const abort = () => postJSON("meta", { type: "cancel", id }).catch(() => {});
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
-    done.finally(() => signal.removeEventListener("abort", abort)).catch(() => {});
-  }
-
   function invoke(slug, op, args = {}, opts = {}) {
     if (typeof op !== "string" || op.length === 0) return Promise.reject(new TypeError("Pass an op name to service.call."));
-    if (opts?.signal?.aborted) return Promise.reject(new ServiceError("cancelled", "The call was cancelled."));
+    const signal = opts?.signal;
+    if (signal?.aborted) return Promise.reject(new ServiceError("cancelled", "The call was cancelled."));
     if (args != null && (typeof args !== "object" || Array.isArray(args))) return Promise.reject(new TypeError("Service args must be an object."));
     const id = newServiceId();
     const w = watch(id, typeof opts?.onProgress === "function" ? opts.onProgress : null);
+    const reqAC = new AbortController();
+    const onAbort = () => {
+      if (w.started) {
+        postJSON("meta", { type: "cancel", id }).catch(() => {});
+      } else {
+        reqAC.abort();
+        w.reject(new ServiceError("cancelled", "The call was cancelled."));
+      }
+    };
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+      w.done.finally(() => signal.removeEventListener("abort", onAbort)).catch(() => {});
+    }
     const payload = {
       type: "invoke",
       id,
@@ -239,22 +346,29 @@ function makeTabServiceClient(post) {
       timeoutMs: Number.isFinite(opts?.timeoutMs) && opts.timeoutMs > 0 ? Math.floor(opts.timeoutMs) : undefined,
     };
     listen()
-      .then(() => postJSON("call", payload))
+      .then(() => {
+        if (signal?.aborted || reqAC.signal.aborted) throw new ServiceError("cancelled", "The call was cancelled.");
+        return postJSON("call", payload, reqAC.signal);
+      })
       .then(
         () => {
+          if (signal?.aborted) {
+            postJSON("meta", { type: "cancel", id }).catch(() => {});
+            return;
+          }
           w.started = true;
           if (w.missed) recover(id, w);
-          onAbort(id, opts?.signal, w.done);
         },
         (error) => w.reject(error),
       );
     return w.done;
   }
 
-  return { describe: (slug) => postJSON("meta", { type: "describe", service: slug }), invoke };
+  return { describe: (slug) => postJSON("meta", { type: "describe", service: slug }), invoke, close: closeStream };
 }
 
 // Tests only.
 export function resetPageServices() {
+  for (const client of clients.values()) client.close();
   clients.clear();
 }

@@ -182,7 +182,10 @@ export async function appServiceFeature(slug) {
       return call(`service:${info.name}`, "invoke", payload, { signal: opts?.signal, onEvent })
         .catch((err) => {
           if (err instanceof ServiceError) throw err;
-          const code = err?.code === "stopped" ? "cancelled" : (err?.code || "service_failed");
+          const code =
+            err?.code === "stopped" ? "cancelled"
+            : err?.code === "host_gone" ? "host_stopped"
+            : (err?.code || "service_failed");
           throw new ServiceError(code, err?.message);
         });
     },

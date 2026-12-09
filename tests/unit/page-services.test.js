@@ -69,15 +69,33 @@ async function freshServices(meta) {
     }
     if (host.fail) throw new TypeError("gone");
     if (init.method === "POST") {
+      if (init.signal?.aborted) throw new DOMException("Aborted", "AbortError");
       const body = JSON.parse(init.body);
-      calls.push({ url: u, type: body.type, body, headers: init.headers });
+      calls.push({ url: u, type: body.type, body, headers: init.headers, signal: init.signal });
       host.log.push(body.type);
       const answer = host.answer[body.type];
-      const reply = typeof answer === "function" ? await answer(body) : answer ?? { ok: true, value: null };
+      const replyPromise = typeof answer === "function" ? Promise.resolve(answer(body, init)) : Promise.resolve(answer ?? { ok: true, value: null });
+      const reply = init.signal
+        ? await new Promise((resolve, reject) => {
+            const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+            init.signal.addEventListener("abort", onAbort, { once: true });
+            replyPromise.then(
+              (v) => {
+                init.signal.removeEventListener("abort", onAbort);
+                resolve(v);
+              },
+              (e) => {
+                init.signal.removeEventListener("abort", onAbort);
+                reject(e);
+              },
+            );
+          })
+        : await replyPromise;
       return { ok: true, json: async () => reply };
     }
     host.log.push("events");
     const stream = makeStream();
+    init.signal?.addEventListener("abort", () => stream.close(), { once: true });
     host.events.push({ url: u, init, stream });
     host.current = stream;
     stream.send({ type: "hello" });
@@ -393,4 +411,96 @@ test("app window service errors are ServiceErrors, and an undeclared service is 
 
   replies.push({ ok: false, code: "not_declared" });
   expect(await use("service:notes-index")).toBeNull();
+});
+
+// Guards: an idle tab closes its /_/service-events/ stream after calls finish
+// so it does not hold an HTTP/1.1 connection open, and reopens cleanly on the
+// next call without triggering reconnect/recovery. Bug that fails it: keeping
+// the event stream pinned forever after the first service call.
+test("idle event stream closes after calls settle and reopens cleanly on the next call", async () => {
+  jest.useFakeTimers();
+  const { use, calls, host, reset: resetPage } = await freshServices(offeredMeta());
+  reset = resetPage;
+  host.answer.describe = { ok: true, value: INFO };
+  host.answer.invoke = { ok: true, value: null };
+  const svc = await use("service:local-search");
+
+  const first = svc.call("query", { q: "a" });
+  await jest.advanceTimersByTimeAsync(10);
+  expect(host.events).toHaveLength(1);
+  const id1 = typed(calls, "invoke")[0].body.id;
+  host.send({ type: "result", id: id1, ok: true, value: "one" });
+  await expect(first).resolves.toBe("one");
+
+  expect(host.events[0].init.signal.aborted).toBe(false);
+  await jest.advanceTimersByTimeAsync(5000);
+  expect(host.events[0].init.signal.aborted).toBe(true);
+  expect(host.events).toHaveLength(1);
+
+  const second = svc.call("query", { q: "b" });
+  await jest.advanceTimersByTimeAsync(10);
+  expect(host.events).toHaveLength(2);
+  expect(typed(calls, "result")).toHaveLength(0);
+  const id2 = typed(calls, "invoke")[1].body.id;
+  host.send({ type: "result", id: id2, ok: true, value: "two" });
+  await expect(second).resolves.toBe("two");
+});
+
+// Guards: aborting a queued call never sends its invoke POST, and aborting an
+// in-flight invoke POST (e.g. while a permission prompt is open) aborts the
+// request and rejects with cancelled instead of host_stopped. Bug that fails
+// it: waiting to attach the AbortSignal until after invoke returns.
+test("aborting while queued or during an in-flight invoke rejects cancelled cleanly", async () => {
+  const { use, calls, host, ServiceError, reset: resetPage } = await freshServices(offeredMeta());
+  reset = resetPage;
+  host.answer.describe = { ok: true, value: INFO };
+  const release = [];
+  host.answer.invoke = () => new Promise((resolve) => release.push(() => resolve({ ok: true, value: null })));
+  const svc = await use("service:local-search");
+
+  const ac1 = new AbortController();
+  const ac3 = new AbortController();
+  const p1 = svc.call("query", { q: 1 }, { signal: ac1.signal });
+  const p2 = svc.call("query", { q: 2 });
+  const p3 = svc.call("query", { q: 3 }, { signal: ac3.signal });
+  await waitFor(() => typed(calls, "invoke").length === 2);
+
+  // Abort queued call #3 before it gets a slot.
+  ac3.abort();
+  await expect(p3).rejects.toBeInstanceOf(ServiceError);
+  await expect(p3).rejects.toMatchObject({ code: "cancelled" });
+  expect(typed(calls, "invoke")).toHaveLength(2);
+
+  // Abort in-flight invoke POST #1 (simulating modal still open on host).
+  ac1.abort();
+  await expect(p1).rejects.toMatchObject({ code: "cancelled" });
+  expect(typed(calls, "invoke")[0].signal.aborted).toBe(true);
+
+  // Finish call #2 cleanly.
+  release[1]();
+  await flush();
+  host.send({ type: "result", id: typed(calls, "invoke")[1].body.id, ok: true, value: 2 });
+  await expect(p2).resolves.toBe(2);
+  expect(typed(calls, "invoke")).toHaveLength(2);
+});
+
+// Guards: an app window maps launcher host_gone errors to ServiceError("host_stopped")
+// so callers can branch on the same error code as browser tabs. Bug that fails
+// it: leaking host_gone from app-bridge instead of mapping to host_stopped.
+test("app window maps host_gone to ServiceError(host_stopped)", async () => {
+  window.webkit = {
+    messageHandlers: {
+      clay: {
+        postMessage: jest.fn((message) => {
+          if (message.method === "describe") return Promise.resolve({ ok: true, value: INFO });
+          return Promise.reject(new Error("bridge closed"));
+        }),
+      },
+    },
+  };
+  const { use, ServiceError } = await freshServices(offeredMeta());
+  const svc = await use("service:local-search");
+  const call = svc.call("query");
+  await expect(call).rejects.toBeInstanceOf(ServiceError);
+  await expect(call).rejects.toMatchObject({ code: "host_stopped" });
 });
