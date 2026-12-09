@@ -97,8 +97,9 @@ test("carries the core, every plugin and every satellite", () => {
   // renderer (2026-12-05, 9.22 MB measured on the box), then to 9.33 MB for sapjs 0.12.0's
   // larger core (2026-12-07, 9,330,590 measured), then to 9.34 MB for M0's copy-content
   // analytics stripping (2026-12-08, 9,333,827 measured on the box), then to 9.38 MB for M1b's
-  // comments plugin combined with page-agent (2026-12-08, 9,370,834 measured).
-  expect(bundle.length).toBeLessThan(9_380_000);
+  // comments plugin combined with page-agent (2026-12-08, 9,370,834 measured), then to 9.40 MB
+  // for M3's Mode 2 live-session picker and turn bar in ai-edit (2026-12-08, 9,382,829 measured).
+  expect(bundle.length).toBeLessThan(9_400_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

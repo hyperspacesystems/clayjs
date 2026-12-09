@@ -68,7 +68,7 @@ const SAVE_FAILED = "The save did not finish; the edit is still on the page.";
 
 let requestCounter = 0;
 let session = null; // one edit at a time
-let panel, ring, textarea, statusEl, pointer, chip, docBubble;
+let panel, ring, textarea, statusEl, pointer, chip, docBubble, targetMenu;
 let bar, barStatus, barStop, barKeep, barRevert, barClose;
 let buttons = {};
 // A visible bar is chrome in its own right, so its mode is tracked explicitly rather
@@ -93,6 +93,13 @@ let selectionTimer = null;
 let anchorRange = null;  // the selection the open panel was raised for
 let returnFocus = null;  // where focus goes back to when the panel closes
 let helperState = null;  // "ready" or "unavailable"
+let helperSessions = false; // the host lists live sessions for this page
+let sessionListToken = 0; // the latest list-sessions answer
+let sessionRefresh = null; // in-flight openPanel refresh awaited before submit
+let sessionTargets = { enabled: false, bound: null, sessions: [] };
+let selectedTarget = null; // the live session a turn goes to; null is Quick edit
+let targetPicked = false; // the person chose a target in this tab
+let targetMenuOpen = false;
 let listeners = null;    // the AbortController every handler one session added listens on
 let observers = [];      // the page observers that session opened
 let styleEl = null;      // the one stylesheet the chrome needed
@@ -123,7 +130,166 @@ const OFF_MESSAGE = 'AI editing is turned off. Turn it on from the app’s menu.
 async function helperStateNow() {
   const list = await wire.helpers();
   const helper = list.find(h => h.name === HELPER);
+  // A host advertises Mode 2 on the helper itself; without it this page never asks
+  // for a session list, so an older host, an untrusted file and every page that
+  // predates live sessions behave exactly as they did.
+  helperSessions = helper?.sessions === true;
   return helper && (helper.state === 'ready' || helper.state === 'unavailable') ? helper.state : null;
+}
+
+// ---------------------------------------------------------------- live sessions
+
+const KIND_NAMES = { claude: 'Claude Code', agy: 'Antigravity' };
+
+// Only what the host chose to say: an opaque handle, a name, a program, a folder's own
+// name and two booleans. No path, no pid and no id reaches the page.
+function liveTarget(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.handle !== 'string' || raw.handle === '') return null;
+  return {
+    handle: raw.handle,
+    kind: typeof raw.kind === 'string' ? raw.kind : '',
+    label: typeof raw.label === 'string' && raw.label ? raw.label : 'Session',
+    folder: typeof raw.folder === 'string' ? raw.folder : '',
+    live: raw.live === true,
+    busy: raw.busy === true,
+  };
+}
+
+function targetMeta(target) {
+  return [KIND_NAMES[target.kind] || '', target.folder, target.busy ? 'Busy' : ''].filter(Boolean).join(' \u00b7 ');
+}
+
+function sessionsListed() {
+  return sessionTargets.enabled && (!!sessionTargets.bound || sessionTargets.sessions.length > 0);
+}
+
+function paintTarget() {
+  if (!buttons.target) return;
+  const listed = sessionsListed();
+  const wanted = listed && (helperState === 'ready' || helperState === 'unavailable') && !anchorEl?.aiTarget;
+  if (wanted && helperState !== 'ready' && !selectedTarget) {
+    selectedTarget = sessionTargets.bound || sessionTargets.sessions[0] || null;
+  }
+  buttons.target.setLabel(selectedTarget ? `Session: ${selectedTarget.label}` : 'Quick edit');
+  buttons.target.setAttribute('aria-expanded', targetMenuOpen ? 'true' : 'false');
+  setShown(buttons.target, wanted, 'inline-flex');
+  if (wanted) paintLook(buttons.target);
+  else closeTargetMenu();
+}
+
+function pickTarget(target) {
+  selectedTarget = target;
+  targetPicked = true;
+  closeTargetMenu();
+  paintTarget();
+  textarea.focus({ preventScroll: true });
+}
+
+function targetOption(text, metaText, onPick) {
+  const row = part(bevelBox('div', [
+    'display:flex', 'flex-direction:column', 'align-items:flex-start', 'gap:2px',
+    'padding:4px 2px', 'min-width:0', 'max-width:100%', 'overflow:hidden', 'cursor:pointer',
+  ]), 'target-option');
+  const pick = part(bevelButton(text, {
+    small: true,
+    variant: 'quiet',
+    extra: ['max-width:100%', 'overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap'],
+  }), 'target-option-pick');
+  row.addEventListener('click', onPick);
+  row.append(pick);
+  if (metaText) {
+    row.append(part(bevelText('div', [
+      'display:block', 'max-width:100%', 'overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap',
+      `color:${TOKENS.muted}`, `font:12px/1.4 ${FONT_MONO}`,
+    ], metaText), 'target-option-meta'));
+  }
+  return row;
+}
+
+function renderTargetMenu() {
+  if (!targetMenu) return;
+  targetMenu.replaceChildren();
+  if (helperState === 'ready') {
+    targetMenu.append(targetOption('Quick edit', 'Edit once without a live session', () => pickTarget(null)));
+  }
+  targetMenu.append(part(bevelText('div', ['display:block', 'margin-top:6px', `color:${TOKENS.muted}`, `font:600 11px/1.4 ${FONT_MONO}`], 'Live sessions'), 'target-heading'));
+  const list = sessionTargets.sessions.slice();
+  const bound = sessionTargets.bound;
+  // The file's own session leads the list even when it is a closed, resumable one the
+  // host did not report as running: the person has to see what is selected.
+  if (bound && !list.some(s => s.handle === bound.handle)) list.unshift(bound);
+  if (!list.length) {
+    targetMenu.append(part(bevelText('div', ['display:block', `color:${TOKENS.muted}`, `font:12px/1.4 ${FONT_MONO}`], 'No Claude Code or Antigravity sessions are running.'), 'target-empty'));
+    return;
+  }
+  for (const target of list) targetMenu.append(targetOption(target.label, targetMeta(target), () => pickTarget(target)));
+}
+
+function openTargetMenu() {
+  if (!targetMenu) return;
+  renderTargetMenu();
+  targetMenuOpen = true;
+  buttons.target?.setAttribute('aria-expanded', 'true');
+  setShown(targetMenu, true);
+  paintLook(targetMenu);
+  placePanelAgain();
+}
+
+function closeTargetMenu() {
+  targetMenuOpen = false;
+  buttons.target?.setAttribute('aria-expanded', 'false');
+  if (targetMenu) setShown(targetMenu, false);
+}
+
+// A passive question, asked when the composer opens: a host that cannot answer, a page
+// that is not the owner's, or an error all read the same and leave no pill on screen.
+async function refreshSessions() {
+  if (!panel || panel.hidden) return;
+  const token = ++sessionListToken;
+  if ((helperState !== 'ready' && helperState !== 'unavailable') || !helperSessions || anchorEl?.aiTarget) {
+    sessionTargets = { enabled: false, bound: null, sessions: [] };
+    selectedTarget = null;
+    targetPicked = false;
+    paintTarget();
+    if (!panel.hidden && !session) applyHelperState();
+    return;
+  }
+  let result = null;
+  try {
+    const handle = wire.send({ op: 'list-sessions' }, { helper: HELPER });
+    const outcome = await handle?.done;
+    if (outcome?.state === 'done') result = outcome.result;
+  } catch {
+    result = null;
+  }
+  if (token !== sessionListToken || !panel || panel.hidden) return;
+  const data = result && typeof result === 'object' ? result : {};
+  const sessions = Array.isArray(data.sessions) ? data.sessions.map(liveTarget).filter(Boolean) : [];
+  sessionTargets = { enabled: data.enabled === true, bound: liveTarget(data.bound), sessions };
+  // David's rule: a file bound to a session starts on it, and a file bound to nothing
+  // starts on Quick edit. A target the person picked by hand stays picked while that
+  // session is still listed — if it disappeared or sessions turned off, reset cleanly.
+  if (!sessionTargets.enabled) {
+    selectedTarget = null;
+    targetPicked = false;
+  } else if (!targetPicked) {
+    selectedTarget = sessionTargets.bound;
+  } else if (selectedTarget) {
+    const all = sessionTargets.bound ? [sessionTargets.bound, ...sessions] : sessions;
+    const match = all.find(s => s.handle === selectedTarget.handle);
+    if (match) {
+      selectedTarget = match;
+    } else {
+      selectedTarget = sessionTargets.bound;
+      targetPicked = false;
+    }
+  }
+  if (helperState !== 'ready' && sessionsListed() && !selectedTarget) {
+    selectedTarget = sessionTargets.bound || sessionTargets.sessions[0] || null;
+  }
+  paintTarget();
+  if (!panel.hidden && !session) applyHelperState();
+  if (targetMenuOpen) renderTargetMenu();
 }
 
 // The page half of "rewrite a chosen area", read at use time: it is null until the
@@ -357,6 +523,84 @@ async function sendRequest(el, comment, quote) {
   if (outcome.state === 'done') onDone(outcome.result || {});
   else if (outcome.state === 'cancelled') onError('HTML Clay stopped this edit.');
   else onError(outcome.error || 'the helper reported an error');
+}
+
+// A Mode 2 turn: a live Claude Code or Antigravity session does the writing in its own
+// checkout and the host hands the file back through live-sync. Nothing here pauses the
+// observers or holds saves — the person keeps editing and the page keeps morphing while
+// the session works — and the file the session reads is the one on disk because this
+// save went first. There is no preview to keep or rewind: Keep is the file the session
+// already wrote, and Undo is the host’s copy from before the turn.
+async function sendSessionTurn(el, comment, quote) {
+  const { contextRefsOf } = await import("../lib/ai-comment.js");
+  const target = selectedTarget;
+  if (!target) return;
+  const docMode = el === document.body;
+  const payload = {
+    id: 'turn-' + Date.now().toString(36) + '-' + (++requestCounter),
+    op: 'session-turn',
+    sessionHandle: target.handle,
+    editId: editLabel(el),
+    tag: el.tagName.toLowerCase(),
+    elementHTML: docMode ? strippedBodyHTML() : el.outerHTML,
+    comment,
+    contextRefs: contextRefsOf(comment),
+    quote: quote?.text,
+    selection: Number.isInteger(quote?.start) ? { start: quote.start, end: quote.end } : undefined,
+    userActivated: Boolean(navigator.userActivation?.isActive),
+  };
+  const live = {
+    id: payload.id,
+    el,
+    docMode,
+    mode: 'session',
+    state: 'session-waiting',
+    handle: null,
+    turnId: null,
+    undoAvailable: false,
+  };
+  session = live;
+  // The sent comment is this target’s draft until the turn lands.
+  keepDraft(el, comment);
+  closePanelForSend();
+  barLifecycle = {};
+  showBar('session-waiting');
+  setBarStatus(`Sending to ${target.label}`);
+  try {
+    const { flushSave } = await import("../core/flush-save.js");
+    await flushSave({ allowUndefined: true, errorPrefix: 'Could not save this HTML file' });
+  } catch (error) {
+    if (session !== live) return;
+    session = null;
+    showBar('error');
+    setBarStatus(error?.message || SAVE_FAILED, 'warn');
+    return;
+  }
+  if (session !== live) return; // dismissed while saving
+  const handle = wire.send(payload, {
+    helper: HELPER,
+    onStatus: ({ text }) => { if (session === live && text) setBarStatus(text); },
+  });
+  live.handle = handle;
+  const outcome = await handle.done;
+  if (session !== live) return;
+  if (outcome.state === 'done') {
+    dropDraft(el);
+    live.state = 'session-updated';
+    live.turnId = outcome.result?.turnId ?? null;
+    live.undoAvailable = Boolean(outcome.result?.undoAvailable);
+    showBar('session-updated');
+    const by = outcome.result?.target || target.label;
+    setBarStatus(outcome.result?.note ? `Updated by ${by} · ${outcome.result.note}` : `Updated by ${by}`);
+    return;
+  }
+  if (outcome.state === 'cancelled') {
+    // Dismissed here, the bar is already gone; stopped from the host, it goes now.
+    session = null;
+    closeBar();
+    return;
+  }
+  onError(outcome.error || 'HTML Clay could not send this edit to the session.');
 }
 
 // A page area's request. Nothing morphs and no save hold is taken, so the page keeps
@@ -655,6 +899,10 @@ function revertSession() {
   const s = session;
   session = null;
   if (!s) return;
+  if (s.mode === 'session') {
+    positionChrome();
+    return;
+  }
   if (s.target) {
     s.target.discard();
     positionChrome();
@@ -675,6 +923,7 @@ async function keepSession() {
   const s = session;
   if (!s) return;
   session = null;
+  if (s.mode === 'session') { closeBar(); return; }
   if (s.target) return keepTarget(s.target);
   // What is on screen is what Keep keeps: the preview may have been edited by hand.
   const liveResult = s.docMode ? strippedBodyHTML() : s.el.outerHTML;
@@ -728,9 +977,43 @@ async function keepTarget(target) {
 // @page save is still in flight and there is no handle yet. Nothing is left on screen:
 // the edit is rewound and the bar goes with it.
 function stopSession() {
+  // A Mode 2 turn only ever took the wire: dismissing it drops the request and the
+  // bar, and touches neither the page nor its save lane.
+  if (session?.mode === 'session') {
+    session.handle?.cancel();
+    session = null;
+    closeBar();
+    return;
+  }
   session?.handle?.cancel();
   revertSession();
   closeBar();
+}
+
+// Undo is the host's own copy of the file, not a local DOM rewind: this side has no
+// pre-turn DOM to go back to, so it asks and then says what happened.
+async function undoTurn() {
+  const s = session;
+  if (!s || s.mode !== 'session') return;
+  session = null;
+  const lifecycle = barLifecycle;
+  showBar('session-undoing');
+  setBarStatus('Restoring previous version');
+  let outcome;
+  try {
+    const handle = wire.send({ op: 'undo-turn', turnId: s.turnId }, { helper: HELPER });
+    outcome = await handle.done;
+  } catch (error) {
+    outcome = { state: 'error', error: error?.message };
+  }
+  if (lifecycle !== barLifecycle || !bar) return;
+  if (outcome?.state === 'done' && outcome.result?.ok) {
+    setBarStatus('Restored previous version');
+    scheduleBarClose();
+    return;
+  }
+  showBar('error');
+  setBarStatus(outcome?.error || 'Could not restore the previous version.', 'warn');
 }
 
 // ---------------------------------------------------------------- chrome
@@ -744,6 +1027,11 @@ const FLOATING = ['z-index:99999', 'padding:0', 'display:inline-grid', 'place-it
 
 function marked(el, name, value) {
   el.setAttribute(name, value);
+  return el;
+}
+
+function part(el, name) {
+  el.setAttribute('data-clay-ai-edit-part', name);
   return el;
 }
 
@@ -775,8 +1063,6 @@ function buildChrome() {
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-label', 'AI edit');
 
-  const part = (el, name) => marked(el, 'data-clay-ai-edit-part', name);
-
   // The notch on the panel's edge that points at the selected words.
   pointer = part(bevelBox('div', [
     'position:absolute', 'width:12px', 'height:12px', 'pointer-events:none',
@@ -805,7 +1091,25 @@ function buildChrome() {
   const row = bevelBox('div', ['display:flex', 'align-items:flex-start', 'gap:8px']);
   row.append(textarea, buttons.send);
 
-  panel.append(pointer, row, statusEl);
+  // The target is a footer of one compact button; the sessions themselves open in a
+  // dropdown inside this same composer, so the choice never leaves the box.
+  buttons.target = part(bevelButton('Quick edit', {
+    small: true,
+    variant: 'quiet',
+    extra: ['flex:none', 'margin-top:8px', 'align-self:flex-start', 'max-width:100%', 'overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap'],
+  }), 'target');
+  buttons.target.setAttribute('aria-haspopup', 'true');
+  buttons.target.setAttribute('aria-expanded', 'false');
+  setShown(buttons.target, false, 'inline-flex');
+
+  targetMenu = part(bevelBox('div', [
+    'display:none', 'margin-top:8px', 'padding:8px', 'border-radius:10px',
+    'max-height:220px', 'overflow-y:auto', 'min-width:0', 'max-width:100%',
+    `border:1px solid ${TOKENS['line-2']}`, `background:${TOKENS.ground}`,
+  ]), 'target-menu');
+  setShown(targetMenu, false);
+
+  panel.append(pointer, row, targetMenu, statusEl, buttons.target);
 
   // One line, bottom centre, never wider than the viewport it is centred in: the live
   // state of an edit that no longer has a popover. The text takes what the controls
@@ -851,9 +1155,14 @@ function buildChrome() {
   syncBubble();
 
   buttons.send.addEventListener('click', submit);
+  buttons.target.addEventListener('click', () => { if (targetMenuOpen) closeTargetMenu(); else openTargetMenu(); });
   barStop.addEventListener('click', stopSession);
   barKeep.addEventListener('click', keepSession);
-  barRevert.addEventListener('click', () => { revertSession(); closeBar(); });
+  barRevert.addEventListener('click', () => {
+    if (session?.mode === 'session') { undoTurn(); return; }
+    revertSession();
+    closeBar();
+  });
   barClose.addEventListener('click', () => { if (barMode === 'error') closeBar(); });
   textarea.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -897,7 +1206,7 @@ function buildChrome() {
   // observers never outlive it. A running bar is no exception: it is torn down with
   // the target it was describing.
   const targetGone = new MutationObserver(() => {
-    if (anchorEl && !anchorEl.isConnected) abandonTarget();
+    if (anchorEl && !anchorEl.isConnected) anchorGone();
   });
   targetGone.observe(document.body, { childList: true, subtree: true });
   observers.push(targetGone);
@@ -938,7 +1247,7 @@ function clearHighlight() {
 }
 
 function applyHelperState() {
-  const on = helperState === 'ready';
+  const on = helperState === 'ready' || (sessionsListed() && !anchorEl?.aiTarget);
   textarea.disabled = !on;
   if (on) {
     if (statusEl.textContent === OFF_MESSAGE) setStatus('');
@@ -951,7 +1260,7 @@ function applyHelperState() {
 
 // The host's toggle can change while the page is open, so each opening asks again.
 function refreshHelperState() {
-  helperStateNow().then((state) => {
+  return helperStateNow().then((state) => {
     if (!panel) return; // the session this asked for has ended
     helperState = state || 'unavailable';
     if (!panel.hidden && !session) applyHelperState();
@@ -1051,10 +1360,21 @@ function showBar(mode) {
     ready: [barKeep, barRevert],
     error: [barClose],
     saving: [],
+    'session-waiting': [barStop],
+    'session-updated': [barKeep, barRevert],
+    'session-undoing': [],
   }[mode] || [];
+  // A Mode 2 turn has nothing to preview and nothing to rewind: while it waits the
+  // only control is Dismiss, and once it lands Keep or Undo. A host that kept no copy
+  // of the file drops Undo rather than offering it.
+  const shown = mode === 'session-updated' && session?.mode === 'session' && !session.undoAvailable
+    ? controls.filter(control => control !== barRevert)
+    : controls;
+  barStop.setLabel(mode === 'session-waiting' ? 'Dismiss' : 'Stop');
+  barRevert.setLabel(mode === 'session-updated' ? 'Undo' : 'Discard');
   const all = [barStop, barKeep, barRevert, barClose];
   for (const control of all) {
-    setShown(control, controls.includes(control), 'inline-flex');
+    setShown(control, shown.includes(control), 'inline-flex');
   }
   hideChip();
   setShown(bar, true, 'flex');
@@ -1063,8 +1383,8 @@ function showBar(mode) {
   paintLook(bar);
   // The bar opens on the control that belongs to its state, and a state change moves
   // focus only when the button holding it has just gone away.
-  const first = controls[0];
-  if (first && (!wasOpen || (all.includes(focused) && !controls.includes(focused)))) {
+  const first = shown[0];
+  if (first && (!wasOpen || (all.includes(focused) && !shown.includes(focused)))) {
     first.focus({ preventScroll: true });
   }
 }
@@ -1107,7 +1427,7 @@ function positionChrome() {
   const coarse = window.matchMedia?.('(pointer: coarse)')?.matches;
   set(bar, 'bottom', pageAi()?.active() && coarse ? '112px' : '16px');
   if (!anchorEl) return;
-  if (!anchorEl.isConnected) { abandonTarget(); return; }
+  if (!anchorEl.isConnected) { anchorGone(); return; }
   if (anchorEl === document.body) {
     // document mode: no ring, panel pinned above the bubble
     setShown(ring, false);
@@ -1179,8 +1499,13 @@ function openPanel(el, quote) {
   fitTextarea();
   paintLook(panel);
   paintLook(ring);
+  closeTargetMenu();
+  paintTarget();
   textarea.focus();
-  refreshHelperState();
+  // The helper's own answer decides whether this composer may ask for sessions at all.
+  // Keep the promise so a fast submit awaits fresh session handles before sending.
+  const pending = refreshHelperState().then(refreshSessions).catch(() => {});
+  sessionRefresh = pending.finally(() => { if (sessionRefresh === pending) sessionRefresh = null; });
 }
 
 // Typing that was not sent is not thrown away: it is the target's draft until the
@@ -1201,6 +1526,7 @@ function closePanel() {
   pendingSelection = undefined;
   clearHighlight();
   picker?.close();
+  closeTargetMenu();
   setShown(panel, false);
   setShown(ring, false);
   textarea.value = '';
@@ -1216,6 +1542,7 @@ function closePanelForSend() {
   returnFocus = null;
   pendingSelection = undefined;
   clearHighlight();
+  closeTargetMenu();
   setShown(panel, false);
   textarea.value = '';
   fitTextarea();
@@ -1231,10 +1558,38 @@ function abandonTarget() {
   closeBar();
 }
 
-function submit() {
+// A live-sync morph can replace the element a Mode 2 turn was opened on, and that is
+// the session doing its job: the bar and the turn stay, only the ring and the pointer
+// have nothing left to point at.
+function sessionTurnLive() {
+  return session?.mode === 'session' || barMode === 'session-waiting' ||
+    barMode === 'session-updated' || barMode === 'session-undoing';
+}
+
+function anchorGone() {
+  if (sessionTurnLive()) {
+    anchorEl = null;
+    setShown(ring, false);
+    setShown(pointer, false);
+    return;
+  }
+  abandonTarget();
+}
+
+async function submit() {
+  const openEl = anchorEl;
+  const openQuote = pendingSelection;
+  if (!openEl || session) return;
+  if (sessionRefresh) {
+    await sessionRefresh;
+    if (!panel || panel.hidden || anchorEl !== openEl || session) return;
+  }
   const comment = textarea.value.trim();
-  if (!comment || !anchorEl || session || helperState !== 'ready') return;
-  sendRequest(anchorEl, comment, pendingSelection);
+  if (!comment) return;
+  // A Block document keeps its own surface and its own one-shot contract: a session
+  // never takes its place.
+  if (selectedTarget && !openEl.aiTarget) sendSessionTurn(openEl, comment, openQuote);
+  else if (helperState === 'ready') sendRequest(openEl, comment, openQuote);
 }
 
 // ---------------------------------------------------------------- interactions
@@ -1290,6 +1645,8 @@ function wireInteractions() {
     const startedInPanel = panelPointerDown;
     panelPointerDown = false;
     if (startedInPanel) return;
+    // The dropdown answers a click off it before the composer answers it.
+    if (targetMenuOpen && !panel.contains(event.target)) { closeTargetMenu(); return; }
     if (panel.contains(event.target) || bar.contains(event.target) || chip.contains(event.target) || docBubble.contains(event.target) || picker?.contains(event.target)) return;
     if (session || barMode) return; // one edit at a time, and the bar owns the screen
     const section = event.target.closest?.('[data-edit-id]');
@@ -1349,10 +1706,11 @@ function wireInteractions() {
     }
     if (event.key !== 'Escape') return;
     if (!escapeIsMine(event)) return;
+    if (targetMenuOpen) { closeTargetMenu(); return; }
     // The bar answers before the box: Working stops, Ready keeps (the edit is one undo
     // step, so keeping is the safe answer), Error and Saving have nothing to do.
     if (barMode === 'working') { stopSession(); return; }
-    if (barMode === 'ready') { keepSession(); return; }
+    if (barMode === 'ready' || barMode === 'session-updated') { keepSession(); return; }
     if (barMode === 'error') { closeBar(); return; }
     if (barMode) return;
     if (!panel.hidden) closePanel();
@@ -1509,7 +1867,7 @@ function teardown() {
   picker = null;
   for (const node of [styleEl, ring, panel, bar, chip, docBubble]) node?.remove();
   styleEl = ring = panel = textarea = statusEl = pointer = bar = barStatus = null;
-  barStop = barKeep = barRevert = barClose = chip = docBubble = null;
+  barStop = barKeep = barRevert = barClose = chip = docBubble = targetMenu = null;
   buttons = {};
   barMode = null;
   barLifecycle = null;
@@ -1521,6 +1879,13 @@ function teardown() {
   chipSelection = undefined;
   panelPointerDown = false;
   helperState = null;
+  helperSessions = false;
+  sessionListToken++;
+  sessionRefresh = null;
+  sessionTargets = { enabled: false, bound: null, sessions: [] };
+  selectedTarget = null;
+  targetPicked = false;
+  targetMenuOpen = false;
   drafts = new WeakMap();
   drafted.clear();
 }

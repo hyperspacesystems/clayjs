@@ -251,10 +251,11 @@ function handleFrame(frame) {
     case "wire/ack":
       // Rearmed, not cleared. The handler acknowledges within milliseconds of
       // picking a request up, so clearing here would leave every working request
-      // with no deadline at all.
+      // with no deadline at all. Any ack that announces a positive execution
+      // budget (jsonl helpers and live-session turns alike) governs the request
+      // with that budget rather than the 2-minute raw silence timer.
       if (
-        frame.payload?.mode === "jsonl" &&
-        Number.isFinite(frame.payload.budgetMs) &&
+        Number.isFinite(frame.payload?.budgetMs) &&
         frame.payload.budgetMs > 0
       ) {
         rec.structured = true;
@@ -548,63 +549,6 @@ export function wireParticipant() {
   };
 }
 
-function once(eventName, timeout) {
-  return new Promise((resolve) => {
-    let done = false;
-    const settle = () => {
-      if (done) return;
-      done = true;
-      document.removeEventListener(eventName, settle);
-      resolve();
-    };
-    document.addEventListener(eventName, settle);
-    setTimeout(settle, timeout);
-  });
-}
-
-/**
- * Put what the user is looking at on disk, or fail the request.
- *
- * The wire's promise is that the agent reads the document the user is asking
- * about. A flush that could not deliver that has to end the request: posting
- * anyway means an agent editing a file without the paragraph it was asked about,
- * silently, which is worse than an error the UI can show.
- */
-async function flushSave() {
-  if (!isEditMode) return;
-  const clay = window.clay;
-  if (!clay || typeof clay.save !== "function") return;
-
-  // isSaveInProgress comes from the module, not from clay.internals: that
-  // surface is an opt-in satellite script, absent on every page the loader
-  // builds, so reading it here made "is a save on the wire" permanently false.
-  const { isSaveInProgress } = await import("../core/save-core.js");
-  // A held save means another operation owns the page's persisted state, not a
-  // page with nothing to save: posting now could hand the agent stale bytes.
-  const { savesHeld, saveHoldReason } = await import("../core/save.js");
-  if (savesHeld()) throw new Error(saveHoldReason());
-  const deadline = Date.now() + SAVE_FLUSH_TIMEOUT_MS;
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (isSaveInProgress()) {
-      await once("clay:save-saved", Math.max(0, deadline - Date.now()));
-    }
-
-    const result = await clay.save();
-    // `ok` is the outcome and msgType is the server's severity, so a save that
-    // landed with a warning is a success. `skipped` covers two outcomes: nothing
-    // to save, and a save already on the wire. Only the second means these bytes
-    // never left, and asking whether one is still in progress tells them apart.
-    if (result?.ok) return;
-    if (result?.msgType === "skipped" && !isSaveInProgress()) return;
-    if (result?.msgType === "error" || result?.msgType === "unknown") {
-      throw new Error(`could not save this page first: ${result.msg || result.msgType}`);
-    }
-    if (Date.now() >= deadline) break;
-  }
-  throw new Error("could not save this page before sending");
-}
-
 // --- sending ---------------------------------------------------------------
 
 async function postFrame(body, signal) {
@@ -730,7 +674,8 @@ function send(payload, opts = {}) {
       if (rec.state !== "sent") return;
       if (!admitsRecord(rec)) return;
 
-      await flushSave();
+      const { flushSave } = await import("../core/flush-save.js");
+      await flushSave({ timeoutMs: SAVE_FLUSH_TIMEOUT_MS });
       if (rec.state !== "sent") return;
       if (!admitsRecord(rec)) return;
     }
@@ -881,7 +826,7 @@ async function helpers() {
       typeof helper.name === "string" &&
       ["ready", "denied", "unavailable"].includes(helper.state)
     )
-    .map(({ name, state }) => ({ name, state }));
+    .map(({ name, state, sessions }) => (sessions === true ? { name, state, sessions: true } : { name, state }));
 }
 
 export { wireParticipant as modeParticipant };

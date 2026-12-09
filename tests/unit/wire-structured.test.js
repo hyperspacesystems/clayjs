@@ -147,6 +147,33 @@ test("a silent result after 120 seconds uses virtual time and still succeeds", a
   });
 });
 
+// Guards: a live-session turn ack announcing a 15-minute budget stays open past
+// the 2-minute raw silence timer instead of failing early and stranding the host slot.
+// Bug that fails it: honoring budgetMs only when payload.mode === "jsonl".
+test("a session-mode ack honors its announced budget past 2 minutes of silence", async () => {
+  const handle = wire.send({ op: "session-turn" }, { id: "contract-session-budget", helper: "ai-edit" });
+  await settle();
+  deliver({
+    type: "wire/ack",
+    id: handle.id,
+    payload: { mode: "session", budgetMs: 900000 },
+  });
+  deliver({
+    type: "wire/status",
+    id: handle.id,
+    text: "Sent to Claude Code · Waiting for edits",
+  });
+
+  await jest.advanceTimersByTimeAsync(180000);
+  expect(handle.state).toBe("acked");
+  deliver({ type: "wire/done", id: handle.id, payload: { mode: "session", turnId: "t-1" } });
+
+  await expect(handle.done).resolves.toMatchObject({
+    state: "done",
+    result: { mode: "session", turnId: "t-1" },
+  });
+});
+
 test("an explicit null result is present and successful", async () => {
   const handle = wire.send({}, { id: "contract-null", helper: "search" });
   await settle();

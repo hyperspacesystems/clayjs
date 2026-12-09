@@ -262,6 +262,7 @@ test("helpers reports declared ready, denied and unavailable states", async () =
   host({
     helpers: [
       { name: "search", state: "ready" },
+      { name: "ai-edit", state: "ready", sessions: true, secret: "dropped" },
       { name: "ocr", state: "denied" },
       { name: "missing", state: "unavailable" },
     ],
@@ -269,6 +270,7 @@ test("helpers reports declared ready, denied and unavailable states", async () =
 
   await expect(wire.helpers()).resolves.toEqual([
     { name: "search", state: "ready" },
+    { name: "ai-edit", state: "ready", sessions: true },
     { name: "ocr", state: "denied" },
     { name: "missing", state: "unavailable" },
   ]);
