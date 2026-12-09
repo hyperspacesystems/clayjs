@@ -163,21 +163,35 @@ function satelliteTarget(name) {
   return match ? match[1] : null;
 }
 
+const graphByEntries = new Map();
+
 async function readGraph(entryPoints) {
   if (!entryPoints.length) return {};
-  const result = await build({
-    absWorkingDir: ROOT,
-    entryPoints: [...new Set(entryPoints)],
-    bundle: true,
-    splitting: true,
-    format: "esm",
-    write: false,
-    outdir: "measure-out",
-    metafile: true,
-    external: ["https://*"],
-    logLevel: "silent",
-  });
-  return result.metafile.inputs;
+  const unique = [...new Set(entryPoints)].sort();
+  const key = unique.join("\0");
+  let pending = graphByEntries.get(key);
+  if (!pending) {
+    pending = build({
+      absWorkingDir: ROOT,
+      entryPoints: unique,
+      bundle: true,
+      splitting: true,
+      format: "esm",
+      write: false,
+      outdir: "measure-out",
+      metafile: true,
+      external: ["https://*"],
+      logLevel: "silent",
+    }).then(
+      (result) => result.metafile.inputs,
+      (err) => {
+        graphByEntries.delete(key);
+        throw err;
+      },
+    );
+    graphByEntries.set(key, pending);
+  }
+  return pending;
 }
 
 function staticDeps(inputs, file) {
