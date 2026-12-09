@@ -68,6 +68,7 @@ export const PLUGIN_PATHS = {
   // A like button on any element, counted by the host. Not editOnly: visitors are
   // who like.
   like:      { path: "plugins/like.js",            editOnly: false, default: false },
+  comments:  { path: "plugins/comments.js",        editOnly: false, default: false },
   // Edit mode only: the AI comment box is an editing gesture. Opt in with
   // `plugins=ai-edit`; it stays dormant on any host that does not list a ready
   // `ai-edit` helper.
@@ -161,6 +162,7 @@ export const MODULES = {
   "plugins/wire.js":            () => import("./plugins/wire.js"),
   "plugins/message.js":         () => import("./plugins/message.js"),
   "plugins/like.js":            () => import("./plugins/like.js"),
+  "plugins/comments.js":        () => import("./plugins/comments.js"),
   "plugins/ai-edit.js":         () => import("./plugins/ai-edit.js"),
   "plugins/ai.js":              () => import("./plugins/ai.js"),
   "plugins/programs.js":        () => import("./plugins/programs.js"),
@@ -180,7 +182,7 @@ export const MODULES = {
 // `source` is last on purpose: its install captures a save clone, so it wants every
 // plugin that registers a document transform to have registered it first.
 // The sheet after derive: its windows follow the Grid that derive's grid plugin makes.
-const PLUGIN_ORDER = ["visitor-drafts", "visitor-menu", "richclay", "indicator", "sortable", "undo", "unsent", "quickcrop", "upload", "people", "menu", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "wire", "ai-edit", "ai", "programs", "demo", "derive", "sheet-view", "sheet", "bind-text", "source"];
+const PLUGIN_ORDER = ["visitor-drafts", "visitor-menu", "richclay", "indicator", "sortable", "undo", "unsent", "quickcrop", "upload", "people", "menu", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "wire", "ai-edit", "ai", "programs", "demo", "derive", "sheet-view", "sheet", "bind-text", "source"];
 
 // A plugin that cannot do its whole job alone. hypercms reads the cropper through
 // a capability lookup (`clay.quickcrop`) and silently uploads the raw file when it

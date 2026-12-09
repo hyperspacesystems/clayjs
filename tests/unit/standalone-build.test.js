@@ -96,8 +96,9 @@ test("carries the core, every plugin and every satellite", () => {
   // 9.3 MB for the SEO sheet's Share image section, with its seven starter designs and the card
   // renderer (2026-12-05, 9.22 MB measured on the box), then to 9.33 MB for sapjs 0.12.0's
   // larger core (2026-12-07, 9,330,590 measured), then to 9.34 MB for M0's copy-content
-  // analytics stripping (2026-12-08, 9,333,827 measured on the box).
-  expect(bundle.length).toBeLessThan(9_340_000);
+  // analytics stripping (2026-12-08, 9,333,827 measured on the box), then to 9.38 MB for M1b's
+  // comments plugin combined with page-agent (2026-12-08, 9,370,834 measured).
+  expect(bundle.length).toBeLessThan(9_380_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

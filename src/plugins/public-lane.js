@@ -112,7 +112,7 @@ export function createPublicLane({
       return { ok: false, unsupported, status: res.status, code: unsupported ? "unsupported" : "unavailable", error: null };
     }
     keep(data.formToken);
-    if (res.ok) return { ...data, ok: true, status: res.status };
+    if (res.ok) return { status: res.status, ...data, ok: true };
     if (method === "GET" && res.status === 404 && !data.code) {
       return { ok: false, unsupported: true, status: res.status, code: "unsupported", error: data.error || data.msg || null };
     }

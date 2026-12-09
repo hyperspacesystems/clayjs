@@ -28,6 +28,12 @@ describe("public-lane request", () => {
     expect(calls[1].init.credentials).toBe("omit");
   });
 
+  test("preserves a JSON body status field (such as pending) instead of clobbering it with HTTP status", async () => {
+    const { lane } = harness([json(200, { token: "t1" }), json(201, { ok: true, status: "pending", comment: null, formToken: "t2" })]);
+    const result = await lane.request("public-comments", "POST", { body: "Hi" });
+    expect(result).toEqual({ ok: true, status: "pending", comment: null, formToken: "t2" });
+  });
+
   test("a read spends no token and keeps the one the host returns for the next write", async () => {
     const { lane, calls } = harness([json(200, { comments: [], formToken: "t1" }), json(200, { ok: true, formToken: "t2" })]);
     await lane.request("public-comments?thread=main");
