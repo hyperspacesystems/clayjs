@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "checks": [
+    {
+      "name": "load budgets",
+      "paths": [
+        "src/*",
+        "entries/*",
+        "build.js",
+        "package.json",
+        "package-lock.json",
+        "scripts/build-*.mjs",
+        "scripts/measure-load.mjs",
+        "scripts/load-budget.json",
+        "scripts/document-load-budget.mjs",
+        "tests/fixtures/load/*"
+      ],
+      "run": ["npm", "run", "--silent", "check:load-budget"],
+      "pass_files": false
+    }
+  ]
+}
