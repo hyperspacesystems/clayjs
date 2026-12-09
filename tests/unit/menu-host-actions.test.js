@@ -376,3 +376,34 @@ test("the menu offers Install again after the app was thrown away", async () => 
   gooOf().click();
   expect(buttonOf("clay.app").textContent).toContain("Install as app…");
 });
+
+// Guards: an HTML file declaring window:"none" shows "Install as service…" in
+// the page menu, says it was installed as a background service (never "opened
+// in its own window"), and removes the item once installed. Bug that fails it:
+// showing "Install as app…" or leaving a stale install item after installation.
+test("Install as service shows service copy and clears after install", async () => {
+  let meta = metaDocument({ actions: { reveal: { post: "/_/reveal/tok" }, installService: { post: "/_/install-app/tok" } } });
+  await boot({ meta });
+  const posts = [];
+  window.fetch = jest.fn(async (url, options = {}) => {
+    const href = fetchSomewhere(url);
+    if (href.includes("/_/meta")) return metaResponse(meta);
+    if (options.method === "POST") {
+      posts.push(href);
+      meta = metaDocument({ actions: { reveal: { post: "/_/reveal/tok" } } });
+      return metaResponse({ ok: true });
+    }
+    return notFound();
+  });
+
+  gooOf().click();
+  expect(buttonOf("clay.app").textContent).toContain("Install as service…");
+  buttonOf("clay.app").click();
+  await flush();
+  await flush();
+  expect(posts).toEqual([new URL("/_/install-app/tok", location.origin).href]);
+  expect($(".clay-menu-note", "menu").textContent).toBe("Installed as a background service.");
+
+  gooOf().click();
+  expect(buttonOf("clay.app")).toBeNull();
+});

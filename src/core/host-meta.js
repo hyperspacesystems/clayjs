@@ -181,7 +181,7 @@ export async function hostVersions() {
   return meta.document?.versions === true;
 }
 
-const HOST_ACTIONS = ["codeEditor", "versions", "duplicate", "reveal", "open", "commands", "agent", "services", "export", "newDocument", "installApp", "openApp"];
+const HOST_ACTIONS = ["codeEditor", "versions", "duplicate", "reveal", "open", "commands", "agent", "services", "export", "newDocument", "installApp", "installService", "openApp"];
 
 function httpUrl(value) {
   if (typeof value !== "string" || !value) return null;

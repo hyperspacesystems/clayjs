@@ -53,7 +53,7 @@ function waitForPageAi(ms = PAGE_READY_MS) {
   });
 }
 
-export function attachActions({ addItem, note, currentMode }) {
+export function attachActions({ addItem, removeItem, note, currentMode }) {
   const resumers = new Map();
   // A receipt for an item that registers later, once its host has answered.
   let pendingReceipt = null;
@@ -236,16 +236,21 @@ export function attachActions({ addItem, note, currentMode }) {
 
   const duplicateLabel = () => newDocumentLabels()?.duplicateLabel || "Duplicate as a new page";
 
-  // A desktop host can install the document as its own app. It asks the person in
-  // its own window, then opens the app; this tab stays open and the item becomes
-  // the way back to the app. The host offers neither inside the app's own window.
+  // A desktop host can install the document as its own app or background service.
+  // It asks the person in its own window. For an app it opens the app window and
+  // the item becomes Open in app; for a service there is no window and the item
+  // clears once installed. The host offers none inside an app's own window.
   const appItem = (host) => {
     if (host.openApp?.post) {
       addItem({ id: "clay.app", label: "Open in app", run: () => askHost(host.openApp.post, null, refreshAppItem) });
     } else if (host.openApp) {
       hostItem("clay.app", "Open in app", host.openApp);
+    } else if (host.installService?.post) {
+      addItem({ id: "clay.app", label: "Install as service…", run: () => askHost(host.installService.post, installedService) });
     } else if (host.installApp?.post) {
       addItem({ id: "clay.app", label: "Install as app…", run: () => askHost(host.installApp.post, installed) });
+    } else {
+      removeItem?.("clay.app");
     }
   };
 
@@ -259,6 +264,11 @@ export function attachActions({ addItem, note, currentMode }) {
 
   async function installed() {
     note("Installed. It opened in its own window.");
+    await refreshAppItem();
+  }
+
+  async function installedService() {
+    note("Installed as a background service.");
     await refreshAppItem();
   }
 
