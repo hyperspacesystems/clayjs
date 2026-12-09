@@ -230,3 +230,29 @@ describe("document.versions", () => {
     }
   });
 });
+
+// What the host offers to do for this page (spec §5 `document.actions`). A
+// service browser tab calls headless services through `actions.services.post`,
+// so it must survive discovery or `clay.use("service:<slug>")` can never work.
+// Bug that fails it: `services` left out of the actions a client reads, or a
+// `services.post` on another origin taken anyway.
+describe("document.actions", () => {
+  test("names services for a same-origin post", async () => {
+    const { hostActions } = await freshMeta();
+    global.fetch = jest.fn(async () =>
+      ok({ spec: 1, extensions: [], document: { actions: { services: { post: "/_/service-call/tok" } } } })
+    );
+
+    const actions = await hostActions();
+    expect(actions.services).toEqual({ post: new URL("/_/service-call/tok", window.location.origin).href });
+  });
+
+  test("drops a services post on another origin, and one that is not http(s)", async () => {
+    for (const post of ["https://other.example/_/service-call/tok", "javascript:alert(1)"]) {
+      const { hostActions } = await freshMeta();
+      global.fetch = jest.fn(async () => ok({ spec: 1, extensions: [], document: { actions: { services: { post } } } }));
+
+      expect((await hostActions()).services).toBeUndefined();
+    }
+  });
+});

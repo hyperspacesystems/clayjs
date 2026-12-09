@@ -6,6 +6,9 @@ const warned = new Set();
 
 export async function use(name) {
   if (typeof name !== "string") return null;
+  if (name.startsWith("service:")) {
+    return (await serviceFeature(name.slice("service:".length))) ?? null;
+  }
   if (APP_POWERS.has(name)) {
     try {
       const bridge = await import("./app-bridge.js");
@@ -58,6 +61,21 @@ async function feature(name) {
     }
   }
   return null;
+}
+
+// serviceFeature is one installed headless service: over the launcher bridge in
+// an app window, over the page action in a browser tab, null everywhere else.
+async function serviceFeature(slug) {
+  if (!/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(slug)) return null;
+  try {
+    const bridge = await import("./app-bridge.js");
+    if (bridge.inAppWindow()) return (await bridge.appServiceFeature(slug)) ?? null;
+    const action = (await hostActions()).services;
+    if (!action?.post) return null;
+    return (await import("./page-services.js")).pageService(action.post, slug);
+  } catch {
+    return null;
+  }
 }
 
 // tabCommands is full access in a browser tab: running commands only, when the

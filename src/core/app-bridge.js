@@ -3,6 +3,8 @@
 // other browser every app power stays null. The launcher and the host check
 // everything again: nothing here is a security boundary.
 
+import { ServiceError } from "./page-services.js";
+
 const MAX_IN_FLIGHT = 8;
 const BRIDGED = new Set(["app", "ai", "files", "full-access", "notifications", "clipboard", "shortcuts", "menu-bar", "always-on-top"]);
 
@@ -57,7 +59,8 @@ function listen() {
     const detail = event.detail;
     if (!detail || typeof detail !== "object") return;
     if (detail.kind === "event") {
-      streams.get(String(detail.id))?.(detail.name, typeof detail.data === "string" ? detail.data : "");
+      const data = detail.name === "progress" ? detail.data : typeof detail.data === "string" ? detail.data : "";
+      streams.get(String(detail.id))?.(detail.name, data);
     } else if (detail.kind === "revoke" && Array.isArray(detail.powers)) {
       for (const handler of [...revokeHandlers]) runHandler(handler, detail.powers.slice());
     } else if (detail.kind === "signal" && typeof detail.id === "string") {
@@ -150,6 +153,40 @@ export async function appFeature(name) {
     case "always-on-top": return makeAlwaysOnTop();
   }
   return null;
+}
+
+// appServiceFeature is clay.use("service:<slug>") in an app window: null unless
+// the app declared the service and HTML Clay can describe it.
+export async function appServiceFeature(slug) {
+  if (!inAppWindow()) return null;
+  let info;
+  try {
+    info = await call(`service:${slug}`, "describe");
+  } catch {
+    return null;
+  }
+  if (!info || typeof info.name !== "string" || !Array.isArray(info.ops)) return null;
+  const ops = Object.freeze(info.ops.map(String));
+  return Object.freeze({
+    name: info.name,
+    summary: typeof info.summary === "string" ? info.summary : "",
+    ops,
+    call(op, args = {}, opts = {}) {
+      if (typeof op !== "string" || !op) return Promise.reject(new TypeError("Pass an op name to service.call."));
+      if (args != null && (typeof args !== "object" || Array.isArray(args))) return Promise.reject(new TypeError("Service args must be an object."));
+      const payload = { op, args: args ?? {} };
+      if (Number.isFinite(opts?.timeoutMs) && opts.timeoutMs > 0) payload.timeoutMs = Math.floor(opts.timeoutMs);
+      const onEvent = typeof opts?.onProgress === "function"
+        ? (name, data) => { if (name === "progress") opts.onProgress(data); }
+        : undefined;
+      return call(`service:${info.name}`, "invoke", payload, { signal: opts?.signal, onEvent })
+        .catch((err) => {
+          if (err instanceof ServiceError) throw err;
+          const code = err?.code === "stopped" ? "cancelled" : (err?.code || "service_failed");
+          throw new ServiceError(code, err?.message);
+        });
+    },
+  });
 }
 
 const done = () => undefined;
