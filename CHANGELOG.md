@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.32.1] - 2026-12-10
+
+### Changed
+- The guide shipped in the package (`@panphora/clayjs/guide.md`) now covers the comments, newsletter and analytics plugins.
+
 ## [1.32.0] - 2026-12-09
 
 ### Added
