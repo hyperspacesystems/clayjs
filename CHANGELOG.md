@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.32.0] - 2026-12-09
+
+### Added
+- `<div comments>`: public comments on paid Hyperclay sites, with owner moderation tools that load only for the owner.
+- `<form newsletter>`: a newsletter signup form for Hyperclay sites.
+- `?plugins=analytics`: cookieless first-party site analytics, also available as a standalone bundle.
+- `clay.use("service:<name>")` calls a background service's operations, and the menu offers Install as service… for a service HTML file in HTML Clay.
+- `clay.use("agent")` lets an HTML file linked to a Claude Code or Antigravity session notify that session, and ⌘J can send an edit request to a live session.
+
+### Changed
+- Vendored sapjs 0.13.0.
+- AI edit warnings wrap instead of ending in an ellipsis.
+- The build refuses a chunk import order mismatch.
+
+
 ## [1.13.1] - 2026-10-19
 
 ### Fixed
