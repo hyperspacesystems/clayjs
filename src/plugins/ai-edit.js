@@ -1342,6 +1342,8 @@ function setStatus(text, tone) {
 
 function setBarStatus(text, tone) {
   barStatus.textContent = text || '';
+  // A warning says what to do next, so it wraps instead of ending in an ellipsis.
+  set(barStatus, 'white-space', tone === 'warn' ? 'normal' : 'nowrap');
   if (tone === 'warn') barStatus.setAttribute('data-tone', 'warn');
   else barStatus.removeAttribute('data-tone');
   set(barStatus, 'color', tone === 'warn' ? TOKENS.ox : TOKENS.muted);

@@ -365,6 +365,21 @@ async function emitLibrary(from, version, prefix = version) {
 // hashed names, and the clean rebuild has just deleted them. Content-hashed names
 // cannot collide with the current release unless something is wrong, so a repeated
 // name must repeat the bytes too.
+// esbuild's content hash leaves out the order of a chunk's imports of other chunks,
+// so a chunk whose own code is unchanged keeps its name when a module graph change
+// reorders those imports. Such a pair is the same chunk; any other difference is not.
+const IMPORT_HEAD = /^(?:import(?:[^"';]*?from)?\s*"[^"]+";)+/;
+function sameUpToImportOrder(a, b) {
+  const split = (buf) => {
+    const text = buf.toString('utf8');
+    const head = text.match(IMPORT_HEAD)?.[0] ?? '';
+    return { imports: head.match(/import(?:[^"';]*?from)?\s*"[^"]+";/g)?.sort().join('') ?? '', rest: text.slice(head.length) };
+  };
+  const x = split(a);
+  const y = split(b);
+  return x.rest === y.rest && x.imports === y.imports;
+}
+
 async function addPreviousChunks(prefix, version, published) {
   const earlier = [...CHUNKED].filter((v) => cmpVersion(v, version) < 0).sort(cmpVersion);
   const previous = earlier.at(-1);
@@ -382,7 +397,7 @@ async function addPreviousChunks(prefix, version, published) {
       n += await copyInto(join(from, rel), join(prefix, 'm', rel));
       continue;
     }
-    if (!existing.equals(bytes)) {
+    if (!existing.equals(bytes) && !sameUpToImportOrder(existing, bytes)) {
       throw new Error(
         `public/${prefix}/m/${rel} is already there with different bytes; ` +
           `the chunk names are content-hashed, so that means the build is not reproducible`
