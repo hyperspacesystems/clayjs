@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Share image card bindings are now `share-image-field`, `share-image-text`, `share-image-count-items` and `share-image-src`. The old names (`share-field`, `share-text`, `share-count`, `share-src`) still work, and the Share image section switches a saved card to the new names, its CSS selectors included, when you edit it.
+
+### Fixed
+- Vendored the sapjs fix that reports `E61` for an `editmode:contenteditable` element with no `bind` inside an `each=` row or a named template.
+
 ## [1.32.1] - 2026-12-10
 
 ### Changed

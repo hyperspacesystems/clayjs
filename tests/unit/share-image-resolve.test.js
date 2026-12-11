@@ -23,7 +23,7 @@ const options = { ...vectors.options, starterTemplate: starterTemplates(parseDoc
 
 const canon = (v) => Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v;
 const comparable = (plan) => canon(plan.problems ? { ...plan, problems: plan.problems.map(({ i, attr, value }) => ({ i, attr, value })) } : plan);
-const bindings = (template) => bindingElements(template).map((el) => ["share-field", "share-text", "share-count", "share-src"].map((a) => el.getAttribute(a)).join("|"));
+const bindings = (template) => bindingElements(template).map((el) => ["share-image-field", "share-image-text", "share-image-count-items", "share-image-src"].map((a) => el.getAttribute(a)).join("|"));
 
 describe("share image vectors through parse5", () => {
   it.each(vectors.cases.map((c) => [c.name, c]))("%s", (_name, c) => {
@@ -35,7 +35,7 @@ describe("starters", () => {
   it.each(STARTER_ORDER.map((name) => [name]))("%s binds the title on its first h1", (name) => {
     const doc = parseDocument("<!doctype html><html><head>" + STARTER_HTML[name] + "</head><body><h1>Page heading</h1></body></html>");
     const h1 = findCardTemplate(doc).content.querySelector("h1");
-    expect(h1.getAttribute("share-field")).toBe("title");
+    expect(h1.getAttribute("share-image-field")).toBe("title");
     const plan = resolveShareCard(doc, vectors.options);
     expect(plan.starter).toBe(name);
     expect(plan.slots.find((s) => s.text === "Page heading")).toBeTruthy();

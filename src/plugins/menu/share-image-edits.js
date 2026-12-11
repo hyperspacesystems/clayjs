@@ -1,12 +1,15 @@
 // The edits the Share image section makes to a file's card. A draft is one design's
 // `<template share-image>` as HTML, without `disabled`. The section keeps one draft per design while
 // it is open, edits drafts as strings, and on Done writes one into the document's head.
-import { findCardTemplate, MANAGED_IMAGE } from "../../share-image/resolve.js";
+import { BINDINGS as NAMES, findCardTemplate, MANAGED_IMAGE } from "../../share-image/resolve.js";
 import { STARTER_HTML, STARTER_ORDER } from "../../share-image/starters.js";
 
 export const DESIGNS = STARTER_ORDER;
 
-const BINDINGS = ["share-field", "share-text", "share-count", "share-src"];
+const BINDINGS = Object.values(NAMES).flat();
+const FIELD = NAMES.field[0];
+const isFieldBound = (el) => NAMES.field.some((name) => el.hasAttribute(name));
+const LEGACY_IN_CSS = /\[(\s*)share-(field|text|count|src)(?![\w-])/g;
 const POINTERS = ["og:image", "twitter:image"];
 const POINTER_DETAILS = ["og:image:width", "og:image:height", "og:image:type"];
 
@@ -21,12 +24,27 @@ const nameOf = (template) => String(template.getAttribute("share-image") || "").
 
 export const starterDraft = (name) => STARTER_HTML[name] || "";
 
+// A card saved by ClayJS 1.32 carries the old binding names, in its markup and in its CSS selectors.
+// The editor hands it on under the current names, so a saved starter still reads as that starter.
+function renameLegacy(content) {
+  for (const [current, old] of Object.values(NAMES)) {
+    for (const el of content.querySelectorAll("[" + old + "]")) {
+      if (!el.hasAttribute(current)) el.setAttribute(current, el.getAttribute(old));
+      el.removeAttribute(old);
+    }
+  }
+  for (const style of content.querySelectorAll("style")) {
+    style.textContent = style.textContent.replace(LEGACY_IN_CSS, (_, space, kind) => "[" + space + NAMES[kind][0]);
+  }
+}
+
 // The file's card as a draft, or null when it has none.
 export function readCard(doc = document) {
   const template = findCardTemplate(doc);
   if (!template) return null;
   const copy = template.cloneNode(true);
   copy.removeAttribute("disabled");
+  renameLegacy(copy.content);
   return { name: nameOf(template), draft: copy.outerHTML, disabled: template.hasAttribute("disabled") };
 }
 
@@ -90,7 +108,7 @@ export function setHeadline(draft, value) {
     if (!h1) return;
     if (value == null) {
       for (const name of BINDINGS) h1.removeAttribute(name);
-      h1.setAttribute("share-field", "title");
+      h1.setAttribute(FIELD, "title");
       h1.textContent = "";
     } else {
       for (const name of BINDINGS) h1.removeAttribute(name);
@@ -108,7 +126,7 @@ const PHOTO_SRC = /\/share-photo-[0-9a-f]{16}\.(?:jpg|png)$/;
 function photoSlot(content) {
   if (!content) return null;
   const images = [...content.querySelectorAll("img")];
-  return images.find((img) => String(img.getAttribute("share-field") || "").trim().toLowerCase() === "image")
+  return images.find((img) => NAMES.field.some((name) => String(img.getAttribute(name) || "").trim().toLowerCase() === "image"))
     || images.find((img) => unbound(img) && PHOTO_SRC.test(img.getAttribute("src") || ""))
     || images.find(unbound)
     || null;
@@ -118,7 +136,7 @@ export const hasPhotoSlot = (draft) => !!photoSlot(parseDraft(draft)?.content);
 
 export function photoOf(draft) {
   const img = photoSlot(parseDraft(draft)?.content);
-  return img && !img.hasAttribute("share-field") ? img.getAttribute("src") || "" : "";
+  return img && !isFieldBound(img) ? img.getAttribute("src") || "" : "";
 }
 
 // A photo becomes the img's src and removes its image binding; "" puts the binding back.
@@ -127,10 +145,10 @@ export function setPhoto(draft, src) {
     const img = photoSlot(content);
     if (!img) return;
     if (src) {
-      img.removeAttribute("share-field");
+      for (const name of NAMES.field) img.removeAttribute(name);
       img.setAttribute("src", src);
     } else {
-      img.setAttribute("share-field", "image");
+      img.setAttribute(FIELD, "image");
       img.removeAttribute("src");
     }
   });

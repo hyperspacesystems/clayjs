@@ -154,25 +154,25 @@ test("setHeadline types literal text over the h1 binding and null puts the bindi
   const typed = setHeadline(starter, "Hello");
 
   const h1 = draftH1(typed);
-  expect(h1.hasAttribute("share-field")).toBe(false);
+  expect(h1.hasAttribute("share-image-field")).toBe(false);
   expect(h1.textContent).toBe("Hello");
   expect(headlineOf(typed)).toBe("Hello");
 
   const restored = setHeadline(typed, null);
   const back = draftH1(restored);
-  expect(back.getAttribute("share-field")).toBe("title");
+  expect(back.getAttribute("share-image-field")).toBe("title");
   expect(back.textContent).toBe("");
   expect(headlineOf(restored)).toBeNull();
 });
 
-test("a headline bound with share-text reads as typed-out, and typing clears every binding", () => {
-  const draft = '<template share-image="x"><h1 share-text="h2"></h1></template>';
+test("a headline bound with share-image-text reads as typed-out, and typing clears every binding", () => {
+  const draft = '<template share-image="x"><h1 share-image-text="h2"></h1></template>';
 
   expect(headlineOf(draft)).toBeNull();
 
   const h1 = parsed(setHeadline(draft, "Typed")).content.querySelector("h1");
-  expect(h1.hasAttribute("share-text")).toBe(false);
-  expect(h1.hasAttribute("share-field")).toBe(false);
+  expect(h1.hasAttribute("share-image-text")).toBe(false);
+  expect(h1.hasAttribute("share-image-field")).toBe(false);
   expect(h1.textContent).toBe("Typed");
 });
 
@@ -182,26 +182,26 @@ test("setPhoto writes the src over the image binding, and an empty src puts the 
 
   const img = draftImg(withPhoto);
   expect(img.getAttribute("src")).toBe(PHOTO);
-  expect(img.hasAttribute("share-field")).toBe(false);
+  expect(img.hasAttribute("share-image-field")).toBe(false);
   expect(photoOf(withPhoto)).toBe(PHOTO);
 
   const restored = setPhoto(withPhoto, "");
   const back = draftImg(restored);
-  expect(back.getAttribute("share-field")).toBe("image");
+  expect(back.getAttribute("share-image-field")).toBe("image");
   expect(back.hasAttribute("src")).toBe(false);
   expect(photoOf(restored)).toBe("");
 });
 
 test("setPhoto fills the image binding before an earlier logo, and an empty src puts the binding back there", () => {
-  const draft = '<template share-image="x"><img src="/logo.png"><img share-field="image"></template>';
+  const draft = '<template share-image="x"><img src="/logo.png"><img share-image-field="image"></template>';
 
   const withPhoto = setPhoto(draft, PHOTO);
   expect(photoOf(withPhoto)).toBe(PHOTO);
 
   const [logo, slot] = [...parsed(setPhoto(withPhoto, "")).content.querySelectorAll("img")];
   expect(logo.getAttribute("src")).toBe("/logo.png");
-  expect(logo.hasAttribute("share-field")).toBe(false);
-  expect(slot.getAttribute("share-field")).toBe("image");
+  expect(logo.hasAttribute("share-image-field")).toBe(false);
+  expect(slot.getAttribute("share-image-field")).toBe("image");
   expect(slot.hasAttribute("src")).toBe(false);
 });
 
@@ -491,7 +491,7 @@ test("an uploaded card photo becomes the card's image source", async () => {
   expect(card.getAttribute("share-image")).toBe("split-folio");
   const img = card.content.querySelector("img");
   expect(img.getAttribute("src")).toBe(PHOTO);
-  expect(img.hasAttribute("share-field")).toBe(false);
+  expect(img.hasAttribute("share-image-field")).toBe(false);
 });
 
 test("a card photo the host refuses shows why in the photo row", async () => {
@@ -524,7 +524,7 @@ test("a typed headline offers Sync with page, and Done writes the heading bindin
   await done();
 
   const h1 = cardTemplate().content.querySelector("h1");
-  expect(h1.getAttribute("share-field")).toBe("title");
+  expect(h1.getAttribute("share-image-field")).toBe("title");
 });
 
 // The head without the sheet's own editor styles, which opening and closing add and take away.
@@ -700,4 +700,24 @@ test("a Preview image address typed in Template mode is not a change, and raises
 
   expect(hostOf("seo")).toBeNull();
   expect(metaOf("property", "og:image")).toBeNull();
+});
+
+test("readCard hands a card saved with the 1.32 binding names on under the current names, its CSS included", () => {
+  resetPage('<template share-image="index-card"><style>.cell:has(> [share-count][hidden]) { display: none; } [ share-field="title"] { color: red; }</style><h1 share-field="title"></h1><b share-count="li"></b><p share-text=".a"></p><img share-src="#b" alt=""></template>', BODY);
+  const holder = document.createElement("template");
+  holder.innerHTML = readCard(document).draft;
+  const content = holder.content.firstElementChild.content;
+  expect(content.querySelector("h1").getAttribute("share-image-field")).toBe("title");
+  expect(content.querySelector("b").getAttribute("share-image-count-items")).toBe("li");
+  expect(content.querySelector("p").getAttribute("share-image-text")).toBe(".a");
+  expect(content.querySelector("img").getAttribute("share-image-src")).toBe("#b");
+  expect(content.querySelector("[share-field],[share-text],[share-count],[share-src]")).toBeNull();
+  expect(content.querySelector("style").textContent).toBe('.cell:has(> [share-image-count-items][hidden]) { display: none; } [ share-image-field="title"] { color: red; }');
+});
+
+test("a starter saved with the 1.32 binding names still reads as that starter, not Edited", () => {
+  const saved = starterDraft("specimen").replace(/share-image-(field|text|src)\b/g, "share-$1").replace(/share-image-count-items/g, "share-count");
+  expect(saved).toContain("share-count");
+  resetPage(saved, BODY);
+  expect(isEdited("specimen", readCard(document).draft)).toBe(false);
 });

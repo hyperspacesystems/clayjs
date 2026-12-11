@@ -73,7 +73,7 @@ describe('starters fill the card at every title size', () => {
 
 describe('inherit-styles', () => {
   it('brings the page CSS in under the card, without its !important', async () => {
-    const card = '<template share-image="vector" inherit-styles><style>h1 { color: rgb(20, 40, 60) }</style><h1 share-field="title"></h1></template>';
+    const card = '<template share-image="vector" inherit-styles><style>h1 { color: rgb(20, 40, 60) }</style><h1 share-image-field="title"></h1></template>';
     const page = await frame('<!doctype html><html><head><meta charset="utf-8"><style>h1 { color: rgb(200, 30, 30) !important; letter-spacing: 3px }</style>' + card + '</head><body><h1>Field notes</h1></body></html>');
     const plan = resolveShareCard(page, options);
     expect(plan.inherit).to.equal(true);

@@ -222,7 +222,7 @@ window.__shareRender = (function createShareRender(doc, fontHosts = FONT_HOSTS) 
     const t = doc.createElement('template');
     t.innerHTML = templateInner;
     root.appendChild(t.content.cloneNode(true));
-    const els = Array.from(root.querySelectorAll('[share-field],[share-text],[share-count],[share-src]'));
+    const els = Array.from(root.querySelectorAll('[share-image-field],[share-image-text],[share-image-count-items],[share-image-src],[share-field],[share-text],[share-count],[share-src]'));
     for (const s of plan.slots || []) {
       const el = els[s.i];
       if (!el) continue;
@@ -241,7 +241,7 @@ window.__shareRender = (function createShareRender(doc, fontHosts = FONT_HOSTS) 
     const broken = imgs.filter((i) => i.hasAttribute('data-broken') || !i.naturalWidth);
     for (const i of broken) {
       i.setAttribute('hidden', '');
-      if (i.matches('[share-field="image"]')) host.setAttribute('data-missing-image', '');
+      if (i.matches('[share-image-field="image"],[share-field="image"]')) host.setAttribute('data-missing-image', '');
     }
     const r = host.getBoundingClientRect();
     const overflow = [];
@@ -250,10 +250,10 @@ window.__shareRender = (function createShareRender(doc, fontHosts = FONT_HOSTS) 
       if (b.width && (b.right > r.right + 0.5 || b.bottom > r.bottom + 0.5 || b.left < r.left - 0.5 || b.top < r.top - 0.5)) overflow.push(el.localName + (typeof el.className === 'string' && el.className ? '.' + el.className.split(/\s+/)[0] : ''));
     }
     const clipped = [];
-    for (const el of host.shadowRoot.querySelectorAll('[share-field],[share-text]')) {
+    for (const el of host.shadowRoot.querySelectorAll('[share-image-field],[share-image-text],[share-field],[share-text]')) {
       if (el.hidden || el.localName === 'img') continue;
       const lh = parseFloat(win.getComputedStyle(el).lineHeight) || parseFloat(win.getComputedStyle(el).fontSize) * 1.2;
-      if (el.scrollHeight - el.clientHeight > lh / 2 || el.scrollWidth - el.clientWidth > lh / 2) clipped.push(el.getAttribute('share-field') || el.getAttribute('share-text'));
+      if (el.scrollHeight - el.clientHeight > lh / 2 || el.scrollWidth - el.clientWidth > lh / 2) clipped.push(el.getAttribute('share-image-field') || el.getAttribute('share-field') || el.getAttribute('share-image-text') || el.getAttribute('share-text'));
     }
     const families = Array.from(doc.fonts).filter((f) => f.status === 'loaded').map((f) => f.family);
     return { width: r.width, height: r.height, overflow: overflow.slice(0, 5), clipped, brokenImages: broken.length, loadedFonts: Array.from(new Set(families)) };

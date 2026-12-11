@@ -2,7 +2,14 @@ const ASCII_WS_RUN = /[\t\n\f\r ]+/g;
 const ASCII_EDGE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
 const SKIP_TEXT = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'TITLE', 'DESC']);
 const ALLOWED_PSEUDOS = new Set(['not', 'has', 'nth-child', 'nth-last-child', 'nth-of-type', 'nth-last-of-type', 'first-child', 'last-child', 'first-of-type', 'last-of-type', 'only-child', 'only-of-type', 'root']);
-const BINDING_ATTRS = ['share-field', 'share-text', 'share-count', 'share-src'];
+// Each binding kind's attribute, then the name ClayJS 1.32 wrote for it. Both are read; the editor writes only the first.
+export const BINDINGS = {
+  field: ['share-image-field', 'share-field'],
+  text: ['share-image-text', 'share-text'],
+  count: ['share-image-count-items', 'share-count'],
+  src: ['share-image-src', 'share-src'],
+};
+const BINDING_ATTRS = Object.values(BINDINGS).flat();
 export const FIELDS = ['title', 'description', 'image', 'site'];
 export const MANAGED_IMAGE = /^\/_\/uploads\/[^?#]+\/share-image-[0-9a-f]{8,64}\.png$/;
 
@@ -124,6 +131,13 @@ export function resolveFields(doc, { fileName = '', site = '', imageAllowed = de
 
 function contentRoot(template) { return template.content || template; }
 
+function bindingOf(el) {
+  for (const [kind, names] of Object.entries(BINDINGS)) {
+    for (const attr of names) if (el.hasAttribute(attr)) return { kind, attr, value: el.getAttribute(attr) };
+  }
+  return null;
+}
+
 export function bindingElements(template) {
   const root = contentRoot(template);
   return Array.from(root.querySelectorAll(BINDING_ATTRS.map((a) => '[' + a + ']').join(','))).filter((el) => {
@@ -186,33 +200,27 @@ export function resolveShareCard(doc, opts = {}) {
   const elements = cardTemplate ? bindingElements(cardTemplate) : null;
   (elements || []).forEach((el, i) => {
     const fallback = textOf(el);
-    let kind, value = '';
-    if (el.hasAttribute('share-field')) {
-      kind = 'field';
-      const name = String(el.getAttribute('share-field')).trim().toLowerCase();
-      if (!FIELDS.includes(name)) problems.push({ i, attr: 'share-field', value: name, reason: 'unknown field' });
+    const { kind, attr, value: raw } = bindingOf(el);
+    let value = '';
+    if (kind === 'field') {
+      const name = String(raw).trim().toLowerCase();
+      if (!FIELDS.includes(name)) problems.push({ i, attr, value: name, reason: 'unknown field' });
       value = fields[name] || '';
       if (name === 'image') { imageBound = true; if (!value) imageMissing = true; slots.push({ i, kind, field: name, src: value, hidden: !value }); return; }
-    } else if (el.hasAttribute('share-text')) {
-      kind = 'text';
-      const sel = el.getAttribute('share-text');
-      const found = selectAll(doc, sel);
-      if (!found) problems.push({ i, attr: 'share-text', value: sel, reason: selectorProblem(sel) || 'invalid selector' });
+    } else if (kind === 'text') {
+      const found = selectAll(doc, raw);
+      if (!found) problems.push({ i, attr, value: raw, reason: selectorProblem(raw) || 'invalid selector' });
       value = found && found.length ? textOf(found[0]) : '';
-    } else if (el.hasAttribute('share-count')) {
-      kind = 'count';
-      const sel = el.getAttribute('share-count');
-      const found = selectAll(doc, sel);
-      if (!found) problems.push({ i, attr: 'share-count', value: sel, reason: selectorProblem(sel) || 'invalid selector' });
+    } else if (kind === 'count') {
+      const found = selectAll(doc, raw);
+      if (!found) problems.push({ i, attr, value: raw, reason: selectorProblem(raw) || 'invalid selector' });
       value = found && found.length ? String(found.length) : '';
     } else {
-      kind = 'src';
-      const sel = el.getAttribute('share-src');
-      const found = selectAll(doc, sel);
-      if (!found) problems.push({ i, attr: 'share-src', value: sel, reason: selectorProblem(sel) || 'invalid selector' });
-      const raw = found && found.length ? String(found[0].getAttribute('src') || '').trim() : '';
-      if (raw && !imageAllowed(raw)) problems.push({ i, attr: 'share-src', value: raw, reason: 'image is not on this host' });
-      const src = raw && imageAllowed(raw) ? raw : '';
+      const found = selectAll(doc, raw);
+      if (!found) problems.push({ i, attr, value: raw, reason: selectorProblem(raw) || 'invalid selector' });
+      const matched = found && found.length ? String(found[0].getAttribute('src') || '').trim() : '';
+      if (matched && !imageAllowed(matched)) problems.push({ i, attr, value: matched, reason: 'image is not on this host' });
+      const src = matched && imageAllowed(matched) ? matched : '';
       slots.push({ i, kind, src, hidden: !src });
       return;
     }
