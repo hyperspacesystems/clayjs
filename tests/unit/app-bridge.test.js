@@ -53,6 +53,59 @@ test("a power the host refuses is null, and a bridged power asks the host", asyn
   expect(sent.map((m) => m.power)).toEqual(["files", "clipboard"]);
 });
 
+// Guards: a developer whose clay.use(name) resolved null reads why in the
+// console, once per feature and reason: the host's code and sentence (or the
+// fallback when an older host sent none), the script it named, and a link to
+// that code in the permissions docs. Bugs that fail it: appFeature's catch
+// swallowing the refusal (every release before A1), a warning on every call,
+// or a dropped error.url.
+test("a refused power warns once with its code, the host's sentence, its url and the docs", async () => {
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { use, bridge } = await fresh();
+    fakeHandler((m) =>
+      m.power === "files" ? { ok: false, code: "not_declared", message: "Add files to the declaration." }
+      : m.power === "full-access" ? { ok: false, code: "unpinned_script", message: "Pin it.", url: "https://cdn.example/x.js" }
+      : { ok: false, code: "never" });
+    expect(await use("files")).toBeNull();
+    expect(await use("files")).toBeNull();
+    expect(await use("full-access")).toBeNull();
+    expect(await use("clipboard")).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(3);
+    const [files, full, clipboard] = warn.mock.calls.map(([line]) => line);
+    expect(files).toContain('clay.use("files")');
+    expect(files).toContain("not_declared");
+    expect(files).toContain("Add files to the declaration.");
+    expect(files).toContain("https://clayjs.com/docs/advanced/app-permissions/#not-declared");
+    expect(full).toContain("https://cdn.example/x.js");
+    expect(full).toContain("#unpinned-script");
+    expect(clipboard).toContain("never");
+    expect(clipboard).toContain(bridge.REFUSED_FALLBACK);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Guards: a refusal code without its own heading on the permissions page (a
+// service error, or a host older or newer than the docs) still links a
+// developer somewhere useful, while a code with a heading keeps its own.
+test("a refusal links to its code's section, or to why a call was refused", async () => {
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { use } = await fresh();
+    fakeHandler((m) =>
+      m.power === "files" ? { ok: false, code: "not_declared" }
+      : { ok: false, code: "host_stopped" });
+    expect(await use("files")).toBeNull();
+    expect(await use("full-access")).toBeNull();
+    const [files, stopped] = warn.mock.calls.map(([line]) => line);
+    expect(files).toContain("https://clayjs.com/docs/advanced/app-permissions/#not-declared");
+    expect(stopped).toContain("https://clayjs.com/docs/advanced/app-permissions/#why-a-call-was-refused");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 test("files: pick a folder, write bytes and read them back through base64", async () => {
   const { use } = await fresh();
   const stored = {};

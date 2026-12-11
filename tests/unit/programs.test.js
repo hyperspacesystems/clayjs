@@ -1,5 +1,7 @@
 import { jest } from "@jest/globals";
 
+const toastPersistent = jest.fn(async () => {});
+
 let wire;
 let programs;
 let resetHostMeta;
@@ -47,6 +49,12 @@ const MINUTE = 60000;
 beforeAll(async () => {
   global.EventSource = FakeEventSource;
   window.EventSource = FakeEventSource;
+  jest.unstable_mockModule("../../src/ui/toast-lazy.js", () => ({
+    default: jest.fn(),
+    toastPersistent,
+    dismissPersistent: jest.fn(),
+    preload: jest.fn(),
+  }));
   ({ wire } = await import("../../src/plugins/wire.js"));
   ({ programs } = await import("../../src/plugins/programs.js"));
   ({ resetHostMeta } = await import("../../src/core/host-meta.js"));
@@ -265,4 +273,93 @@ test("available reports the programs helper's state, and null when the host has 
   resetHostMeta();
   installHost({ helpers: [{ name: "ai-tools", state: "ready" }] });
   await expect(programs.available()).resolves.toBeNull();
+});
+
+// Guards: a page whose programs HTML Clay no longer runs is offered AI Editing
+// once. Fails when the page is left with a dead button and no way forward, or
+// when every refused run stacks another toast.
+test("a run HTML Clay refuses as retired offers AI Editing once", async () => {
+  for (let i = 0; i < 2; i++) {
+    const handle = programs.run("release-notes");
+    await settle();
+    deliver({ type: "wire/error", id: handle.id, text: "retired", payload: { source: "host", code: "programs_unavailable" } });
+    await expect(handle.done).resolves.toMatchObject({ state: "error", error: { code: "programs_unavailable" } });
+  }
+  expect(toastPersistent).toHaveBeenCalledTimes(1);
+  expect(toastPersistent.mock.calls[0][2].actions).toHaveLength(1);
+});
+
+function sessionStore() {
+  const values = new Map();
+  return {
+    get: (key) => values.get(key),
+    set: (key, value) => { values.set(key, value); },
+    remove: (key) => { values.delete(key); },
+  };
+}
+
+async function clickUpdateAction() {
+  const action = toastPersistent.mock.calls.at(-1)[2].actions[0];
+  action.onClick();
+  await settle();
+}
+
+// Guards: a reloading mode switch destroys the toast's callback, so the click
+// leaves a one-shot receipt instead of opening AI Editing now. Fails when the
+// click forgets the update, the bug this fixes.
+test("the update button leaves a receipt when entering edit reloads the page", async () => {
+  const storage = sessionStore();
+  const setMode = jest.fn(async () => ({ ok: true, reloading: true }));
+  const open = jest.fn(async () => {});
+  window.clay = { wire, mode: "view", setMode, aiEdit: { open }, storage: { session: storage } };
+
+  const handle = programs.run("release-notes");
+  await settle();
+  deliver({ type: "wire/error", id: handle.id, text: "retired", payload: { source: "host", code: "programs_unavailable" } });
+  await expect(handle.done).resolves.toMatchObject({ state: "error" });
+  await clickUpdateAction();
+
+  expect(setMode).toHaveBeenCalledWith("edit");
+  expect(storage.get("programs-update")).toBe("update");
+  expect(open).not.toHaveBeenCalled();
+});
+
+// Guards: a refused switch clears the receipt and stops at once instead of
+// polling for AI Editing where it can never appear.
+test("a refused mode switch clears the receipt and opens nothing", async () => {
+  const storage = sessionStore();
+  const open = jest.fn(async () => {});
+  window.clay = { wire, mode: "view", setMode: jest.fn(async () => ({ ok: false })), aiEdit: { open }, storage: { session: storage } };
+
+  const handle = programs.run("release-notes");
+  await settle();
+  deliver({ type: "wire/error", id: handle.id, text: "retired", payload: { source: "host", code: "programs_unavailable" } });
+  await expect(handle.done).resolves.toMatchObject({ state: "error" });
+  await clickUpdateAction();
+  await jest.advanceTimersByTimeAsync(5000);
+
+  expect(storage.get("programs-update")).toBeUndefined();
+  expect(open).not.toHaveBeenCalled();
+});
+
+// Guards: the boot after that reload consumes the receipt and opens AI Editing
+// on the page with the update prompt. Fails when the update is lost across the
+// reload.
+test("the boot in edit mode consumes the receipt and opens AI Editing", async () => {
+  jest.resetModules();
+  const storage = sessionStore();
+  storage.set("programs-update", "update");
+  const open = jest.fn(async () => {});
+  window.clayEditMode = true;
+  window.clay = { mode: "edit", aiEdit: { open }, storage: { session: storage } };
+  try {
+    await import("../../src/plugins/programs.js");
+    await jest.advanceTimersByTimeAsync(0);
+    await Promise.resolve();
+    expect(storage.get("programs-update")).toBeUndefined();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][1]).toEqual({ prompt: expect.any(String) });
+  } finally {
+    delete window.clayEditMode;
+  }
 });

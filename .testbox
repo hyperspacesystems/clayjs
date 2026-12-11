@@ -8,5 +8,6 @@ TESTBOX_SETUP='npm ci --no-audit --no-fund && npm run browser:install'
 # (scripts/release-checks.mjs; verdicts in test-box-out/<run>/release-checks.json).
 # Timing tests run alone in test:perf: beside jest's parallel workers the same code measured
 # 572 ms instead of 98 ms, so a ceiling there measured the box, not the code.
-TESTBOX_COMMAND='node scripts/release-checks.mjs "npm test" "npm run test:perf" "npm run test:conformance" "npm run test:standalone"'
+# The copy gate runs first and stops the box at once: a release never ships a "COPY: " placeholder.
+TESTBOX_COMMAND='node scripts/release-checks.mjs --gate-first "node scripts/check-copy-markers.mjs" "npm test" "npm run test:perf" "npm run test:conformance" "npm run test:standalone"'
 TESTBOX_TIMEOUT=${TESTBOX_TIMEOUT:-45m}

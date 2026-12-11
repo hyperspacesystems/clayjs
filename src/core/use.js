@@ -12,7 +12,7 @@ export async function use(name) {
   if (APP_POWERS.has(name)) {
     try {
       const bridge = await import("./app-bridge.js");
-      if (name === "full-access" && !bridge.inAppWindow()) return (await tabCommands()) ?? null;
+      if (name === "full-access" && !bridge.inAppWindow()) return (await tabCommands(bridge)) ?? null;
       return (await bridge.appFeature(name)) ?? null;
     } catch {
       return null;
@@ -72,7 +72,7 @@ async function serviceFeature(slug) {
     if (bridge.inAppWindow()) return (await bridge.appServiceFeature(slug)) ?? null;
     const action = (await hostActions()).services;
     if (!action?.post) return null;
-    return (await import("./page-services.js")).pageService(action.post, slug);
+    return (await import("./page-services.js")).pageService(action.post, slug, bridge.noteRefused);
   } catch {
     return null;
   }
@@ -80,13 +80,14 @@ async function serviceFeature(slug) {
 
 // tabCommands is full access in a browser tab: running commands only, when the
 // host offers them for this page and the person did not say never.
-async function tabCommands() {
+async function tabCommands(bridge) {
   const action = (await hostActions()).commands;
   if (!action?.post) return null;
   const commands = (await import("./page-commands.js")).pageCommands(action.post);
   try {
     await commands.use();
-  } catch {
+  } catch (error) {
+    bridge.noteRefused("full-access", error);
     return null;
   }
   return Object.freeze({ run: commands.run, running: commands.running });

@@ -60,6 +60,30 @@ test("an unknown name resolves null and warns once", async () => {
   }
 });
 
+// Guards: a page in a browser tab whose clay.use("full-access") the host
+// offered and then refused reads why in the console, once. Bug that fails it:
+// tabCommands swallowing the refusal (before A1). The first test in this file
+// keeps a tab the host offers nothing silent.
+test("full access refused in a tab warns once with the host's code and sentence", async () => {
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    jest.resetModules();
+    const meta = { spec: 1, extensions: [], document: { actions: { commands: { post: location.origin + "/_/page-call/tok" } } } };
+    global.fetch = jest.fn(async (url) => {
+      if (String(url).includes("/_/meta")) return { ok: true, text: async () => JSON.stringify(meta) };
+      return { ok: true, json: async () => ({ ok: false, code: "never", message: "The person said never." }) };
+    });
+    const { use } = await import("../../src/core/use.js");
+    expect(await use("full-access")).toBeNull();
+    expect(await use("full-access")).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("never");
+    expect(warn.mock.calls[0][0]).toContain("The person said never.");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 test("data offers read and write when the host announces both", async () => {
   const { use } = await freshUse(["data-read", "data-write"]);
   const read = () => "r";

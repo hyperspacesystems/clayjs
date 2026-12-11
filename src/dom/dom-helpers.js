@@ -2,6 +2,26 @@ import nearest from "./nearest.js";
 import pipe from "./pipe.js";
 import { createContentView, cleanContentClone } from '../lib/content-dom.js';
 
+// noteExec asks, once per name and only in an HTML Clay app window, whether
+// the page's code names this exec call literally (src/core/exec-check.js). The
+// check loads only when an exec call runs there, so other pages pay nothing.
+const execChecked = new Set();
+
+function inAppWindow() {
+  try {
+    return window === window.top && typeof window.webkit?.messageHandlers?.clay?.postMessage === "function";
+  } catch {
+    return false;
+  }
+}
+
+function noteExec(name) {
+  if (execChecked.has(name)) return;
+  execChecked.add(name);
+  if (!inAppWindow()) return;
+  import("../core/exec-check.js").then((m) => m.checkExecName(name), () => {});
+}
+
 function init () {
 
   window.clay = window.clay || {};
@@ -122,6 +142,7 @@ function init () {
             if (foundElem) {
               const code = foundElem.getAttribute(prop);
               if (code) {
+                noteExec(prop);
                 return new Function(code).call(foundElem);
               }
             }

@@ -33,7 +33,8 @@ const clients = new Map();
 // pageService is the tab's handle for one installed service, or null when the
 // host cannot describe it. The describe probe is passive: it never opens the
 // event stream and never asks the person anything.
-export async function pageService(post, slug) {
+// onRefused, when given, hears why the host refused (clay.use's console note).
+export async function pageService(post, slug, onRefused) {
   let client = clients.get(post);
   if (!client) {
     client = makeTabServiceClient(post);
@@ -42,7 +43,8 @@ export async function pageService(post, slug) {
   let info;
   try {
     info = await client.describe(slug);
-  } catch {
+  } catch (error) {
+    onRefused?.(`service:${slug}`, error);
     return null;
   }
   if (!info || typeof info.name !== "string" || !Array.isArray(info.ops)) return null;

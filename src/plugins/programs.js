@@ -1,4 +1,6 @@
 import { fetchRunFile } from "../core/run-files.js";
+import { isEditMode } from "../core/is-edit-mode.js";
+import { toastPersistent } from "../ui/toast-lazy.js";
 
 /**
  * clay.programs.
@@ -28,6 +30,68 @@ const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const RESERVED_NAMES = new Set(["ai-tools", "ai-edit", "document-trust", "programs"]);
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const FOLDERS = new Set(["remembered", "choose"]);
+
+const UPDATE_TOAST = "This HTML file's code needs updating. AI Editing can update it.";
+const UPDATE_BUTTON = "Open AI Editing";
+const UPDATE_PROMPT = "Replace this HTML file's clay.programs calls with code that works without programs, keeping everything the page does.";
+const RESUME_KEY = "programs-update";
+const RESUME_UPDATE = "update";
+let offered = false;
+
+// HTML Clay answered that programs are retired: once per load, a toast says
+// the code needs updating and offers AI Editing on the whole page.
+function offerUpdate() {
+  if (offered) return;
+  offered = true;
+  void toastPersistent(UPDATE_TOAST, "warning", { actions: [{ label: UPDATE_BUTTON, onClick: () => { void openUpdate(); } }] });
+}
+
+const clay = () => window.clay || {};
+const session = () => clay().storage && clay().storage.session;
+const inEditMode = () => {
+  const api = window.clay;
+  return api && typeof api.mode === "string" ? api.mode === "edit" : isEditMode;
+};
+
+// Waits for edit mode's AI Editing helper, then opens it on the whole page.
+async function openUpdateEditor() {
+  for (let i = 0; i < 50 && !window.clay?.aiEdit; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  const aiEdit = window.clay?.aiEdit;
+  if (aiEdit && typeof aiEdit.open === "function") await aiEdit.open(document.body, { prompt: UPDATE_PROMPT });
+}
+
+// Opens AI Editing on the page's programs. In view mode it leaves a one-shot
+// receipt and enters edit mode first: a switch that reloads the page destroys
+// this toast's callback, so the receipt is what opens AI Editing once the page
+// is back. A refused or live switch needs no receipt.
+async function openUpdate() {
+  const api = window.clay;
+  if (!api) return;
+  if (!inEditMode()) {
+    const storage = session();
+    if (storage) storage.set(RESUME_KEY, RESUME_UPDATE);
+    let result;
+    try {
+      result = await api.setMode?.("edit");
+    } catch (err) {
+      result = { ok: false, message: err && err.message };
+    }
+    if (result && result.ok !== false && result.reloading) return;
+    if (storage) storage.remove(RESUME_KEY);
+    if (!result || result.ok === false) return;
+  }
+  await openUpdateEditor();
+}
+
+// The boot after a reload enters edit mode and finds the receipt openUpdate
+// left, so AI Editing opens with the update prompt the person asked for.
+function resumeUpdate() {
+  const storage = session();
+  if (!storage || storage.get(RESUME_KEY) !== RESUME_UPDATE) return;
+  storage.remove(RESUME_KEY);
+  if (inEditMode()) void openUpdateEditor();
+}
+resumeUpdate();
 const MAX_INPUT = 256 * 1024;
 const MAX_PROGRAMS = 8;
 const MAX_PROGRAM_BYTES = 256 * 1024;
@@ -118,6 +182,7 @@ function settle(view) {
   if (view.state === "cancelled") {
     return outcome({ state: "cancelled", error: { code: view.errorCode || "cancelled", message: view.error || "Stopped." } });
   }
+  if (view.errorCode === "programs_unavailable") offerUpdate();
   return outcome({ state: "error", error: { code: view.errorCode || "error", message: view.error || "The program failed." } });
 }
 

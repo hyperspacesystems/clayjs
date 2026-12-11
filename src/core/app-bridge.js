@@ -4,6 +4,7 @@
 // everything again: nothing here is a security boundary.
 
 import { ServiceError } from "./page-services.js";
+import { PERMISSIONS_DOCS } from "./docs-links.js";
 
 const MAX_IN_FLIGHT = 8;
 const BRIDGED = new Set(["app", "ai", "files", "full-access", "notifications", "clipboard", "shortcuts", "menu-bar", "always-on-top"]);
@@ -42,6 +43,35 @@ export class AppError extends Error {
     this.code = code;
     if (url) this.url = url;
   }
+}
+
+// REFUSED_FALLBACK is the console sentence for a refusal that came without one
+// (an older HTML Clay).
+export const REFUSED_FALLBACK = "This feature is not available to this page right now. The link that follows explains the refusal code.";
+const noted = new Set();
+
+// REFUSAL_SECTIONS are the refusal codes the permissions page has a heading
+// for. Any other code (an older or newer host, or a service error) links to the
+// page's one section on why a call was refused.
+const REFUSAL_SECTIONS = new Set([
+  "not_declared", "never", "dismissed", "permission_denied", "code_changed", "unpinned_script",
+  "no_root", "revoked", "stopped", "busy", "rate_limited", "no_engine", "bad_json", "too_large",
+  "invalid", "unavailable", "io_error", "host_gone", "shared_folder", "caller_untrusted",
+  "caller_denied", "folder_downloads", "service_not_installed", "unknown_op", "invalid_args",
+]);
+
+// noteRefused tells the developer, once per feature and reason, why
+// clay.use(name) resolved null: the host's code and sentence, the script it
+// named, and the docs section for that code. The page itself sees only null.
+export function noteRefused(name, error) {
+  const code = typeof error?.code === "string" && error.code ? error.code : "io_error";
+  const key = `${name} ${code}`;
+  if (noted.has(key)) return;
+  noted.add(key);
+  const message = error?.message && error.message !== code ? error.message : REFUSED_FALLBACK;
+  const url = error?.url ? ` ${error.url}` : "";
+  const section = REFUSAL_SECTIONS.has(code) ? code.replaceAll("_", "-") : "why-a-call-was-refused";
+  console.warn(`clay.use("${name}") is null (${code}): ${message}${url} ${PERMISSIONS_DOCS}#${section}`);
 }
 
 export function inAppWindow() {
@@ -138,7 +168,8 @@ export async function appFeature(name) {
   let info;
   try {
     info = await call(name, "use");
-  } catch {
+  } catch (error) {
+    noteRefused(name, error);
     return null;
   }
   switch (name) {
@@ -162,7 +193,8 @@ export async function appServiceFeature(slug) {
   let info;
   try {
     info = await call(`service:${slug}`, "describe");
-  } catch {
+  } catch (error) {
+    noteRefused(`service:${slug}`, error);
     return null;
   }
   if (!info || typeof info.name !== "string" || !Array.isArray(info.ops)) return null;

@@ -181,6 +181,26 @@ test("clay.use(service:<slug>) describes passively and only when the host can", 
   }
 });
 
+// Guards: a tab page whose clay.use("service:<slug>") the host refused reads
+// why in the console, once per reason. Bug that fails it: pageService's catch
+// swallowing the refusal (before A1).
+test("a refused service warns once with the host's code and its docs anchor", async () => {
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const refused = await freshServices(offeredMeta());
+    reset = refused.reset;
+    refused.host.answer.describe = { ok: false, code: "caller_untrusted", message: "Only your own files may call services." };
+    expect(await refused.use("service:local-search")).toBeNull();
+    expect(await refused.use("service:local-search")).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('clay.use("service:local-search")');
+    expect(warn.mock.calls[0][0]).toContain("caller_untrusted");
+    expect(warn.mock.calls[0][0]).toContain("#caller-untrusted");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 // Guards: two services on one page share the tab's one event stream, and a
 // call's progress reaches its own onProgress in order before its result. Bug
 // that fails it: opening a second stream per service, or losing progress.
