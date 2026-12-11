@@ -1,6 +1,6 @@
 {
   "name": "@panphora/clayjs",
-  "version": "1.32.1",
+  "version": "1.32.2",
   "type": "module",
   "description": "One script tag to make HTML file apps whose changes save back into the file.",
   "license": "MIT-0",

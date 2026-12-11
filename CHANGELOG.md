@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.32.2] - 2026-12-11
+
+### Added
+- A toast appears when the programs a page uses are updated.
+
+### Changed
+- Share image card bindings are now `share-image-field`, `share-image-text`, `share-image-count-items` and `share-image-src`. The old names (`share-field`, `share-text`, `share-count`, `share-src`) still work, and the Share image section switches a saved card to the new names, its CSS selectors included, when you edit it.
+- When HTML Clay refuses an action, the console warning links to the docs section that explains why.
+- `exec` refuses a name built at run time with a console warning.
+
+### Fixed
+- Bundles sapjs 0.13.1, so an `editmode:contenteditable` element with no `bind` inside an `each=` row or a named template reports `E61`.
+
 ## [Unreleased]
 
 ### Changed
