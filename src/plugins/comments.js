@@ -110,7 +110,9 @@ const text = (tag, rules, value) => bevelText(tag, ["white-space:pre-wrap", "ove
 function commentItem(comment, { reply = false, mine = false, pending = false, onReply = null, extraReplies = [] } = {}) {
   const item = bevelSurface("article", [
     "display:flex", "flex-direction:column", "gap:6px", "background:transparent", "border:0", "border-radius:0", "box-shadow:none",
-    reply ? `margin:8px 0 0 24px;padding:10px 0 0 0;border-top:1px solid ${TOKENS.line}` : `padding:14px 18px;border-bottom:1px solid ${TOKENS.line}`,
+    ...(reply
+      ? ["margin:8px 0 0 24px", "padding:10px 0 0 0", `border-top:1px solid ${TOKENS.line}`]
+      : ["padding:14px 18px", `border-bottom:1px solid ${TOKENS.line}`]),
   ]);
   item.dataset.commentId = comment.id ?? "";
   const who = bevelSurface("div", ["display:flex", "align-items:center", "gap:8px", "background:transparent", "border:0", "box-shadow:none"]);

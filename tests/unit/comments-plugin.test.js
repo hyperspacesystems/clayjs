@@ -100,6 +100,14 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+test("spaces a published comment and indents its reply", async () => {
+  responses = () => thread({ count: 1, comments: [comment({ replies: [reply()] })] });
+  await load("<div comments></div>");
+  const [item, child] = root().querySelectorAll("article");
+  expect(item.style.getPropertyValue("padding")).toBe("14px 18px");
+  expect(child.style.getPropertyValue("margin")).toBe("8px 0px 0px 24px");
+});
+
 test("draws published comments with textContent, never as HTML", async () => {
   responses = () => thread({ count: 1, comments: [comment({ body: "<img src=x onerror=alert(1)>", replies: [reply()] })] });
   await load("<div comments></div>");
@@ -204,6 +212,23 @@ test("an owner gets the waiting count and Approve posts approve for that id", as
   expect(actions).toHaveLength(1);
   expect(actions[0].options.credentials).toBe("include");
   expect(JSON.parse(actions[0].options.body)).toMatchObject({ op: "approve", ids: ["5"] });
+});
+
+test("the moderation label sits above its dropdown, and the dropdown keeps its look on hover", async () => {
+  mode.isOwner = true;
+  responses = (url) => {
+    if (url.startsWith("/_/public-comments-moderate?")) return respond(200, { ok: true, live: true, canEdit: true, mode: "auto-clean", modeSource: "page", comments: [] });
+    return thread();
+  };
+  await load("<div comments></div>");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const select = root().querySelector("select");
+  const field = select.closest("label");
+  expect(field.style.getPropertyValue("flex-direction")).toBe("column");
+  expect(field.firstChild.textContent).toBe("Owner moderation");
+  select.dispatchEvent(new Event("pointerenter"));
+  expect(select.style.getPropertyValue("appearance")).toBe("none");
+  expect(select.style.getPropertyValue("padding")).toBe("6px 30px 6px 10px");
 });
 
 test("an invalid thread name mounts nothing", async () => {

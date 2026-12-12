@@ -119,7 +119,11 @@ export async function attach(box, { load, render }) {
   }
 
   function policySelect() {
-    const select = bevelInput("select");
+    const select = bevelInput("select", { rules: [
+      "appearance:none", "field-sizing:content", "width:auto", "min-inline-size:180px", "block-size:auto", "padding:6px 30px 6px 10px", "line-height:20px",
+      "background-image:linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%)",
+      "background-position:calc(100% - 16px) 50%, calc(100% - 12px) 50%", "background-size:4px 4px, 4px 4px", "background-repeat:no-repeat",
+    ] });
     for (const [value, label] of [["auto-clean", COPY.autoClean], ["pre-moderate-all", COPY.holdAll]]) {
       const option = document.createElement("option");
       option.value = value;
@@ -128,25 +132,23 @@ export async function attach(box, { load, render }) {
     }
     select.value = owner.mode;
     select.disabled = !owner.canEdit || !owner.live;
-    select.style.setProperty("appearance", "none", "important");
-    select.style.setProperty("field-sizing", "content", "important");
-    select.style.setProperty("padding-inline-end", "26px", "important");
-    select.style.setProperty("background-image", `linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%)`, "important");
-    select.style.setProperty("background-position", "calc(100% - 15px) 50%, calc(100% - 11px) 50%", "important");
-    select.style.setProperty("background-size", "4px 4px, 4px 4px", "important");
-    select.style.setProperty("background-repeat", "no-repeat", "important");
     select.addEventListener("change", () => act({ op: "mode", scope: "page", mode: select.value }));
     return select;
   }
 
+  function policyField() {
+    const field = bevelSurface("label", ["display:flex", "flex-direction:column", "gap:4px", "margin-left:auto", "padding:0", "background:transparent", "border:0", "border-radius:0", "box-shadow:none"]);
+    field.append(text("span", [`color:${TOKENS.muted}`, "font-size:12px"], COPY.label), policySelect());
+    return field;
+  }
+
   function bar() {
-    const strip = bevelSurface("div", ["display:flex", "align-items:center", "gap:6px", "min-block-size:34px", "padding:4px 14px", "border:0", "border-radius:0", "box-shadow:none",
+    const strip = bevelSurface("div", ["display:flex", "flex-wrap:wrap", "align-items:flex-end", "gap:6px", "min-block-size:34px", "padding:8px 14px", "border:0", "border-radius:0", "box-shadow:none",
       `border-bottom:1px solid ${TOKENS.line}`, `background:${TOKENS.ground}`]);
     strip.append(
       segment(COPY.all(box.state.count + owner.queue.length), owner.filter === "all", () => { owner.filter = "all"; redraw(); }),
       segment(COPY.waiting(owner.queue.length), owner.filter === "waiting", () => { owner.filter = "waiting"; redraw(); }),
-      text("span", [`color:${TOKENS.muted}`, "font-size:12px", "margin-left:auto"], COPY.label),
-      policySelect(),
+      policyField(),
     );
     return strip;
   }
