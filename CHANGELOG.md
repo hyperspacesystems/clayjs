@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.33.0] - 2026-12-11
+
+### Fixed
+- The comment moderation dropdown has its label above it, fits its text, and shows its arrow inside the box.
+- Comments and replies keep their padding and the lines between them.
+
 ## [1.32.2] - 2026-12-11
 
 ### Added
