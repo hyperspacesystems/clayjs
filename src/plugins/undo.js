@@ -10,6 +10,7 @@ import { isDerivedAttr, insideDrawing, drawingHosts } from '../lib/derived.js'
 import { PERSIST } from '../lib/attr-aliases.js'
 import { isGestureItem, isRuntimeAttribute } from '../lib/undo/capture-move.js'
 import { gateMarkDirty } from '../lib/dirty-gate.js'
+import { keptMode, KEPT_CONTROLS } from '../lib/region-policy.js'
 
 // Where the caret goes after an undo or redo: at the text that changed.
 //
@@ -151,6 +152,10 @@ undo.recordStep = (label, primitive) => command(label, () => undo.record(primiti
 // it, and what a person wrote lives in the editor, not in a recovery copy.
 const isBlockStep = (entry) => !!entry?.steps?.length && entry.steps.every((step) => step.kind === 'value' && /^blockeditor-step(?::|$)/.test(step.prop))
 
+// A live store step writes the store, and the store's own local sink marks the page
+// dirty. A replay that changed nothing (a peer changed the path since) must not.
+const isLiveStep = (entry) => !!entry?.steps?.length && entry.steps.every((step) => step.kind === 'value' && /^live-step:/.test(step.prop))
+
 // A commit inside clay.effect drains the paused hub's records, so the effect's
 // own writes reach autosave and re-trigger it. Warn once; the commit still runs.
 const commit = undo.commit.bind(undo)
@@ -176,7 +181,7 @@ const CONTROLS = `input${PERSIST}:not([type="password"]):not([type="hidden"]):no
 
 function restoreControls() {
   const undoable = (el) => window.clay?.region?.resolveRegionPolicy?.(el)?.undoable !== false
-  document.querySelectorAll(CONTROLS).forEach((el) => {
+  document.querySelectorAll(keptMode() ? `${CONTROLS}, ${KEPT_CONTROLS}` : CONTROLS).forEach((el) => {
     if (!undoable(el)) return
     if (el.tagName === 'SELECT') {
       for (const opt of el.options) {
@@ -209,7 +214,8 @@ function restoreControls() {
 // undo or redo never reaches the control restore.
 const afterReplay = (receipt) => {
   if (!receipt?.ok) return
-  if (!isBlockStep(undo.describe(receipt.entryId))) gateMarkDirty()
+  const entry = undo.describe(receipt.entryId)
+  if (!isBlockStep(entry) && !isLiveStep(entry)) gateMarkDirty()
   restoreControls()
   if (receipt.caret && undo.pageHistory) placeCaret(receipt.caret)
 }

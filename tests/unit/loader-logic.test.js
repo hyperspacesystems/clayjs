@@ -17,6 +17,12 @@ describe("resolveModules", () => {
     expect(late).toEqual(["plugins/source.js"]);
   });
 
+  test("only a kept file's edit boot loads the owner notice", () => {
+    expect(resolveModules(params(), true, { isKept: true }).core).toContain("core/kept-notice.js");
+    expect(resolveModules(params(), true, {}).core).not.toContain("core/kept-notice.js");
+    expect(resolveModules(params(), true, { isKept: true, isDraftMode: true }).core).not.toContain("core/kept-notice.js");
+  });
+
   test("view mode: drops editOnly core wave and editOnly plugins, keeps always core", () => {
     const { core, plugins, late } = resolveModules(params(), false);
     expect(core).toEqual([

@@ -101,8 +101,11 @@ test("carries the core, every plugin and every satellite", () => {
   // for M3's Mode 2 live-session picker/turn bar in ai-edit plus M2's newsletter plugin, then to
   // 9.43 MB for M3b's analytics plugin and the standalone analytics.js (2026-12-08, 9,429,916
   // measured on the box), then to 9.46 MB for M3's critical-review fixes combined with Lane B's
-  // headless-services host action (2026-12-09, 9,446,163 measured).
-  expect(bundle.length).toBeLessThan(9_460_000);
+  // headless-services host action (2026-12-09, 9,446,163 measured), then to 9.54 MB for kept
+  // parts, the save mode for <html save="marked"> (2026-12-12, 9,533,429 measured; the tree it
+  // was built on already measured 9,520,313), then to 9.58 MB (2026-12-13, 9,560,473 measured
+  // after the kept parts review fixes).
+  expect(bundle.length).toBeLessThan(9_580_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

@@ -75,6 +75,8 @@ import { keepaliveHeld, onSaveAccepted } from '../core/save-core.js';
 import { SLICED_SAVE_MIN_BYTES } from '../core/save-slices.js';
 import { lastSeenEtag } from '../core/etag.js';
 import { hasOwnedRegions } from '../lib/owned-regions.js';
+import { composeKept, renderKept, widen } from './kept-compose.js';
+import { keptMode, KeptSaveError } from '../lib/region-policy.js';
 
 const state = {
   installed: false,
@@ -109,6 +111,12 @@ const state = {
   // frame, or a newer fetch. A fetch answers about the file at the moment the host read
   // it, so this is what tells a late answer that something newer already landed.
   adoptions: 0,
+  // The version of the bytes in the model, and of the bytes a queued refresh will model.
+  // A kept file refuses a save whose If-Match names another version than its stored copy.
+  sourceVersion: null,
+  pendingVersion: null,
+  catchingUp: null,
+  caughtUpFor: null,
 };
 
 // How many times a boot fetch asks again after a save or a disk frame overtook it before
@@ -260,10 +268,11 @@ async function install(sourceUrl, context = null, attempt = 0, render = true, la
     ? receipt.bytes
     : null;
   try {
-    const src = receiptBytes !== null ? receiptBytes : await fetchSource(sourceUrl);
+    const fetched = receiptBytes !== null ? { text: receiptBytes, etag: receipt.etag ?? null } : { text: await fetchSource(sourceUrl), etag: null };
+    const src = fetched.text;
     if (session !== state.session) return null;
     const t1 = now();
-    const answer = await runInstallSteps({ src, context, render, session, generation, t0, t1 });
+    const answer = await runInstallSteps({ src, version: fetched.etag, context, render, session, generation, t0, t1 });
     if (answer !== SUPERSEDED) return answer;
     // A save was accepted, or a disk frame carried newer bytes, while this answer was on
     // its way. Those bytes are the file now, so ask again rather than adopt an older
@@ -275,7 +284,9 @@ async function install(sourceUrl, context = null, attempt = 0, render = true, la
     // saves go out exactly as they would without this plugin. Said once.
     if (session !== state.session) return null;
     state.refused = String(err && err.message ? err.message : err);
-    console.info(`clayjs: source map off (${state.refused}); saves use the full serialization`);
+    console.info(keptMode()
+      ? `clayjs: source map off (${state.refused}); this file saves only its marked parts, so saves are refused until the stored copy can be read`
+      : `clayjs: source map off (${state.refused}); saves use the full serialization`);
     return null;
   }
 }
@@ -312,8 +323,12 @@ function* installSteps(job) {
   state.map = map;
   state.stats = stats;
   state.timing = { fetch: job.t1 - job.t0, model: t2 - job.t1, pair: t3 - t2, refresh: null };
+  state.sourceVersion = job.version || stampedVersion(m) || heldVersion(job.context);
   state.installed = true;
-  if (job.render) setSaveRenderer(renderSave, { steps: renderSaveSteps });
+  if (job.render) {
+    if (keptMode()) setSaveRenderer(renderKeptSave, { steps: renderKeptSaveSteps });
+    else setSaveRenderer(renderSave, { steps: renderSaveSteps });
+  }
   return summary();
 }
 
@@ -432,6 +447,52 @@ function renderSuperseded(session, generation) {
 }
 
 /**
+ * Render one save of a kept file (<html save="marked">), or refuse it.
+ *
+ * The bytes are the stored copy with each kept part swapped in from the save clone, and
+ * the managed head entries applied (kept-compose.js). Nothing outside them can reach the
+ * file. Every way this can go wrong throws a KeptSaveError, and the save pipeline sends
+ * nothing: the whole page is never the fallback here, because the whole page is exactly
+ * what this mode keeps out of the file.
+ */
+export function renderKeptSave(clone, today, opts = {}) {
+  return drain(renderKeptSaveSteps(clone, today, opts));
+}
+
+export function* renderKeptSaveSteps(clone, today, opts = {}) {
+  if (hasOwnedRegions()) throw new KeptSaveError('kept-owned-region', 'a file that saves only its marked parts cannot hold a block editor or sheet region yet');
+  yield* refreshNowSteps();
+  if (!state.installed) throw new KeptSaveError('kept-no-source', 'the stored copy of this file could not be read, so the save was not sent');
+  const sent = lastSeenEtag();
+  if (sent && state.sourceVersion && sent !== state.sourceVersion) {
+    throw new KeptSaveError('kept-stale-source', 'the stored copy is older than the version this save would replace', { sent, stored: state.sourceVersion });
+  }
+  const locOfClone = (node) => {
+    const live = originalSnapshotNode(node);
+    return live ? state.map.get(live) ?? null : null;
+  };
+  let composed = composeKept(clone, state.model, locOfClone);
+  if (composed.unmatched.some((el) => !el.id)) {
+    const paired = pairAgainstPage(state.model);
+    state.map = paired.map;
+    state.stats = paired.stats;
+    state.repairs++;
+    composed = composeKept(clone, state.model, locOfClone);
+  }
+  const { doc, unmatched, missing } = composed;
+  if (unmatched.length || missing.length) {
+    const elements = unmatched.map((el) => originalSnapshotNode(el)).filter(Boolean);
+    const removed = missing.map((el) => el.id || null);
+    document.dispatchEvent(new CustomEvent('clay:kept-unmatched', { detail: { elements, removed } }));
+  }
+  const out = renderKept(doc, state.model, opts);
+  state.lastRenderMs = out.ms;
+  state.lastBytes = out.text.length;
+  state.lastOutcome = { text: out.text, scope: 'kept' };
+  return out.text;
+}
+
+/**
  * Hand this capture the model of the bytes it just verified, or nothing.
  *
  * The pairing is the whole point of the artifact: it must describe the live page, so
@@ -455,21 +516,6 @@ function offerCandidate(m, html, capture, paired) {
 }
 
 const MAX_PRINT_ROUNDS = 8;
-
-/**
- * Add the next element to print: the one holding `node`, or, when that is already
- * inside a printed element, that element's parent. false when the only element left is
- * the root, which is the full serialization by another name.
- */
-function widen(clone, node, print) {
-  let el = node && node.nodeType === 1 ? node : node && node.parentNode;
-  for (let a = el; a && a !== clone; a = a.parentNode) {
-    if (print.has(a)) { print.delete(a); el = a.parentNode; break; }
-  }
-  if (!el || el.nodeType !== 1 || el === clone) return false;
-  print.add(el);
-  return true;
-}
 
 /** Send today's full serialization, and remember that this render was a fallback. */
 function fallback(reason, today) {
@@ -531,6 +577,7 @@ function adopt(bytes, accepted) {
   report(bytes, accepted && accepted.artifact ? accepted.artifact.source.outcome : null);
   if (adoptCandidate(bytes, accepted)) return;
   state.pendingBytes = bytes;
+  state.pendingVersion = lastSeenEtag();
   scheduleRefresh();
 }
 
@@ -555,6 +602,7 @@ function adoptCandidate(bytes, accepted) {
   state.model = artifact.source.model;
   state.map = artifact.source.map;
   state.stats = artifact.source.stats;
+  state.sourceVersion = lastSeenEtag();
   return true;
 }
 
@@ -591,7 +639,10 @@ function queueRepair(event) {
   if (!state.installed || hasOwnedRegions()) return;
   if (detail && detail.source === 'disk' && typeof detail.html === 'string') {
     if (isProjected(detail.html)) state.refetch = true;
-    else state.pendingBytes = detail.html;
+    else {
+      state.pendingBytes = detail.html;
+      state.pendingVersion = detail.etag || null;
+    }
   }
   scheduleRefresh();
 }
@@ -676,6 +727,7 @@ export function* refreshNowSteps() {
   const repairs = state.repairs;
   const adoptions = state.adoptions;
   const bytes = state.pendingBytes;
+  const version = state.pendingVersion;
   const refetch = state.refetch && bytes === null;
   const t = now();
   // The two halves fail independently, so they are tried independently. A refused
@@ -684,6 +736,7 @@ export function* refreshNowSteps() {
   // objects no longer in the page, and every save after that reprints the whole
   // document until something else queues a refresh. The previous model still
   // describes real bytes, so re-pairing against it is the right answer.
+  let modelled = false;
   let m = state.model;
   if (bytes !== null) {
     try {
@@ -691,6 +744,7 @@ export function* refreshNowSteps() {
       const refused = checkSource(next, document);
       if (refused) throw new Error(refused);
       m = next;
+      modelled = true;
     } catch (err) {
       console.warn('clayjs: source map kept the previous model, the accepted bytes did not model:', err);
     }
@@ -708,12 +762,14 @@ export function* refreshNowSteps() {
   }
   state.refreshQueued = false;
   state.pendingBytes = null;
+  state.pendingVersion = null;
   if (refetch) state.refetch = false;
   // Counted even when the re-pair above failed: either way this page is not the page a
   // candidate captured before it was built against.
   state.repairs++;
   if (paired) {
     state.model = m;
+    if (modelled) state.sourceVersion = version || stampedVersion(m);
     state.map = paired.map;
     state.stats = paired.stats;
     state.refreshes++;
@@ -741,13 +797,13 @@ function refetchModel() {
   const generation = state.repairs;
   const adoption = state.adoptions;
   fetchSource(window.location.href)
-    .then((src) => {
-      const next = model(src);
+    .then((text) => {
+      const next = model(text);
       const refused = checkSource(next, document);
       if (refused) throw new Error(refused);
-      return next;
+      return { next, version: stampedVersion(next) || lastSeenEtag() };
     })
-    .then((m) => {
+    .then(({ next: m, version }) => {
       // A save landed, or a newer fetch answered, while this one was in flight: its bytes
       // describe a file this page has already moved past.
       if (state.repairs !== generation || state.adoptions !== adoption) return;
@@ -756,6 +812,7 @@ function refetchModel() {
         state.adoptions++;
         const { map, stats } = pairAgainstPage(m);
         state.model = m;
+        state.sourceVersion = version;
         state.map = map;
         state.stats = stats;
         state.refreshes++;
@@ -766,6 +823,45 @@ function refetchModel() {
     .catch((err) => {
       console.warn('clayjs: source map kept the previous model, the accepted bytes did not model:', err);
     });
+}
+
+/**
+ * In a kept file, catch the model up before a save when the version this tab will name
+ * in If-Match moved without the session adopting its bytes: "Keep mine" after a
+ * conflict, a peer's landed save on the live lane, a disk frame the session refused.
+ * The save waits for the stored copy, then asks again. A version already tried is not
+ * fetched twice, so a host that never stamps what it serves cannot hold saves in a loop.
+ */
+export function catchUp() {
+  if (!state.installed || !keptMode()) return null;
+  drain(refreshNowSteps());
+  const sent = lastSeenEtag();
+  if (!sent || !state.sourceVersion || sent === state.sourceVersion || state.caughtUpFor === sent) return null;
+  if (state.catchingUp) return state.catchingUp;
+  const session = state.session;
+  state.catchingUp = fetchSource(window.location.href)
+    .then((text) => {
+      if (state.session !== session || !state.installed) return;
+      const m = model(text);
+      const refused = checkSource(m, document);
+      if (refused) throw new Error(refused);
+      const { map, stats } = pairAgainstPage(m);
+      state.repairs++;
+      state.adoptions++;
+      state.model = m;
+      state.map = map;
+      state.stats = stats;
+      state.sourceVersion = stampedVersion(m) || sent;
+      state.refreshes++;
+    })
+    .catch((err) => {
+      console.warn('clayjs: the stored copy could not be read again before this save:', err);
+    })
+    .finally(() => {
+      state.caughtUpFor = sent;
+      state.catchingUp = null;
+    });
+  return state.catchingUp;
 }
 
 function summary() {
@@ -857,7 +953,10 @@ function uninstall() {
   state.installed = false;
   state.refreshQueued = false;
   state.pendingBytes = null;
+  state.pendingVersion = null;
   state.refetch = false;
+  state.catchingUp = null;
+  state.caughtUpFor = null;
   setSaveRenderer(null);
 }
 

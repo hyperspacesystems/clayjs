@@ -29,10 +29,10 @@ export function createRecovery({ store, session, getHTML = () => window.clay.get
     applyData(doc, store.seed(), store.rules);
     applyData(doc, record.data, store.rules);
     if (!store.fitsInto(record.data, extractData(doc, store.rules))) throw new Error("This draft no longer fits the page. Its saved copy is still kept.");
-    const unit = record.blockeditor ? record : store.servedUnit();
+    const unit = record.blockeditor !== undefined ? record : store.servedUnit();
     const article = doc.querySelector("article[data-blockeditor]");
     if (unit) {
-      if (!article) throw new Error("This draft's page editor is no longer available.");
+      if (unit.blockeditor !== null && !article) throw new Error("This draft's page editor is no longer available.");
       for (const tag of doc.querySelectorAll('script[type="application/json"][merge][clay~="live"]')) tag.remove();
       for (const [name, value] of Object.entries(unit.live)) {
         const tag = doc.createElement("script");
@@ -40,10 +40,13 @@ export function createRecovery({ store, session, getHTML = () => window.clay.get
         tag.setAttribute("merge", name);
         tag.setAttribute("clay", "live");
         tag.textContent = JSON.stringify(value).replace(/</g, "\\u003c");
-        article.before(tag);
+        if (unit.blockeditor === null) doc.body.appendChild(tag);
+        else article.before(tag);
       }
-      article.setAttribute("data-rev", unit.blockeditor.rev);
-      article.innerHTML = unit.blockeditor.html;
+      if (unit.blockeditor !== null) {
+        article.setAttribute("data-rev", unit.blockeditor.rev);
+        article.innerHTML = unit.blockeditor.html;
+      }
     }
     for (const control of doc.querySelectorAll('input:not([type="password"]):not([type="file"]), textarea, select')) finalizeControlForSave(control);
     let out = "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;

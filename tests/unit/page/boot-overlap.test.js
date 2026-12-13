@@ -249,6 +249,8 @@ async function load({
     claimFailure: () => {},
     savesAdmitted: () => true,
     savePageForce: async () => { saves.push(1); return saveGate ? saveGate.promise : saveAnswer(); },
+    autosaveScheduler: { noteActivity() {} },
+    retakeBaselines() {},
     savePage: async () => ({ ok: true, msgType: "success" }),
     savePageThrottled: () => {},
     baselineSettled: () => true,

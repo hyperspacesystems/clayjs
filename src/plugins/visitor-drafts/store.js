@@ -1,5 +1,6 @@
 import { extractData, applyData, engine } from "../../vendor/hyper-html-api-data.vendor.js";
 import { draftGate, draftSlot, setDraftStoreFailed } from "../../core/draft-mode.js";
+import { keptMode } from "../../lib/region-policy.js";
 
 export const KEY_PREFIX = "clay:visitor-drafts:";
 export const RECORD_VERSION = 1;
@@ -79,25 +80,30 @@ const canonical = (live) => JSON.stringify(Object.keys(live).sort().map((name) =
 
 // A page document's page: every live store's value and the article the save projected
 // from them. Null for a document that is not one page, or whose store does not parse.
-function readUnit(source) {
+export function readUnit(source) {
   const articles = source.querySelectorAll(ARTICLE_SEL);
-  if (articles.length !== 1) return null;
   const live = {};
   for (const tag of source.querySelectorAll(STORE_SEL)) {
     try { live[tag.getAttribute("merge")] = JSON.parse(tag.textContent); } catch { return null; }
   }
+  if (articles.length === 0) {
+    if (!keptMode(source) || !Object.keys(live).length) return null;
+    return { live, blockeditor: null };
+  }
+  if (articles.length !== 1) return null;
   return { live, blockeditor: { rev: articles[0].getAttribute("data-rev") || "", html: articles[0].innerHTML } };
 }
 
-const sameUnit = (a, b) => (!a || !b ? a === b : a.blockeditor.rev === b.blockeditor.rev && canonical(a.live) === canonical(b.live));
+const sameUnit = (a, b) => (!a || !b ? a === b : (a.blockeditor?.rev ?? "") === (b.blockeditor?.rev ?? "") && canonical(a.live) === canonical(b.live));
 
 // One page content, one mark: two pages `sameUnit` calls the same carry the same one.
-export const unitMark = (unit) => (isPlain(unit?.live) && isPlain(unit?.blockeditor) ? `${unit.blockeditor.rev}:${textMark(canonical(unit.live))}` : null);
+export const unitMark = (unit) => (isPlain(unit?.live) && (isPlain(unit?.blockeditor) || unit?.blockeditor === null) ? `${unit.blockeditor?.rev ?? ""}:${textMark(canonical(unit.live))}` : null);
 
 function unitOf(record) {
-  if (!isPlain(record?.live) || !isPlain(record?.blockeditor)) return null;
+  if (!isPlain(record?.live) || !(isPlain(record?.blockeditor) || record?.blockeditor === null)) return null;
   const { live, blockeditor } = record;
-  if (!Object.keys(live).length || typeof blockeditor.rev !== "string" || typeof blockeditor.html !== "string") return null;
+  if (!Object.keys(live).length) return null;
+  if (blockeditor !== null && (typeof blockeditor.rev !== "string" || typeof blockeditor.html !== "string")) return null;
   return { live, blockeditor };
 }
 
@@ -478,7 +484,7 @@ export function createStore({ doc = document, storage = safeStorage(), gate = dr
     if (!unit) return null;
     readServed();
     if (!served) return unit;
-    const differs = unit.blockeditor.rev !== served.blockeditor.rev ||
+    const differs = (unit.blockeditor?.rev ?? "") !== (served.blockeditor?.rev ?? "") ||
       Object.keys(unit.live).some((name) => !isPagePart(name) && JSON.stringify(unit.live[name]) !== JSON.stringify(served.live[name]));
     // An untouched page is never recorded, so the owner's later page reaches a visitor who
     // never wrote in it. Once this tab has held a recorded page, every page is recorded,
@@ -536,9 +542,23 @@ export function createStore({ doc = document, storage = safeStorage(), gate = dr
   // cannot close its tag. The article is left alone: the editor renders from the store.
   function placeUnit(unit) {
     readServed();
+    const tags = new Map([...doc.querySelectorAll(STORE_SEL)].map((tag) => [tag.getAttribute("merge"), tag]));
+    if (unit.blockeditor === null) {
+      for (const [name, value] of Object.entries(unit.live)) {
+        let tag = tags.get(name);
+        if (!tag) {
+          tag = doc.createElement("script");
+          tag.setAttribute("type", "application/json");
+          tag.setAttribute("merge", name);
+          tag.setAttribute("clay", "live");
+          doc.body.appendChild(tag);
+        }
+        tag.textContent = JSON.stringify(value).replace(/</g, "\\u003c");
+      }
+      return true;
+    }
     const article = doc.querySelector(ARTICLE_SEL);
     if (!article) return false;
-    const tags = new Map([...doc.querySelectorAll(STORE_SEL)].map((tag) => [tag.getAttribute("merge"), tag]));
     for (const [name, tag] of tags) if (isPagePart(name) && !(name in unit.live)) tag.remove();
     for (const [name, value] of Object.entries(unit.live)) {
       let tag = tags.get(name);
@@ -733,11 +753,13 @@ export function createStore({ doc = document, storage = safeStorage(), gate = dr
       seenRegions[rKey] = split;
     }
     if (unit) {
-      whenArticle(() => {
+      const place = () => {
         if (placeUnit(unit)) return;
         console.warn("visitor-drafts: this browser's saved page has no page to go into; it was kept aside");
         park(found.raw, { keepSlot: true });
-      });
+      };
+      if (unit.blockeditor === null) place();
+      else whenArticle(place);
       editorUnit = unit;
       seenUnit = unit;
     }

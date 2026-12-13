@@ -21,6 +21,9 @@ export const MODULE_SUPPORT = {
   "core/mode-key.js": "neutral",
   "core/stale-host-notice.js": "neutral",
   "core/page-data.js": "neutral",
+  // A kept file's owner notice. Its listeners read the mode at event time and read nothing
+  // before one, so a live entry imports it and leaves it alone.
+  "core/kept-notice.js": "neutral",
   // Snapshot, save core and the facades over them: functions and transforms read at
   // capture and save time, never at evaluation.
   "core/snapshot.js": "neutral",

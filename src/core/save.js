@@ -32,7 +32,7 @@ import { saveLimit, saveLimits, inspectSaveSize } from "./save-size.js";
 import { SLICED_SAVE_MIN_BYTES } from "./save-slices.js";
 import { paintSignature, derivedActive } from "../lib/derived.js";
 import { onOwnedRegister, ownedConflictHandlers, withoutQuietRevisions } from "../lib/owned-regions.js";
-import { NO_TRIGGER_AUTOSAVE_SELECTOR } from "../lib/region-policy.js";
+import { NO_TRIGGER_AUTOSAVE_SELECTOR, keptMode } from "../lib/region-policy.js";
 import { seedEtag, learnConditionalSaves, lastSeenEtag, recordEtag, conditionalSaves } from "./etag.js";
 import { saveToken } from "./host-attrs.js";
 import { startDirtyGate, gateCaptureToken, gateClearIfUnchanged, gateRevision, pageMaybeDirty } from "../lib/dirty-gate.js";
@@ -147,7 +147,7 @@ function reportIfUnheard(state, detail) {
     return;
   }
   if ((state !== 'error' && state !== 'offline') || detail?.[FAILURE_CLAIMED]) return;
-  loadFailureNotice().then((m) => m.reportFailure(state), (error) => {
+  loadFailureNotice().then((m) => m.reportFailure(state, detail?.code ?? null), (error) => {
     console.error('clayjs: a save failed and the notice for it could not be downloaded', error);
   });
 }
@@ -996,12 +996,14 @@ export function setLastSavedContents(val) {
 // comparison, so a page that is still clean takes its baselines again; otherwise an
 // untouched page reads as unsaved. Before the settle, its capture already includes the
 // owner. A page with unsaved work keeps its baselines.
-onOwnedRegister(() => {
+export function retakeBaselines() {
   if (!isEditMode || !baselineSettledAt || pageMaybeDirty()) return;
   const { forComparison, forDirty } = captureForComparisonAndDirty({ flushUndo: false });
   setLastSavedBaselines(forComparison, forDirty);
   baselineContents = forComparison;
-});
+}
+
+onOwnedRegister(retakeBaselines);
 
 const monotonic = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 
@@ -1138,6 +1140,10 @@ async function settleCaptured({
       gateClearIfUnchanged(gateToken);
       release();
       const skipped = skipped_('No changes to save');
+      // An explicit save the person asked for answered that there is nothing to write.
+      // A page that saves only its marked parts says so, because work outside them is
+      // exactly the work this answer leaves behind. Never for an autosave.
+      document.dispatchEvent(new CustomEvent('clay:save-skipped', { detail: { explicit: true } }));
       settleRecoveryCapture(captureId, skipped);
       if (typeof callback === 'function') callback(skipped);
       return { result: skipped, dispatched: false };
@@ -1579,9 +1585,9 @@ function attemptSaveNow({ kind, permit = null }, callback = () => {}) {
         clearExplicitSave();
         setSaveState('error', err.message, 'error', { sent: false, code: err.code ?? null });
       } else {
-        setSaveState('error', err.message, 'error');
+        setSaveState('error', err.message, 'error', { sent: false, code: err.code ?? null });
       }
-      const result = { ok: false, msg: err.message, msgType: 'error', code: explicit ? (err.code ?? null) : null, etag: null };
+      const result = { ok: false, msg: err.message, msgType: 'error', code: err.code ?? null, etag: null };
       if (typeof callback === 'function') {
         callback(result);
       }
@@ -2104,6 +2110,9 @@ export function schedulePaintHeal(fileSignature, { marked = false } = {}) {
     if (forMark) {
       if (!recalculatesOnItsOwn()) return;
     } else {
+      // A kept file saves when the person edits a kept part, never on its own at open:
+      // its painted values reach the file with that next save.
+      if (keptMode()) return;
       if (onDisk === currentPaintSignature()) return;
       if (healedFrom(onDisk)) return;
       noteHealedFrom(onDisk);

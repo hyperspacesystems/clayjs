@@ -2,6 +2,7 @@ import { onSnapshot } from './snapshot.js';
 import { isEditMode } from './is-edit-mode.js';
 import { serializeControlToAttributes, finalizeControlForSave } from '../vendor/control-serialize.vendor.js';
 import { PERSIST } from '../lib/attr-aliases.js';
+import { keptMode, KEPT_SELECTOR } from '../lib/region-policy.js';
 
 // Persistent Form Input Values
 //
@@ -53,10 +54,15 @@ import { PERSIST } from '../lib/attr-aliases.js';
 // When event-attrs is loaded, its cloneNode() intercept (onclone.js) patches
 // data-value into textContent on cloned textareas automatically.
 
+const CONTROL_INPUT = 'input:not([type="password"]):not([type="hidden"]):not([type="file"])';
+
 export default function enablePersistentFormInputValues(filterBySelector = PERSIST) {
-  const inputSelector = `input${filterBySelector}:not([type="password"]):not([type="hidden"]):not([type="file"])`;
-  const textareaSelector = `textarea${filterBySelector}`;
-  const selectSelector = `select${filterBySelector}`;
+  // In a file that saves only its marked parts, a control inside a kept part saves its
+  // value without persist: the author already said this part is kept.
+  const persists = (el) => el.matches(filterBySelector) || (keptMode() && !!el.closest(KEPT_SELECTOR));
+  const isInput = (el) => el.matches(CONTROL_INPUT) && persists(el);
+  const isTextarea = (el) => el.localName === 'textarea' && persists(el);
+  const isSelect = (el) => el.localName === 'select' && persists(el);
 
   // --- Live DOM sync: keep attributes in sync on every user interaction ---
 
@@ -68,8 +74,7 @@ export default function enablePersistentFormInputValues(filterBySelector = PERSI
     // view is the reader's own, and typing there must not change the served bytes.
     if (!isEditMode) return;
     const el = e.target;
-    if ((el.matches(inputSelector) && el.type !== 'checkbox' && el.type !== 'radio') ||
-        el.matches(textareaSelector)) {
+    if ((isInput(el) && el.type !== 'checkbox' && el.type !== 'radio') || isTextarea(el)) {
       serializeControlToAttributes(el);
     }
   };
@@ -79,8 +84,7 @@ export default function enablePersistentFormInputValues(filterBySelector = PERSI
   const onChange = (e) => {
     if (!isEditMode) return;
     const el = e.target;
-    if ((el.matches(inputSelector) && (el.type === 'checkbox' || el.type === 'radio')) ||
-        el.matches(selectSelector)) {
+    if ((isInput(el) && (el.type === 'checkbox' || el.type === 'radio')) || isSelect(el)) {
       serializeControlToAttributes(el);
       // Checking a radio unchecks its group without a change event on the others,
       // so their checked attributes are cleared here; otherwise two radios in one
@@ -88,7 +92,7 @@ export default function enablePersistentFormInputValues(filterBySelector = PERSI
       if (el.type === 'radio' && el.name) {
         const group = el.form ? [...el.form.elements] : [...document.getElementsByName(el.name)];
         for (const other of group) {
-          if (other !== el && other.type === 'radio' && other.name === el.name && other.form === el.form && other.matches(inputSelector)) {
+          if (other !== el && other.type === 'radio' && other.name === el.name && other.form === el.form && isInput(other)) {
             serializeControlToAttributes(other);
           }
         }
@@ -112,20 +116,20 @@ export default function enablePersistentFormInputValues(filterBySelector = PERSI
   // data-value into real textContent). Matched by index per selector; another
   // hook mutating the clone could diverge the lists, hence the per-type loops.
   onSnapshot((doc, provenance) => {
-    const finalize = (selector) => {
-      const cloned = doc.querySelectorAll(selector);
-      cloned.forEach((control) => {
+    const finalize = (selector, keep) => {
+      for (const control of doc.querySelectorAll(selector)) {
+        if (!keep(control)) continue;
         const live = provenance.original(control);
         if (live) finalizeControlForSave(control, live);
-      });
+      }
     };
-    finalize(inputSelector);
-    finalize(textareaSelector);
+    finalize(CONTROL_INPUT, isInput);
+    finalize('textarea', isTextarea);
     // A select's options pair through provenance, not by index: an excluded option
     // (editor-ui, no-snapshot) is already gone from the copy, so its options are a
     // subset of the live ones.
-    for (const control of doc.querySelectorAll(selectSelector)) {
-      if (!provenance.original(control)) continue;
+    for (const control of doc.querySelectorAll('select')) {
+      if (!isSelect(control) || !provenance.original(control)) continue;
       for (const option of control.options) {
         const live = provenance.original(option);
         if (!(live && live.selected)) option.removeAttribute('selected');

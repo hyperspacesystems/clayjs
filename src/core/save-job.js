@@ -85,6 +85,7 @@ function* rendererSteps(clone, today, pin) {
         return gen ? gen.next() : { done: true, value: pin.renderer(clone, today) };
       });
     } catch (err) {
+      if (pin.strict) throw err;
       console.error('clayjs: save renderer failed, sending the full serialization', err);
       return today;
     }

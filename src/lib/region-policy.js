@@ -85,8 +85,12 @@ export const FREEZE_SELECTOR = '[clay~="freeze"], [freeze], [save-freeze]';
 // so their churn never marks the page dirty — including the no-watch /
 // mutations-ignore footgun (their content stays in the saved file, but is no
 // longer counted as a change).
-export const STRIP_FROM_COMPARISON =
-  '[clay~="no-save"], [clay~="no-trigger-autosave"], [clay~="no-dirty"], [clay~="freeze"], [clay~="no-watch"], [no-save], [save-remove], [no-trigger-autosave], [no-dirty], [save-ignore], [freeze], [save-freeze], [no-watch], [mutations-ignore], [clay~="live"]';
+const COMPARISON_STRIP_PARTS = [
+  '[clay~="no-save"]', '[clay~="no-trigger-autosave"]', '[clay~="no-dirty"]', '[clay~="freeze"]', '[clay~="no-watch"]',
+  '[no-save]', '[save-remove]', '[no-trigger-autosave]', '[no-dirty]', '[save-ignore]', '[freeze]', '[save-freeze]', '[no-watch]', '[mutations-ignore]',
+];
+export const STRIP_FROM_COMPARISON = [...COMPARISON_STRIP_PARTS, '[clay~="live"]'].join(', ');
+export const STRIP_FROM_COMPARISON_KEPT = COMPARISON_STRIP_PARTS.join(', ');
 
 // Every spelling of no-trigger-autosave: the ONE difference between the autosave
 // domain and the dirty domain. A document containing none of these has identical
@@ -114,8 +118,12 @@ export const NO_DIRTY_SELECTOR =
 // no-watch stays stripped — a region invisible to the mutation system cannot be
 // dirty-tracked either, and counting it would re-freeze the live-sync baseline
 // the way the mounted-tool bug did (see dirty-gate.js).
-export const STRIP_FROM_DIRTY_CHECK =
-  '[clay~="no-save"], [clay~="no-dirty"], [clay~="freeze"], [clay~="no-watch"], [no-save], [save-remove], [no-dirty], [save-ignore], [freeze], [save-freeze], [no-watch], [mutations-ignore], [clay~="live"]';
+const DIRTY_STRIP_PARTS = [
+  '[clay~="no-save"]', '[clay~="no-dirty"]', '[clay~="freeze"]', '[clay~="no-watch"]',
+  '[no-save]', '[save-remove]', '[no-dirty]', '[save-ignore]', '[freeze]', '[save-freeze]', '[no-watch]', '[mutations-ignore]',
+];
+export const STRIP_FROM_DIRTY_CHECK = [...DIRTY_STRIP_PARTS, '[clay~="live"]'].join(', ');
+export const STRIP_FROM_DIRTY_CHECK_KEPT = DIRTY_STRIP_PARTS.join(', ');
 
 // Snapshot-layer marker: removed from EVERY snapshot (save, live-sync broadcast,
 // dirty-comparison) in snapshot.js. `no-snapshot` is the consistent alias for the
@@ -150,12 +158,21 @@ function startElement(node) {
  * @param {Node} node
  * @returns {{watched:boolean, autosaveTriggered:boolean, dirtyTracked:boolean, undoable:boolean, persist:string, extension:boolean}}
  */
-export function resolveRegionPolicy(node) {
+export function resolveRegionPolicy(node, attribute = null) {
   let element = startElement(node);
 
   // Browser-extension injected content is never page content, for any consumer.
   if (element && element.closest && element.closest(EXTENSION_NODE_SELECTOR)) {
     return { watched: false, autosaveTriggered: false, dirtyTracked: false, undoable: false, persist: PERSIST.FULL, extension: true };
+  }
+
+  // A file that saves only its marked parts: nothing outside them is saved, so nothing
+  // there starts an autosave, counts as unsaved, or enters undo. The hub still watches
+  // it, so clay.effect still re-runs. A node just removed from the page has no place to
+  // judge, so it answers as in any file: its old parent was already judged, and a card
+  // removed from a kept list must still enter undo.
+  if (element && keptMode() && element.closest('html') && !insideKept(element) && !(attribute && element === element.ownerDocument.documentElement && MANAGED_ROOT_ATTRS.includes(attribute))) {
+    return { watched: true, autosaveTriggered: false, dirtyTracked: false, undoable: false, persist: PERSIST.NONE, extension: false, outsideKept: true };
   }
 
   let watched = true;
@@ -347,3 +364,110 @@ export const regionShape = {
 
 // The name the loader imported before the two shapes merged.
 export const windowRegionShape = regionShape;
+
+// =============================================================================
+// KEPT PARTS
+// =============================================================================
+//
+// A file opts in with <html save="marked">: a save then writes the bytes the file
+// already holds, with only the kept parts (elements with save, editable or persist),
+// the managed head entries and the live stores replaced. These are the pieces every
+// page loads; the compose that builds the saved bytes is source/kept-compose.js.
+
+export const KEPT_SELECTOR = ":is([save], [clay-save], [editable], [clay-editable], [persist], [clay-persist]):not(html)";
+
+// Written per control rather than as one :is() list: jsdom's selector engine (nwsapi)
+// rejects a :not() inside a :is() list, and every unit test runs there.
+const CONTROL_PARTS = ['input:not([type="password"]):not([type="hidden"]):not([type="file"])', "textarea", "select"];
+// Form controls whose values a kept file saves without [persist] (persist.js).
+export const KEPT_CONTROLS = [
+  ...CONTROL_PARTS.map((part) => `${KEPT_SELECTOR} ${part}`),
+  ...CONTROL_PARTS.map((part) => `${part}${KEPT_SELECTOR}`),
+].join(", ");
+
+export const MANAGED_SELECTOR = [
+  'head > title',
+  'head > meta[name="description"]',
+  'head > meta[property^="og:"]',
+  'head > meta[name^="twitter:"]',
+  'head > meta[name="clay-seo-title-mode"]',
+  'head > link[rel="canonical"]',
+  'head > meta[name="robots"]',
+  'head > template[share-image]',
+  'head > link[rel~="icon"]',
+  'head > style[clay-variant]',
+  'head > style[clay-variant-label]',
+  'script[type="application/json"][merge][clay~="live"]',
+].join(", ");
+
+export const MANAGED_ROOT_ATTRS = ["lang", "look"];
+
+const KEPT_TREE = KEPT_SELECTOR + ", " + MANAGED_SELECTOR;
+
+const ROOTS = new Set(["html", "head", "body"]);
+
+export class KeptSaveError extends Error {
+  constructor(code, message, detail = null) {
+    super(message);
+    this.name = "KeptSaveError";
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+export function keptMode(doc = typeof document === "undefined" ? null : document) {
+  const root = doc && doc.documentElement;
+  if (!root) return false;
+  return (root.getAttribute("save") ?? root.getAttribute("clay-save")) === "marked";
+}
+
+// In a kept file a live store saves like the record, so its text is part of what a save
+// compares and what counts as unsaved. Everywhere else it stays out, as before.
+export const comparisonStrip = () => (keptMode() ? STRIP_FROM_COMPARISON_KEPT : STRIP_FROM_COMPARISON);
+export const dirtyStrip = () => (keptMode() ? STRIP_FROM_DIRTY_CHECK_KEPT : STRIP_FROM_DIRTY_CHECK);
+
+export function insideKept(node) {
+  const el = node && node.nodeType === 1 ? node : node && node.parentElement;
+  if (!el || ROOTS.has(el.localName)) return false;
+  return !!el.closest(KEPT_TREE);
+}
+
+// In a kept file, an element that is not a kept part, not inside one, not a managed entry
+// and not an ancestor of one. It belongs to the page's own scripts, so a merge leaves this
+// tab's copy of it alone.
+export function outsideKeptTree(el) {
+  if (!el || el.nodeType !== 1 || ROOTS.has(el.localName)) return false;
+  if (el.closest(KEPT_TREE)) return false;
+  return !el.querySelector(KEPT_TREE);
+}
+
+// An ancestor of a kept part that is not inside one: html, head, body, and the wrappers
+// between them and the parts. A merge moves kept parts through it but leaves its own
+// attributes alone, except the root's lang and look.
+export function keptSpine(el) {
+  if (!el || el.nodeType !== 1 || el.closest(KEPT_TREE)) return false;
+  return ROOTS.has(el.localName) || !!el.querySelector(KEPT_TREE);
+}
+
+export function pruneToKept(root) {
+  const whole = KEPT_TREE;
+  const spine = new Set();
+  for (const el of root.querySelectorAll(whole)) {
+    for (let a = el; a && a !== root; a = a.parentElement) spine.add(a);
+  }
+  const walk = (el) => {
+    for (const child of [...el.childNodes]) {
+      if (child.nodeType !== 1 || !spine.has(child)) { child.remove(); continue; }
+      if (child.matches(whole)) continue;
+      for (const { name } of [...child.attributes]) child.removeAttribute(name);
+      walk(child);
+    }
+  };
+  for (const { name } of [...root.attributes]) if (!MANAGED_ROOT_ATTRS.includes(name)) root.removeAttribute(name);
+  walk(root);
+  return root;
+}
+
+export function refuseKeptSave() {
+  throw new KeptSaveError("kept-no-source", "the stored copy of this file could not be read, so the save was not sent");
+}

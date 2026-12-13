@@ -40,12 +40,19 @@
 
 import { stripExtensionNoise } from '../lib/extension-noise.js';
 import { restoreAuthoredUrls } from '../lib/authored-url.js';
-import { STRIP_FROM_SAVE, STRIP_FROM_COMPARISON, STRIP_FROM_DIRTY_CHECK, NO_TRIGGER_AUTOSAVE_SELECTOR, SNAPSHOT_REMOVE_SELECTOR } from '../lib/region-policy.js';
+import { STRIP_FROM_SAVE, comparisonStrip, dirtyStrip, NO_TRIGGER_AUTOSAVE_SELECTOR, SNAPSHOT_REMOVE_SELECTOR, keptMode, pruneToKept, refuseKeptSave } from '../lib/region-policy.js';
 import { TAB_LOCAL_ROOT_ATTRS, stripRouteAttrs } from '../lib/root-attrs.js';
 import { stripEphemeral } from '../lib/ephemeral.js';
 import { stripDerived, flushDerived } from '../lib/derived.js';
 import { createContentView } from '../lib/content-dom.js';
 import { holesToRevisions, ownedBytes, ownedRevisions, pinOwnedRegions } from '../lib/owned-regions.js';
+
+// How a kept comparison reads a live store's text. Strict JSON here, so a page with no
+// stores fetches no parser; the live plugin hands in its relaxed parser when it loads.
+let parseStoreText = JSON.parse;
+export function setStoreTextParser(parse) {
+  parseStoreText = parse;
+}
 
 // =============================================================================
 // HOOK REGISTRIES
@@ -310,6 +317,33 @@ export function setSaveRenderer(renderer, { steps = null } = {}) {
   saveRendererSteps = steps;
 }
 
+// In a file that saves only its marked parts (<html save="marked">), a save headed to a
+// host is never the whole page: with no session renderer it is refused, and a renderer
+// that throws refuses it too. Every other capture (a download, a live-sync base, an
+// inspection) keeps the whole-page fallback, because nothing it produces reaches the file.
+function rendererFor(context) {
+  // A visitor's draft goes to this browser's own store, not the host, so it keeps the
+  // whole-page form. Read at call time: importing is-edit-mode.js here would evaluate it
+  // before a page (or a test) has said which mode it boots in.
+  const strict = !!context && window.clay?.isDraftMode !== true && keptMode();
+  return {
+    renderer: saveRenderer ?? (strict ? refuseKeptSave : null),
+    rendererSteps: saveRenderer ? saveRendererSteps : null,
+    strict,
+  };
+}
+
+function renderPinned(pin, today) {
+  if (!pin.renderer) return today;
+  if (pin.strict) return runSaveRenderer(pin.context, () => pin.renderer(pin.clone, today));
+  try {
+    return runSaveRenderer(pin.context, () => pin.renderer(pin.clone, today));
+  } catch (err) {
+    console.error('clayjs: save renderer failed, sending the full serialization', err);
+    return today;
+  }
+}
+
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 
 /**
@@ -326,7 +360,7 @@ export function serializeClone(clone) {
   return ownedBytes(serializeCloneRaw(clone));
 }
 
-function serializeCloneRaw(clone) {
+export function serializeCloneRaw(clone) {
   const blocks = noscriptBlocks(clone);
   if (!blocks.length) return "<!DOCTYPE html>" + clone.outerHTML;
   const raw = swapNoscriptMarkers(blocks);
@@ -436,7 +470,8 @@ function serializeSaveClone(clone, context = null) {
   return ownedSaveBytes(rendered, today);
 }
 
-function ownedSaveBytes(rendered, today) {
+function ownedSaveBytes(rendered, today, strict = false) {
+  if (strict) return ownedBytes(rendered);
   if (rendered === today) return ownedBytes(today);
   try {
     return ownedBytes(rendered);
@@ -637,7 +672,19 @@ export function captureSaveClone({ flushUndo = true, authored = true, owned = 'b
 const EMPTY_INERT_ATTRS = ['style', 'class'];
 
 export function prepareForCompare(clone) {
+  // Painted values are found through their sap app's root, so they go before the kept
+  // prune clears the attributes of the wrappers around kept parts, that root among them.
   stripDerived(clone);
+  if (keptMode() && clone.localName === 'html') {
+    pruneToKept(clone);
+    for (const el of clone.querySelectorAll('script[type="application/json"][merge][clay~="live"]')) {
+      el.removeAttribute('live-at');
+      el.removeAttribute('live-by');
+      // A store tag written by hand keeps its value, not its spacing: code that opens
+      // the store re-serializes it, and that must not read as an unsaved edit.
+      try { el.textContent = JSON.stringify(parseStoreText(el.textContent)); } catch {}
+    }
+  }
   for (const name of EMPTY_INERT_ATTRS) {
     if (clone.getAttribute(name) === '') clone.removeAttribute(name);
     for (const el of clone.querySelectorAll(`[${name}=""]`)) el.removeAttribute(name);
@@ -665,7 +712,7 @@ export function captureForComparison({ flushUndo = true } = {}) {
   runAuthoredHandlers(clone, 'onbeforesave');
 
   // Strip before hooks (hooks see the "final" state)
-  for (const el of clone.querySelectorAll(STRIP_FROM_COMPARISON)) {
+  for (const el of clone.querySelectorAll(comparisonStrip())) {
     el.remove();
   }
 
@@ -696,7 +743,7 @@ export function captureForDirtyCheck({ flushUndo = true } = {}) {
 
   runAuthoredHandlers(clone, 'onbeforesave');
 
-  for (const el of clone.querySelectorAll(STRIP_FROM_DIRTY_CHECK)) {
+  for (const el of clone.querySelectorAll(dirtyStrip())) {
     el.remove();
   }
 
@@ -728,7 +775,7 @@ export function captureForComparisonAndDirty({ flushUndo = true } = {}) {
     : null;
   if (dirtyClone) carryProvenance(clone, dirtyClone);
 
-  for (const el of clone.querySelectorAll(STRIP_FROM_COMPARISON)) {
+  for (const el of clone.querySelectorAll(comparisonStrip())) {
     el.remove();
   }
   runDocumentTransforms(clone);
@@ -737,7 +784,7 @@ export function captureForComparisonAndDirty({ flushUndo = true } = {}) {
 
   let forDirty = forComparison;
   if (dirtyClone) {
-    for (const el of dirtyClone.querySelectorAll(STRIP_FROM_DIRTY_CHECK)) {
+    for (const el of dirtyClone.querySelectorAll(dirtyStrip())) {
       el.remove();
     }
     runDocumentTransforms(dirtyClone);
@@ -819,7 +866,7 @@ export function prepareSaveCapture({ emitForSync = true, flushUndo = true, reque
   stripDiagnosticBeacons(clone);
 
   // Compare clone: strip every autosave-off region, then run hooks
-  for (const el of compareClone.querySelectorAll(STRIP_FROM_COMPARISON)) {
+  for (const el of compareClone.querySelectorAll(comparisonStrip())) {
     el.remove();
   }
   runDocumentTransforms(compareClone);
@@ -827,7 +874,7 @@ export function prepareSaveCapture({ emitForSync = true, flushUndo = true, reque
 
   // Dirty clone: same shape as the compare clone, one selector weaker.
   if (dirtyClone) {
-    for (const el of dirtyClone.querySelectorAll(STRIP_FROM_DIRTY_CHECK)) {
+    for (const el of dirtyClone.querySelectorAll(dirtyStrip())) {
       el.remove();
     }
     runDocumentTransforms(dirtyClone);
@@ -841,8 +888,7 @@ export function prepareSaveCapture({ emitForSync = true, flushUndo = true, reque
     clone,
     compareClone,
     dirtyClone,
-    renderer: saveRenderer,
-    rendererSteps: saveRendererSteps,
+    ...rendererFor(context),
     pageStateReader: capturePageStateReader,
     result: null,
   };
@@ -868,7 +914,7 @@ export function readCapturePageState(pin) {
  * @returns {{ forSave: string, forComparison: string, forDirty: string, captureId: number }}
  */
 export function completeSaveCapture(pin, { forSave, forComparison, forDirty, today = forSave }) {
-  const result = { forSave: ownedSaveBytes(forSave, today), forComparison, forDirty, captureId: pin.captureId };
+  const result = { forSave: ownedSaveBytes(forSave, today, !!pin.strict), forComparison, forDirty, captureId: pin.captureId };
   if (pin.context && pin.context.artifact) captureArtifacts.set(result, pin.context.artifact);
   pin.result = result;
   return result;
@@ -906,7 +952,7 @@ export function captureForSaveAndComparison(opts = {}) {
     const today = serializeCloneRaw(pin.clone);
     const forComparison = pin.compareClone ? serializeForCompare(pin.compareClone) : null;
     const forDirty = pin.dirtyClone ? serializeForCompare(pin.dirtyClone) : forComparison;
-    const forSave = pin.renderer ? runSaveRenderer(pin.context, () => pin.renderer(pin.clone, today)) : today;
+    const forSave = renderPinned(pin, today);
     return completeSaveCapture(pin, { forSave, forComparison, forDirty, today });
   } catch (err) {
     releaseSaveCapture(pin);
@@ -965,7 +1011,7 @@ export function captureForMerge() {
   }
   stripDiagnosticBeacons(clone);
 
-  for (const el of compareClone.querySelectorAll(STRIP_FROM_DIRTY_CHECK)) {
+  for (const el of compareClone.querySelectorAll(dirtyStrip())) {
     el.remove();
   }
   runDocumentTransforms(compareClone);

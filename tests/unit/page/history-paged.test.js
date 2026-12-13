@@ -73,6 +73,8 @@ async function open({ blocks = BLOCKS, paged = true, extra = "" } = {}) {
     claimFailure: () => {},
     savesAdmitted: () => true,
     savePageForce: async () => ({ ok: true, msgType: "success" }),
+    autosaveScheduler: { noteActivity() {} },
+    retakeBaselines() {},
     savePage: async () => ({ ok: true, msgType: "success" }),
     savePageThrottled: () => {},
     baselineSettled: () => true,

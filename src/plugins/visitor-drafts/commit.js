@@ -142,7 +142,7 @@ export function emptyMeta(marker = null) {
   return { gen: markerGen(marker) ?? 1, rev: 0, reset: marker ?? "", tabs: {}, foreign: null, unit: null };
 }
 
-const unitOf = (record) => (record && record.blockeditor ? { live: record.live, blockeditor: record.blockeditor } : null);
+const unitOf = (record) => (record && (record.blockeditor || (record.blockeditor === null && record.live && Object.keys(record.live).length)) ? { live: record.live, blockeditor: record.blockeditor } : null);
 
 // The ids a record built on `record` descends from, nearest first.
 function lineage(first, record, meta) {
@@ -406,7 +406,7 @@ export function commit(stored, { seed, newId, now, merge3, same, unitMark, marke
       record = {
         v: hasChosenRegions ? 2 : 1, savedAt: new Date(now).toISOString(), id: newId(),
         ancestry: lineage([], record, meta), data: chosen.data,
-        ...(chosen.blockeditor && { live: chosen.live, blockeditor: chosen.blockeditor }),
+        ...(chosen.blockeditor !== undefined && { live: chosen.live, blockeditor: chosen.blockeditor }),
         ...(hasChosenRegions && { regions }),
       };
       meta.unit = unitMark(unitOf(record));

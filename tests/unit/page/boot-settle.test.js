@@ -126,6 +126,8 @@ async function open({
     claimFailure: () => {},
     savesAdmitted: () => true,
     savePageForce: async () => { saves.push(1); return saveGate ? saveGate.promise : { ok: true, msgType: "success" }; },
+    autosaveScheduler: { noteActivity() {} },
+    retakeBaselines() {},
     savePage: async () => ({ ok: true, msgType: "success" }),
     savePageThrottled: () => {},
     baselineSettled: () => true,

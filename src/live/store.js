@@ -122,7 +122,9 @@ export function createStore({ name, value, ephemeral = false }) {
   let pending = [];
   let nextId = 1;
   let batch = null;
+  let batchInverse = null;
   let mode = "file";
+  let inverseWanted = false;
   const listeners = new Set();
   const sinks = new Set();
   const rebases = new Set();
@@ -197,10 +199,16 @@ export function createStore({ name, value, ephemeral = false }) {
     return copy;
   }
 
-  function publish(ops) {
+  // The operation that puts back what op changes, read at its path just before it applies.
+  function inverseFor(op) {
+    const old = op.path.length ? readPath(state, op.path) : state;
+    return old === undefined ? { op: "del", path: op.path } : { op: "set", path: op.path, value: cloneJson(old) };
+  }
+
+  function publish(ops, inverse = null) {
     for (const sink of [...sinks]) {
       try {
-        sink(ops);
+        sink(ops, inverse);
       } catch (err) {
         console.error(`clay.live("${name}"): a transport threw`, err);
       }
@@ -217,10 +225,16 @@ export function createStore({ name, value, ephemeral = false }) {
     }
     if (ops.length === 1) checkOp(state, ops[0]);
     else applyOps(cloneJson(state), ops);
-    for (const op of ops) applyInPlace(state, op);
+    const inverse = inverseWanted ? [] : null;
+    for (const op of ops) {
+      if (inverse) inverse.unshift(inverseFor(op));
+      applyInPlace(state, op);
+    }
     pending.push(...ops.map((op) => ({ id: nextId++, op })));
-    if (batch) batch.push(...ops);
-    else publish(ops);
+    if (batch) {
+      batch.push(...ops);
+      if (inverse) batchInverse.unshift(...inverse);
+    } else publish(ops, inverse);
   }
 
   function view(target, path) {
@@ -313,6 +327,7 @@ export function createStore({ name, value, ephemeral = false }) {
       if (typeof fn !== "function") throw new TypeError(`clay.live("${name}"): update() takes a function`);
       if (batch) return fn(data);
       batch = [];
+      batchInverse = inverseWanted ? [] : null;
       const mark = pending.length;
       const markId = nextId;
       let result;
@@ -323,17 +338,20 @@ export function createStore({ name, value, ephemeral = false }) {
         }
       } catch (err) {
         batch = null;
+        batchInverse = null;
         pending.length = mark;
         nextId = markId;
         rebuild();
         throw err;
       }
+      const inverse = batchInverse;
       const ops = coalesce(batch);
       batch = null;
+      batchInverse = null;
       pending.length = mark;
       nextId = markId;
       pending.push(...ops.map((op) => ({ id: nextId++, op })));
-      if (ops.length) publish(ops);
+      if (ops.length) publish(ops, inverse);
       return result;
     },
     on(type, fn) {
@@ -377,6 +395,9 @@ export function createStore({ name, value, ephemeral = false }) {
     // The id of the newest op this store has committed (0 before the first).
     get mark() {
       return nextId - 1;
+    },
+    trackInverse(on) {
+      inverseWanted = !!on;
     },
     setMode(next) {
       mode = next;
