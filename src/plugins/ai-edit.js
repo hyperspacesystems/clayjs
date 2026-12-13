@@ -123,8 +123,7 @@ function keepDraft(el, text) {
 }
 
 const HIGHLIGHT = 'clay-ai-edit';
-const OFF_PREFIX = 'AI editing is turned off. ';
-const OFF_MESSAGE = OFF_PREFIX + 'Turn it on from the app’s menu.';
+const OFF_MESSAGE = 'AI editing is turned off. Turn it on from the app’s menu.';
 
 // ---------------------------------------------------------------- transport
 
@@ -1257,7 +1256,7 @@ function applyHelperState() {
     if (offShown && statusEl.textContent === offShown) setStatus('');
     offShown = null;
   } else {
-    offShown = helperNote ? OFF_PREFIX + helperNote : OFF_MESSAGE;
+    offShown = helperNote || OFF_MESSAGE;
     setStatus(offShown, 'warn');
   }
   setShown(buttons.send, on, 'inline-flex');

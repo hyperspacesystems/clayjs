@@ -896,10 +896,10 @@ describe("with a ready ai-edit helper", () => {
   });
 
   test("an unavailable helper's own note replaces the fixed sentence, and its absence keeps it", async () => {
-    fakeWire.helpers.mockResolvedValue([{ name: "ai-edit", state: "unavailable", note: "Ask the owner to turn it on." }]);
+    fakeWire.helpers.mockResolvedValue([{ name: "ai-edit", state: "unavailable", note: "No AI tool is set up yet." }]);
     clickSection(mountPage());
     await flush();
-    expect(statusEl().textContent).toBe("AI editing is turned off. Ask the owner to turn it on.");
+    expect(statusEl().textContent).toBe("No AI tool is set up yet.");
 
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     fakeWire.helpers.mockResolvedValue([{ name: "ai-edit", state: "unavailable" }]);
