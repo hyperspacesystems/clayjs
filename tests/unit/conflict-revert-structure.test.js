@@ -221,7 +221,9 @@ test("R7 S5: the paragraph the other side moved is removed again; a and b remain
   sync.stop();
 });
 
-test("R8 S6: the local subtree comes back through the live root, and S7: the bare run at its gap", async () => {
+// Two texts typed at one bare spot both land (hyper-morph 1.8), so a bare run
+// is never a loss and has nothing to revert.
+test("R8 S6: the local subtree comes back through the live root", async () => {
   const sync = makeSync();
   const [element] = await lose(sync, `<div id="s"></div>`, `<div id="s"><p id="p">LOCAL <b>x</b></p></div>`, `<div id="s"><p id="p">REMOTE</p></div>`);
   expect(detailOf(element)).toBe("insert-collision");
@@ -233,18 +235,6 @@ test("R8 S6: the local subtree comes back through the live root, and S7: the bar
   expect(byId("p")).toBe(p);
   expect(pings()).toBe(1);
 
-  const [run] = await lose(
-    sync,
-    `<div id="s"><section id="a"></section><section id="b"></section></div>`,
-    `<div id="s"><section id="a"></section>A &amp; &lt;b&gt;<section id="b"></section></div>`,
-    `<div id="s"><section id="a"></section>REMOTE<section id="b"></section></div>`,
-    6
-  );
-  const [a, b] = [byId("a"), byId("b")];
-
-  expect((await revert.revertConflicts([run])).revertedIds).toEqual([run]);
-  expect(body()).toBe(`<div id="s"><section id="a"></section>A &amp; &lt;b&gt;<section id="b"></section></div>`);
-  expect([byId("a"), byId("b")]).toEqual([a, b]);
   sync.stop();
 });
 
@@ -335,7 +325,7 @@ test("a child one loss moves out of a section another loss of the same merge del
 // R10: every operation at once
 // ---------------------------------------------------------------------------
 
-test("R10 nine operations mixed: each restored id acknowledged once, one save, no direct relay", async () => {
+test("R10 eight operations mixed: each restored id acknowledged once, one save, no direct relay", async () => {
   const sync = makeSync();
   const base =
     `<p id="t1">One quick fox sleeps.</p>` +
@@ -356,7 +346,7 @@ test("R10 nine operations mixed: each restored id acknowledged once, one save, n
     `<div id="o"><p id="ob">B</p><p id="oa">A</p><p id="oc">C</p></div>` +
     `<div id="d1"></div><div id="d2"></div>` +
     `<div id="i1"><p id="ip">LOCAL</p></div>` +
-    `<div id="i2"><section id="x"></section>LOCAL<section id="y"></section></div>`;
+    `<div id="i2"><section id="x"></section><section id="y"></section></div>`;
   const remote =
     `<p id="t1">One fast fox sleeps.</p>` +
     `<p id="t2">One <b>fast</b> fox</p>` +
@@ -366,9 +356,9 @@ test("R10 nine operations mixed: each restored id acknowledged once, one save, n
     `<div id="o"><p id="oc">C</p><p id="od">D</p><p id="ob">B</p><p id="oa">A</p></div>` +
     `<div id="d1"></div><div id="d2"><p id="dp">P</p></div>` +
     `<div id="i1"><p id="ip">REMOTE</p></div>` +
-    `<div id="i2"><section id="x"></section>REMOTE<section id="y"></section></div>`;
+    `<div id="i2"><section id="x"></section><section id="y"></section></div>`;
   const ids = await lose(sync, base, local, remote);
-  expect(ids).toHaveLength(9);
+  expect(ids).toHaveLength(8);
   const kept = ["t1", "t2", "a1", "n", "mp", "oa", "ob", "oc", "od", "ip", "x", "y"].map(byId);
   const acknowledged = [];
   const onChange = (e) => { if (e.detail.reason === "reverted") acknowledged.push(...e.detail.removedIds); };
@@ -389,7 +379,7 @@ test("R10 nine operations mixed: each restored id acknowledged once, one save, n
     `<div id="o"><p id="ob">B</p><p id="od">D</p><p id="oa">A</p><p id="oc">C</p></div>` +
     `<div id="d1"></div><div id="d2"></div>` +
     `<div id="i1"><p id="ip">LOCAL</p></div>` +
-    `<div id="i2"><section id="x"></section>LOCAL<section id="y"></section></div>`
+    `<div id="i2"><section id="x"></section><section id="y"></section></div>`
   );
   expect(["t1", "t2", "a1", "n", "mp", "oa", "ob", "oc", "od", "ip", "x", "y"].map(byId)).toEqual(kept);
   expect(conflicts.size).toBe(0);
@@ -712,7 +702,6 @@ test("C4 NEW6 two absent insertions with different identities at the same clone 
 
 test.each([
   ["S4 a keyless reorder", `<ul id="u"><li>A</li><li>B</li><li>C</li></ul>`, `<ul id="u"><li>C</li><li>A</li><li>B</li></ul>`, `<ul id="u"><li>C</li><li>B</li><li>A</li></ul>`],
-  ["S6 a keyless insertion", `<ul id="u"><li>A</li></ul>`, `<ul id="u"><li>A</li><li>Local new</li></ul>`, `<ul id="u"><li>A</li><li>Remote new</li></ul>`],
 ])("%s still goes back", async (label, base, local, remote) => {
   const sync = makeSync();
   const ids = await lose(sync, base, local, remote);
@@ -769,7 +758,9 @@ test("O9 an absent comment insertion is realized as a comment", async () => {
   expect(s.childNodes[1].data).toBe("mine");
 });
 
-test("P7 C8 a text restore whose fragment carries an inline element a newer move targets: no second copy, both stay open", async () => {
+// With hyper-morph 1.8 the third merge is a reorder of inline siblings both tabs
+// made, not a text clash, so it reverts while the older move stays blocked.
+test("P7 C8 a reorder restore beside an older blocked move of the same inline element: no second copy", async () => {
   const sync = makeSync();
   await lose(sync,
     `<div id="p"><i id="x">x</i><i id="y">y</i><i id="z">z</i></div><div id="q"></div><div id="r"></div>`,
@@ -784,13 +775,14 @@ test("P7 C8 a text restore whose fragment carries an inline element a newer move
   await sync._doApplyUpdate(sync.lastHtml.replace(/<body>[\s\S]*<\/body>/, `<body>${settled}</body>`), 7, null);
   const ids = conflicts.list().map((r) => r.id);
   expect(ids).toHaveLength(2);
-  expect(ids.map((id) => conflicts.get(id).kind).sort()).toEqual(["structure", "text"]);
+  expect(ids.map((id) => conflicts.get(id).detail)).toEqual(["both-moved", "both-reordered"]);
 
   const result = await revert.revertConflicts(ids);
-  expect(result.revertedIds).toEqual([]);
-  expect(result.blockedIds.sort()).toEqual(ids.sort());
+  expect(result.revertedIds).toEqual([ids[1]]);
+  expect(result.blockedIds).toEqual([ids[0]]);
   expect(document.querySelectorAll("#x")).toHaveLength(1);
-  expect(body()).toBe(settled);
+  expect(body()).toBe(`<div id="p"><i id="x">x</i><i id="z">z</i><i id="y">y</i></div><div id="q"></div><div id="r"></div>`);
+  expect(conflicts.size).toBe(1);
   sync.stop();
 });
 

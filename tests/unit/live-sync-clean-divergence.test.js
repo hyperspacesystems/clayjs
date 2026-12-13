@@ -25,7 +25,11 @@ beforeAll(async () => {
   gate = await import("../../src/lib/dirty-gate.js");
 });
 
-test("a clean tab marks a diverged merge dirty so its convergence save is admitted", async () => {
+// hyper-morph 1.8 lands a clean tab on the frame byte for byte: whitespace a
+// removed element left behind is layout, so the merge does not diverge and no
+// convergence save is needed. A diverged merge marking the page dirty is
+// covered by live-sync-three-way, live-sync-round2 and live-sync-reorder-dirty.
+test("a clean tab whose merge lands on the frame stays clean and saves nothing", async () => {
   document.body.innerHTML = '<main>\n<article data-id="a">Original</article>\n<article data-id="b">Other</article>\n</main>';
   const frameRoot = snapshot.captureSnapshot({ flushUndo: false });
   frameRoot.querySelector('[data-id="a"]').textContent = "Peer kept writing";
@@ -48,15 +52,9 @@ test("a clean tab marks a diverged merge dirty so its convergence save is admitt
     await sync._doApplyUpdate(frame, 1, null, null);
     expect(reports).toHaveLength(1);
     expect(document.querySelector('[data-id="a"]').textContent).toBe("Peer kept writing");
-    expect(reports[0].localDiverged).toBe(true);
-    expect(gate.pageMaybeDirty()).toBe(true);
-    expect(global.fetch.mock.calls.filter(([url]) => String(url).includes('/_/save'))).toHaveLength(0);
-
-    global.fetch = jest.fn(async () => ({ ok: true, text: async () => JSON.stringify({ msg: 'Saved' }) }));
-    expect((await save.savePageThrottled()).ok).toBe(true);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    expect(save.getLastSavedDirty()).toBe(snapshot.captureForDirtyCheck());
+    expect(reports[0].localDiverged).toBe(false);
     expect(gate.pageMaybeDirty()).toBe(false);
+    expect(global.fetch.mock.calls.filter(([url]) => String(url).includes('/_/save'))).toHaveLength(0);
   } finally {
     document.removeEventListener("clay:sync-applied", onApplied);
     sync.stop();
