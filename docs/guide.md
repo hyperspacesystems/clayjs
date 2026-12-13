@@ -194,7 +194,7 @@ The `onSnapshot` hook strips Sortable's drag residue (`draggable="false"`, empty
 
 ```
 
-`render` derives the summary and the filter style from the record. It writes only when text changes, because writing the same text is still a mutation. ([Derived values](https://clayjs.com/docs/guide/architecture/#derived-values))
+`render` derives the summary and the filter style from the record. It writes only when text changes, because writing the same text is still a mutation. ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool))
 
 ```html
   document.addEventListener("click", (event) => {
@@ -527,7 +527,7 @@ The mode this tab starts in is decided once, in this order:
 
 Nothing else opens edit, including a page whose own script makes text editable. An editor library such as OverType or CodeMirror, a `persist` field, and `contenteditable` set by your code all accept typing in view mode, and none of that typing is saved, because the save path runs only in edit. A tool page that must be editable the moment it opens, such as a journal or a notes pad, declares `<html opens-in="edit">`. Every other file needs a way into edit: the `menu` plugin, or a control that calls `clay.setMode("edit")`.
 
-When someone who can edit types into a page in view anyway, ClayJS shows a notice on the first edit to a field that would save in edit mode: a `persist` control, or `contenteditable` content outside `editor-ui`, `no-save` and `freeze`. A field that edit mode would unlock (`editable="plain"`, `editmode:contenteditable`, `viewmode:readonly`, `viewmode:disabled`) raises it on the first attempt to type into it or press it. The notice reads "In view mode, so edits won't be saved." and stays until the tab enters edit, with a **Switch to edit** button that calls `clay.setMode("edit")`. A page without `clay-mode-switch="live"` reloads to switch, so the characters typed before the notice appeared are lost. A visitor who cannot edit never sees it, and a page with its own handled single-key shortcuts does not set it off. It also writes one warning to the console.
+When someone who can edit types into a page in view anyway, ClayJS shows a notice on the first edit to a field that would save in edit mode: a `persist` control, or `contenteditable` content outside `editor-ui`, `no-save`, and rare `freeze` regions ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)). A field that edit mode would unlock (`editable="plain"`, `editmode:contenteditable`, `viewmode:readonly`, `viewmode:disabled`) raises it on the first attempt to type into it or press it. The notice reads "In view mode, so edits won't be saved." and stays until the tab enters edit, with a **Switch to edit** button that calls `clay.setMode("edit")`. A page without `clay-mode-switch="live"` reloads to switch, so the characters typed before the notice appeared are lost. A visitor who cannot edit never sees it, and a page with its own handled single-key shortcuts does not set it off. It also writes one warning to the console.
 
 `<html viewonly>` in the file forces view mode. So does a response carrying only the pre-1.9.0 token `htmlclaytoken` (an out-of-date HTML Clay, which also shows an update bar).
 
@@ -668,7 +668,7 @@ Entering edit writes nothing. The session adopts the file it shows as its baseli
 
 The four controlled families, `editmode:contenteditable`, `editmode:onclick`, `viewmode:disabled` and `viewmode:readonly`, are handed back with their authored values after a cycle, and an `editable="plain"` field loses the `contenteditable` edit mode gave it.
 
-Frozen regions keep their saved contents.
+`freeze` regions (rare, [Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)) keep their saved contents, and `ephemeral:children` elements save empty.
 
 `editmode` on `<html>` follows each commit, and it is stripped from every save.
 
@@ -897,7 +897,8 @@ A table's column resize handle is a focusable vertical separator named for its c
 A save writes the current DOM with these changes:
 
 - Subtrees marked `no-save`, `no-snapshot`, or `editor-ui` are removed.
-- `freeze` elements write the inner HTML the file holds for them: what they had when they first appeared (at load or on insertion), or what a newer version of the file holds once live sync has merged it into this tab. Their live contents are a per-tab scratchpad.
+- Elements marked `ephemeral:children` are emptied, while the element itself and its attributes save ([Ephemeral state: per-tab state on saved elements](https://clayjs.com/docs/guide/record/#ephemeral-state-per-tab-state-on-saved-elements)).
+- `freeze` elements (rare, for authored contents under a tab's drawing) write the inner HTML the file holds for them: what they had when they first appeared (at load or on insertion), or what a newer version of the file holds once live sync has merged it into this tab ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)).
 - Mode attributes go inert ([Mode attributes: one file for editors and viewers](https://clayjs.com/docs/guide/edit-mode/#mode-attributes-one-file-for-editors-and-viewers)). Root attributes `editmode`, `pageowner`, `canedit`, `draftmode`, `savestatus`, `unsaved`, `savetoken`, and `documentetag` are removed.
 - `persist` controls write their live values ([`persist`: form controls](https://clayjs.com/docs/guide/record/#persist-form-controls)).
 - Runtime residue from ClayJS editors (richclay attributes, toolbars) and browser extensions (password managers, Grammarly, Dark Reader) is stripped.
@@ -921,8 +922,8 @@ Region tokens on the `clay` attribute control how ClayJS saves, syncs, watches, 
 | `editor-ui` | removed | no | no | no | no | **UI a script fills or changes at runtime, and tab-only derived values** ([Chrome](https://clayjs.com/docs/guide/architecture/#chrome)) |
 | `no-save` | removed | carried in the bytes, never applied | no | no | yes | rarely; prefer `editor-ui` |
 | `no-snapshot` | removed | no (each tab keeps its own) | no | no | yes | part of `editor-ui` |
-| `freeze` | element current, contents as the file holds them | element yes, contents never | no | no | yes | a scratchpad: per-tab generated content in a saved element ([Derived values](https://clayjs.com/docs/guide/architecture/#derived-values)) |
-| `no-dirty` | current | yes, **remote wins** | no | no | yes | derived values the saved file must show ([Derived values](https://clayjs.com/docs/guide/architecture/#derived-values)) |
+| `freeze` | element current, contents as the file holds them | element yes, contents never | no | no | yes | rare: authored contents under a tab's drawing, such as a code sample a highlighter rewrites ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)) |
+| `no-dirty` | current | yes, **remote wins** | no | no | yes | derived values the saved file must show ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)) |
 | `no-trigger-autosave` | current | yes | no | **yes** | yes | a heavy editor whose saves you batch yourself ([Manual-save pages and batching](https://clayjs.com/docs/guide/saving/#manual-save-pages-and-batching)) |
 | `no-watch` | current | yes, remote wins | no | no | no | rarely: high-frequency content that is disposable |
 | `no-undo` | current | yes | yes | yes | no | content with its own undo (richclay sets it at runtime) |
@@ -936,9 +937,9 @@ Legacy spellings still work: `save-remove` is `no-save no-undo`, `save-ignore` i
 Traps in this table:
 
 - **An edit inside `no-watch` or `no-dirty` is invisible to `clay.save()` and the close warning.** `save()` answers "No changes to save" and closing the tab loses it silently. It is saved only when another change triggers a save, or by `clay.save.force()`. Never put typed work there.
-- **`freeze` is a scratchpad.** The element belongs to the HTML file: its attributes save, and it syncs, moves, and merges like any element. Its contents belong to this tab: a runtime change inside is never saved, not even by `clay.save.force()`, and never reaches a peer. Every save writes the contents the file holds there: those the element had when it first appeared, until the file changes. When an agent, a code editor or another tab's save rewrites them and live sync merges the new file into this tab, this tab's next save writes the new contents, and the tab keeps showing its own until it reloads.
-- **A scratchpad from a peer arrives empty.** When a peer adds a record that contains a frozen element, it is inserted without contents. Fill scratchpads from code that runs on every change (a sap `effect` or your render function), never once at boot.
-- **Fill a scratchpad after `clay.ready`, and insert new ones empty.** The contents are captured when the element first appears. Content written before boot, or present in a cloned element when inserted, becomes its saved contents. Empty the scratchpads in a copied record before inserting it.
+- **`freeze` is rare, for authored contents under a tab's drawing.** Use sapjs paints or `ephemeral:children` for per-tab state, dates, people, and script drawings with no authored HTML inside ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)). With `freeze`, the element belongs to the HTML file: its attributes save, and it syncs, moves, and merges like any element. Its live contents belong to this tab: a runtime change inside is never saved, not even by `clay.save.force()`, and never reaches a peer. Every save writes the contents the file holds there: those the element had when it first appeared, until the file changes. When an agent, a code editor, or another tab's save rewrites them and live sync merges the new file into this tab, this tab's next save writes the new contents, and the tab keeps showing its own until it reloads.
+- **A `freeze` element from a peer arrives empty.** When a peer adds a record that contains a frozen element, it is inserted without contents. Draw into frozen elements from code that runs on every change, never once at boot.
+- **Draw into `freeze` after `clay.ready`, and insert new ones empty.** Authored contents are captured when the element first appears. Content written before boot, or present in a cloned element when inserted, becomes its saved contents. Empty any frozen element in a copied record before inserting it. `ephemeral:children` avoids all three traps because the file always holds it empty.
 - **Create `editor-ui` roots at runtime from an unmarked `<template>` on every load.** An `editor-ui` root disappears from the saved file, so it cannot be authored in the file. Do not mark the blueprint inside the `<template>` as `editor-ui`, or the first save empties the template and leaves no chrome to clone on the next load. Leave the blueprint unmarked and set `clay="editor-ui"` on each clone as you insert it.
 
 ### 4.3 Copy policy: `no-copy` and `no-copy-unless:paid-forms`
@@ -1032,6 +1033,7 @@ Use `ephemeral` for per-tab state on a saved element, such as a selected card, a
 ```html
 <li class="card ephemeral-selected:ring-2" data-id="c-7f3a">…</li>
 <details ephemeral:open><summary>Notes</summary>…</details>
+<div id="chart" ephemeral:children></div>
 ```
 
 ```js
@@ -1040,6 +1042,7 @@ clay.ephemeral.toggle(card, "selected");   // add, remove, toggle(el, word, forc
 
 - **`ephemeral="selected dragging"`** holds words a script sets for this tab. Style it with `[ephemeral~="selected"]`, or with the Tailwind variant `ephemeral-selected:` (`@plugin "@panphora/clayjs/tailwind";`; Hyperclay's on-save Tailwind has it built in).
 - **`ephemeral:NAME`** makes the element's own `NAME` attribute tab-only: `<details ephemeral:open>`, `<button ephemeral:aria-expanded>`. The marker is saved; the attribute it names is removed from the saved file. Tailwind's own `open:` and `aria-expanded:` variants style these.
+- **`ephemeral:children`** keeps the element's child nodes in this tab. The element itself saves, syncs, and moves with its record, and the saved file always holds it empty. Drawing inside it is never saved, synced, undone, or counted as unsaved. Put any fallback such as "Loading..." beside the element, never inside it ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)).
 - **`open` on `<dialog>`** is tab-only with no marker: `showModal()` sets it, and a dialog saved open is always a bug.
 - Ephemeral state is never saved, sent to peers, undone, or counted as a change. An incoming merge from a peer or from the file on disk never writes or removes it on an element this tab already has. The router's `route-active` gets the same treatment.
 - Identity (`class`, `id`, `data-id`), region attributes (`clay`, `no-save`, `freeze`, and the rest), and form state (`value`, `checked`, `selected`, which `persist` owns) can never be made ephemeral.
@@ -1272,7 +1275,7 @@ Rules:
 
 - **Hooks must be pure and repeatable.** They run on every autosave check, every `hasUnsavedChanges()`, and every `getHTML()`. A hook that writes a timestamp or counter makes the page permanently dirty and autosaves forever.
 - A throwing **attribute** hook aborts only that hook. A `clay.onSnapshot` or `clay.addDocumentTransform` callback that throws before it changes the clone is skipped and logged once so saves continue; one that changed the clone and then threw stops the capture, so its half-done changes are never saved. Pass `{ required: true }`, or throw an error with a string `code`, when a failure must abort the capture and fail the save with `msgType: "error"`. Registered callbacks must still handle missing elements themselves, because change-check captures have already removed `editor-ui`, `no-save`, and `no-snapshot` regions.
-- `onaftersave` writes to the live DOM, so any record change it makes counts as a new edit and causes a save loop with autosave. Mark what it writes `editor-ui`, or write inside a `freeze` scratchpad.
+- `onaftersave` writes to the live DOM, so any record change it makes counts as a new edit and causes a save loop with autosave. Mark what it writes `editor-ui`, or write inside an `ephemeral:children` element ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)).
 - `clay:snapshot-ready` listeners receive the shared clone and must not change it.
 
 Strip library residue once, at the snapshot level:
@@ -1460,7 +1463,8 @@ After every merge the engine counts the words, elements, attributes, and choices
 `clay` region attributes and `<script type="application/json">` tags control how parts of the page merge:
 
 - `editor-ui`, `no-save`, `no-snapshot`: **ignored on every side.** Your copy is never touched, and the incoming copy is never read.
-- `freeze`: **the element merges, its contents never do.** A frozen element pairs, moves, is inserted and removed with its record, and merges its attributes. Your copy's contents are never touched, and a frozen element new to this tab arrives empty. The incoming contents are read for one thing: they become what your next save writes inside the element, so a save never puts older contents back over a newer file.
+- `ephemeral:children`: **the element merges, its children stay in this tab.** The element pairs, moves, is inserted and removed with its record, and merges its attributes. Your copy's children are never touched, and a new element from a peer arrives empty.
+- `freeze` (rare, for authored contents under a tab's drawing, [Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)): **the element merges, its contents never do.** A frozen element pairs, moves, is inserted and removed with its record, and merges its attributes. Your copy's contents are never touched, and a frozen element new to this tab arrives empty. The incoming contents are read for one thing: they become what your next save writes inside the element, so a save never puts older contents back over a newer file.
 - `no-dirty`, `no-watch`: **remote wins.** The incoming copy replaces yours with no merge and records no conflict. Use this for derived values that every tab recomputes.
 - `no-trigger-autosave`: merged like ordinary content.
 - `live`: **ignored by the merge on every side.** The `live` plugin takes the value itself ([Live data: `clay="live"`](https://clayjs.com/docs/guide/live-sync/#live-data-clay-live)).
@@ -1495,7 +1499,7 @@ Rules for `fn`:
 - **Keep it synchronous.** Writes after an `await` land outside the pause and would re-trigger the effect forever. An effect whose `fn` returns a promise is stopped with a console error.
 - **Do not call `clay.undo.commit` inside it.** A commit drains the hub's records, so the effect's writes reach autosave and the effect again.
 - **One effect does not see another's writes**, because each runs paused. Draw values that depend on each other in one effect.
-- **A derived value saved in the record** (a count painted in markup, [Derived values](https://clayjs.com/docs/guide/architecture/#derived-values)) is written with the hub paused, so a repaint after a merge leaves the page dirty with no save scheduled. Put saved derived values in `clay="no-dirty"`, in chrome, or in sapjs paints, which ClayJS leaves out of every comparison ([sap.js: records, views and totals in markup](https://clayjs.com/docs/guide/components/#sap-js-records-views-and-totals-in-markup)).
+- **A derived value saved in the record** (a count painted in markup, [Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)) is written with the hub paused, so a repaint after a merge leaves the page dirty with no save scheduled. Put saved derived values in `clay="no-dirty"`, in chrome, or in sapjs paints, which ClayJS leaves out of every comparison ([sap.js: records, views and totals in markup](https://clayjs.com/docs/guide/components/#sap-js-records-views-and-totals-in-markup)).
 
 In edit mode, each effect warns once in the console when it breaks one of these rules: writing to saved content outside `no-dirty` and `editor-ui`, calling `clay.undo.commit`, creating an effect inside `fn`, or running more than 50 times in a second (usually a timer or async callback it started that keeps changing the document). The effect keeps running; the warning names the element or command.
 
@@ -1960,20 +1964,21 @@ For fixed content, such as code samples in a docs page, mark the block `clay="fr
 
 ### 7.9 OverType: a markdown editor
 
-For a notes or journal app where Markdown is the format, OverType is a textarea under a styled preview. Load it with `await clay.assets.load("overtype")`, which takes it from the release that served `clay.js` ([Libraries on demand](https://clayjs.com/docs/guide/loading/#libraries-on-demand)). **The textarea is not the record.** Keep each entry's text in a text element of the record, put the editor in a `clay="freeze"` region outside the saved records, and bind it to the open record with `clay.bindText` (`?plugins=bind-text`):
+For a notes or journal app where Markdown is the format, OverType is a textarea under a styled preview. Load it with `await clay.assets.load("overtype")`, which takes it from the release that served `clay.js` ([Libraries on demand](https://clayjs.com/docs/guide/loading/#libraries-on-demand)). **The textarea is not the record.** Keep each entry's text in a text element of the record, put the editor in an `ephemeral:children` host outside the saved records, and bind it to the open record with `clay.bindText` (`?plugins=bind-text`):
 
 ```html
 <article data-id="a"><pre><code class="entry-body"># Morning
 
 Walk by the river.</code></pre></article>
 
-<div id="writer" clay="freeze">
-  <div class="overtype-container"><div class="overtype-wrapper"><textarea class="overtype-input"></textarea></div></div>
-</div>
+<div id="writer" ephemeral:children></div>
 ```
 
 ```js
-const binding = clay.bindText(document.querySelector('#writer textarea'), {
+const writer = document.getElementById('writer');
+const { default: OverType } = await clay.assets.load('overtype');
+const [overtype] = new OverType(writer);
+const binding = clay.bindText(writer.querySelector('textarea'), {
   onWrite: (code) => { code.closest('article').dataset.updated = Date.now(); },
   onShow: () => overtype?.updatePreview(),
   onConflict: (typed) => note('Someone changed the same words while you were typing.', typed),
@@ -1993,7 +1998,7 @@ Three reasons keep the record as text and the textarea outside it:
 
 `bindText` returns `{ open, close, flush, current, attach, composing }`. Every `input` writes into the record at once, so a save captures it as that record's text. Changes the editor did not make (a peer merge, a restored draft, or a JSON API write) appear in the textarea with the caret kept. During an IME composition, nothing is written or shown. When it ends, both edits apply unless they touch the same stretch of text; on conflict, the record keeps the other person's words and `onConflict` gets what was typed. Opening the same `key` after a merge replaced the record's element rebinds without touching the textarea. Opening another `key` flushes the open record and shows the new one with the caret at the start.
 
-Keep one OverType instance for the life of the tab. Normalize OverType's layout state in an `onbeforesave` on the container, and call `binding.attach(textarea)` if a library ever swaps the element. A journal built this way keeps entries as `<article data-id>` records, clones its chrome from a `<template>`, and paints the open entry with a runtime stylesheet.
+Keep one OverType instance for the life of the tab, and call `binding.attach(textarea)` if a library ever swaps the element. A journal built this way keeps entries as `<article data-id>` records, clones its chrome from a `<template>`, and paints the open entry with a runtime stylesheet.
 
 ### 7.10 Attributes from older Hyperclay files
 
@@ -2018,7 +2023,7 @@ Older Hyperclay files can carry attributes ClayJS ignores: `movable`, `movable-h
 <script src="https://clayjs.com/v1/sap.js"></script>
 ```
 
-Core vocabulary: `sap` marks an app root. `items="list"` holds `[item]` records, and `[item][template]` (or a shared `<template items="list">`) is the blueprint. `scope="name"` opens a nested scope readable on the parent as `state.name` (bare `scope` opens an unnamed scope, inner scopes shadow outer names, and `item` reaches the nearest record through any inner scopes). `bind` two-way binds a control or text leaf, and `state="data-due data-done:presence"` declares fields stored as attributes. `calc:`, `text:fmt`, `show`, `class:`, `css:`, `attr:`, and `effect` paint derived values; an editable unformatted `text=` paint of a single field (`item.NAME`, `state.NAME`, or `root.NAME`) writes typing back to that field. `<template name="NAME">` defines a reusable widget placed with `use="NAME"` and fed with fixed attributes, `bind:FIELD="outer"` (or bare `bind`), and read-only `with:FIELD="expr"`. `from:FIELD="source"` binds a live source (`url`, `storage`, `now`, `json`, `task`, or `Sap.sources`), and `mount:NAME="input"` runs `Sap.mounts.NAME(el, input)` while shown (`Sap.mount(root)` mounts an app root). `each="expr"` renders a view of any array whose rows edit the records they show, and `detail="LIST by KEY"` projects one record into a panel or `<dialog>`. Actions are `trigger-add`, `trigger-remove`, `move:`, `sort:`, `set:`, and `confirm=`. `Sap(el)` is a write-through proxy, and `Sap.batch(label, fn)` makes one undo step. Done means no `sap ✗` console line and `Sap.status().ok === true`.
+Core vocabulary: `sap` marks an app root. `items="list"` holds `[item]` records, and `[item][template]` (or a shared `<template items="list">`) is the blueprint. `scope="name"` opens a nested scope readable on the parent as `state.name` (bare `scope` opens an unnamed scope, inner scopes shadow outer names, and `item` reaches the nearest record through any inner scopes). `bind` two-way binds a control or text leaf, and `state="data-due data-done:presence"` declares fields stored as attributes. `calc:`, `text:fmt`, `show`, `class:`, `css:`, `attr:`, and `effect` paint derived values; an editable unformatted `text=` paint of a single field (`item.NAME`, `state.NAME`, or `root.NAME`) writes typing back to that field. `<template name="NAME">` defines a reusable widget placed with `use="NAME"` and fed with fixed attributes, `bind:FIELD="outer"` (or bare `bind`), and read-only `with:FIELD="expr"`. `from:FIELD="source"` binds a live source (`url`, `storage`, `now`, `me`, `people`, `json`, `task`, or `Sap.sources`), and `mount:NAME="input"` runs `Sap.mounts.NAME(el, input)` while shown (`Sap.mount(root)` mounts an app root). `each="expr"` renders a view of any array whose rows edit the records they show, and `detail="LIST by KEY"` projects one record into a panel or `<dialog>`. Actions are `trigger-add`, `trigger-remove`, `move:`, `sort:`, `set:`, and `confirm=`. `Sap(el)` is a write-through proxy, and `Sap.batch(label, fn)` makes one undo step. Done means no `sap ✗` console line and `Sap.status().ok === true`.
 
 How it fits ClayJS:
 
@@ -2047,10 +2052,10 @@ A status that sets text, color, and a label, with the state stored once:
 Rules for sapjs in an HTML file:
 
 - **Store each record once as an element, and derive everything else.** Counts, totals, and card faces computed only from records are ordinary saved content. Paint them into the record markup and ship the file pre-painted so the first pass writes nothing (`mount writes 0`). A stale painted value repaints at mount; under ClayJS the paint heal saves it, and on other hosts sapjs logs `W30` and the value goes out with the next real save.
-- **Full `sap.js` saves per-tab paints at rest.** On save, full `sap.js` paints the save clone with `transient` fields at their defaults, `from:` fields at their rest values, `<dialog detail>` closed, and closed `detail=` panel controls blanked, without touching the open tab. Put today's date, URL state, or runtime requests in `from:` sources (`now()`, `url()`, `json()`) and paint them with `text=` or `show=`; they need no `clay="freeze"` wrapper. `effect=` and `mount:` do not run on the save clone, so their output saves as the tab shows it. Empty `mount:` elements receive `sap-mounted`, empty themselves on open before the handler draws, and stay out of ClayJS comparisons, undo, merges, and autosave without `clay="freeze"`. Use `clay="freeze"` only when custom non-Sap scripts mutate an element whose authored contents must stay fixed on save.
+- **Full `sap.js` saves per-tab paints and effects at rest.** On save, full `sap.js` paints the save clone with `transient` fields at their defaults, `from:` fields at their rest values, `<dialog detail>` closed, and closed `detail=` panel controls blanked, without touching the open tab. Put today's date, people, URL state, or runtime requests in `from:` sources (`now('day')`, `now(ms)`, `me()`, `people()`, `url()`, `json()`) and paint them with `text=`, `show=`, `attr:`, or `class:`, guarding clock paints for `null` ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)). `effect=` runs on the save clone too, with rest values (except inside `freeze`, templates, `cms-template`, `sap-ignore`, and closed plugin boundaries), and its output saves as record content; check `el.isConnected` before work that must not run on the clone. `mount:` does not run on the save clone. Empty `mount:` elements receive `sap-mounted`, empty themselves on open before the handler draws, and stay out of ClayJS comparisons, undo, merges, and autosave.
 - **Per-tab state is `transient`** (`state="q:transient open:transient"`, and `transient` on the bound search input), a `from:` source (`url()` or `storage()`), or the URL hash through `clay-router.js`.
 - **Filter with an `each=` view, a `<style text="...">` stylesheet, or `show=` reading a `transient` field.** Full `sap.js` paints the save clone at rest so one tab's filter never reaches the saved file. Never remove records to filter.
-- **`detail=` panels and `<dialog detail>` elements need no `clay="freeze"` wrapper.** Full `sap.js` closes `<dialog detail>` and blanks closed `detail=` controls on the save clone while leaving the open tab unchanged. Do not use `editor-ui`, which removes the element from the file.
+- **`detail=` panels and `<dialog detail>` elements save closed at rest.** Full `sap.js` closes `<dialog detail>` and blanks closed `detail=` controls on the save clone while leaving the open tab unchanged. Do not use `editor-ui`, which removes the element from the file.
 - **Give records a `data-id`**, and `data-id=""` on blueprints so `$add` and `trigger-add` mint fresh IDs. Live sync pairs elements by it.
 - **Put `persist` on bound inputs inside records** so typed values reach the attributes a save captures.
 - **Undo, redo, and sync merges restore `persist` controls' live values** from their attributes, so sapjs reads what the file says. Controls without `persist` are not restored; give them `persist` or re-sync them yourself.
@@ -2124,7 +2129,7 @@ chrome.append(document.getElementById("chrome-tpl").content.cloneNode(true));
 board.querySelector(".board-head").append(chrome);
 ```
 
-Chrome may sit inside the record container (the kanban puts its filter in the board header): `editor-ui` removes it wherever it is. Author static per-item controls, such as a grip or remove button, in the item's `<template>` with `show-when:editmode="true"`. Insert script-managed per-item controls (the writer's block gutter, a list's menu button) into each item as their own `editor-ui` element, and re-insert them in `render()` when missing so items added by a peer get theirs too. A per-item value computed from the record, such as a count, is saved content rather than chrome ([Derived values](https://clayjs.com/docs/guide/architecture/#derived-values)).
+Chrome may sit inside the record container (the kanban puts its filter in the board header): `editor-ui` removes it wherever it is. Author static per-item controls, such as a grip or remove button, in the item's `<template>` with `show-when:editmode="true"`. Insert script-managed per-item controls (the writer's block gutter, a list's menu button) into each item as their own `editor-ui` element, and re-insert them in `render()` when missing so items added by a peer get theirs too. A per-item value computed from the record, such as a count, is saved content rather than chrome ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)).
 
 Edit-only chrome lives in the same wrapper with `show-when:editmode="true"`, or is skipped in view mode (`if (clay.isEditMode) …`).
 
@@ -2164,25 +2169,64 @@ Never put per-viewer state on `<html>` or any record element without that reset:
 
 `clay.storage` keeps JSON under `clay:doc:<location.pathname>:<key>`, so two files on one subdomain never share a key. Without it, a key per file must be hand-built from the path or every file's app collides with the next. `session` survives a reload and copies into a duplicated tab, so it cannot keep one tab's state out of the next. When the browser blocks storage, every call works from memory for the life of the tab and `set` returns `false`: save the value somewhere that outlives the tab if `set` returns `false`.
 
-### 8.4 Derived values
+### 8.4 Per-tab content: which tool
 
-Pick by whether the saved file must show the value:
-
-- **Computed only from the records** (counts, progress badges, totals, a card's face): ordinary saved content. Write it into the record markup, ship the file pre-painted, and recompute on every change. With sap, this is a paint ([sap.js: records, views and totals in markup](https://clayjs.com/docs/guide/components/#sap-js-records-views-and-totals-in-markup)) that ClayJS treats as derived. Merges leave it out and the engine repaints it from the merged records, so two tabs that changed different records end with the right value and no conflict. Hand-written derived text in saved content does not get this, so give it `no-dirty`. The starter Kanban paints its list counts and card faces this way.
-- **Different per tab** (search results, which entry is open, "overdue" against today's date, OS shortcut labels, names loaded from the people plugin): in hand-written scripts, write it inside a `clay="freeze"` scratchpad ([Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute)), where the element saves and syncs while its contents never do. With full `sap.js`, `transient` and `from:` paints save at rest without `clay="freeze"`.
-- **Pure UI** (buttons, menus, handles): `editor-ui`, created from a `<template>` ([Chrome](https://clayjs.com/docs/guide/architecture/#chrome)).
-- **Optionally, `no-dirty`** for a computed value the saved file shows: it saves with the next real edit, never counts as an edit itself, and remote wins under sync. The finance tracker does this.
-- **Only in the saved file**: compute it into the save clone with `clay.addDocumentTransform`, never the live page.
-
-Always write derived text through a guard, because writing the same text is still a mutation:
+Values computed only from the records, such as counts, totals, and card faces, belong in the saved HTML file because every visitor sees the same value. Paint them into the record markup and ship the file pre-painted. With sapjs, a paint is derived ([sap.js: records, views and totals in markup](https://clayjs.com/docs/guide/components/#sap-js-records-views-and-totals-in-markup)): merges leave it out and the engine repaints it from the merged records. Without sapjs, mark saved derived text `clay="no-dirty"` (or write save-only output into the clone with `clay.addDocumentTransform`) and write through a guard so unchanged text does not fire a mutation:
 
 ```js
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 ```
 
-Recompute inside `clay.effect(render)`, which covers record mutations, merges, undo, and redo ([Reconciling in app code](https://clayjs.com/docs/guide/live-sync/#reconciling-in-app-code)). Call `render()` from a `hashchange` listener when the hash affects the view.
+Recompute inside `clay.effect(render)`, which covers record mutations, merges, undo, and redo ([Reconciling in app code](https://clayjs.com/docs/guide/live-sync/#reconciling-in-app-code)), plus a `hashchange` listener when the URL hash affects the view. An app using sapjs with its own hash format instead of `clay-router.js` calls `Sap.refresh()` on `hashchange`.
 
-With sapjs, every derived value here is a paint. sapjs recomputes on record mutations and `clay:sync-applied` by itself, and on hash changes only through `clay-router.js` (`clay:route`). An app with its own hash format keeps a `hashchange` listener that calls `Sap.refresh()`. See the [sapjs guide](https://saphtml.com/guide.html).
+For content that differs by tab, moment, or person, pick the tool by what it is and who sees it:
+
+| What is it, and who sees it | With sap.js | Without sap.js |
+|---|---|---|
+| **Per-tab view state** (the open card, a filter, the phone tab, an open popup; this tab only) | A `transient` field with `show=`, `attr:`, and `class:` paints | `ephemeral` words on the element, or `ephemeral:NAME` for one attribute ([Ephemeral state](https://clayjs.com/docs/guide/record/#ephemeral-state-per-tab-state-on-saved-elements)) |
+| **Per-moment text** (today, overdue, "3 minutes ago", a clock; this tab right now, empty in the file) | A clock source (`now('day')`, `now(ms)`) and a paint; pass the day or time into helpers and never read `Date` inside a helper | Draw inside an `ephemeral:children` element |
+| **Per-person identity** (me, faces on the board, names from the host; this tab's viewer, empty in the file) | `me()` and `people()` sources with paints or `each=` rows; pass them into helpers and never call `clay.me` or `clay.people` directly in a helper | Draw inside an `ephemeral:children` element |
+| **Library chrome** (menus, save status, toolbars, handles; editors in this tab, absent from the file) | `clay="editor-ui"` cloned from an unmarked `<template>` ([Chrome](https://clayjs.com/docs/guide/architecture/#chrome)); ClayJS's menu slot needs no wrapper | `clay="editor-ui"` cloned from an unmarked `<template>`; ClayJS's menu slot needs no wrapper |
+| **A script's drawing with no authored contents** (an editor's DOM, a chart's markup, a preview; this tab only, empty element in the file) | `ephemeral:children` on the host element, with any fallback beside it | `ephemeral:children` on the host element, with any fallback beside it |
+| **Authored contents under a tab's drawing** (a code sample a highlighter rewrites, a block editor whose saved HTML is the source; everyone reads the saved HTML, each tab draws over it) | `clay="freeze"`, the rare case where the file keeps authored inner HTML under a tab's drawing ([Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute)) | `clay="freeze"` |
+
+Per-tab view state and per-person identity with sapjs paint at rest on the saved copy: `transient` fields reset to their defaults, `me()` reads `null`, and `people()` reads `[]`, so the saved file never holds one person's view:
+
+```html
+<div class="board" sap state="filters:bool:transient"
+     from:me="me()" from:people="people()">
+  <button attr:aria-expanded="String(state.filters)">Filter</button>
+  <section id="filters" show="state.filters" ephemeral:style hidden>…</section>
+  <span class="me" show="root.me" text="root.me ? root.me.initials : ''" hidden></span>
+  <div class="faces" each="root.people" key="item.id">
+    <template><span class="avatar" text="item.initials"></span></template>
+  </div>
+</div>
+```
+
+Every clock source reads `null` on the saved copy, `now()` included. `now('day')` gives `"YYYY-MM-DD"` and updates at local midnight and when the tab becomes visible again. Pass `now(ms, { rest: value })` to save a chosen value instead of `null`. Guard every clock paint for `null`, because an unguarded `new Date(null)` shows a wrong date before scripts run. For a due date, the saved file shows the plain date with no urgency color, and urgency appears only when the tab knows today:
+
+```html
+<main sap from:today="now('day')">
+  <time text="root.today ? new Date(root.today + 'T00:00').toLocaleDateString() : ''"></time>
+  <ul items="cards">
+    <li item data-id="c1" state="data-due" data-due="2026-10-20">
+      <span class="due" show="item.due"
+            class:overdue="root.today && item.due < root.today"
+            text="dueText(item.due, root.today)" hidden></span>
+    </li>
+  </ul>
+</main>
+```
+
+`ephemeral:children` keeps an element in the record so its attributes save, sync, and move with its record, while the saved file always holds the element empty. Drawing inside it is never saved, synced, undone, or counted as unsaved. ClayJS's attribute features do not see markup drawn inside it, so `onrender`, `sortable` and `editmode:` handlers there do nothing: the script that draws it wires its own events. Put any fallback such as "Loading..." beside the element, never inside it, because the first save empties the host:
+
+```html
+<p class="chart-fallback">Loading…</p>
+<div id="chart" ephemeral:children></div>
+```
+
+An `effect=` runs on the saved copy too, with rest values, except inside `clay="freeze"`, `<template>`, `cms-template`, `sap-ignore`, and closed plugin boundaries, and its output saves as record content. Draw per-tab text with paints instead of `effect=`, and check `el.isConnected` before work inside an effect that must not run on the saved copy. See the [sapjs guide](https://saphtml.com/guide.html).
 
 ### 8.5 Detail views: the record is the modal
 
@@ -2216,7 +2260,7 @@ Open on a click that is not on an editable field, handle, input, or link. Close 
 
 When a dialog must aggregate several records, render it into `editor-ui` and write each change back to its record by id. Call `clay.markDirty()` per edit if the record is not written immediately, and re-render it on `clay:sync-applied` without disturbing the focused field.
 
-**Half-typed text in a detail field outlives the view.** A comment box or description being edited sits in chrome (`clay="editor-ui"` or `clay="freeze"`) and carries `unsent="<name>"`, with the `unsent` plugin loaded (`?plugins=unsent`). ClayJS keeps its value per record and name in this tab, outside the file. The record is named by the nearest `unsent-key` attribute, and by the nearest `[data-id]` when there is none, so a composer for a record that does not exist yet can name its destination (`unsent-key="capture:board"`). While a draft is held, leaving edit is refused with `pending-input`. Close the detail, take a sync redraw, or reload, and the text is back with the close warning on until it is sent.
+**Half-typed text in a detail field outlives the view.** A comment box or description being edited sits in chrome (`clay="editor-ui"` or `ephemeral:children`) and carries `unsent="<name>"`, with the `unsent` plugin loaded (`?plugins=unsent`). ClayJS keeps its value per record and name in this tab, outside the file. The record is named by the nearest `unsent-key` attribute, and by the nearest `[data-id]` when there is none, so a composer for a record that does not exist yet can name its destination (`unsent-key="capture:board"`). While a draft is held, leaving edit is refused with `pending-input`. Close the detail, take a sync redraw, or reload, and the text is back with the close warning on until it is sent.
 
 ```html
 <div class="detail" clay="editor-ui">
@@ -2296,7 +2340,7 @@ With sapjs, a projection view is an `each=` attribute, and its rows edit the rec
 
 ### 8.8 Computed totals
 
-Use plain JavaScript into `editor-ui` ([Derived values](https://clayjs.com/docs/guide/architecture/#derived-values)) for a count or two. Use sapjs for arithmetic across rows, categories, and formats ([sap.js: records, views and totals in markup](https://clayjs.com/docs/guide/components/#sap-js-records-views-and-totals-in-markup), and the expense tracker in the sapjs guide). Store money as integers or plain numbers in `value` attributes, never as formatted strings.
+Use plain JavaScript into `editor-ui` ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)) for a count or two. Use sapjs for arithmetic across rows, categories, and formats ([sap.js: records, views and totals in markup](https://clayjs.com/docs/guide/components/#sap-js-records-views-and-totals-in-markup), and the expense tracker in the sapjs guide). Store money as integers or plain numbers in `value` attributes, never as formatted strings.
 
 ### 8.9 Import and export
 
@@ -2403,7 +2447,7 @@ An app with its own editor, such as a text editor or a card editor, hands ClayJS
 
 ```js
 clay.start("notes", (app) => {
-  const host = document.getElementById("editor"); // <div id="editor" clay="freeze">
+  const host = document.getElementById("editor"); // <div id="editor" ephemeral:children></div>
 
   app.editSession((context) => {
     const editor = createEditor(host);
@@ -2425,7 +2469,7 @@ clay.start("notes", (app) => {
 - **Reasons.** `context.reason` says why `open` ran: `"enter"` (the person entered edit mode), `"load"` (the app started while the page was already editing), or `"code-changed"` (a new version of the app's code started while editing). `quiesce` and `dispose` receive `{ reason }` with `"exit"` (leaving edit mode), `"code-changed"`, or `"script-removed"` (the app's script left the page).
 - **Options and errors.** `options.id` defaults to the app's name (`"app"` for an unnamed `clay.start`), and ids starting with `"clay:"` are reserved. `options.order` defaults to `1000`, so the app's editor opens after ClayJS's own editors and closes before them. The call returns nothing. It throws a `TypeError` when `open` is not a function, when `id` is empty or starts with `"clay:"`, or when another running app already uses that `id`.
 - **Version lifetime.** The edit session belongs to that version of the app. A start function that throws after calling `app.editSession` leaves no editor registered. When the version stops, ClayJS closes its editor first, before aborting `app.signal`, running `app.cleanup` functions, and removing `app.editorUI` elements.
-- **Where the editor's DOM lives.** What `open` builds in the page counts as an edit unless it sits in a region that never saves (`clay="freeze"`) or in editor UI (`clay="editor-ui"`, `app.editorUI`). This matters most after a code change while editing, because the new editor opens after the page's save baseline was taken.
+- **Where the editor's DOM lives.** What `open` builds in the page counts as an edit unless it sits inside an `ephemeral:children` host or in editor UI (`clay="editor-ui"`, `app.editorUI`). This matters most after a code change while editing, because the new editor opens after the page's save baseline was taken.
 - **15 second open deadline.** Opening an editor has the same 15 second deadline an edit entry has. An editor that takes longer is closed, an error is logged, and the page stays in edit mode. Never wait for `clay.ready` inside `open`: it would wait for itself until the 15 second deadline.
 - **Code changes while editing.** ClayJS waits with no time limit for a quiet moment (no pointer pressed, no input method composition open, and no mode switch running), then calls `quiesce({ reason: "code-changed" })` on the old editor. Focus inside the app's editor UI does not hold the change: ClayJS asks the editor right away, and the editor's own `quiesce` answer protects typing. If the editor still holds typing it cannot hand over yet, it answers `{ ok: false }`. ClayJS then calls `resume()` and asks again at the person's next pause (pointer up, composition end, or focus moving) or after one second, with no time limit, so no typed text is lost. Once the editor lets go, ClayJS disposes it, stops the old version, starts the new one, and opens the new version's editor in the same edit session with no reload and the save state unchanged. Focus and the caret move to the matching field in the new editor or editor UI (same `id`, else same `name`, else the same unsent field of the same record, else the same tag and `aria-label`). No field's text is copied into the new editor, including fields in the app's editor UI: the new editor opens on the saved record, which already holds every character. If the new version fails to start, or its editor fails to open, ClayJS runs the previous code again with its editor open and shows the `"kept"` notice. Leaving edit mode while a swap runs waits for the swap instead of failing.
 - **Script removed while editing.** When the app's script is removed from the page while editing, ClayJS waits for the same quiet moment first, calls `quiesce({ reason: "script-removed" })` with the same waiting until the editor lets go, and then stops the app.
@@ -2739,7 +2783,7 @@ An HTML file that wants draft mode needs all of this. The example in [A complete
 4. `persist` on every control the rules name. A typed value without `persist` is lost at save ([`persist`: form controls](https://clayjs.com/docs/guide/record/#persist-form-controls)), and in draft mode a save is the visitor's own copy.
 5. `data-id` on every record and `data-id=""` on every blueprint. New rows mint their own (`trigger-add` does it, [sap.js: records, views and totals in markup](https://clayjs.com/docs/guide/components/#sap-js-records-views-and-totals-in-markup)).
 6. `<meta name="application-name" content="...">`. The prompt, the intro and the download name the file from it, falling back to the title before the first `:` or `|`.
-7. An appreciation or feedback link in the file, not in the plugin: a `mailto:` `<a clay-menu-item data-id="...">` element with its `cms-template` seed row in a hidden container outside `clay="freeze"`, covered by the `api` rules tag ([Menu items from the page](https://clayjs.com/docs/plugins/menu/#menu-items-from-the-page)).
+7. An appreciation or feedback link in the file, not in the plugin: a `mailto:` `<a clay-menu-item data-id="...">` element with its `cms-template` seed row in a hidden record container (outside `editor-ui`, `ephemeral:children`, and `freeze`), covered by the `api` rules tag ([Menu items from the page](https://clayjs.com/docs/plugins/menu/#menu-items-from-the-page)).
 8. Optional: a `<template visitor-intro>` or `<template visitor-intro="manual">` ([The intro area and storage rescue card](https://clayjs.com/docs/guide/free-documents/#the-download-prompt-and-the-intro-area)) carrying an `<a href="/_/download?as=htmlclay" visitor-intro-download>` CTA button.
 9. A round trip test in your own repo: write a draft, load the file again with that storage, and check that the values and the computed counts come back.
 
@@ -3017,8 +3061,9 @@ Each check names the clayjs test that proves the library side.
 | `hidden`, `.selected`, `<details open>` and library inline styles save; use `ephemeral` | [What a save writes](https://clayjs.com/docs/guide/record/#what-a-save-writes), [Ephemeral state: per-tab state on saved elements](https://clayjs.com/docs/guide/record/#ephemeral-state-per-tab-state-on-saved-elements) |
 | `no-save` chrome still reaches peers; use `editor-ui` | [Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute) |
 | Edits in `no-watch` or `no-dirty` are invisible to `save()` and the close warning | [Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute) |
-| Runtime changes inside `freeze` are never saved or synced, even by `force()` | [Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute) |
-| A `freeze` scratchpad from a peer arrives empty; fill it on every change | [Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute) |
+| Fallback text inside `ephemeral:children` is emptied on the first save; put it beside the element | [Ephemeral state: per-tab state on saved elements](https://clayjs.com/docs/guide/record/#ephemeral-state-per-tab-state-on-saved-elements), [Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool) |
+| Runtime changes inside `freeze` (rare) are never saved or synced, even by `force()` | [Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute), [Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool) |
+| A `freeze` element from a peer arrives empty; draw into it on every change | [Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute) |
 | Content in a `freeze` element when it first appears becomes its saved contents | [Regions: the `clay` attribute](https://clayjs.com/docs/guide/record/#regions-the-clay-attribute) |
 | A control without `persist` loses its typed value | [`persist`: form controls](https://clayjs.com/docs/guide/record/#persist-form-controls) |
 | Undo and merges restore `checked`/`value` attributes but not what the control shows, and the next save writes what is shown | [`persist`: form controls](https://clayjs.com/docs/guide/record/#persist-form-controls), [undo: whole-page undo](https://clayjs.com/docs/guide/components/#undo-whole-page-undo) |

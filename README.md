@@ -134,14 +134,14 @@ Mark parts of the DOM the save/sync engine should treat specially with one space
 attribute:
 
 ```html
-<div clay="no-save no-snapshot freeze">…</div>
+<div clay="no-dirty no-undo">…</div>
 ```
 
 Tokens: `no-save`, `no-snapshot`, `no-trigger-autosave`, `no-dirty`, `no-watch`, `no-undo`,
 `no-data`, `no-copy`, `no-copy-unless:paid-forms`, `editor-ui`, `freeze`, `live`. `no-data` excludes a subtree from content-aware reads without
 changing save, watch, snapshot, or undo behavior. `editor-ui` combines `no-data`, `no-save`,
-`no-snapshot`, `no-watch`, and `no-undo` for live editing controls. Native DOM queries still see
-both markers. Add `autosave` to `<html>` to save automatically on change.
+`no-snapshot`, `no-watch`, and `no-undo` for live editing controls. `freeze` is rare, for authored contents under a tab's drawing; for per-tab state, dates, people, or script drawings with no authored contents inside, use sapjs paints or `ephemeral:children` ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)). Native DOM queries still see
+these markers. Add `autosave` to `<html>` to save automatically on change.
 
 `no-trigger-autosave` and `no-dirty` are the pair worth getting right. Both are saved in full and
 neither starts an autosave. The difference is whether their content is *work*: a
