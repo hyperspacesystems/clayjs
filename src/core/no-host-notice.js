@@ -5,8 +5,8 @@ import { set, make } from "../lib/hostile-css.js";
 // disk. Edits there look like they work and are gone on reload, so the person learns it
 // before they type, not after. The loader imports this only on a file: page, so a reader of
 // a site never loads it.
-const CONSOLE_LINE = "clayjs: file:// has no host to save changes back into this HTML file. Open it in HTML Clay or on hyperclay.com.";
-const MESSAGE = "Edits here aren't saved; open this HTML file in ";
+const CONSOLE_LINE = "clayjs: file:// has no host to save changes back into this HTML file, so open it in HTML Clay or on hyperclay.com.";
+const MESSAGE = "Changes here are not saved; open this HTML file in ";
 const LINKS = [["HTML Clay", "https://htmlclay.com/"], ["hyperclay.com", "https://hyperclay.com/"]];
 const JOINER = " or on ";
 const CLOSE = "Dismiss";

@@ -85,13 +85,13 @@ test("check with show puts up one notice with both links and logs one line", asy
 
   expect(console.info).toHaveBeenCalledTimes(1);
   expect(console.info).toHaveBeenCalledWith(
-    "clayjs: file:// has no host to save changes back into this HTML file. Open it in HTML Clay or on hyperclay.com.",
+    "clayjs: file:// has no host to save changes back into this HTML file, so open it in HTML Clay or on hyperclay.com.",
   );
   expect(document.querySelectorAll("[data-clay-no-host]").length).toBe(1);
   expect(noticeEl().getAttribute("clay")).toBe("no-save no-watch no-snapshot");
   expect([...noticeEl().querySelectorAll("a")].map((a) => a.href)).toEqual(["https://htmlclay.com/", "https://hyperclay.com/"]);
   expect(noticeEl().querySelector("span").textContent).toBe(
-    "Edits here aren't saved; open this HTML file in HTML Clay or on hyperclay.com.",
+    "Changes here are not saved; open this HTML file in HTML Clay or on hyperclay.com.",
   );
 
   await check({ show: true });
