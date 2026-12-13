@@ -26,9 +26,6 @@ await jest.unstable_mockModule("../../src/core/save.js", () => ({
   baselineSettled: () => true,
   isSaveConflicted: () => false,
   autosaveIsSuspended: () => false,
-  autosaveScheduler: { noteActivity: jest.fn() },
-  savesAdmitted: () => true,
-  retakeBaselines: () => {},
 }));
 
 window.clayEditMode = true;

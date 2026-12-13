@@ -7,10 +7,10 @@
 
 import { contains, parseBy, frameSet, descendants, unionRanges, formatBy } from "../live/provenance.js";
 import { createStore } from "../live/store.js";
-import { serializeLive, stampOf, parseStamp, textHash, applyOps, cloneJson } from "../live/ops.js";
-import { capturePageState, onSnapshot, setStoreTextParser } from "../core/snapshot.js";
+import { serializeLive, stampOf, parseStamp, textHash } from "../live/ops.js";
+import { capturePageState, onSnapshot } from "../core/snapshot.js";
 import { onSaveAccepted, onSaveAttempt, onSaveOutcome, isSaveInProgress, saveFateIsUnknown, exitSave } from "../core/save-core.js";
-import { savePageForce, baselineSettled, isSaveConflicted, autosaveIsSuspended, autosaveScheduler, savesAdmitted, retakeBaselines } from "../core/save.js";
+import { savePageForce, baselineSettled, isSaveConflicted, autosaveIsSuspended } from "../core/save.js";
 import { withKeepalive } from "../core/save-core.js";
 import { isEditMode, isDraftMode } from "../core/is-edit-mode.js";
 import { registerUnsavedState, setLiveState, notifySavesSoon } from "../lib/unsaved-state.js";
@@ -21,15 +21,8 @@ import { createSaveHistoryRecovery, RECOVERY_WINDOW_MS } from "../live/save-hist
 import { serverTransport } from "../live/server-lane.js";
 import { captureYValue } from "../page/ybind/parts.js";
 import { lastSeenEtag, recordEtag } from "../core/etag.js";
-import { autosaveActive } from "../lib/autosave-state.js";
-import { gateMarkDirty, pageMaybeDirty, addUnsavedSource, unsavedSourceChanged } from "../lib/dirty-gate.js";
-import { isUserDrivenNow, markUserDriven } from "../lib/user-gesture.js";
-import { keptMode } from "../lib/region-policy.js";
 
 const lanes = () => Promise.all([import("../live/fast-lane.js"), import("../live/local-lane.js")]).then(([f, l]) => ({ createFastLane: f.createFastLane, localTransport: l.localTransport, localLaneSupported: l.localLaneSupported }));
-
-// A kept comparison reads store text the way clay.live does, relaxed JSON included.
-setStoreTextParser(parseJsonRelaxed);
 
 const NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
 const entries = new Map();
@@ -166,7 +159,6 @@ function giveUp(entry, { read = true } = {}) {
 
 function settle(entry) {
   pruneCaptures(entry);
-  if (savesLikeTheFile(entry.store)) unsavedSourceChanged();
   const name = entry.store.name;
   // Authority already holds every operation this lookup was asking about.
   if (entry.recovery && !stillPending(entry)) cancelRecovery(entry);
@@ -438,127 +430,11 @@ function unsavedLiveChanges() {
     if (entry.store.ephemeral) continue;
     if (entry.store.handle.status.mode === "fast") {
       if (fast?.isWriter() && entry.landed < entry.last) return true;
-    } else if (entry.store.pending.length > 0 && !savesLikeTheFile(entry.store)) {
-      // A kept file's store is the file's own unsaved work: its autosave or the
-      // person's save writes it, never a checkpoint on a tab switch or a close.
+    } else if (entry.store.pending.length > 0) {
       return true;
     }
   }
   return false;
-}
-
-// In a kept file with autosave, a store in this tab's file mode saves like the rest of the
-// file: the change counts as unsaved, the autosave scheduler owns the timing, and no
-// checkpoint is armed. Rooms (fast mode) and files without the mode keep checkpoints.
-function savesLikeTheFile(store) {
-  return isEditMode && keptMode() && store.handle.status.mode === "file";
-}
-
-// A kept store's unconfirmed writes are the page's unsaved work. The DOM feeds never see
-// them (sync ignores store tags), so without this a peer's frame could mark the page clean
-// and retake its baselines over a write no save holds.
-// A store whose tag has left the page has nothing a save could write.
-addUnsavedSource(() => {
-  let onPage = null;
-  for (const entry of entries.values()) {
-    if (entry.store.ephemeral || entry.store.pending.length === 0 || !savesLikeTheFile(entry.store)) continue;
-    onPage ??= new Set([...document.querySelectorAll('script[clay~="live"][merge]')].map((tag) => tag.getAttribute("merge")));
-    if (onPage.has(entry.store.name)) return true;
-  }
-  return false;
-});
-
-const warnedLists = new Set();
-const plainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-// A list of objects whose length changes is written whole (live/ops.js), so two people who
-// each add an item overwrite each other. Keyed objects merge by key.
-function warnWholeList(name, ops) {
-  for (const op of ops) {
-    if (op.op !== "set" || !op.path.length || !Array.isArray(op.value) || !op.value.some(plainObject)) continue;
-    const key = name + ":" + JSON.stringify(op.path);
-    if (warnedLists.has(key)) continue;
-    warnedLists.add(key);
-    console.warn(`clay.live("${name}"): the list at ${op.path.join(".") || "(root)"} was written whole, so two people who each add an item at once overwrite each other. Store it as an object keyed by id instead.`);
-  }
-}
-
-const pendingSteps = new Map();
-let replaying = false;
-let stepSeq = 0;
-
-const readAt = (value, path) => path.reduce((node, seg) => (node == null ? undefined : node[seg]), value);
-const textAt = (value, path) => JSON.stringify(readAt(value, path) ?? null);
-
-function queueUndoStep(entry, ops, inverse) {
-  if (replaying) return;
-  const undo = window.clay?.undo;
-  if (!undo || typeof undo.recordStep !== "function") return;
-  if (undo.isPaused) return;
-  let step = pendingSteps.get(entry);
-  if (!step) {
-    step = { ops: [], inverse: [] };
-    pendingSteps.set(entry, step);
-    queueMicrotask(() => flushUndoStep(entry));
-  }
-  step.ops.push(...ops);
-  step.inverse.unshift(...inverse);
-}
-
-function outermost(paths) {
-  const keys = [...new Map(paths.map((p) => [JSON.stringify(p), p])).values()];
-  return keys.filter((p) => !keys.some((q) => q.length < p.length && q.every((seg, i) => String(seg) === String(p[i]))));
-}
-
-function flushUndoStep(entry) {
-  const step = pendingSteps.get(entry);
-  pendingSteps.delete(entry);
-  const undo = window.clay?.undo;
-  if (!step || !undo) return;
-  const store = entry.store;
-  // The value before the step: today's value with the step's inverse applied to a copy.
-  const scratch = applyOps(cloneJson(store.value), step.inverse);
-  const copyAt = (value, path) => {
-    const at = readAt(value, path);
-    return at === undefined ? undefined : cloneJson(at);
-  };
-  const snap = outermost(step.inverse.map((op) => op.path)).map((path) => ({
-    path,
-    before: copyAt(scratch, path),
-    after: copyAt(store.value, path),
-  }));
-  // A path that no longer holds what the step left (a peer changed it since) is skipped.
-  const move = (to, from) => {
-    const ops = snap
-      .filter((s) => textAt(store.value, s.path) === JSON.stringify(s[from] ?? null))
-      .map((s) => (s[to] === undefined ? { op: "del", path: s.path } : { op: "set", path: s.path, value: cloneJson(s[to]) }));
-    if (!ops.length) return;
-    replaying = true;
-    try {
-      store.handle.update(() => {
-        for (const op of ops) op.op === "del" ? store.handle.delete(op.path) : store.handle.set(op.path, op.value);
-      });
-    } finally {
-      replaying = false;
-    }
-  };
-  const id = `live:${store.name}:${++stepSeq}`;
-  const oldValue = `${id}:undone`;
-  const newValue = `${id}:applied`;
-  let applied = true;
-  undo.recordStep("Edit", {
-    kind: "value",
-    target: document.body,
-    prop: `live-step:${id}`,
-    oldValue,
-    newValue,
-    read: () => (applied ? newValue : oldValue),
-    write: (target, wanted) => {
-      const undoing = wanted === oldValue;
-      if (undoing) move("before", "after");
-      else move("after", "before");
-      applied = !undoing;
-    },
-  });
 }
 
 // Callbacks waiting for the file to catch up, run after every checkpoint save
@@ -903,13 +779,6 @@ function ensureLane() {
     settleWriter?.(null);
     return;
   }
-  // A file that saves only its marked parts saves its stores with the rest of the file:
-  // the file's own save, undo and live sync carry them, so no room is opened.
-  if (keptMode()) {
-    settleLane?.(null);
-    settleWriter?.(null);
-    return;
-  }
   const request = ++laneRequest;
   hostMeta.hostSupports("live-data").then(
     async (supported) => {
@@ -1061,22 +930,7 @@ function openEntry(name, store, { layout = "line", leftAt = null, staged = null 
     settle(entry);
     if (store.handle.status.mode === "file" && ["undone", "refused", "decided"].includes(event.cause)) entry.leftAt = null;
   });
-  if (!store.ephemeral) store.trackInverse(keptMode());
-  if (!store.ephemeral) store.onLocal((ops, inverse) => {
-    if (keptMode()) warnWholeList(name, ops);
-    if (savesLikeTheFile(store)) {
-      gateMarkDirty();
-      if (autosaveActive() && savesAdmitted()) autosaveScheduler.noteActivity();
-      notifySavesSoon();
-      if (isUserDrivenNow()) {
-        markUserDriven();
-        if (inverse) queueUndoStep(entry, ops, inverse);
-      }
-      return;
-    }
-    checkpoints.changed();
-    notifySavesSoon();
-  });
+  if (!store.ephemeral) store.onLocal(() => { checkpoints.changed(); notifySavesSoon(); });
   store.onLocal((ops) => { if (!entry.staged && writerAdmitted()) fast?.local(name, ops, store.mark); });
   store.handle.on("change", () => {
     if (!store.ephemeral && store.handle.status.mode === "fast") checkpoints.changed();
@@ -1541,12 +1395,7 @@ export function receiveFrame(html, seq = null) {
   }
 }
 
-document.addEventListener("clay:sync-applied", (event) => {
-  receiveFrame(event.detail?.html, event.detail?.seq);
-  // live-sync took its saved baselines before this event, and a store takes its frame's
-  // value here: a clean kept page reads unsaved until its baselines follow the frame.
-  if (keptMode() && !pageMaybeDirty()) retakeBaselines();
-});
+document.addEventListener("clay:sync-applied", (event) => receiveFrame(event.detail?.html, event.detail?.seq));
 
 // The last chance to save live changes made since the previous checkpoint. A
 // keepalive body is capped near 60 KB; a larger page's save may not finish.

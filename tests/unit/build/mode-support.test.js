@@ -23,6 +23,7 @@ const UNSUPPORTED = {
   "core/is-edit-mode.js": "the mode facts every plan is resolved from, read before the plan",
   "core/draft-mode.js": "the boot params and the draft fact, read before the plan",
   "lib/region-policy.js": "the one policy both roads read, read before the plan",
+  // Core paths whose session belongs to a later step.
   // Plugins still on the guarded reload until somebody reviews their lifecycle.
   "plugins/quickcrop.js": "reached through cms and unreviewed",
   "plugins/message.js": "unreviewed",

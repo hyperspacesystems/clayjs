@@ -137,7 +137,6 @@ export const MODULES = {
   "core/save.js":               () => import("./core/save.js"),
   "core/site-edits.js":         () => import("./core/site-edits.js"),
   "core/conflict-notice.js":     () => import("./core/conflict-notice.js"),
-  "core/kept-notice.js":         () => import("./core/kept-notice.js"),
   "core/recovery.js":           () => import("./core/recovery.js"),
   "core/unsaved-warning.js":    () => import("./core/unsaved-warning.js"),
   "core/persist.js":            () => import("./core/persist.js"),
@@ -260,10 +259,6 @@ const DRAFT_DROPS = ["sync", "live", "live-room", "blockeditor", "upload", "quic
 // which it registers with. No other document ever fetches it.
 export const SITE_EDITS = "core/site-edits.js";
 
-// A kept file's edit boot also loads the notice that tells the owner which edits stay in
-// this tab and never reach the file. Not in CORE_WAVES: only <html save="marked"> asks.
-export const KEPT_NOTICE = "core/kept-notice.js";
-
 // [refetch-on-save] swaps its element for a fresh GET of the same URL after every
 // save, which on a visitor's own draft is a request to the host. The conflict notice
 // answers a host's 412, which a save into this browser never returns.
@@ -272,11 +267,10 @@ const DRAFT_DROPS_CORE = ["attrs/refetch-on-save.js", "core/conflict-notice.js"]
 // Only that host's copies auto-add the update check; another source names it.
 const TEMPLATE_SOURCE_PREFIX = "https://hyperclay.com/templates/";
 
-export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap = false, hasVariants = false, hasSite = false, canEdit = false, isKept = false, templateSource = null } = {}) {
+export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap = false, hasVariants = false, hasSite = false, canEdit = false, templateSource = null } = {}) {
   const core = [...CORE_WAVES.always];
   if (isEditMode) core.push(...CORE_WAVES.editOnly);
   if (isEditMode && !isDraftMode && hasSite) core.splice(core.indexOf("core/save.js") + 1, 0, SITE_EDITS);
-  if (isEditMode && !isDraftMode && isKept) core.push(KEPT_NOTICE);
 
   const explicit = new Set();
   parseCsv(params, "plugins", explicit, (set, name) => set.add(name));
@@ -312,7 +306,7 @@ export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap
     // A page document keeps its editor and the store under it: a visitor edits the real
     // page, and the save pipeline's draft transport is its only host.
     const keepsPage = enabled.has("blockeditor");
-    for (const name of DRAFT_DROPS) if (!((keepsPage && name === "blockeditor") || ((keepsPage || isKept) && name === "live"))) enabled.delete(name);
+    for (const name of DRAFT_DROPS) if (!(keepsPage && (name === "blockeditor" || name === "live"))) enabled.delete(name);
     for (const path of DRAFT_DROPS_CORE) {
       const at = core.indexOf(path);
       if (at > -1) core.splice(at, 1);

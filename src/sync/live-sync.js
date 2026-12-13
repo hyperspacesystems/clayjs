@@ -40,7 +40,7 @@ import { createIdentityStore } from "../vendor/hyper-morph-identity.vendor.js";
 import { pageRelay } from "./page-relay.js";
 import { loadedEngine, mergeEngine } from "./merge-engine.js";
 import Mutation from "../lib/mutation.js";
-import { NO_DIRTY_SELECTOR, LIVE_SELECTOR, FREEZE_SELECTOR, keptMode, outsideKeptTree, keptSpine, MANAGED_ROOT_ATTRS } from "../lib/region-policy.js";
+import { NO_DIRTY_SELECTOR, LIVE_SELECTOR, FREEZE_SELECTOR } from "../lib/region-policy.js";
 import { frozenOriginal, setFrozenOriginal } from "../core/preserve-authored.js";
 import { EXTENSION_NODE_SELECTOR, EXTENSION_ATTR_PATTERN } from '../lib/extension-noise.js';
 import { isEditMode, modeState } from "../core/is-edit-mode.js";
@@ -85,22 +85,6 @@ function loadEdit() {
       throw error;
     });
   return editLoad;
-}
-
-// A kept merge builds its incoming side from this tab's own page. That is the kept
-// composer, which no other merge needs, so it is fetched on the first kept merge rather
-// than carried by every page's closure.
-let overlayKept = null;
-let overlayLoad = null;
-
-function loadOverlay() {
-  overlayLoad ??= import('../source/kept-compose.js')
-    .then((mod) => (overlayKept = mod.overlayKept))
-    .catch((error) => {
-      overlayLoad = null;
-      throw error;
-    });
-  return overlayLoad;
 }
 
 // The presence store is a first-use download for a reader too, so only the live lane
@@ -433,10 +417,10 @@ const RELAY_BODY_BLOB_MIN_BYTES = 1024 * 1024;
 /**
  * The body of one relay POST: the bytes `JSON.stringify` of this object has always
  * produced, from parts when the snapshot is large. An absent value still leaves its key
- * out, and so does a null identity map: every host answers 400 to one.
+ * out, exactly as before.
  */
 function relayBody(profile, html, sender, identityMap, etag) {
-  const rest = { sender, ...(identityMap != null ? { identityMap } : {}), ...(etag ? { etag } : {}) };
+  const rest = { sender, identityMap, ...(etag ? { etag } : {}) };
   if (html.length < RELAY_BODY_BLOB_MIN_BYTES) return JSON.stringify({ [profile.snapshotKey]: html, ...rest });
   return new Blob([`{${JSON.stringify(profile.snapshotKey)}:`, JSON.stringify(html), `,${JSON.stringify(rest).slice(1)}`], { type: 'application/json' });
 }
@@ -681,7 +665,8 @@ class LiveSync {
    */
   _seedBases() {
     if (pageMaybeDirty()) return;
-    this._peerBaseFromPage();
+    const clone = captureSnapshot({ flushUndo: false, purpose: 'sync' });
+    this._setPeerBase(serializeForSync(clone), this.identity.exportMap(clone, originalSnapshotNode), this._ticket());
     this._setDiskBase(captureForSaveAndComparison({ emitForSync: false }).forSave, this._ticket());
   }
 
@@ -796,7 +781,8 @@ class LiveSync {
         // dirty at start held its frames in 1.5.2, and its own scripts may still be
         // rewriting content the merge cannot reach.
         if (startHtml !== null && this._applyGen === applyGen && this._saveEpoch === saveEpoch && this.lastHtml === startHtml) {
-          this._peerBaseFromPage();
+          const clone = captureSnapshot({ flushUndo: false, purpose: 'sync' });
+          this._setPeerBase(serializeForSync(clone), this.identity.exportMap(clone, originalSnapshotNode), this._ticket());
         }
         if (startDiskSeeded && this._diskBaseTicket === startDiskTicket) {
           this._setDiskBase(captureForSaveAndComparison({ emitForSync: false }).forSave, this._ticket());
@@ -1462,16 +1448,7 @@ class LiveSync {
     // holds, not the editor DOM the capture saw. Everything outside the page's
     // own elements stays the captured sync domain, `no-save` regions included.
     let payload = pending;
-    if (keptMode()) {
-      // A kept file relays exactly what the host stored: the page around the kept parts is
-      // this tab's, and peers must never receive it.
-      const stored = acceptedBytesFor(captureId);
-      if (typeof stored !== 'string') {
-        this._log('Skipping send - no accepted bytes for this kept save');
-        return;
-      }
-      payload = { ...pending, html: stored, identityMap: null };
-    } else if (typeof acceptedHtml === 'string') {
+    if (typeof acceptedHtml === 'string') {
       try {
         payload = pageRelay(pending, acceptedHtml, this.identity);
       } catch (err) {
@@ -2140,18 +2117,6 @@ class LiveSync {
     return true;
   }
 
-  // The peer lane's base, taken from the page. In a kept file the relay carries the bytes
-  // the host stored, so the base is the same kind of thing: the file as a save would write
-  // it now, with no identity map.
-  _peerBaseFromPage(ticket = this._ticket()) {
-    if (keptMode()) {
-      this._setPeerBase(captureForSaveAndComparison({ emitForSync: false }).forSave, null, ticket);
-      return;
-    }
-    const clone = captureSnapshot({ flushUndo: false, purpose: 'sync' });
-    this._setPeerBase(serializeForSync(clone), this.identity.exportMap(clone, originalSnapshotNode), ticket);
-  }
-
   // A hidden page runs no animation frames, and Chrome slows its timers to one a
   // second (one a minute after five minutes). A frame left waiting there kept the
   // stamp of the version before a peer's save, so the tab's next save was refused
@@ -2209,10 +2174,6 @@ class LiveSync {
    */
   async _mergeIncoming(html, identityMap, { base, baseIdentityMap = null, captureLocal, synthetic, source = 'peer', seq = null, etag = null, extra = {} }) {
     if (!loadedEngine()) await mergeEngine();
-    // A kept merge compares the frame against this tab's own page, so the module that
-    // builds that page is here before the apply. If it cannot be fetched, the merge falls
-    // back to ignoring the page outside the kept parts.
-    if (keptMode()) await loadOverlay().catch(() => {});
     // The first merge is what a reader downloads the ledger for: this frame is the
     // one that may produce a conflict, and nothing before it could have. A ledger
     // already in hand is read synchronously, so a tab that has merged once begins
@@ -2298,38 +2259,22 @@ class LiveSync {
     }
     remote = scratchpadsEmptied(remote);
 
-    const kept = keptMode();
-    // A kept merge changes only kept parts and managed entries: the incoming side is this
-    // tab's own page with the frame's parts and entries swapped in, so nothing outside them
-    // differs between the sides and the merge has nothing there to act on. Should that
-    // fail, the merge falls back to today's path, which ignores the page outside the kept
-    // tree instead.
-    let overlaid = kept;
-    const overlayOf = (root, incoming) => {
-      try {
-        return overlayKept(root, incoming);
-      } catch (err) {
-        console.warn('clayjs: a kept merge fell back to ignoring the page outside kept parts', err);
-        overlaid = false;
-        return incoming;
-      }
-    };
     const common = {
       live: document,
       remote,
-      ignore: (el) => el.matches(SYNC_IGNORE_SELECTOR) || (kept && !overlaid && outsideKeptTree(el)),
+      ignore: (el) => el.matches(SYNC_IGNORE_SELECTOR),
       opaque: (el) => el.matches(FREEZE_SELECTOR) || matchesOwnedSelector(el) || repaintsText(el),
       remoteWins: (el) => el.matches(REMOTE_WINS_SELECTOR),
       ignoreAttribute: (el, name, merged) =>
         name === FROZEN_SAVED_ATTR
           ? keepsFrozenSaved(el, merged)
-          : isRootLocalAttr(el, name, merged) || repaintsAttr(merged || el, name) || keepsRuntimeUrl(el, name, merged) || (kept && !overlaid && keptSpine(merged || el) && !((merged || el).localName === 'html' && MANAGED_ROOT_ATTRS.includes(name))),
+          : isRootLocalAttr(el, name, merged) || repaintsAttr(merged || el, name) || keepsRuntimeUrl(el, name, merged),
       attributeMerge,
       protectFocusedValue: true,
       // Focus inside ClayJS's own UI (a shadow root) has nothing on the page to put back,
       // and restoring the stale page selection would pull focus out of the field.
       restoreFocus: document.activeElement?.localName !== 'clay-editor-ui' && !ownedRootOf(document.activeElement),
-      keepLiveOnly: source === 'peer' && !kept,
+      keepLiveOnly: source === 'peer',
       scripts: { mergeTags: loadedEngine().mergeTagRecognizers },
       // Unfolded as each node lands, before the engine reports: a conflict's
       // footprint is a witness of the page, and a later change to it reads as an edit.
@@ -2349,13 +2294,11 @@ class LiveSync {
     let localRoot = null;
     let applyId = null;
     if (base == null) {
-      const root = emptyScratchpads(captureLocal());
       pending = mergeDocument({
         ...common,
         base: null,
-        local: { root, toLive: originalSnapshotNode },
+        local: { root: emptyScratchpads(captureLocal()), toLive: originalSnapshotNode },
         identity: { local: localIdentity, remote: sideIdentity(identityMap) },
-        ...(kept ? { remote: overlayOf(root, remote) } : {}),
       });
     } else if (!dirty) {
       // A clean tab has no local changes, so its own capture stands in for the
@@ -2379,7 +2322,6 @@ class LiveSync {
           local: localIdentity,
           remote: sideIdentity(identityMap),
         },
-        ...(kept ? { remote: overlayOf(localRoot, remote) } : {}),
       });
     } else {
       const captured = captureLocal();
@@ -2392,24 +2334,18 @@ class LiveSync {
       localRoot = emptyScratchpads(captured);
       applyId = beginApply({
         source, seq, etag, root: localRoot, recoveryRoot,
-        domain: source === 'disk' || kept ? 'save' : 'sync',
+        domain: source === 'disk' ? 'save' : 'sync',
       });
-      const fromBase = unmergedBase === null ? ownedBase ?? base : base;
-      const rawBase = typeof fromBase === 'string' ? new DOMParser().parseFromString(fromBase, 'text/html') : fromBase;
-      // The base is another copy of this same file, so its kept parts are overlaid too: the
-      // three sides then differ only inside the parts.
-      const keptBase = kept && rawBase ? overlayOf(localRoot, scratchpadsEmptied(rawBase)) : null;
       try {
         pending = mergeDocument({
           ...common,
-          base: keptBase ?? scratchpadsEmptied(fromBase),
+          base: scratchpadsEmptied(unmergedBase === null ? ownedBase ?? base : base),
           local: { root: localRoot, toLive: originalSnapshotNode },
           identity: {
             base: sideIdentity(baseIdentityMap),
             local: localIdentity,
             remote: sideIdentity(identityMap),
           },
-          ...(kept ? { remote: overlayOf(localRoot, remote) } : {}),
         });
       } catch (err) {
         failApply(applyId, err);
@@ -2576,19 +2512,14 @@ class LiveSync {
       // knowingly missing what disk holds, and a stamp there would let its next
       // save replace that change with nobody told.
 
-      // A kept peer frame is the stored file, in the save domain: the merge reads this
-      // tab's save capture and activates the result before applying it, exactly as the
-      // disk lane does. Otherwise a clean receiving tab loses editing.
-      const kept = keptMode();
       const { report, ticket, typedDuringWait: typed, conflictIds, ownedFailed } = await this._mergeIncoming(html, identityMap, {
         base: this.lastHtml,
         baseIdentityMap: this._lastIdentityMap,
-        captureLocal: kept ? () => captureForMerge().saveClone : () => captureSnapshot({ flushUndo: false, purpose: 'sync' }),
-        synthetic: !kept,
+        captureLocal: () => captureSnapshot({ flushUndo: false, purpose: 'sync' }),
+        synthetic: true,
         source: 'peer',
         seq,
         etag,
-        ...(kept ? { extra: { beforeApply: (doc) => activateIncomingDoc(doc.documentElement, this.lane) } } : {}),
       });
       diverged = report.localDiverged;
       typedDuringWait = typed;
@@ -2688,7 +2619,7 @@ class LiveSync {
       if (this.lane === 'saved') this._represented = Object.freeze({ bytes: html, etag: etag || null, seq: seq ?? null });
 
       document.dispatchEvent(new CustomEvent('clay:sync-applied', {
-        detail: { seq, source: this.lane === 'saved' ? 'disk' : 'peer', lane: this.lane, etag: typeof etag === 'string' && etag ? etag : null, by: by || null, html, report, unresolved: this.unresolvedConflicts, conflictIds }
+        detail: { seq, source: this.lane === 'saved' ? 'disk' : 'peer', lane: this.lane, by: by || null, html, report, unresolved: this.unresolvedConflicts, conflictIds }
       }));
     } finally {
       this._log('applyUpdate - morph complete, resuming mutations');
@@ -2860,7 +2791,8 @@ class LiveSync {
         // classify this frame's content as local edits and splice it over a
         // newer peer frame. Rebuild it exactly the way the send pipeline
         // does, so it stays in the snapshot domain.
-        this._peerBaseFromPage(ticket);
+        const clone = captureSnapshot({ flushUndo: false, purpose: 'sync' });
+        this._setPeerBase(serializeForSync(clone), this.identity.exportMap(clone, originalSnapshotNode), ticket);
         this._applyGen++;
       }
 

@@ -130,12 +130,10 @@ test("a large relay body is a Blob of those exact bytes", async () => {
   expect(parsed.etag).toBe("E2");
 });
 
-test("a large relay body without a stamp carries no etag key, and a null identity map no key either", async () => {
+test("a large relay body without a stamp carries no etag key, as before", async () => {
   const { options, sender } = await relayBodies(LARGE, null);
 
-  // Every host answers 400 to a null identity map, so the key is left out rather than sent
-  // as null: both writes are byte-equal to the object form's own JSON.
-  expect(await readBody(options.body)).toBe(JSON.stringify({ html: LARGE, sender }));
+  expect(await readBody(options.body)).toBe(JSON.stringify({ html: LARGE, sender, identityMap: null }));
 });
 
 test("a large relay body with no identity map leaves the key out, as the object form does", async () => {

@@ -42,8 +42,6 @@ async function load({ writer, delayed, failProvenance = false, neverElects = fal
     claimFailure: () => {},
     savesAdmitted: () => true,
     savePageForce: async () => ({ ok: true, msgType: "success" }),
-    autosaveScheduler: { noteActivity() {} },
-    retakeBaselines() {},
     savePage: async () => ({ ok: true, msgType: "success" }),
     savePageThrottled: () => {},
     baselineSettled: () => true,

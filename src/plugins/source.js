@@ -33,8 +33,6 @@
  */
 
 import { onSaveAccepted } from '../core/save-core.js';
-import { lastSeenEtag } from '../core/etag.js';
-import { keptMode } from '../lib/region-policy.js';
 import { startsAtImport } from '../core/is-edit-mode.js';
 import { hasOwnedRegions } from '../lib/owned-regions.js';
 
@@ -79,10 +77,6 @@ let installing = null;
 // load are both answers, and the next save goes out as it would without the plugin.
 // `clay.source.ready` is the way to ask again, and it retries.
 let answered = false;
-// A kept file never saves without the stored copy, so after a failed install the next save
-// asks again. This flag lets the save that waited on the failed install go on to its
-// refusal instead of asking again in a loop.
-let keptRetry = false;
 
 let loading = null;
 function loadSession() {
@@ -122,16 +116,10 @@ function installOnce() {
     console.info('clayjs: source map off (' + (error && error.message ? error.message : error) + '); saves use the full serialization');
     return null;
   }).then((value) => {
-    if (mine === epoch) { answered = true; keptRetry = false; }
+    if (mine === epoch) answered = true;
     return value;
   });
   return installing;
-}
-
-// The boot read in a kept file. Nobody is waiting on it, so when it fails the next save
-// retries the read instead of being refused as the save that already waited.
-function installEagerly() {
-  installOnce().then(() => { if (!(session && session.installed())) keptRetry = true; });
 }
 
 /**
@@ -144,18 +132,7 @@ function installEagerly() {
  * would without this plugin.
  */
 function ensureForSave() {
-  if (!admitted) return null;
-  if (keptMode()) {
-    if (session && session.installed()) return session.catchUp();
-    if (answered) {
-      if (!keptRetry) { keptRetry = true; return null; }
-      keptRetry = false;
-      answered = false;
-      installing = null;
-    }
-    return installOnce();
-  }
-  if (answered || hasOwnedRegions()) return null;
+  if (!admitted || answered || hasOwnedRegions()) return null;
   return installOnce();
 }
 
@@ -164,7 +141,6 @@ function end() {
   epoch++;
   admitted = false;
   answered = false;
-  keptRetry = false;
   installing = null;
   context = null;
   if (session) session.release();
@@ -173,7 +149,7 @@ function end() {
 // An accepted save before the install is the file: the retained receipt becomes these
 // bytes, and the session's superseded answer is what makes a newer one win.
 onSaveAccepted((bytes, accepted) => {
-  retain(bytes, lastSeenEtag(), receipt ? receipt.seq : null);
+  retain(bytes, receipt ? receipt.etag : null, receipt ? receipt.seq : null);
   if (session && !session.installed()) session.adoptAccepted(bytes, accepted);
 });
 
@@ -185,9 +161,6 @@ document.addEventListener('clay:sync-applied', (event) => {
   retain(detail.html, detail.etag, detail.seq);
   if (session && !session.installed()) session.adoptAccepted(detail.html, null);
 });
-
-// An ordinary edit boot never runs a participant's prepare, so a kept file starts its read here.
-if (admitted && keptMode()) installEagerly();
 
 /** Render one save through the loaded session, or hand back today's bytes. */
 export function renderSave(clone, today, opts = {}) {
@@ -253,7 +226,6 @@ export function sourceParticipant() {
       }
       if (entry && entry.initial === true) {
         admitted = true;
-        if (keptMode()) installEagerly();
         return { enable() {}, quiesce() {}, resume() {}, dispose: end };
       }
       const mine = ++epoch;
@@ -261,7 +233,7 @@ export function sourceParticipant() {
       answered = false;
       installing = null;
       return {
-        enable() { if (mine === epoch) { admitted = true; if (keptMode()) installEagerly(); } },
+        enable() { if (mine === epoch) admitted = true; },
         quiesce() {},
         resume() { if (mine === epoch) admitted = true; },
         dispose() { if (mine === epoch) end(); },

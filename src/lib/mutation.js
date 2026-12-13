@@ -431,7 +431,7 @@ const localMutation = {
   _policyForChange(change) {
     if (change.__policy) return change.__policy;
     const el = change.element;
-    let policy = resolveRegionPolicy(el, change.type === 'attribute' ? change.attribute : null);
+    let policy = resolveRegionPolicy(el);
     if (change.parent && el && el.isConnected === false) {
       policy = strictestPolicy(policy, resolveRegionPolicy(change.parent));
     }

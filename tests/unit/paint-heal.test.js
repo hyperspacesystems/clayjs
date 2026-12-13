@@ -37,10 +37,6 @@ const WAITING_FILE = doc(
 const WRITER_FILE = doc(
   STALE_PAGE.replace(`>accepted</span>`, `>done</span>`).replace(`data-state="waiting"`, `data-state="accepted"`)
 );
-// A kept file: `<html save="marked">` saves only its kept parts, so nothing of what
-// sap draws at open reaches the file on its own.
-const KEPT_PAGE = PAGE.replace(`<main sap>`, `<main sap save>`);
-const KEPT_FILE = doc(KEPT_PAGE).replace(`<html autosave>`, `<html autosave save="marked">`);
 
 class FakeEventSource extends EventTarget {
   constructor(url) {
@@ -124,7 +120,7 @@ function mockFetch() {
   });
 }
 
-async function load({ autosave = true, body = PAGE, draft = false, head = "", engine = true, kept = false, settle = true } = {}) {
+async function load({ autosave = true, body = PAGE, draft = false, head = "", engine = true, settle = true } = {}) {
   jest.resetModules();
   // mutation.js publishes a realm-global hub on window.__clayMutation and every
   // later module instance adopts it, so without this the fresh registry would
@@ -150,8 +146,6 @@ async function load({ autosave = true, body = PAGE, draft = false, head = "", en
   global.EventSource = window.EventSource = FakeEventSource;
   if (autosave) document.documentElement.setAttribute("autosave", "");
   else document.documentElement.removeAttribute("autosave");
-  if (kept) document.documentElement.setAttribute("save", "marked");
-  else document.documentElement.removeAttribute("save");
   global.fetch = mockFetch();
 
   // Imported before the page exists, so the engine's own DOM-ready mount finds no
@@ -181,7 +175,6 @@ async function load({ autosave = true, body = PAGE, draft = false, head = "", en
 
 const staleSignature = () => derivedLib.paintSignatureOfHtml(STALE_FILE);
 const paintedSignature = () => derivedLib.paintSignatureOfHtml(PAINTED_FILE);
-const keptSignature = () => derivedLib.paintSignatureOfHtml(KEPT_FILE);
 const flush = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 };
@@ -274,32 +267,6 @@ test("a file whose painted values already match the page is not saved", async ()
   await flush();
 
   expect(saves).toEqual([]);
-});
-
-test("a kept file is not saved at open, even when its painted values are stale", async () => {
-  jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });
-  await load({ kept: true, body: KEPT_PAGE });
-  // The kept boot installs the renderer a kept save needs. With one in place a forced
-  // save would reach the host, so an empty save list says the heal never asked.
-  snapshot.setSaveRenderer((clone, today) => today);
-
-  save.schedulePaintHeal(keptSignature());
-  jest.advanceTimersByTime(1600);
-  await flush();
-
-  expect(saves).toEqual([]);
-});
-
-test("a kept file that carries the stale mark still saves once", async () => {
-  jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });
-  await load({ kept: true, body: KEPT_PAGE, head: MARK });
-  snapshot.setSaveRenderer((clone, today) => today);
-
-  save.schedulePaintHeal(keptSignature(), { marked: true });
-  jest.advanceTimersByTime(1600);
-  await flush();
-
-  expect(saves.length).toBe(1);
 });
 
 test("a marked file whose painted values already match still saves once, without the mark", async () => {

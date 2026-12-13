@@ -237,8 +237,6 @@ await jest.unstable_mockModule("../../../../src/core/save.js", () => ({
   claimFailure: () => {},
   savesAdmitted: () => true,
   savePageForce: async () => ({ ok: true, msgType: "success" }),
-  autosaveScheduler: { noteActivity() {} },
-  retakeBaselines() {},
   savePage: async () => ({ ok: true, msgType: "success" }),
   savePageThrottled: () => {},
   baselineSettled: () => true,

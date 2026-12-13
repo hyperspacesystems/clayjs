@@ -90,8 +90,6 @@ async function open({ edit = null, blocks = BLOCKS, roomEdits = null, extensions
     claimFailure: () => {},
     savesAdmitted: () => true,
     savePageForce: async () => ({ ok: true, msgType: "success" }),
-    autosaveScheduler: { noteActivity() {} },
-    retakeBaselines() {},
     savePage: async () => ({ ok: true, msgType: "success" }),
     savePageThrottled: () => {},
     baselineSettled: () => true,

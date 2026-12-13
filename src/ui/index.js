@@ -42,10 +42,7 @@ document.addEventListener("clay:save-saved", (e) => {
   if (e.detail?.msgType === "warning") toast(e.detail.msg || "Saved", "warning");
   else if (saveFeedback.savedToast) toast(e.detail?.msg || "Saved", "success");
 });
-document.addEventListener("clay:save-error", (e) => {
-  // A refused kept save names its own reason; the generic text would sit beside it.
-  if (!String(e.detail?.code ?? "").startsWith("kept-")) toastPersistent("Couldn't save", "error");
-});
+document.addEventListener("clay:save-error", () => toastPersistent("Couldn't save", "error"));
 document.addEventListener("clay:save-offline", () => toastPersistent("Offline, will retry", "warning"));
 document.addEventListener("clay:live-notice", (e) => {
   if (e.detail?.code === "save-uncertain") toastPersistent(e.detail.message, "warning");

@@ -43,9 +43,6 @@ await jest.unstable_mockModule("../../src/core/save.js", () => ({
   getLastSavedDirty: () => "saved",
   sessionParked: () => parked,
   styleAdoptionPending: () => false,
-  autosaveScheduler: { noteActivity() {} },
-  savesAdmitted: () => true,
-  retakeBaselines() {},
 }));
 await jest.unstable_mockModule("../../src/lib/autosave-debug-gate.js", () => ({
   logUnloadDiffSync: () => {},

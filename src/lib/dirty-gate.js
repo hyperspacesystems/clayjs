@@ -27,7 +27,7 @@
 
 import Mutation from './mutation.js';
 import { isEditMode } from '../core/is-edit-mode.js';
-import { STRIP_FROM_DIRTY_CHECK, SNAPSHOT_REMOVE_SELECTOR, keptMode, insideKept, KEPT_CONTROLS } from './region-policy.js';
+import { STRIP_FROM_DIRTY_CHECK, SNAPSHOT_REMOVE_SELECTOR } from './region-policy.js';
 import { PERSIST } from './attr-aliases.js';
 import { setDraftGate } from '../core/draft-mode.js';
 
@@ -89,7 +89,7 @@ const probeCache = new WeakMap();
 // there is ignored — the one hole that would survive the domain switch.
 function gatedPersistControls() {
   const out = [];
-  for (const el of document.querySelectorAll(keptMode() ? `${PERSIST_CONTROLS}, ${KEPT_CONTROLS}` : PERSIST_CONTROLS)) {
+  for (const el of document.querySelectorAll(PERSIST_CONTROLS)) {
     if (el.closest(GATE_IGNORE)) continue;
     out.push(el);
   }
@@ -104,7 +104,6 @@ function onUserInput(event) {
   if (!el || el.nodeType !== 1) return;
   if (!(el.matches('input, textarea, select') || el.isContentEditable)) return;
   if (el.closest(GATE_IGNORE)) return;
-  if (keptMode() && !insideKept(el)) return;
   changes++;
   scheduleAnnounce();
 }
@@ -184,24 +183,8 @@ export function probeMarkClean() {
   scheduleAnnounce();
 }
 
-// Work neither feed sees, such as a kept file's live store holding writes no save has
-// confirmed: while a source answers true the page is not clean, whatever a frame's merge
-// or a token clear found in the DOM.
-const unsavedSources = new Set();
-export function addUnsavedSource(fn) {
-  unsavedSources.add(fn);
-  return () => unsavedSources.delete(fn);
-}
-
-/** A source's answer may have changed: announce the page's state again. */
-export function unsavedSourceChanged() {
-  scheduleAnnounce();
-}
-
 export function pageMaybeDirty() {
-  if (changes > clearedAt || persistProbeDirty()) return true;
-  for (const source of unsavedSources) if (source()) return true;
-  return false;
+  return changes > clearedAt || persistProbeDirty();
 }
 
 /**
