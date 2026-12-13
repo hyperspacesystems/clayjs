@@ -152,6 +152,8 @@ function startElement(node) {
  */
 export function resolveRegionPolicy(node) {
   let element = startElement(node);
+  const start = element;
+  const loose = !!node && node.nodeType !== 1;
 
   // Browser-extension injected content is never page content, for any consumer.
   if (element && element.closest && element.closest(EXTENSION_NODE_SELECTOR)) {
@@ -181,6 +183,9 @@ export function resolveRegionPolicy(node) {
       if (hasRegionToken(element, 'save-remove')) { persistRank = Math.max(persistRank, PERSIST_RANK.none); undoable = false; }
       if (hasRegionToken(element, 'save-ignore')) { autosaveOff = true; dirtyOff = true; undoable = false; }
       if (hasRegionToken(element, 'save-freeze')) { persistRank = Math.max(persistRank, PERSIST_RANK.frozen); undoable = false; }
+      // The children of an ephemeral:children element are this tab's drawing, like freeze
+      // contents: never counted, autosaved or undone. The element itself is a record part.
+      if ((element !== start || loose) && element.hasAttribute('ephemeral:children')) { autosaveOff = true; dirtyOff = true; undoable = false; }
     }
     element = element.parentElement;
   }

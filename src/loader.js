@@ -366,6 +366,17 @@ function assembleCore(loaded, { isDraftMode, isOwner, siteVisibility }, regionPo
   clay.morph = (oldEl, newEl, options) => mergeEngine().then(({ morph }) => morph(oldEl, newEl, options));
 }
 
+// Page scripts (sapjs's save step at rest, richclay, hypercms) register document transforms
+// when they start, and a page opened to view has no save step yet. Those registrations wait
+// here and join the real registry when edit mode loads it, before the first capture: a
+// transform that arrived late would miss the baseline a switch to editing takes.
+const waitingTransforms = [];
+function waitForSaveStep(callback, options) {
+  const entry = { callback, options, off: null, dropped: false };
+  waitingTransforms.push(entry);
+  return () => { entry.dropped = true; entry.off?.(); };
+}
+
 // The edit half of the assembly: boot runs it right after the always half, and a live entry
 // runs it once its edit core has landed. It adds what those modules offer and replaces
 // nothing already there, so a member a reader attached first survives.
@@ -397,8 +408,15 @@ function attachEditCore(loaded) {
   const snapshot = loaded["core/snapshot.js"];
   if (snapshot) {
     if (!clay.getHTML) clay.getHTML = snapshot.getPageContents;
-    if (!clay.addDocumentTransform) clay.addDocumentTransform = snapshot.addDocumentTransform;
+    if (!clay.addDocumentTransform || clay.addDocumentTransform === waitForSaveStep) {
+      clay.addDocumentTransform = snapshot.addDocumentTransform;
+      for (const entry of waitingTransforms.splice(0)) {
+        if (!entry.dropped && !entry.options?.signal?.aborted) entry.off = snapshot.addDocumentTransform(entry.callback, entry.options);
+      }
+    }
     if (!clay.onSnapshot) clay.onSnapshot = snapshot.onSnapshot;
+  } else if (!clay.addDocumentTransform) {
+    clay.addDocumentTransform = waitForSaveStep;
   }
   const cacheBustMod = loaded["lib/cache-bust.js"];
   if (cacheBustMod && !clay.cacheBust) {

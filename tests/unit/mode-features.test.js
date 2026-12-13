@@ -175,3 +175,18 @@ test("a boot that the URL put in edit keeps its editmode parameter, so a reload 
   expect(window.location.search).toBe("?editmode=true&keep=1");
   expect(window.location.hash).toBe("#frag");
 });
+
+// sapjs registers its save step at rest when an app mounts, and waits for clay:modechange
+// when the function is not there yet. A page opened to view and switched to editing must
+// take its baseline with that step in place, or an untouched page counts as unsaved.
+test("a document transform registered in view takes part in the baseline an edit entry adopts", async () => {
+  const clay = await bootPage({ body: '<div id="content">this tab\'s view</div>' });
+  expect(clay.mode).toBe("view");
+  const atRest = (clone) => { const el = clone.querySelector("#content"); if (el) el.textContent = "at rest"; };
+  if (typeof clay.addDocumentTransform === "function") clay.addDocumentTransform(atRest, { signal: new AbortController().signal });
+  else document.addEventListener("clay:modechange", () => clay.addDocumentTransform(atRest), { once: true });
+  await expect(clay.setMode("edit")).resolves.toEqual({ ok: true, mode: "edit", changed: true });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  expect(clay.getHTML()).toContain("at rest");
+  expect(clay.hasUnsavedChanges()).toBe(false);
+});

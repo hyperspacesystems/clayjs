@@ -32,6 +32,7 @@ export function savedWrite(records) {
   const tracked = (el) => !!el && !el.closest(NO_SNAPSHOT) && policy(el).dirtyTracked;
   for (const r of records) {
     if (r.type === "attributes" && isTabLocalAttr(r.attributeName, r.target)) continue;
+    if (r.type === "childList" && r.target.nodeType === 1 && r.target.hasAttribute("ephemeral:children")) continue;
     const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
     if (!tracked(el)) continue;
     // A child added or removed counts only when it is saved itself: chrome

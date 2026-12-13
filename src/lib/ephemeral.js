@@ -35,6 +35,9 @@ export function emptyEphemeralChildren(root) {
   if (!root || root.nodeType !== 1) return;
   if (holdsEphemeralChildren(root)) root.replaceChildren();
   for (const host of root.querySelectorAll(EPHEMERAL_CHILDREN_SELECTOR)) host.replaceChildren();
+  for (const template of root.querySelectorAll("template")) {
+    for (const child of template.content.children) emptyEphemeralChildren(child);
+  }
 }
 
 export function isEphemeralAttr(name, el) {

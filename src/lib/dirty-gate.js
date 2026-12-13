@@ -80,7 +80,7 @@ const PERSIST_CONTROLS = `input${PERSIST}, textarea${PERSIST}, select${PERSIST}`
 // it used to freeze the live-sync save baseline for the rest of the session,
 // after which every incoming disk change was diffed against a stale base, and
 // the previous change was spliced back over the newer one and written to disk.
-const GATE_IGNORE = `${STRIP_FROM_DIRTY_CHECK}, ${SNAPSHOT_REMOVE_SELECTOR}`;
+const GATE_IGNORE = `${STRIP_FROM_DIRTY_CHECK}, ${SNAPSHOT_REMOVE_SELECTOR}, [ephemeral\\:children] *`;
 const probeCache = new WeakMap();
 
 // The [persist] probe has to honour GATE_IGNORE too. It scans by attribute, not

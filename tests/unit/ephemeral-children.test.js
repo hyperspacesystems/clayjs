@@ -83,6 +83,30 @@ describe("the hub and undo ignore what is inside", () => {
   });
 });
 
+test("undo removes an added record after a script draws inside its ephemeral:children element", async () => {
+  const Mutation = (await import("../../src/lib/mutation.js")).default;
+  const { undo } = await import("../../src/plugins/undo.js");
+  const region = await import("../../src/lib/region-policy.js");
+  document.body.innerHTML = '<ul id="cards"><li id="c1">one</li></ul><p id="p">a</p>';
+  await tick();
+  window.clay = { ...(window.clay || {}), Mutation, region };
+  const main = undo.start({ scope: document.body, bindKeys: false });
+  document.getElementById("p").textContent = "b";
+  await tick();
+  main.flush();
+  document.getElementById("cards").insertAdjacentHTML("beforeend", '<li id="c2">two<span class="due" ephemeral:children></span></li>');
+  await tick();
+  main.flush();
+  document.querySelector("#c2 .due").innerHTML = "<b>Due today</b>";
+  await tick();
+  main.flush();
+  await main.undo();
+  await tick();
+  expect(document.getElementById("c2")).toBeNull();
+  expect(document.getElementById("p").textContent).toBe("b");
+  undo.stop();
+});
+
 test("captureSnapshot and the sync payload hold the element empty, and the page keeps its drawing", async () => {
   const { captureSnapshot, serializeForSync } = await import("../../src/core/snapshot.js");
   document.body.innerHTML = '<div id="h" data-x="1" ephemeral:children><span>Ada</span></div>';
@@ -124,4 +148,18 @@ test("a document transform that draws inside an ephemeral:children element leave
   expect(copy).toContain('<div id="h" ephemeral:children=""></div>');
   expect(copy).not.toContain("painted");
   expect(document.getElementById("h").textContent).toBe("Ada");
+});
+
+test("typing in a field drawn inside an ephemeral:children element leaves the page clean", async () => {
+  const gate = await import("../../src/lib/dirty-gate.js");
+  window.clayEditMode = true;
+  gate.startDirtyGate();
+  document.body.innerHTML = '<div ephemeral:children><input id="drawn"></div><input id="real">';
+  await tick();
+  gate.gateClearIfUnchanged(gate.gateCaptureToken());
+  expect(gate.pageMaybeDirty()).toBe(false);
+  document.getElementById("drawn").dispatchEvent(new Event("input", { bubbles: true }));
+  expect(gate.pageMaybeDirty()).toBe(false);
+  document.getElementById("real").dispatchEvent(new Event("input", { bubbles: true }));
+  expect(gate.pageMaybeDirty()).toBe(true);
 });
