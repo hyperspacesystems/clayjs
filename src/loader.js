@@ -84,6 +84,8 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // A draft saved by its visitor never reaches the host, and hostMeta() answers
   // bareHost() for it, so the request would fetch an answer nothing reads.
   if (isEditMode && !isDraftMode) import("./core/host-permission.js").then((m) => m.checkHostPermission()).catch(() => {});
+  // Plugins the host offers this edit session, asked now so the answer is in by the end of boot.
+  const offered = isEditMode && !isDraftMode ? import("./core/host-offers.js").then((m) => m.offeredPlugins(params)).catch(() => null) : null;
 
   // richclay's vendor build detects edit mode via this legacy global; set it
   // before any plugin import so its autoInit sees the right value. Overwrite
@@ -223,6 +225,11 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   document.dispatchEvent(new CustomEvent("clay:ready", { detail: { clay: window.clay } }));
   if (plan.late.length) loadLate(plan.late, editMode).then(settleLate, settleLate);
   else settleLate();
+  if (offered) Promise.all([offered, lateDone]).then(([load]) => load?.(loadLate, editMode)).catch(() => {});
+  // A page opened from disk has no host, so it learns that before anyone types into it.
+  if (location.protocol === "file:" && !isDraftMode) {
+    import("./core/no-host-notice.js").then((m) => m.check({ show: !isEditMode && m.hasEditableParts() })).catch(() => {});
+  }
 }
 
 // An edit-only plugin belongs to the edit session that resolved it. Once the page has

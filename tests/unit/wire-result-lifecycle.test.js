@@ -276,6 +276,22 @@ test("helpers reports declared ready, denied and unavailable states", async () =
   ]);
 });
 
+test("helpers passes a helper's own note through and drops a note that is not a string", async () => {
+  host({
+    helpers: [
+      { name: "ai-edit", state: "unavailable", note: "Ask the owner to turn it on." },
+      { name: "search", state: "ready", note: 42 },
+      { name: "ocr", state: "denied", note: "" },
+    ],
+  });
+
+  await expect(wire.helpers()).resolves.toEqual([
+    { name: "ai-edit", state: "unavailable", note: "Ask the owner to turn it on." },
+    { name: "search", state: "ready" },
+    { name: "ocr", state: "denied" },
+  ]);
+});
+
 test("invalid coordination is rejected before discovery or dispatch", async () => {
   const handle = wire.send({}, {
     id: "invalid-document",

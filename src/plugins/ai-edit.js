@@ -93,6 +93,8 @@ let selectionTimer = null;
 let anchorRange = null;  // the selection the open panel was raised for
 let returnFocus = null;  // where focus goes back to when the panel closes
 let helperState = null;  // "ready" or "unavailable"
+let helperNote = '';     // the host's own word on why the helper is off
+let offShown = null;     // the off message the status line shows, while it shows one
 let helperSessions = false; // the host lists live sessions for this page
 let sessionListToken = 0; // the latest list-sessions answer
 let sessionRefresh = null; // in-flight openPanel refresh awaited before submit
@@ -121,7 +123,9 @@ function keepDraft(el, text) {
 }
 
 const HIGHLIGHT = 'clay-ai-edit';
-const OFF_MESSAGE = 'AI editing is turned off. Turn it on from the app’s menu.';
+// COPY: clayjs.aiEdit.off
+const OFF_PREFIX = 'AI editing is turned off. ';
+const OFF_MESSAGE = OFF_PREFIX + 'Turn it on from the app’s menu.';
 
 // ---------------------------------------------------------------- transport
 
@@ -134,6 +138,7 @@ async function helperStateNow() {
   // for a session list, so an older host, an untrusted file and every page that
   // predates live sessions behave exactly as they did.
   helperSessions = helper?.sessions === true;
+  helperNote = typeof helper?.note === 'string' ? helper.note.trim().slice(0, 200) : '';
   return helper && (helper.state === 'ready' || helper.state === 'unavailable') ? helper.state : null;
 }
 
@@ -1250,9 +1255,11 @@ function applyHelperState() {
   const on = helperState === 'ready' || (sessionsListed() && !anchorEl?.aiTarget);
   textarea.disabled = !on;
   if (on) {
-    if (statusEl.textContent === OFF_MESSAGE) setStatus('');
+    if (offShown && statusEl.textContent === offShown) setStatus('');
+    offShown = null;
   } else {
-    setStatus(OFF_MESSAGE, 'warn');
+    offShown = helperNote ? OFF_PREFIX + helperNote : OFF_MESSAGE;
+    setStatus(offShown, 'warn');
   }
   setShown(buttons.send, on, 'inline-flex');
   syncBubble();

@@ -895,6 +895,25 @@ describe("with a ready ai-edit helper", () => {
     expect(statusEl().textContent).not.toMatch(/turned off/);
   });
 
+  test("an unavailable helper's own note replaces the fixed sentence, and its absence keeps it", async () => {
+    fakeWire.helpers.mockResolvedValue([{ name: "ai-edit", state: "unavailable", note: "Ask the owner to turn it on." }]);
+    clickSection(mountPage());
+    await flush();
+    expect(statusEl().textContent).toBe("AI editing is turned off. Ask the owner to turn it on.");
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    fakeWire.helpers.mockResolvedValue([{ name: "ai-edit", state: "unavailable" }]);
+    clickSection(mountPage());
+    await flush();
+    expect(statusEl().textContent).toBe("AI editing is turned off. Turn it on from the app’s menu.");
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    fakeWire.helpers.mockResolvedValue([{ name: "ai-edit", state: "ready" }]);
+    clickSection(mountPage());
+    await flush();
+    expect(statusEl().textContent).not.toMatch(/turned off/);
+  });
+
   // ------------------------------------------------------------ click away
 
   test("a click inside the anchored element closes an empty panel and still lands", () => {

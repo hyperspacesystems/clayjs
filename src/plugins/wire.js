@@ -826,7 +826,12 @@ async function helpers() {
       typeof helper.name === "string" &&
       ["ready", "denied", "unavailable"].includes(helper.state)
     )
-    .map(({ name, state, sessions }) => (sessions === true ? { name, state, sessions: true } : { name, state }));
+    .map(({ name, state, sessions, note }) => ({
+      name,
+      state,
+      ...(sessions === true ? { sessions: true } : {}),
+      ...(typeof note === "string" && note ? { note } : {}),
+    }));
 }
 
 export { wireParticipant as modeParticipant };
