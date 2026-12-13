@@ -599,6 +599,7 @@ a.btn { display: inline-block; text-decoration: none; }
 .connect-panel[data-copied="yes"] .connect-panel__manual { display: none; }
 .connect-panel__title {
   margin: 0;
+  padding-right: 40px;
   font-family: var(--mono);
   font-size: 19px;
   font-weight: 600;
@@ -665,5 +666,6 @@ a.btn { display: inline-block; text-decoration: none; }
   .connect-panel__line { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
+  .connect-panel__title { padding-right: 52px; }
   .connect-panel__close { width: 44px; height: 44px; }
 }
