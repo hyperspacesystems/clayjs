@@ -116,6 +116,7 @@
       "intervals": 0,
       "clayKeys": [
         "Mutation",
+        "addDocumentTransform",
         "assets",
         "canEdit",
         "derived",
@@ -290,6 +291,7 @@
       "intervals": 0,
       "clayKeys": [
         "Mutation",
+        "addDocumentTransform",
         "assets",
         "author",
         "canEdit",
@@ -468,6 +470,7 @@
       "intervals": 0,
       "clayKeys": [
         "Mutation",
+        "addDocumentTransform",
         "assets",
         "canEdit",
         "conflicts",
