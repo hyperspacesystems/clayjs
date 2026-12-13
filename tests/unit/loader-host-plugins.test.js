@@ -142,7 +142,7 @@ test("a live-switch page an owner opens in view offers ai-edit to the edit plan 
 
   expect(window.clay.mode).toBe("view");
   expect(window.clay.canEdit).toBe(true);
-  expect(window.clay.editPlugins).toContain("ai-edit");
+  expect(await waitFor(() => window.clay.editPlugins?.includes("ai-edit"), 3000)).toBe(true);
   expect(window.clay.wire).toBeUndefined();
 
   await window.clay.setMode("edit");

@@ -52,6 +52,10 @@ async function bootPage({
   body = "",
   beforeBoot = null,
 } = {}) {
+  if (window.clay) {
+    await window.clay.ready;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
   jest.resetModules();
   delete window.clayEditMode;
   delete window.__hyperclayEditMode;
