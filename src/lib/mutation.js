@@ -147,8 +147,27 @@ function isLibraryRootAttr(record) {
     && (ROOT_LIBRARY_ATTR_SET.has(name) || name.startsWith(ROUTE_ROOT_PREFIX));
 }
 
+// Whether the page holds an ephemeral:children element, found again only when a batch
+// adds or removes elements or changes the marker: a page-wide query on every batch would
+// walk a 19,000 cell sheet on each cell write.
+let hostsKnown = false;
+let hostsPresent = false;
+const holdsElement = (nodes) => { for (const node of nodes) if (node.nodeType === 1) return true; return false; };
+const mayChangeHosts = (r) => r.type === 'attributes'
+  ? r.attributeName === 'ephemeral:children'
+  : r.type === 'childList' && (holdsElement(r.addedNodes) || holdsElement(r.removedNodes));
+
+function ephemeralHostsPresent(records) {
+  if (typeof document === 'undefined') return false;
+  if (!hostsKnown || records.some(mayChangeHosts)) {
+    hostsPresent = !!document.querySelector(EPHEMERAL_CHILDREN_SELECTOR);
+    hostsKnown = true;
+  }
+  return hostsPresent;
+}
+
 function withoutLibraryNoise(records) {
-  const drawn = typeof document !== 'undefined' && !!document.querySelector(EPHEMERAL_CHILDREN_SELECTOR);
+  const drawn = ephemeralHostsPresent(records);
   const noise = drawn ? (r) => isLibraryRootAttr(r) || isTabDrawing(r) : isLibraryRootAttr;
   return records.some(noise)
     ? records.filter(r => !noise(r))

@@ -47,6 +47,20 @@ describe("the hub and undo ignore what is inside", () => {
     sub();
   });
 
+  test("an element that gets the marker later is ignored from then on", async () => {
+    document.body.innerHTML = '<div id="h"><b>x</b></div>';
+    await tick();
+    const h = document.getElementById("h");
+    h.setAttribute("ephemeral:children", "");
+    await tick();
+    const seen = [];
+    const sub = Mutation.onAnyChange({ debounce: 0, require: "observed" }, (changes) => seen.push(...(changes || [])));
+    h.firstChild.textContent = "drawn";
+    await tick();
+    expect(seen).toHaveLength(0);
+    sub();
+  });
+
   test("the page's undo, fed by the hub, records nothing for drawing inside and still records an edit beside it", async () => {
     const { undo } = await import("../../src/plugins/undo.js");
     document.body.innerHTML = '<section id="s"><div id="h" ephemeral:children><span>old</span></div><p id="p">a</p></section>';
