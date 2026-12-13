@@ -232,6 +232,22 @@ function keepsFrozenSaved(liveEl, merged) {
 // contents moved too, the frame's value won, and there is nothing to give back.
 const isThisTabsLoss = (conflict) => !(conflict.kind === 'attr' && conflict.name === FROZEN_SAVED_ATTR);
 
+let warnedAboutCheck = false;
+
+// The engine counts what each side held and reports a merge that lost or
+// doubled something. The page keeps the merged result; the console says so
+// once per page load, for the developer, with counts only (the report holds
+// no text from the page).
+const warnAboutCheck = (check) => {
+  if (warnedAboutCheck || !check || check.ok) return;
+  warnedAboutCheck = true;
+  console.warn(
+    '[LiveSync] A merge may have lost or doubled content (' +
+      check.failures.map((f) => `${f.kind} ${f.what} x${f.count}`).join(', ') +
+      '). The page keeps the merged result. See https://clayjs.com/docs/guide/live-sync/#when-a-merge-looks-wrong'
+  );
+};
+
 // A frozen element new to the page arrives still folded. The value is what a save
 // writes there; the element stays empty for the page's own scripts to fill. Given
 // the node that arrived, or anything that holds it.
@@ -2358,6 +2374,7 @@ class LiveSync {
       try {
         report = await pending;
         if (owned?.diverged) report.localDiverged = true;
+        warnAboutCheck(report.check);
       } catch (err) {
         appVersions?.settleMerge(null);
         lineageCapture.invalidate(conflicts.list());
