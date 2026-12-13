@@ -84,12 +84,7 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // A draft saved by its visitor never reaches the host, and hostMeta() answers
   // bareHost() for it, so the request would fetch an answer nothing reads.
   if (isEditMode && !isDraftMode) import("./core/host-permission.js").then((m) => m.checkHostPermission()).catch(() => {});
-  // Plugins the host offers an edit session, asked now so the answer is in when boot's late
-  // plugins are: on an edit boot, and for someone who can edit a page that switches in place.
   const switchesLive = document.documentElement.getAttribute("clay-mode-switch") === "live";
-  const offered = !isDraftMode && (isEditMode || (canEdit && switchesLive))
-    ? import("./core/host-offers.js").then((m) => m.offer(params)).catch(() => null)
-    : null;
 
   // richclay's vendor build detects edit mode via this legacy global; set it
   // before any plugin import so its autoInit sees the right value. Overwrite
@@ -230,7 +225,13 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   document.dispatchEvent(new CustomEvent("clay:ready", { detail: { clay: window.clay } }));
   if (plan.late.length) loadLate(plan.late, editMode).then(settleLate, settleLate);
   else settleLate();
+  // Plugins the host offers an edit session: on an edit boot, and for someone who can edit a
+  // page that switches in place. Asked after clay:ready, so boot fetches nothing it did not
+  // preload; on an edit boot the host's answer is already on its way (host-permission.js).
   // An exit before the answer leaves the offer to the next entry.
+  const offered = !isDraftMode && (isEditMode || (canEdit && switchesLive))
+    ? import("./core/host-offers.js").then((m) => m.offer(params)).catch(() => null)
+    : null;
   if (offered) Promise.all([offered, lateDone])
     .then(([join]) => {
       const paths = join?.(editing, isEditMode && editMode.startsAtImport()) ?? [];
