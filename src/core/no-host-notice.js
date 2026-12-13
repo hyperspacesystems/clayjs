@@ -15,9 +15,11 @@ let root = null;
 let ui = null;
 let checked = null;
 
-const EDITABLE = "[autosave],[persist],[editable],[contenteditable],script[data-rules-name]";
+const EDITABLE = '[autosave],[persist],[editable],[contenteditable]:not([contenteditable="false"]),script[data-rules-name],[data-blockeditor],[sheet-workbook],html[opens-in="edit"]';
 
+// A page marked view-only says it is not for editing, so it gets nothing to say about saving.
 export function hasEditableParts(doc = document) {
+  if (doc.documentElement.hasAttribute("viewonly")) return false;
   if (doc.querySelector(EDITABLE)) return true;
   for (const el of doc.querySelectorAll("*")) {
     for (const attr of el.attributes) if (attr.name.startsWith("editmode:")) return true;
@@ -46,12 +48,12 @@ function build() {
     "z-index:2147483001", "display:flex", "align-items:center", "gap:10px 12px",
     "width:max-content", "max-width:calc(100vw - 24px)", "flex-wrap:wrap",
     "padding:8px 8px 8px 14px", "text-align:left", "color-scheme:" + ui.pageScheme(),
-  ], { theme, parts: ["notice.root", "notice.panel", "noHost.root", "noHost.panel"] });
+  ], { theme, parts: ["notice.root", "notice.panel"] });
   root.setAttribute("clay", ui.RUNTIME_ONLY);
   root.setAttribute("data-clay-no-host", "");
   root.setAttribute("role", "status");
 
-  const text = ui.bevelText("span", [], MESSAGE, { theme, parts: ["notice.text", "noHost.text"] });
+  const text = ui.bevelText("span", [], MESSAGE, { theme, parts: ["notice.text"] });
   text.setAttribute("clay", ui.RUNTIME_ONLY);
   LINKS.forEach(([label, href], index) => {
     const link = make("a", ["all:revert", "color:inherit", "text-decoration:underline"]);
@@ -64,8 +66,8 @@ function build() {
   });
   const close = ui.bevelButton(CLOSE, {
     small: true, variant: "quiet", onClick: dismiss, theme,
-    parts: ["notice.button", "noHost.button"],
-    labelParts: ["notice.buttonLabel", "noHost.buttonLabel"],
+    parts: ["notice.button"],
+    labelParts: ["notice.buttonLabel"],
   });
   close.setAttribute("aria-label", "Dismiss save notice");
   root.append(text, close);

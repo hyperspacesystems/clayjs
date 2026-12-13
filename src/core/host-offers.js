@@ -13,22 +13,21 @@ export async function offeredPlugins(params) {
   return listed ? ["wire", "ai-edit"] : [];
 }
 
-// What the loader runs once the host answered: the offered plugins join the plans they
-// belong to (this boot's plan on an edit boot, and a live switch's edit plan), so the late
-// tail, a live entry and its exit treat them as if the page had named them, and the menu
-// finds them in editPlugins when it mounts.
+// What the loader runs once the host answered and boot's own late plugins are in. The offer
+// joins a live switch's edit plan, so a later entry loads it and an exit adopts and ends it,
+// and editPlugins names it for the menu. While this tab is still editing (live), the names
+// join clay.plugins too, and the paths it returns are the ones the loader loads now.
 export async function offer(params) {
   const names = await offeredPlugins(params);
-  return (plan, editing, isEditMode) => {
-    if (!names.length) return;
+  return (editing, live) => {
+    const clay = window.clay;
     // The loader's own paths, named here so this chunk does not pull in the loader's tables.
-    const paths = names.map((name) => `plugins/${name}.js`);
-    for (const target of [isEditMode ? plan : null, editing]) {
-      if (!target) continue;
-      for (const path of paths) if (!target.plugins.includes(path) && !target.late.includes(path)) target.late.push(path);
-    }
+    const path = (name) => `plugins/${name}.js`;
+    if (editing) for (const name of names) if (![...editing.plugins, ...editing.late].includes(path(name))) editing.late.push(path(name));
     const add = (list) => Object.freeze([...(list ?? []), ...names.filter((name) => !list?.includes(name))]);
-    if (isEditMode) window.clay.plugins = add(window.clay.plugins);
-    window.clay.editPlugins = add(window.clay.editPlugins);
+    if (names.length) clay.editPlugins = add(clay.editPlugins);
+    if (!live || !names.length) return [];
+    clay.plugins = add(clay.plugins);
+    return names.filter((name) => !(name === "wire" ? clay.wire : clay.aiEdit)).map(path);
   };
 }

@@ -12,7 +12,7 @@ const hostMetaOutcome = jest.fn();
 jest.unstable_mockModule("../../src/core/host-meta.js", () => ({ hostMeta, hostMetaOutcome }));
 
 const noticeEl = () => document.querySelector("[data-clay-no-host]");
-const dismissButton = () => noticeEl()?.querySelector('button[aria-label="Dismiss this message"]');
+const dismissButton = () => noticeEl()?.querySelector('button[aria-label="Dismiss save notice"]');
 
 const load = async () => {
   jest.resetModules();
@@ -55,8 +55,14 @@ test("check with show puts up one notice with both links and logs one line", asy
   await check({ show: true });
 
   expect(console.info).toHaveBeenCalledTimes(1);
+  expect(console.info).toHaveBeenCalledWith(
+    "clayjs: file:// has no host to save changes back into this HTML file. Open it in HTML Clay or on hyperclay.com.",
+  );
   expect(document.querySelectorAll("[data-clay-no-host]").length).toBe(1);
   expect([...noticeEl().querySelectorAll("a")].map((a) => a.href)).toEqual(["https://htmlclay.com/", "https://hyperclay.com/"]);
+  expect(noticeEl().querySelector("span").textContent).toBe(
+    "Edits here aren't saved; open this HTML file in HTML Clay or on hyperclay.com.",
+  );
 
   await check({ show: true });
 

@@ -2,8 +2,9 @@ import { jest } from "@jest/globals";
 
 /**
  * The offer an edit session gets beyond the page's own plugin list: a host that lists
- * an ai-edit helper (and the wire extension) has wire and ai-edit loaded after boot's
- * late tail. Discovery is the only input, so the test stubs it.
+ * an ai-edit helper (and the wire extension) offers wire and ai-edit. Discovery is the
+ * only input, so the test stubs it; the offer itself only folds names into the plans the
+ * caller passes.
  */
 
 const hostMeta = jest.fn();
@@ -12,6 +13,9 @@ jest.unstable_mockModule("../../src/core/host-meta.js", () => ({ hostMeta, hostM
 const WIRE_LISTED = { spec: 1, extensions: ["wire"], document: { helpers: [{ name: "ai-edit", state: "ready" }] } };
 const HELPER_NO_WIRE = { spec: 1, extensions: [], document: { helpers: [{ name: "ai-edit", state: "ready" }] } };
 const NO_HELPER = { spec: 1, extensions: ["wire"], document: { helpers: [{ name: "search", state: "ready" }] } };
+
+const BOTH_PATHS = ["plugins/wire.js", "plugins/ai-edit.js"];
+const BOTH_NAMES = ["wire", "ai-edit"];
 
 const params = (query = "") => new URLSearchParams(query);
 
@@ -33,60 +37,87 @@ test("a host that lists no ai-edit helper is offered nothing", async () => {
   hostMeta.mockResolvedValue(NO_HELPER);
   const { offeredPlugins } = await load();
 
-  expect(await offeredPlugins(params(""))).toBeNull();
+  expect(await offeredPlugins(params(""))).toEqual([]);
 });
 
 test("a host that lists the helper without the wire extension is offered nothing", async () => {
   hostMeta.mockResolvedValue(HELPER_NO_WIRE);
   const { offeredPlugins } = await load();
 
-  expect(await offeredPlugins(params(""))).toBeNull();
+  expect(await offeredPlugins(params(""))).toEqual([]);
 });
 
 test("a page that excludes the wire or ai-edit is offered nothing", async () => {
   hostMeta.mockResolvedValue(WIRE_LISTED);
   const { offeredPlugins } = await load();
 
-  expect(await offeredPlugins(params("exclude=wire"))).toBeNull();
-  expect(await offeredPlugins(params("exclude=ai-edit,people"))).toBeNull();
-  expect(await offeredPlugins(params("exclude=people"))).not.toBeNull();
+  expect(await offeredPlugins(params("exclude=wire"))).toEqual([]);
+  expect(await offeredPlugins(params("exclude=ai-edit,people"))).toEqual([]);
+  expect(await offeredPlugins(params("exclude=people"))).toEqual(BOTH_NAMES);
 });
 
-test("a host that lists a ready ai-edit helper offers a step that loads both plugins", async () => {
+test("a host that lists a ready ai-edit helper offers the wire and ai-edit", async () => {
   hostMeta.mockResolvedValue(WIRE_LISTED);
   const { offeredPlugins } = await load();
 
-  const step = await offeredPlugins(params(""));
-  expect(typeof step).toBe("function");
-
-  const loadLate = jest.fn(async () => {});
-  await step(loadLate, true);
-
-  expect(loadLate).toHaveBeenCalledTimes(1);
-  expect(loadLate).toHaveBeenCalledWith(["plugins/wire.js", "plugins/ai-edit.js"], true);
+  expect(await offeredPlugins(params(""))).toEqual(BOTH_NAMES);
 });
 
-test("a page that already names the wire is offered only the ai-edit", async () => {
+test("an edit boot's offer adds both paths to the plan and the edit plan and names both plugins", async () => {
   hostMeta.mockResolvedValue(WIRE_LISTED);
-  window.clay.wire = {};
-  const { offeredPlugins } = await load();
+  const { offer } = await load();
 
-  const step = await offeredPlugins(params(""));
-  const loadLate = jest.fn(async () => {});
-  await step(loadLate, true);
+  const join = await offer(params(""));
+  const plan = { plugins: [], late: [] };
+  const editing = { plugins: [], late: [] };
+  join(plan, editing, true);
 
-  expect(loadLate).toHaveBeenCalledWith(["plugins/ai-edit.js"], true);
+  expect(plan.late).toEqual(BOTH_PATHS);
+  expect(editing.late).toEqual(BOTH_PATHS);
+  expect(window.clay.plugins).toEqual(BOTH_NAMES);
+  expect(window.clay.editPlugins).toEqual(BOTH_NAMES);
 });
 
-test("a page that already has both loads nothing", async () => {
+test("a path the plan already carries is not added to its late tail again", async () => {
   hostMeta.mockResolvedValue(WIRE_LISTED);
-  window.clay.wire = {};
-  window.clay.aiEdit = {};
-  const { offeredPlugins } = await load();
+  const { offer } = await load();
 
-  const step = await offeredPlugins(params(""));
-  const loadLate = jest.fn(async () => {});
-  await step(loadLate, true);
+  const join = await offer(params(""));
+  const plan = { plugins: ["plugins/wire.js"], late: [] };
+  const editing = { plugins: ["plugins/wire.js"], late: ["plugins/ai-edit.js"] };
+  join(plan, editing, true);
 
-  expect(loadLate).not.toHaveBeenCalled();
+  expect(plan.late).toEqual(["plugins/ai-edit.js"]);
+  expect(editing.late).toEqual(["plugins/ai-edit.js"]);
+});
+
+test("a view boot's offer leaves the plan and clay.plugins alone but fills the edit plan", async () => {
+  hostMeta.mockResolvedValue(WIRE_LISTED);
+  window.clay.plugins = Object.freeze(["menu"]);
+  const { offer } = await load();
+
+  const join = await offer(params(""));
+  const plan = { plugins: ["plugins/menu.js"], late: [] };
+  const editing = { plugins: [], late: [] };
+  join(plan, editing, false);
+
+  expect(plan).toEqual({ plugins: ["plugins/menu.js"], late: [] });
+  expect(window.clay.plugins).toEqual(["menu"]);
+  expect(editing.late).toEqual(BOTH_PATHS);
+  expect(window.clay.editPlugins).toEqual(BOTH_NAMES);
+});
+
+test("an offer with nothing to give changes nothing", async () => {
+  hostMeta.mockResolvedValue(NO_HELPER);
+  const { offer } = await load();
+
+  const join = await offer(params(""));
+  const plan = { plugins: [], late: [] };
+  const editing = { plugins: [], late: [] };
+  join(plan, editing, true);
+
+  expect(plan).toEqual({ plugins: [], late: [] });
+  expect(editing).toEqual({ plugins: [], late: [] });
+  expect(window.clay.plugins).toBeUndefined();
+  expect(window.clay.editPlugins).toBeUndefined();
 });

@@ -84,8 +84,8 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // A draft saved by its visitor never reaches the host, and hostMeta() answers
   // bareHost() for it, so the request would fetch an answer nothing reads.
   if (isEditMode && !isDraftMode) import("./core/host-permission.js").then((m) => m.checkHostPermission()).catch(() => {});
-  // Plugins the host offers an edit session, asked now so the answer is in before the late
-  // plugins load: on an edit boot, and for an owner of a page that can switch into edit.
+  // Plugins the host offers an edit session, asked now so the answer is in when boot's late
+  // plugins are: on an edit boot, and for someone who can edit a page that switches in place.
   const switchesLive = document.documentElement.getAttribute("clay-mode-switch") === "live";
   const offered = !isDraftMode && (isEditMode || (canEdit && switchesLive))
     ? import("./core/host-offers.js").then((m) => m.offer(params)).catch(() => null)
@@ -228,10 +228,15 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   if (!window.clay.__startCall) Object.defineProperty(window.clay, "__startCall", { value: startLater, configurable: true, writable: true });
   readyResolve(window.clay);
   document.dispatchEvent(new CustomEvent("clay:ready", { detail: { clay: window.clay } }));
-  const offer = offered?.then((join) => join?.(plan, editing, isEditMode)).catch(() => {});
-  (isEditMode && offer ? offer : Promise.resolve())
-    .then(() => (plan.late.length ? loadLate(plan.late, editMode) : undefined))
-    .then(settleLate, settleLate);
+  if (plan.late.length) loadLate(plan.late, editMode).then(settleLate, settleLate);
+  else settleLate();
+  // An exit before the answer leaves the offer to the next entry.
+  if (offered) Promise.all([offered, lateDone])
+    .then(([join]) => {
+      const paths = join?.(editing, isEditMode && editMode.startsAtImport()) ?? [];
+      return paths.length ? loadLate(paths, editMode) : undefined;
+    })
+    .catch(() => {});
   // A page opened from disk has no host, so it learns that before anyone types into it.
   if (location.protocol === "file:" && !isDraftMode) {
     import("./core/no-host-notice.js").then((m) => m.check({ show: !isEditMode && m.hasEditableParts() })).catch(() => {});

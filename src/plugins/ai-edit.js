@@ -1888,6 +1888,8 @@ function teardown() {
   panelPointerDown = false;
   helperState = null;
   helperSessions = false;
+  helperNote = '';
+  offShown = null;
   sessionListToken++;
   sessionRefresh = null;
   sessionTargets = { enabled: false, bound: null, sessions: [] };

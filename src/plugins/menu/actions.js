@@ -137,7 +137,10 @@ export function attachActions({ addItem, removeItem, note, currentMode }) {
   // hyperclay.com someone with an edit link who is not listed would otherwise see an
   // item that can only say it is unavailable. In view mode the plugin is not loaded
   // yet, so there is nobody to ask and the item waits for the click, as it always has.
-  if (pageWants("ai-edit")) {
+  let aiOffered = false;
+  const offerAi = () => {
+    if (aiOffered) return;
+    aiOffered = true;
     (async () => {
       // ai-edit loads late, after the editor is ready, so it can attach after this menu.
       // Ask for it where it lands, as the item's own run does, rather than where the
@@ -166,7 +169,13 @@ export function attachActions({ addItem, removeItem, note, currentMode }) {
         }),
       });
     })();
-  }
+  };
+  if (pageWants("ai-edit")) offerAi();
+  // A host can offer ai-edit after this menu mounted: the loader then names it in editPlugins
+  // and announces it, and the item joins the menu at that point.
+  else document.addEventListener("clay:plugin-ready", (event) => {
+    if (event.detail?.plugin === "ai-edit" && pageWants("ai-edit")) offerAi();
+  });
 
   if (pageWants("cms") && clay().cms?.hasRules?.(document)) {
     addItem({

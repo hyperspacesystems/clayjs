@@ -1,20 +1,16 @@
 import { jest } from "@jest/globals";
+import { $ } from "./helpers/editor-ui.js";
 
 /**
  * An edit session does not have to name the AI editing tool: when the host lists an
- * ai-edit helper in its metadata answer, the loader loads the wire and ai-edit after
- * boot's own late tail and names both on clay.plugins. A page that excludes either
- * keeps its choice, and a reader's view mode loads and asks nothing.
+ * ai-edit helper in its metadata answer, the loader folds wire and ai-edit into the
+ * plans it booted with — this boot's plan on an edit boot, a live switch's edit plan
+ * otherwise — so the menu, a live entry and its exit all see them. A page that
+ * excludes either keeps its choice, and a reader's view mode loads and asks nothing.
  */
 
 const HOST = { spec: 1, extensions: ["wire"], document: { helpers: [{ name: "ai-edit", state: "ready" }] } };
 const NO_HELPER = { spec: 1, extensions: ["wire"], document: { helpers: [{ name: "search", state: "ready" }] } };
-
-// The first module below hostMeta() in a request's stack, which is its caller.
-const callerOf = (stack) =>
-  stack.split("\n")
-    .map((line) => line.trim())
-    .find((line) => /\/src\//.test(line) && !line.includes("core/host-meta.js")) ?? "";
 
 const metaRequests = (requests) => requests.filter((r) => new URL(r.href).pathname === "/_/meta");
 
@@ -27,13 +23,23 @@ const waitFor = async (predicate, ms = 2000) => {
   return predicate();
 };
 
-async function boot(mode, query, meta = HOST) {
+const clearRoot = () => {
+  const root = document.documentElement;
+  for (const name of Array.from(root.attributes, (attribute) => attribute.name)) root.removeAttribute(name);
+};
+
+async function boot(mode, query, meta = HOST, { liveSwitch = false, owner = false, metaDelay = 0 } = {}) {
   jest.resetModules();
+  clearRoot();
   document.documentElement.innerHTML = '<head><title>Document</title></head><body><article class="blockeditor" clay="freeze" data-blockeditor="1"><p data-id="p1">Hi</p></article></body>';
+  if (liveSwitch) document.documentElement.setAttribute("clay-mode-switch", "live");
+  document.cookie = "isAdminOfCurrentResource=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+  if (owner) document.cookie = "isAdminOfCurrentResource=true; path=/";
   window.clay = {};
   delete window.clayEditMode;
   delete window.__hyperclayEditMode;
-  window.clayEditMode = mode === "edit";
+  if (mode === "edit") window.clayEditMode = true;
+  else if (!owner) window.clayEditMode = false;
   globalThis.EventSource = class extends EventTarget {
     static CONNECTING = 0;
     static CLOSED = 2;
@@ -42,7 +48,8 @@ async function boot(mode, query, meta = HOST) {
   };
   const requests = [];
   globalThis.fetch = jest.fn(async (input) => {
-    requests.push({ href: String(input), caller: callerOf(new Error().stack) });
+    requests.push({ href: String(input) });
+    if (metaDelay) await new Promise((r) => setTimeout(r, metaDelay));
     return {
       ok: true,
       status: 200,
@@ -62,6 +69,7 @@ afterEach(async () => {
   await new Promise((r) => setTimeout(r, 50));
   delete window.clay;
   delete window.clayEditMode;
+  document.cookie = "isAdminOfCurrentResource=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
 });
 
 test("an edit-mode boot whose host lists an ai-edit helper loads and names the wire and ai-edit", async () => {
@@ -90,10 +98,42 @@ test("excluding ai-edit keeps the page's choice even when the host offers it", a
   expect(window.clay.aiEdit).toBeUndefined();
 });
 
-test("a view-mode boot asks the loader for no host metadata and loads nothing", async () => {
+test("a view-mode boot asks the host nothing and loads nothing", async () => {
   const { requests } = await boot("view", "");
 
   expect(await waitFor(() => window.clay.aiEdit !== undefined, 300)).toBe(false);
   expect(window.clay.aiEdit).toBeUndefined();
-  expect(metaRequests(requests).filter((r) => r.caller.includes("/src/loader.js:"))).toEqual([]);
+  expect(window.clay.wire).toBeUndefined();
+  expect(metaRequests(requests)).toEqual([]);
+});
+
+test("an edit boot's menu sees ai-edit in clay.editPlugins by the time it mounts", async () => {
+  const seen = [];
+  const onPlugin = (event) => {
+    if (event.detail?.plugin === "menu") seen.push(window.clay.editPlugins);
+  };
+  document.addEventListener("clay:plugin-ready", onPlugin);
+  try {
+    await boot("edit", "plugins=menu", HOST, { metaDelay: 15 });
+    expect(await waitFor(() => seen.length > 0)).toBe(true);
+  } finally {
+    document.removeEventListener("clay:plugin-ready", onPlugin);
+  }
+
+  expect(seen[0]).toContain("ai-edit");
+  expect(window.clay.menu).toBeDefined();
+  expect(await waitFor(() => $('[role="menuitem"][data-menu-id="clay.ai"]', "menu"))).toBe(true);
+});
+
+test("a live-switch page an owner opens in view offers ai-edit to the edit plan and loads it on the switch", async () => {
+  await boot("view", "", HOST, { liveSwitch: true, owner: true });
+
+  expect(window.clay.mode).toBe("view");
+  expect(window.clay.canEdit).toBe(true);
+  expect(window.clay.editPlugins).toContain("ai-edit");
+  expect(window.clay.wire).toBeUndefined();
+
+  await window.clay.setMode("edit");
+
+  expect(await waitFor(() => window.clay.aiEdit !== undefined, 3000)).toBe(true);
 });
