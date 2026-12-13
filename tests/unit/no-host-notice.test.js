@@ -48,6 +48,35 @@ test("a page with editable parts is found however the page marks them", async ()
   expect(hasEditableParts()).toBe(false);
 });
 
+test("a document, a sheet or a page that opens in edit is found by its own mark", async () => {
+  const { hasEditableParts } = await load();
+
+  const marks = [
+    '<article data-blockeditor="1"><p>x</p></article>',
+    '<div sheet-workbook><table></table></div>',
+  ];
+  for (const html of marks) {
+    document.body.innerHTML = html;
+    expect([html, hasEditableParts()]).toEqual([html, true]);
+  }
+
+  document.documentElement.setAttribute("opens-in", "edit");
+  expect(hasEditableParts()).toBe(true);
+  document.documentElement.removeAttribute("opens-in");
+});
+
+test("a page that says it is not editable gets nothing to say about saving", async () => {
+  const { hasEditableParts } = await load();
+
+  document.body.innerHTML = '<p contenteditable="false">x</p>';
+  expect(hasEditableParts()).toBe(false);
+
+  document.body.innerHTML = '<p persist>x</p>';
+  document.documentElement.setAttribute("viewonly", "");
+  expect(hasEditableParts()).toBe(false);
+  document.documentElement.removeAttribute("viewonly");
+});
+
 test("check with show puts up one notice with both links and logs one line", async () => {
   settles("none");
   const { check } = await load();
@@ -59,6 +88,7 @@ test("check with show puts up one notice with both links and logs one line", asy
     "clayjs: file:// has no host to save changes back into this HTML file. Open it in HTML Clay or on hyperclay.com.",
   );
   expect(document.querySelectorAll("[data-clay-no-host]").length).toBe(1);
+  expect(noticeEl().getAttribute("clay")).toBe("no-save no-watch no-snapshot");
   expect([...noticeEl().querySelectorAll("a")].map((a) => a.href)).toEqual(["https://htmlclay.com/", "https://hyperclay.com/"]);
   expect(noticeEl().querySelector("span").textContent).toBe(
     "Edits here aren't saved; open this HTML file in HTML Clay or on hyperclay.com.",

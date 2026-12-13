@@ -63,47 +63,68 @@ test("a host that lists a ready ai-edit helper offers the wire and ai-edit", asy
   expect(await offeredPlugins(params(""))).toEqual(BOTH_NAMES);
 });
 
-test("an edit boot's offer adds both paths to the plan and the edit plan and names both plugins", async () => {
+test("an edit boot's offer adds both paths to the editing plan and names both plugins", async () => {
   hostMeta.mockResolvedValue(WIRE_LISTED);
   const { offer } = await load();
 
   const join = await offer(params(""));
-  const plan = { plugins: [], late: [] };
   const editing = { plugins: [], late: [] };
-  join(plan, editing, true);
+  const paths = join(editing, true);
 
-  expect(plan.late).toEqual(BOTH_PATHS);
   expect(editing.late).toEqual(BOTH_PATHS);
   expect(window.clay.plugins).toEqual(BOTH_NAMES);
   expect(window.clay.editPlugins).toEqual(BOTH_NAMES);
+  expect(paths).toEqual(BOTH_PATHS);
 });
 
-test("a path the plan already carries is not added to its late tail again", async () => {
+test("a path the editing plan already carries is not pushed to its late tail again", async () => {
   hostMeta.mockResolvedValue(WIRE_LISTED);
   const { offer } = await load();
 
   const join = await offer(params(""));
-  const plan = { plugins: ["plugins/wire.js"], late: [] };
   const editing = { plugins: ["plugins/wire.js"], late: ["plugins/ai-edit.js"] };
-  join(plan, editing, true);
+  join(editing, false);
 
-  expect(plan.late).toEqual(["plugins/ai-edit.js"]);
   expect(editing.late).toEqual(["plugins/ai-edit.js"]);
+  expect(window.clay.editPlugins).toEqual(BOTH_NAMES);
 });
 
-test("a view boot's offer leaves the plan and clay.plugins alone but fills the edit plan", async () => {
+test("a wire already attached is not returned for loading again, and neither is an attached ai-edit", async () => {
+  hostMeta.mockResolvedValue(WIRE_LISTED);
+  const { offer } = await load();
+
+  const join = await offer(params(""));
+  window.clay.wire = { helpers: () => [] };
+  expect(join({ plugins: [], late: [] }, true)).toEqual(["plugins/ai-edit.js"]);
+
+  window.clay.aiEdit = {};
+  expect(join({ plugins: [], late: [] }, true)).toEqual([]);
+});
+
+test("an offer that is not live fills the editing plan and the edit plan but loads nothing", async () => {
   hostMeta.mockResolvedValue(WIRE_LISTED);
   window.clay.plugins = Object.freeze(["menu"]);
   const { offer } = await load();
 
   const join = await offer(params(""));
-  const plan = { plugins: ["plugins/menu.js"], late: [] };
   const editing = { plugins: [], late: [] };
-  join(plan, editing, false);
+  const paths = join(editing, false);
 
-  expect(plan).toEqual({ plugins: ["plugins/menu.js"], late: [] });
+  expect(paths).toEqual([]);
   expect(window.clay.plugins).toEqual(["menu"]);
   expect(editing.late).toEqual(BOTH_PATHS);
+  expect(window.clay.editPlugins).toEqual(BOTH_NAMES);
+});
+
+test("an offer with no editing plan still names the plugins and returns what to load", async () => {
+  hostMeta.mockResolvedValue(WIRE_LISTED);
+  const { offer } = await load();
+
+  const join = await offer(params(""));
+  const paths = join(null, true);
+
+  expect(paths).toEqual(BOTH_PATHS);
+  expect(window.clay.plugins).toEqual(BOTH_NAMES);
   expect(window.clay.editPlugins).toEqual(BOTH_NAMES);
 });
 
@@ -112,11 +133,10 @@ test("an offer with nothing to give changes nothing", async () => {
   const { offer } = await load();
 
   const join = await offer(params(""));
-  const plan = { plugins: [], late: [] };
   const editing = { plugins: [], late: [] };
-  join(plan, editing, true);
+  const paths = join(editing, true);
 
-  expect(plan).toEqual({ plugins: [], late: [] });
+  expect(paths).toEqual([]);
   expect(editing).toEqual({ plugins: [], late: [] });
   expect(window.clay.plugins).toBeUndefined();
   expect(window.clay.editPlugins).toBeUndefined();

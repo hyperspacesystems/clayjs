@@ -274,6 +274,38 @@ test("the Ask AI item waits for ai-edit, which loads after the menu", async () =
   expect(items.some((item) => item.id === "clay.ai")).toBe(true);
 });
 
+// A host can offer ai-edit after the menu mounted: the loader names it in editPlugins and
+// announces it, and the item joins the menu then, once.
+test("a host that offers ai-edit after the menu mounts adds the item when it is announced", async () => {
+  jest.resetModules();
+  const { attachActions } = await import("../../src/plugins/menu/actions.js");
+  window.clay = { editPlugins: ["menu"] };
+  window.fetch = async () => ({
+    ok: false,
+    status: 404,
+    statusText: "Not Found",
+    headers: { get: () => null },
+    text: async () => "",
+    json: async () => ({}),
+  });
+  const items = [];
+  attachActions({ addItem: (item) => items.push(item), note: () => {}, currentMode: () => "edit" });
+  const aiItems = () => items.filter((item) => item.id === "clay.ai");
+
+  await flush();
+  expect(aiItems()).toHaveLength(0);
+
+  window.clay.editPlugins = ["menu", "ai-edit"];
+  window.clay.aiEdit = { available: async () => true, pick: jest.fn() };
+  document.dispatchEvent(new CustomEvent("clay:plugin-ready", { detail: { plugin: "ai-edit" } }));
+  for (let i = 0; i < 40 && aiItems().length === 0; i++) await wait(10);
+  expect(aiItems()).toHaveLength(1);
+
+  document.dispatchEvent(new CustomEvent("clay:plugin-ready", { detail: { plugin: "ai-edit" } }));
+  await flush();
+  expect(aiItems()).toHaveLength(1);
+});
+
 test("Ask AI from view mode enters edit live and runs the action", async () => {
   await boot({ plugins: "menu,ai-edit" });
 

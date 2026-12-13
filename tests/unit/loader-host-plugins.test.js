@@ -107,22 +107,34 @@ test("a view-mode boot asks the host nothing and loads nothing", async () => {
   expect(metaRequests(requests)).toEqual([]);
 });
 
-test("an edit boot's menu sees ai-edit in clay.editPlugins by the time it mounts", async () => {
-  const seen = [];
-  const onPlugin = (event) => {
-    if (event.detail?.plugin === "menu") seen.push(window.clay.editPlugins);
-  };
-  document.addEventListener("clay:plugin-ready", onPlugin);
-  try {
-    await boot("edit", "plugins=menu", HOST, { metaDelay: 15 });
-    expect(await waitFor(() => seen.length > 0)).toBe(true);
-  } finally {
-    document.removeEventListener("clay:plugin-ready", onPlugin);
-  }
+test("an edit boot's menu adds Ask AI when the offer is announced after it mounts", async () => {
+  await boot("edit", "plugins=menu", HOST, { metaDelay: 15 });
 
-  expect(seen[0]).toContain("ai-edit");
-  expect(window.clay.menu).toBeDefined();
-  expect(await waitFor(() => $('[role="menuitem"][data-menu-id="clay.ai"]', "menu"))).toBe(true);
+  expect(await waitFor(() => window.clay.menu !== undefined, 3000)).toBe(true);
+  expect(window.clay.editPlugins).toContain("ai-edit");
+  expect(await waitFor(() => $('[role="menuitem"][data-menu-id="clay.ai"]', "menu"), 3000)).toBe(true);
+});
+
+test("an edit boot that leaves for view before the host answers loads nothing, and the next entry loads ai-edit", async () => {
+  await boot("edit", "", HOST, { liveSwitch: true, metaDelay: 400 });
+
+  expect(window.clay.mode).toBe("edit");
+  const left = await window.clay.setMode("view");
+  expect(left.ok).toBe(true);
+  expect(window.clay.mode).toBe("view");
+
+  // The host answers after the exit: the offer fills the edit plan the next entry loads.
+  expect(await waitFor(() => window.clay.editPlugins?.includes("ai-edit"), 3000)).toBe(true);
+  expect(window.clay.wire).toBeUndefined();
+  expect(window.clay.aiEdit).toBeUndefined();
+  expect(window.clay.plugins).not.toContain("wire");
+  expect(window.clay.plugins).not.toContain("ai-edit");
+
+  const entered = await window.clay.setMode("edit");
+  expect(entered.ok).toBe(true);
+
+  expect(await waitFor(() => window.clay.aiEdit !== undefined, 3000)).toBe(true);
+  expect(window.clay.wire).toBeDefined();
 });
 
 test("a live-switch page an owner opens in view offers ai-edit to the edit plan and loads it on the switch", async () => {
