@@ -130,11 +130,32 @@
   <section style="border-top: none; padding-top: 64px;">
     <h1 class="display">Give HTML files super powers</h1>
     <p class="lede" style="margin-top: 14px;">One script tag to make HTML file apps whose changes save back into the file, with optional live sync, undo, and a visual CMS.</p>
-    <p style="margin-top: 18px;">
-      <a class="btn primary" href="https://journal.hyperclay.com/" data-hv-goal="try-example" data-hv-where="hero" style="text-decoration: none; display: inline-block; margin-right: 6px;">Try an example</a>
-      <a class="btn ghost" href="/docs/start/" data-hv-goal="send-to-agent" data-hv-where="hero" data-send-agent="Read https://clayjs.com/docs/start.md. Pick the problems I am solving with the file I describe, and read only those pages before you start." style="text-decoration: none; display: inline-block; margin-left: 6px;">Send this to your agent</a>
-      <a class="btn ghost" href="#configure" data-hv-goal="snippet-jump" data-hv-where="hero" style="text-decoration: none; display: inline-block; margin-left: 6px;">Get your script tag</a>
+    <p class="hero-buttons" style="margin-top: 18px;">
+      <button type="button" class="btn primary" data-connect="clayjs" data-hv-goal="connect_agent_copied" data-hv-where="hero" data-hv-site="clayjs" data-copy="C3">Connect your agent</button>
+      <a class="btn ghost" href="https://journal.hyperclay.com/" data-hv-goal="try-example" data-hv-where="hero">Try an example</a>
+      <a class="btn ghost" href="#configure" data-hv-goal="snippet-jump" data-hv-where="hero">Get your script tag</a>
     </p>
+
+    <section id="connect-panel" class="connect-panel" hidden aria-labelledby="connect-title">
+      <h2 id="connect-title" class="connect-panel__title" tabindex="-1" data-connect-title>
+        <span class="connect-panel__copied" data-copy="C4.heading">Copied. Paste it into your agent.</span>
+        <span class="connect-panel__manual" data-copy="C4.headingManual">Copy this line into your agent.</span>
+      </h2>
+      <p class="connect-panel__agents" data-copy="C4.agents">It works in Claude Code, Codex, Cursor and Gemini CLI.</p>
+      <div class="connect-panel__line">
+        <code data-connect-line>Help me make my first HTML file app. Run curl -fsSL https://clayjs.com/docs/first-app.md and follow the steps it prints, in order. If you cannot run commands, read that address instead. Read only files I name, and install nothing without asking me.</code>
+        <button type="button" class="connect-panel__again" data-connect-again data-copy="C4.copyAgain">Copy again</button>
+      </div>
+      <h3 class="connect-panel__next" data-copy="C4.nextTitle">What happens next</h3>
+      <ol class="connect-panel__steps">
+        <li data-copy="C4.step1">Your agent reads one page of steps.</li>
+        <li data-copy="C4.step2">It asks how you want to start.</li>
+        <li data-copy="C4.step3.clayjs">It makes one HTML file you can open in HTML Clay or online.</li>
+      </ol>
+      <p class="connect-panel__privacy" data-copy="C4.privacy">Your agent reads only files you name and installs nothing without your yes.</p>
+      <p class="connect-panel__none" data-copy="C5.clayjs">No AI agent? <a href="https://htmlclay.com/?utm_source=clayjs.com&amp;utm_content=connect" data-hv-goal="connect-no-agent" data-hv-where="panel" data-hv-to="htmlclay">Download HTML Clay</a>, or <a href="https://hyperclay.com/free-signup?utm_source=clayjs.com" data-hv-goal="connect-no-agent" data-hv-where="panel" data-hv-to="hyperclay">start online</a>.</p>
+      <button type="button" class="connect-panel__close" data-connect-close aria-label="Close" data-copy="C4.close">Close</button>
+    </section>
 
     <div class="sheet live" id="hero-sheet" style="margin-top: 30px;">
       <span class="filename">notes.html</span>
@@ -158,7 +179,7 @@
     &lt;script src="https://clayjs.com/v1/clay.js"&gt;&lt;/script&gt;
   &lt;/body&gt;
 &lt;/html&gt;</code></pre>
-    <p>That's a complete app. Type into the heading, hit Save, refresh: your words are still there. The file saved itself.</p>
+    <p data-copy="C10">This file saves itself when HTML Clay or hyperclay.com opens it.</p>
     <p style="margin-top: 18px;">
       <a class="btn ghost" href="/docs/guide/quick-start/" data-hv-goal="get-started" data-hv-where="code-sample" style="text-decoration: none; display: inline-block;">Get started</a>
       <a class="btn ghost" href="#configure" data-hv-goal="snippet-jump" data-hv-where="code-sample" style="text-decoration: none; display: inline-block; margin-left: 6px;">Get your script tag</a>
@@ -552,20 +573,54 @@
 
 <script src="https://hyperclay.com/public/js/polite-pop.js" defer></script>
 <script>
-document.querySelectorAll('[data-send-agent]').forEach((link) => {
-  link.addEventListener('click', async (event) => {
-    if (!navigator.clipboard) return;
-    event.preventDefault();
-    const label = link.textContent;
+// Connect your agent: copy this site's line for an AI agent, then show what happens next.
+// Every [data-connect] button copies the line held in #connect-panel [data-connect-line].
+function initConnect() {
+  var panel = document.getElementById("connect-panel");
+  if (!panel) return;
+  var lineEl = panel.querySelector("[data-connect-line]");
+  var title = panel.querySelector("[data-connect-title]");
+  var line = lineEl.textContent.trim();
+  var buttons = document.querySelectorAll("[data-connect]");
+
+  function copy() {
     try {
-      await navigator.clipboard.writeText(link.dataset.sendAgent);
-      link.textContent = 'Copied, paste it to your agent';
-      setTimeout(() => { link.textContent = label; }, 2000);
-    } catch {
-      location.href = link.href;
+      return navigator.clipboard.writeText(line).then(function () { return true; }, function () { return false; });
+    } catch (e) {
+      return Promise.resolve(false);
     }
+  }
+  function expand(open) {
+    for (var i = 0; i < buttons.length; i++) buttons[i].setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  function show(copied) {
+    panel.hidden = false;
+    panel.setAttribute("data-copied", copied ? "yes" : "no");
+    if (!copied && window.getSelection) window.getSelection().selectAllChildren(lineEl);
+    expand(true);
+  }
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].setAttribute("aria-controls", "connect-panel");
+    buttons[i].setAttribute("aria-expanded", "false");
+    buttons[i].addEventListener("click", function () {
+      copy().then(function (copied) {
+        show(copied);
+        panel.scrollIntoView({ block: "nearest" });
+        if (title) title.focus({ preventScroll: true });
+      });
+    });
+  }
+  var again = panel.querySelector("[data-connect-again]");
+  if (again) again.addEventListener("click", function () { copy().then(show); });
+  var close = panel.querySelector("[data-connect-close]");
+  if (close) close.addEventListener("click", function () {
+    panel.hidden = true;
+    expand(false);
+    if (buttons[0]) buttons[0].focus();
   });
-});
+}
+
+initConnect();
 </script>
 </body>
 </html>
