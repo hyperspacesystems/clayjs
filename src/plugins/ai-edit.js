@@ -123,7 +123,6 @@ function keepDraft(el, text) {
 }
 
 const HIGHLIGHT = 'clay-ai-edit';
-// COPY: clayjs.aiEdit.off
 const OFF_PREFIX = 'AI editing is turned off. ';
 const OFF_MESSAGE = OFF_PREFIX + 'Turn it on from the app’s menu.';
 

@@ -5,12 +5,10 @@ import { set, make } from "../lib/hostile-css.js";
 // disk. Edits there look like they work and are gone on reload, so the person learns it
 // before they type, not after. The loader imports this only on a file: page, so a reader of
 // a site never loads it.
-//
-// COPY: clayjs.noHost.console
-const CONSOLE_LINE = "clayjs: nothing saves this HTML file here. Open it in HTML Clay or on hyperclay.com to keep your edits.";
-// COPY: clayjs.noHost.notice
-const MESSAGE = "Nothing saves this HTML file here. To keep your edits, open it in";
+const CONSOLE_LINE = "clayjs: file:// has no host to save changes back into this HTML file. Open it in HTML Clay or on hyperclay.com.";
+const MESSAGE = "Edits here aren't saved; open this HTML file in ";
 const LINKS = [["HTML Clay", "https://htmlclay.com/"], ["hyperclay.com", "https://hyperclay.com/"]];
+const JOINER = " or on ";
 const CLOSE = "Dismiss";
 
 let root = null;
@@ -53,7 +51,7 @@ function build() {
   root.setAttribute("data-clay-no-host", "");
   root.setAttribute("role", "status");
 
-  const text = ui.bevelText("span", [], MESSAGE + " ", { theme, parts: ["notice.text", "noHost.text"] });
+  const text = ui.bevelText("span", [], MESSAGE, { theme, parts: ["notice.text", "noHost.text"] });
   text.setAttribute("clay", ui.RUNTIME_ONLY);
   LINKS.forEach(([label, href], index) => {
     const link = make("a", ["all:revert", "color:inherit", "text-decoration:underline"]);
@@ -62,14 +60,14 @@ function build() {
     link.target = "_blank";
     link.rel = "noopener";
     link.textContent = label;
-    text.append(link, index === 0 ? " or " : ".");
+    text.append(link, index === 0 ? JOINER : ".");
   });
   const close = ui.bevelButton(CLOSE, {
     small: true, variant: "quiet", onClick: dismiss, theme,
     parts: ["notice.button", "noHost.button"],
     labelParts: ["notice.buttonLabel", "noHost.buttonLabel"],
   });
-  close.setAttribute("aria-label", "Dismiss this message");
+  close.setAttribute("aria-label", "Dismiss save notice");
   root.append(text, close);
 
   document.body.appendChild(root);

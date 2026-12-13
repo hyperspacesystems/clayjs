@@ -84,8 +84,12 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // A draft saved by its visitor never reaches the host, and hostMeta() answers
   // bareHost() for it, so the request would fetch an answer nothing reads.
   if (isEditMode && !isDraftMode) import("./core/host-permission.js").then((m) => m.checkHostPermission()).catch(() => {});
-  // Plugins the host offers this edit session, asked now so the answer is in by the end of boot.
-  const offered = isEditMode && !isDraftMode ? import("./core/host-offers.js").then((m) => m.offeredPlugins(params)).catch(() => null) : null;
+  // Plugins the host offers an edit session, asked now so the answer is in before the late
+  // plugins load: on an edit boot, and for an owner of a page that can switch into edit.
+  const switchesLive = document.documentElement.getAttribute("clay-mode-switch") === "live";
+  const offered = !isDraftMode && (isEditMode || (canEdit && switchesLive))
+    ? import("./core/host-offers.js").then((m) => m.offer(params)).catch(() => null)
+    : null;
 
   // richclay's vendor build detects edit mode via this legacy global; set it
   // before any plugin import so its autoInit sees the right value. Overwrite
@@ -139,8 +143,9 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // A document that signs the live-switch contract hands its boot to the mode dispatcher.
   // Nothing is fetched for it here: the decision and the controller behind it wait for the
   // first switch, so this costs a reader with a declaration no more than one attribute.
-  if (document.documentElement.getAttribute("clay-mode-switch") === "live") {
-    const editing = resolveModules(params, true, { isDraftMode, hasSap, hasVariants, hasSite, canEdit, templateSource: templateSource() });
+  let editing = null;
+  if (switchesLive) {
+    editing = resolveModules(params, true, { isDraftMode, hasSap, hasVariants, hasSite, canEdit, templateSource: templateSource() });
     loaded["core/edit-mode.js"].noteLiveSwitch({
       edit: editing,
       // The plan a view boot would have resolved, not the edit plan this boot resolved: an
@@ -223,9 +228,10 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   if (!window.clay.__startCall) Object.defineProperty(window.clay, "__startCall", { value: startLater, configurable: true, writable: true });
   readyResolve(window.clay);
   document.dispatchEvent(new CustomEvent("clay:ready", { detail: { clay: window.clay } }));
-  if (plan.late.length) loadLate(plan.late, editMode).then(settleLate, settleLate);
-  else settleLate();
-  if (offered) Promise.all([offered, lateDone]).then(([load]) => load?.(loadLate, editMode)).catch(() => {});
+  const offer = offered?.then((join) => join?.(plan, editing, isEditMode)).catch(() => {});
+  (isEditMode && offer ? offer : Promise.resolve())
+    .then(() => (plan.late.length ? loadLate(plan.late, editMode) : undefined))
+    .then(settleLate, settleLate);
   // A page opened from disk has no host, so it learns that before anyone types into it.
   if (location.protocol === "file:" && !isDraftMode) {
     import("./core/no-host-notice.js").then((m) => m.check({ show: !isEditMode && m.hasEditableParts() })).catch(() => {});

@@ -1600,7 +1600,7 @@ An agent edits an HTML file the way a person in another tab does:
 
 - **Editing the file on disk** (HTML Clay, Hyperclay Local): the host notices the change and pushes a `disk` frame. The open tab merges it three ways, so the user's unsaved typing in other paragraphs survives, and an overlap goes to the ledger. Tell agents to address elements by `data-id`, never by position, and to leave chrome alone (it is not in the file anyway).
 - **`clay.wire`** (`?plugins=wire`, HTML Clay and Hyperclay Local): `clay.wire.send(payload)` sends a request to a local process started with `htmlclay wire serve file.htmlclay -- my-agent`. The page saves first so the agent reads what the user sees, and autosave pauses until the agent's edit lands as a disk frame. `run.done` resolves then.
-- **`ai-edit`** (`?plugins=ai-edit`): select text, press Cmd+J, and describe the change. The rewrite is previewed in place; Keep saves it, Discard drops it. Available where the host offers the `ai-edit` helper: HTML Clay, Hyperclay Local, and hyperclay.com (for the owner and team editors on a paid plan, billed to the file's AI credits).
+- **`ai-edit`** (`?plugins=ai-edit`): select text, press Cmd+J, and describe the change. The rewrite is previewed in place; Keep saves it, Discard drops it. Available where the host offers the `ai-edit` helper: HTML Clay, Hyperclay Local, and hyperclay.com (for the owner and team editors on a paid plan, billed to the file's AI credits). In edit mode ClayJS loads `ai-edit` and `wire` by itself where the host offers the helper, so a page that does not name them still gets it; `exclude=ai-edit` or `exclude=wire` keeps it off.
 - **The data API**: a host that announces `data-read`/`data-write` serves `/_/api/<file>`, a JSON read and write interface over the file defined by a rules tag ([Import and export](https://clayjs.com/docs/guide/architecture/#import-and-export)). `clay.readData()` and `clay.writeData()` call it from the page; `writeData` is for agents and other processes, and refuses while the page has unsaved edits.
 
 ### 6.10 Live data: `clay="live"`
@@ -2482,6 +2482,7 @@ Hyperclay Local serves plain HTTP/1.1, where a browser opens at most six connect
 - **HTML Clay:** save the file as `name.htmlclay` and open it with HTML Clay 1.9.0 or newer. The extension changes nothing about the content. The file is ordinary HTML.
 - **Hyperclay Local:** put the file in the synced folder and open it from the app.
 - **hyperclay.com:** in your workspace, click **New**, choose **Import files…** and select the file. It becomes an editable HTML file whose changes save back into it. An upload does not do this: it stores the file as a static file.
+- **Opened from disk:** a page opened straight from disk (a `file://` address) has no host, so nothing can save it. ClayJS prints one console line there, and in view mode, when the page has parts a person can type into (`persist`, `editable`, `contenteditable`, an `editmode:` attribute, or a CMS rules tag), it shows a small notice at the bottom of the page pointing to HTML Clay and hyperclay.com. The notice is never saved into the file, and pages served over http or https never load it.
 
 ### 9.3 Privacy
 
