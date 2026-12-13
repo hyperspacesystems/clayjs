@@ -42,6 +42,7 @@ import { loadedEngine, mergeEngine } from "./merge-engine.js";
 import Mutation from "../lib/mutation.js";
 import { NO_DIRTY_SELECTOR, LIVE_SELECTOR, FREEZE_SELECTOR } from "../lib/region-policy.js";
 import { frozenOriginal, setFrozenOriginal } from "../core/preserve-authored.js";
+import { emptyEphemeralChildren } from "../lib/ephemeral.js";
 import { EXTENSION_NODE_SELECTOR, EXTENSION_ATTR_PATTERN } from '../lib/extension-noise.js';
 import { isEditMode, modeState } from "../core/is-edit-mode.js";
 import { attributeMerge } from "./merge-declarations.js";
@@ -173,7 +174,7 @@ const notInEditModeResult = () => ({
 const SYNC_IGNORE_SELECTOR = [
   '[editor-ui]', '[clay~="editor-ui"]', '[save-ignore]', '[snapshot-remove]',
   '[no-snapshot]', '[no-save]', '[save-remove]', '[freeze] *', '[save-freeze] *',
-  '[clay~="no-save"]', '[clay~="no-snapshot"]', '[clay~="freeze"] *',
+  '[clay~="no-save"]', '[clay~="no-snapshot"]', '[clay~="freeze"] *', '[ephemeral\\:children] *',
   LIVE_SELECTOR,
   EXTENSION_NODE_SELECTOR,
 ].join(',');
@@ -263,6 +264,7 @@ export function unfoldArrived(node) {
 
 function emptyOwnedAndPainted(root) {
   for (const { element } of ownedRootsIn(root)) element.replaceChildren();
+  emptyEphemeralChildren(root.documentElement || root);
   stripRepainted(root);
   return root;
 }
@@ -2263,7 +2265,7 @@ class LiveSync {
       live: document,
       remote,
       ignore: (el) => el.matches(SYNC_IGNORE_SELECTOR),
-      opaque: (el) => el.matches(FREEZE_SELECTOR) || matchesOwnedSelector(el) || repaintsText(el),
+      opaque: (el) => el.matches(FREEZE_SELECTOR) || el.hasAttribute('ephemeral:children') || matchesOwnedSelector(el) || repaintsText(el),
       remoteWins: (el) => el.matches(REMOTE_WINS_SELECTOR),
       ignoreAttribute: (el, name, merged) =>
         name === FROZEN_SAVED_ATTR

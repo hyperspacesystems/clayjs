@@ -70,7 +70,7 @@ import { EXTENSION_ATTR_PATTERN } from './extension-noise.js';
 import { resolveRegionPolicy, isInert, strictestPolicy, skipForPolicy } from './region-policy.js';
 import { isPolicyAttribute } from './region-capabilities.js';
 import { ROOT_LIBRARY_ATTRS, ROUTE_ROOT_PREFIX, ROUTE_ACTIVE_ATTR } from './root-attrs.js';
-import { isEphemeralAttr } from './ephemeral.js';
+import { isEphemeralAttr, holdsEphemeralChildren, insideEphemeralChildren, EPHEMERAL_CHILDREN_SELECTOR } from './ephemeral.js';
 import { isDerivedChange } from './derived.js';
 
 import { isUserDrivenNow, markUserDriven } from './user-gesture.js';
@@ -131,6 +131,13 @@ const DELIVERY_ROUNDS = 8;
 // (lib/ephemeral.js) are dropped here for the same reason.
 const ROOT_LIBRARY_ATTR_SET = new Set(ROOT_LIBRARY_ATTRS);
 
+// Drawing inside an ephemeral:children element belongs to this tab, like ephemeral
+// attributes: nothing in it is saved, synced, undone or counted as a change.
+function isTabDrawing(record) {
+  if (record.type === 'childList' && holdsEphemeralChildren(record.target)) return true;
+  return insideEphemeralChildren(record.target);
+}
+
 function isLibraryRootAttr(record) {
   if (record.type !== 'attributes') return false;
   const name = record.attributeName;
@@ -141,8 +148,10 @@ function isLibraryRootAttr(record) {
 }
 
 function withoutLibraryNoise(records) {
-  return records.some(isLibraryRootAttr)
-    ? records.filter(r => !isLibraryRootAttr(r))
+  const drawn = typeof document !== 'undefined' && !!document.querySelector(EPHEMERAL_CHILDREN_SELECTOR);
+  const noise = drawn ? (r) => isLibraryRootAttr(r) || isTabDrawing(r) : isLibraryRootAttr;
+  return records.some(noise)
+    ? records.filter(r => !noise(r))
     : records;
 }
 

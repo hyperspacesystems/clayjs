@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `ephemeral:children` keeps an element's child nodes in this tab: the element saves, syncs and moves with its record, and the file always holds it empty. Drawing inside it is never saved, synced, undone or counted as a change.
+- Bundles sapjs with saving at rest: `effect=` runs on the saved copy with rest values, every clock saves as null, and `now('day')`, `me()` and `people()` are new sources.
+
 ## [1.33.0] - 2026-12-11
 
 ### Fixed

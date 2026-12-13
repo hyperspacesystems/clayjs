@@ -42,7 +42,7 @@ import { stripExtensionNoise } from '../lib/extension-noise.js';
 import { restoreAuthoredUrls } from '../lib/authored-url.js';
 import { STRIP_FROM_SAVE, STRIP_FROM_COMPARISON, STRIP_FROM_DIRTY_CHECK, NO_TRIGGER_AUTOSAVE_SELECTOR, SNAPSHOT_REMOVE_SELECTOR } from '../lib/region-policy.js';
 import { TAB_LOCAL_ROOT_ATTRS, stripRouteAttrs } from '../lib/root-attrs.js';
-import { stripEphemeral } from '../lib/ephemeral.js';
+import { stripEphemeral, emptyEphemeralChildren } from '../lib/ephemeral.js';
 import { stripDerived, flushDerived } from '../lib/derived.js';
 import { createContentView } from '../lib/content-dom.js';
 import { holesToRevisions, ownedBytes, ownedRevisions, pinOwnedRegions } from '../lib/owned-regions.js';
@@ -234,6 +234,7 @@ function runDocumentTransforms(clone) {
     stripSnapshotRegions(clone);
     runHook('addDocumentTransform', hook, clone, () => hook(clone));
   }
+  emptyEphemeralChildren(clone);
 }
 
 let cloneCanonicalizer = null;

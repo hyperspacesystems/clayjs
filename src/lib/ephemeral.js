@@ -15,7 +15,27 @@ const NEVER = new Set([
   "class", "id", "data-id", "value", "checked", "selected",
   "save-remove", "save-ignore", "save-freeze", "mutations-ignore", "snapshot-remove",
 ]);
-const never = (name) => NEVER.has(name) || isPolicyAttribute(name);
+const never = (name) => name === "children" || NEVER.has(name) || isPolicyAttribute(name);
+
+// ephemeral:children makes the element's child nodes this tab's: the element saves,
+// merges and moves with its record, and the file always holds it empty.
+export const EPHEMERAL_CHILDREN = "ephemeral:children";
+export const EPHEMERAL_CHILDREN_SELECTOR = "[ephemeral\\:children]";
+
+export const holdsEphemeralChildren = (el) => !!el && el.nodeType === 1 && el.hasAttribute(EPHEMERAL_CHILDREN);
+
+/** True when `node` is a child, or deeper, of an ephemeral:children element. */
+export function insideEphemeralChildren(node) {
+  const parent = node && node.parentElement;
+  return !!parent && !!parent.closest(EPHEMERAL_CHILDREN_SELECTOR);
+}
+
+/** Empty every ephemeral:children element in a capture, the root included. */
+export function emptyEphemeralChildren(root) {
+  if (!root || root.nodeType !== 1) return;
+  if (holdsEphemeralChildren(root)) root.replaceChildren();
+  for (const host of root.querySelectorAll(EPHEMERAL_CHILDREN_SELECTOR)) host.replaceChildren();
+}
 
 export function isEphemeralAttr(name, el) {
   if (name === EPHEMERAL_ATTR) return true;
@@ -46,6 +66,7 @@ function stripElement(el) {
 /** Remove ephemeral state from a snapshot clone, in place: the root, every descendant, and template contents. */
 export function stripEphemeral(root) {
   if (!root || root.nodeType !== 1) return;
+  emptyEphemeralChildren(root);
   stripElement(root);
   for (const el of root.querySelectorAll("*")) {
     stripElement(el);

@@ -6,6 +6,7 @@
 import { undo } from '../vendor/hyper-undo.vendor.js'
 import { isEditMode, startsAtImport } from '../core/is-edit-mode.js'
 import { isTabLocalAttr } from '../lib/root-attrs.js'
+import { insideEphemeralChildren } from '../lib/ephemeral.js'
 import { isDerivedAttr, insideDrawing, drawingHosts } from '../lib/derived.js'
 import { PERSIST } from '../lib/attr-aliases.js'
 import { isGestureItem, isRuntimeAttribute } from '../lib/undo/capture-move.js'
@@ -85,9 +86,9 @@ const withTabLocal = (opts = {}) => {
   const own = opts.ignoreAttribute
   return {
     ...opts,
-    ignoreAttribute: (name, target, host) => pageIgnored.has(name) || isTabLocalAttr(name, target) || isDerivedAttr(target, name, host) || insideDrawing(target?.parentNode) || isRuntimeAttribute(name, target) || (own ? own(name, target, host) : false),
+    ignoreAttribute: (name, target, host) => pageIgnored.has(name) || isTabLocalAttr(name, target) || isDerivedAttr(target, name, host) || insideDrawing(target?.parentNode) || insideEphemeralChildren(target) || isRuntimeAttribute(name, target) || (own ? own(name, target, host) : false),
     isProtected: opts.isProtected || keepsOwnHistory,
-    ignoreNode: (node) => (opts.ignoreNode || isGestureItem)(node) || insideDrawing(node?.parentNode),
+    ignoreNode: (node) => (opts.ignoreNode || isGestureItem)(node) || insideDrawing(node?.parentNode) || insideEphemeralChildren(node),
     durableForm: opts.durableForm || durableFormOf,
   }
 }
