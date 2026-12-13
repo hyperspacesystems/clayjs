@@ -31,12 +31,17 @@
  *   - a frame repeating the bytes the article holds moves the receipt and repaints
  *     nothing;
  *   - after a GET the cursor is a covered replay floor, not an ordering of versions.
- *     The fetched body's version is unconfirmed until a frame names it, and a frame
- *     naming another stamp refetches rather than overwrite bytes that may be newer. A
- *     host that stamps neither side is ordered by sequence;
+ *     The fetched body's version is unconfirmed until the stream names it. A body
+ *     carrying the stamp in the stream's latest word, usually the frame or notice
+ *     that asked for it, is placed at once; so is one a later frame names. Until
+ *     then a frame naming another stamp refetches rather than overwrite bytes that
+ *     may be newer. A resync, a notice with no stamp, a restart and the startup
+ *     check name nothing. A host that stamps neither side is ordered by sequence;
  *   - a body read while frames were still arriving is discarded in favour of one the
- *     stream can place, but only twice: a steady writer would otherwise starve the
- *     reader of every fetched body;
+ *     stream can place, but only twice: a steady writer would otherwise starve a
+ *     reader whose frames only ask for repairs, so its third body applies. A reader
+ *     that took a frame while the third was read is not starving: that frame is the
+ *     newer file, and the body is dropped rather than laid over it;
  *   - a bad frame, a refused apply or a failed GET keeps the article and the receipt
  *     and reports a recoverable status; it never pretends the file was acknowledged;
  *   - stop aborts and invalidates every outstanding continuation, and nothing calls
@@ -153,9 +158,13 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
     return idle;
   }
   // Whether the receipt's version is known to sit at the stream's position, so a
-  // newer frame applies straight from the stream. An accepted GET body leaves this
-  // false until a frame names its stamp.
+  // newer frame applies straight from the stream. An accepted GET body is placed
+  // only when the stream has named its stamp: `named` below, or a later frame.
   let matched = true;
+  // The stamp in the stream's latest word about the saved file: a frame's or a
+  // notice's. Null when that word named none (a resync, a stampless notice) and for
+  // a stream that has said nothing yet.
+  let named = null;
   let watermark = receipt.seq ?? 0;
   let arrivals = 0;
   let discards = 0;
@@ -232,6 +241,7 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
 
   function closeStream() {
     leavePresence();
+    named = null;
     if (!stream) return;
     const closing = stream;
     stream = null;
@@ -300,6 +310,13 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
     runRepair();
   }
 
+  // The stream said the file moved and sent no bytes: keep the stamp it named, if
+  // any, and fetch the served file.
+  function refetch(kind, seq, etag = null) {
+    named = stampOf(etag);
+    requestRepair({ kind, seq });
+  }
+
   function runRepair() {
     if (stopped || repairJob || repairPaused || !pendingRepair) return;
     const gen = generation;
@@ -309,6 +326,7 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
     repairJob = { controller };
     const arrivalsAtStart = arrivals;
     const watermarkAtStart = watermark;
+    const heldAtStart = receipt;
 
     const settle = (body) => {
       if (repairJob && repairJob.controller === controller) repairJob = null;
@@ -327,8 +345,16 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
           runRepair();
           return;
         }
-        // Twice is as long as a reader waits: under a steady writer every body is
-        // read while a frame lands, so the third is applied, not dropped.
+        // Twice is as long as a reader waits. A frame applied while this body was
+        // read is a whole file the body may be older than, and a reader the stream
+        // is feeding is not starving: the body is dropped for good.
+        if (receipt !== heldAtStart) {
+          discards = 0;
+          runRepair();
+          return;
+        }
+        // A reader whose frames only ask for repairs reads every body while one
+        // lands under a steady writer, so the third is applied, not dropped.
         acceptBody(body.text, { kind: reason.kind, seq: latestSeq(reason, reason.kind) }, body.etag);
         runRepair();
         return;
@@ -357,9 +383,10 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
     const etag = bodyStamp ?? (html === receipt.bytes ? receipt.etag : null);
     const seq = reason.kind === 'startup' ? receipt.seq : reason.seq ?? receipt.seq;
     if (!accept({ bytes: html, etag, seq })) return;
-    // This body is the baseline now, but its version stands at the stream's position
-    // only once a frame names it: until then another stamp refetches.
-    matched = false;
+    // This body is the baseline now. It stands at the stream's position when it is the
+    // version the stream last named, as the body a frame asked for usually is. Any
+    // other body waits for a frame to name it: until then another stamp refetches.
+    matched = etag !== null && etag === named;
     discards = 0;
     repairPaused = false;
     report('current', { seq: receipt.seq, etag: receipt.etag });
@@ -381,6 +408,7 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
     const etag = stampOf(rawEtag);
     // An older sequence is a version this reader has already left: it never rewinds.
     if (seq !== null && receipt.seq !== null && seq <= receipt.seq) return;
+    named = etag;
     // A frame naming the represented stamp places it at the stream's position, so
     // the frames after it apply straight from the stream again.
     if (!matched && etag !== null && receipt.etag !== null) {
@@ -406,11 +434,11 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
     }
     if (info && info.kind === 'external-change') {
       if (typeof info.html === 'string') onFrame(info.html, info.etag, seq);
-      else requestRepair({ kind: 'notice', seq });
+      else refetch('notice', seq, info.etag);
       return;
     }
     if (typeof data.msg === 'string' && data.msg.endsWith('changed on disk outside this tab')) {
-      requestRepair({ kind: 'notice', seq });
+      refetch('notice', seq);
     }
   }
 
@@ -440,7 +468,7 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
     }
     if (typeof data.html !== 'string') {
       // A stamp with no document proves nothing about these bytes: refetch instead.
-      if (stampOf(data.etag)) requestRepair({ kind: 'notice', seq });
+      if (stampOf(data.etag)) refetch('notice', seq, data.etag);
       else report('recoverable', { reason: 'bad-frame', seq });
       return;
     }
@@ -460,7 +488,7 @@ export function createSavedStream({ documentURL, servedEtag = null, represented 
     const seq = seqOf(data.seq);
     if (seq !== null && seq > watermark) watermark = seq;
     if (data.resync === true) {
-      requestRepair({ kind: 'resync', seq });
+      refetch('resync', seq);
       return;
     }
     if (data.startup === true) requestRepair({ kind: 'startup', seq: null });

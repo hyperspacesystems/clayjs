@@ -12,11 +12,15 @@ import { jest } from "@jest/globals";
  *     covered replay floor rather than an ordering of saved versions;
  *   - a GET invalidated by something arriving while it was in flight is discarded
  *     and reissued at the latest watermark, but only twice: a steady writer makes
- *     every read overlap a frame, so the third body is applied instead of dropped;
+ *     every read overlap a frame, so the third body is applied instead of dropped,
+ *     unless a frame applied while it was read, which a body never replaces;
  *   - while a fetched body's version is unconfirmed by any frame, a frame carrying
  *     another stamp refetches instead of overwriting bytes that may already be
  *     newer; a frame that names the body's own stamp establishes the match and
  *     direct application resumes;
+ *   - the frame or notice that asked for a body names it too, so a body carrying
+ *     that stamp resumes direct application at once, while a resync, a restart and
+ *     the startup check name nothing;
  *   - a host that stamps neither the frame nor the response is ordered by the
  *     stream's sequence alone, so its frames apply directly and never rewind;
  *   - a failed GET advances nothing, so a later valid replay is still applied;
@@ -198,38 +202,69 @@ test("a slow repair followed by a frame is discarded and reissued at the latest 
   handle.stop();
 });
 
-test("a repair superseded twice applies the next body instead of discarding it again", async () => {
+test("a body read while a frame applied is never laid over that frame, however often it happens", async () => {
   const queue = [];
   docSequencer = () => {
     const next = deferredDoc();
     queue.push(next);
     return next.promise;
   };
-  const { handle, snapshots, statuses, source } = await startTransport();
+  const { handle, snapshots, source } = await startTransport();
 
   source.dispatchEvent(cursorEvent({ seq: 7, resync: true }));
   await tick();
 
+  // Three bodies in a row are read while a frame lands and applies. Each frame is a
+  // whole file the body may be older than, so no body replaces one, and after the
+  // third the reader stops asking: the stream is feeding it.
   let seq = 10;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     expect(docCalls()).toHaveLength(attempt + 1);
     source.onmessage(frame({ seq: ++seq, html: served(`disk-${seq}`, `<p>${seq}</p>`), etag: `disk-${seq}` }));
     queue.at(-1).release("disk-stale", "<p>stale</p>");
     await settle();
   }
 
-  // Two bodies in a row were discarded because a frame landed while each was read.
-  // A steady writer never lets one arrive over an idle stream, so the third body is
-  // applied at the latest watermark instead of being dropped.
   expect(docCalls()).toHaveLength(3);
-  source.onmessage(frame({ seq: ++seq, html: served(`disk-${seq}`, `<p>${seq}</p>`), etag: `disk-${seq}` }));
-  queue.at(-1).release("disk-stale", "<p>stale</p>");
-  await settle();
+  expect(snapshots.map((candidate) => candidate.etag)).toEqual(["disk-11", "disk-12", "disk-13"]);
+  expect(handle.represented.etag).toBe("disk-13");
 
-  expect(docCalls()).toHaveLength(3);
-  expect(snapshots.map((candidate) => candidate.etag)).toEqual(["disk-11", "disk-12", "disk-13", "disk-stale"]);
-  expect(snapshots.at(-1)).toEqual({ bytes: served("disk-stale", "<p>stale</p>"), etag: "disk-stale", seq: 13 });
-  expect(statuses.filter((status) => status.reason === "repair-superseded")).toHaveLength(0);
+  handle.stop();
+});
+
+test("a reader whose frames only ask for repairs applies the third body instead of starving", async () => {
+  const { handle, snapshots, source } = await startTransport();
+
+  // A resync leaves the reader on a body no frame has named, so a frame naming
+  // another stamp asks for a GET instead of applying.
+  source.dispatchEvent(cursorEvent({ seq: 7, resync: true }));
+  await settle();
+  expect(snapshots.map((candidate) => candidate.etag)).toEqual(["disk-C"]);
+
+  const queue = [];
+  docSequencer = () => {
+    const next = deferredDoc();
+    queue.push(next);
+    return next.promise;
+  };
+  let seq = 10;
+  const land = () =>
+    source.onmessage(frame({ seq: ++seq, html: served(`disk-${seq}`, `<p>${seq}</p>`), etag: `disk-${seq}` }));
+
+  // Under a steady writer every body is read while another frame lands.
+  land();
+  await tick();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    expect(docCalls()).toHaveLength(attempt + 2);
+    land();
+    queue.at(-1).release("disk-fetched", "<p>fetched</p>");
+    await settle();
+  }
+
+  // The first two bodies were discarded and the third applied. The frame that landed
+  // while it was read still gets a GET of its own.
+  expect(snapshots.map((candidate) => candidate.etag)).toEqual(["disk-C", "disk-fetched"]);
+  expect(docCalls()).toHaveLength(5);
 
   handle.stop();
 });
@@ -253,14 +288,118 @@ test("a queued replay does not overwrite a newer repair, and a matching stamp re
   expect(docCalls()).toHaveLength(2);
   expect(snapshots.at(-1)).toEqual({ bytes: served("disk-D", '<p id="v">D</p>'), etag: "disk-D", seq: 9 });
 
+  // That body ran ahead of the frame that asked for it, so it is still unplaced:
+  // the next queued version refetches too instead of replacing it.
+  source.onmessage(frame({ seq: 10, html: served("disk-C", '<p id="v">C</p>'), etag: "disk-C" }));
+  await settle();
+  expect(docCalls()).toHaveLength(3);
+  expect(snapshots.map((candidate) => candidate.etag)).toEqual(["disk-B", "disk-C", "disk-D", "disk-D"]);
+
   // A frame naming the fetched body's own stamp proves the stream is at that
   // version, so direct application resumes with no further GET.
   const bytes = served("disk-D", '<p id="v">D again</p>');
-  source.onmessage(frame({ seq: 10, html: bytes, etag: "disk-D" }));
+  source.onmessage(frame({ seq: 11, html: bytes, etag: "disk-D" }));
   await settle();
 
+  expect(docCalls()).toHaveLength(3);
+  expect(snapshots.at(-1)).toEqual({ bytes, etag: "disk-D", seq: 11 });
+
+  handle.stop();
+});
+
+test.each([
+  ["a full frame", { seq: 9, html: served("disk-D", '<p id="v">D</p>'), etag: "disk-D" }],
+  ["an ETag notice with no document", { seq: 9, etag: "disk-D" }],
+  [
+    "an external-change notification with no HTML",
+    { type: "notification", seq: 9, data: { kind: "external-change", etag: "disk-D" } },
+  ],
+])("a body carrying the stamp that %s named resumes direct application", async (name, asking) => {
+  // A stamped page on a host that replays nothing: the startup check finds the same
+  // file, and no frame will ever name the stamp this reader started from.
+  docSequencer = docResponse("disk-A", '<p id="v">A</p>');
+  const { handle, snapshots, source } = await startTransport({ servedEtag: "disk-A" });
+  await settle();
+  expect(docCalls()).toHaveLength(1);
+
+  // The stream names disk-D and the served file carries that stamp, so this body is
+  // the version the stream stands at.
+  docSequencer = docResponse("disk-D", '<p id="v">D</p>');
+  source.onmessage(frame(asking));
+  await settle();
   expect(docCalls()).toHaveLength(2);
-  expect(snapshots.at(-1)).toEqual({ bytes, etag: "disk-D", seq: 10 });
+  expect(snapshots.at(-1)).toEqual({ bytes: served("disk-D", '<p id="v">D</p>'), etag: "disk-D", seq: 9 });
+
+  // Every later save applies straight from the stream, with no further GET.
+  docSequencer = docResponse("disk-Z", '<p id="v">Z</p>');
+  for (const [seq, stamp] of [[10, "disk-E"], [11, "disk-F"]]) {
+    const bytes = served(stamp, `<p id="v">${stamp}</p>`);
+    source.onmessage(frame({ seq, html: bytes, etag: stamp }));
+    await settle();
+    expect(snapshots.at(-1)).toEqual({ bytes, etag: stamp, seq });
+  }
+  expect(docCalls()).toHaveLength(2);
+
+  handle.stop();
+});
+
+test.each([
+  ["a resync", (source) => source.dispatchEvent(cursorEvent({ seq: 8, resync: true }))],
+  [
+    "an external-change notification with no HTML and no stamp",
+    (source) => source.onmessage(frame({ type: "notification", seq: 8, data: { kind: "external-change" } })),
+  ],
+  [
+    "the fixed legacy disk message",
+    (source) => source.onmessage(frame({ type: "notification", seq: 8, msg: "index.html changed on disk outside this tab" })),
+  ],
+])("%s names no version, so its body stays unplaced even when it carries an earlier frame's stamp", async (name, say) => {
+  const { handle, snapshots, source } = await startTransport();
+
+  source.onmessage(frame({ seq: 4, html: served("disk-B", '<p id="v">B</p>'), etag: "disk-B" }));
+  expect(snapshots).toHaveLength(1);
+
+  // The stream says the file moved and does not say where to. The file the host
+  // serves is still disk-B, but that no longer places it on the stream.
+  docSequencer = docResponse("disk-B", '<p id="v">B</p>');
+  say(source);
+  await settle();
+  expect(docCalls()).toHaveLength(1);
+
+  // A queued replay of an older version arrives with a higher sequence: it refetches
+  // instead of rewinding the article.
+  source.onmessage(frame({ seq: 9, html: served("disk-A", '<p id="v">A</p>'), etag: "disk-A" }));
+  await settle();
+  expect(docCalls()).toHaveLength(2);
+  expect(snapshots.map((candidate) => candidate.etag)).not.toContain("disk-A");
+
+  handle.stop();
+});
+
+test("a restart forgets what the old stream named, so the startup body waits for the new stream to name it", async () => {
+  docSequencer = docResponse("disk-A", '<p id="v">A</p>');
+  const { handle, snapshots, source } = await startTransport({ servedEtag: "disk-A" });
+  await settle();
+
+  docSequencer = docResponse("disk-B", '<p id="v">B</p>');
+  source.onmessage(frame({ seq: 4, html: served("disk-B", '<p id="v">B</p>'), etag: "disk-B" }));
+  await settle();
+  expect(docCalls()).toHaveLength(2);
+  expect(handle.represented.etag).toBe("disk-B");
+
+  // The new stream's startup check finds the file the old stream named. That says
+  // nothing about what this stream will replay.
+  handle.start();
+  await handle.ready;
+  const restarted = sources.at(-1);
+  restarted.onopen();
+  await settle();
+  expect(docCalls()).toHaveLength(3);
+
+  restarted.onmessage(frame({ seq: 9, html: served("disk-A", '<p id="v">A</p>'), etag: "disk-A" }));
+  await settle();
+  expect(docCalls()).toHaveLength(4);
+  expect(snapshots.map((candidate) => candidate.etag)).not.toContain("disk-A");
 
   handle.stop();
 });
