@@ -1004,7 +1004,7 @@ In order of preference:
 
 Live sync and undo pair elements across versions by **`data-id`, then `id`**, used only when the value is unique on its side and the tag names match. Without an id, elements pair by content, which works for distinct text and fails for identical new items.
 
-- **Give every repeated item a unique `data-id` when it is created.** With ids, two people adding an item at the same place always keep both items. Without ids, items with distinct text usually both land, items with similar text ("New card", "New task") drop one into the conflict ledger, and items with identical or blank text drop one **with no ledger record**.
+- **Give every repeated item a unique `data-id` when it is created.** With ids, two people adding an item at the same place always keep both items. Without ids, two different items ("New card", "New task") both land, but two identical items, or two blank items with the same attributes, read as one item relayed back, and one is dropped **with no ledger record**.
 - **Assign fresh ids when cloning.** A duplicated `data-id` counts as no id at all. Re-id the clone and every id-carrying descendant, as the writer's duplicate command does:
 
   ```js
@@ -1406,11 +1406,17 @@ When an incoming frame (B) meets unsaved edits in this tab (A), ClayJS merges th
 | A edits a card B deleted | the card survives with A's edit |
 | A deleted a card B edited | the card comes back with B's edit; ledger record |
 | Both append an item with its own `data-id` | both land |
-| Both append an item without ids | distinct text: both land; similar text: A's item dropped, ledger record; identical or blank: one dropped, **no** record |
+| Both append an item without ids | different items: both land, in the same order in every tab; identical items, or blank items with the same attributes (read as the same item relayed back): one |
+| Both pick a different radio button, `<option>`, or active tab | One of the two picks, the same in every tab, and only one is chosen; no ledger record |
+| Both change one number, date, time, price, or phone number | one person's whole value, the same in every tab, never a mix of digits; no ledger record |
+| Both edit different words of an `alt`, `title`, `aria-label`, or `placeholder` | both kept |
+| Both change different keys of JSON in a `data-*` attribute | both kept |
+| B rebuilds a region (a list into a table) while A adds to it | B's new structure; what A added stays right after it |
 | A is typing in a focused input | its value and focus kept |
 
 More engine rules:
 
+- Indentation and line breaks between tags are layout, never an edit: a pretty-printed page merges like a compact one.
 - Text merges word by word inside a block, and formatting merges per character. Inline `<style>` text merges word by word, while a `<textarea>` merges as one value. Scripts and comments merge as whole values.
 - Matched live nodes are moved, not recreated, so listeners, focus, caret, and iframes survive. An element that matches nothing (re-keyed, or changed beyond recognition among similar siblings) is removed and inserted fresh, and listeners attached directly to it are gone. **Use delegated listeners** on `document` or a stable root.
 - A new or changed inline `<script>` in the frame runs once after the merge. Start app code with `clay.start` so a changed script replaces the running version instead of doubling its listeners ([Starting the app](https://clayjs.com/docs/guide/architecture/#starting-the-app)).
@@ -1432,6 +1438,22 @@ A `data-*` attribute that both sides change is normally a conflict: B wins and A
 ```
 
 Separate multiple attribute names with spaces. `data-id` is never merged this way, and undeclared attributes still conflict as before. The Kanban starter template uses both: labels as tokens, the card counter as a maximum.
+
+#### Turning the guesses off: `merge-literal`
+
+Three rules in the table above are guesses about what the markup means: a group of siblings where one carries a state (`checked`, `selected`, `active`, `aria-selected`, `aria-current`) is a one-of-many choice, prose attributes merge word by word, and JSON in a `data-*` attribute merges by key. When a guess is wrong for your markup (a row of toggles that may all be on), put `merge-literal` on the element or a container:
+
+```html
+<div class="toggles" merge-literal>
+  <button class="active">Bold</button><button class="active">Italic</button>
+</div>
+```
+
+With no value it turns off every guess inside. A list turns off only the named ones: `merge-literal="one-of-many"`, `merge-literal="json words"`. Radio buttons that share a `name` stay one-of-many either way, since HTML allows only one checked.
+
+#### When a merge looks wrong
+
+After every merge the engine counts the words, elements, attributes, and choices on each side and checks the result against them. It never changes the page. When the count says something was lost or doubled, the console shows one warning per page load that starts with `[LiveSync] A merge may have lost or doubled content`, with counts only. `event.detail.report.check` on `clay:sync-applied` holds the same result: `{ ok, failures: [{ kind, what, count }] }`. Repeated items with their own `data-id` avoid most of the shapes that trigger it.
 
 ### 6.3 Regions and JSON under sync
 
