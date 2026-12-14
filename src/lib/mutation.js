@@ -148,7 +148,7 @@ function isLibraryRootAttr(record) {
 }
 
 // Whether the page holds an ephemeral:children element, found again only when a batch
-// adds or removes elements or changes the marker: a page-wide query on every batch would
+// adds or removes elements or changes the marker: a query over the whole page on every batch would
 // walk a 19,000 cell sheet on each cell write.
 let hostsKnown = false;
 let hostsPresent = false;
