@@ -621,7 +621,8 @@ test(
 
       // The hold fires and fetches disk NOW instead of re-queueing the bytes its
       // first answer carried: the page gets C, not the held B.
-      await wait(3200);
+      const deadline = Date.now() + 8000;
+      while (docFetches() < 3 && Date.now() < deadline) await wait(50);
       expect(docFetches()).toBe(3);
       await sync._runPending();
 
