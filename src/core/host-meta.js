@@ -325,7 +325,7 @@ async function fetchMeta() {
     const res = await fetch(hostUrl(path), {
       method: "GET",
       credentials,
-      headers: { "Document-URL": window.location.href },
+      headers: { "Document-URL": window.location.href, "Agent-Action-Version": "1" },
       cache: "no-store",
       // A redirect is not an answer (§5), and following one would send the
       // Document-URL header somewhere this host did not choose.

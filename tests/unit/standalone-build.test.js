@@ -102,8 +102,10 @@ test("carries the core, every plugin and every satellite", () => {
   // 9.43 MB for M3b's analytics plugin and the standalone analytics.js (2026-12-08, 9,429,916
   // measured on the box), then to 9.46 MB for M3's critical-review fixes combined with Lane B's
   // headless-services host action (2026-12-09, 9,446,163 measured), then to 9.47 MB for asking a
-  // host that owns the Edit switch (framed hosts, 2026-12-12, 9,460,688 measured).
-  expect(bundle.length).toBeLessThan(9_470_000);
+  // host that owns the Edit switch (framed hosts, 2026-12-12, 9,460,688 measured),
+  // then to 9.56 MB for Remote Send's agent action passkey step and status polling on top of
+  // framed hosts (2026-12-13, 9,552,127 measured).
+  expect(bundle.length).toBeLessThan(9_560_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

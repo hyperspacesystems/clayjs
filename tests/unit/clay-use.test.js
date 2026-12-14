@@ -191,3 +191,35 @@ test("agent offers notify, bound and the host's label, with no list", async () =
   expect(typeof agent.notify).toBe("function");
   expect("list" in agent).toBe(false);
 });
+
+// Guards: a page opened before HTML Clay uploads the link still finds the agent
+// action, because the boot answer is asked again. Bug that fails it: a memoized
+// host answer with no agent action kept for the whole page.
+test("agent is found when the link appears after the page booted", async () => {
+  jest.resetModules();
+  const boot = { spec: 1, extensions: [] };
+  const linked = {
+    spec: 1,
+    extensions: [],
+    document: { actions: { agent: { post: location.origin + "/_/agent/tok", label: "Claude Code" } } },
+  };
+  let calls = 0;
+  global.fetch = jest.fn(async () => {
+    calls += 1;
+    return { ok: true, text: async () => JSON.stringify(calls === 1 ? boot : linked) };
+  });
+  const { hostMeta } = await import("../../src/core/host-meta.js");
+  await hostMeta();
+  const { use } = await import("../../src/core/use.js");
+
+  const agent = await use("agent");
+
+  expect(agent && agent.bound).toBe(true);
+  expect(global.fetch).toHaveBeenCalledTimes(2);
+});
+
+test("agent is still null after asking again when the host never names it", async () => {
+  const { use } = await freshUseWithActions({ open: { post: location.origin + "/_/open/tok" } });
+  expect(await use("agent")).toBeNull();
+  expect(global.fetch).toHaveBeenCalledTimes(2);
+});
