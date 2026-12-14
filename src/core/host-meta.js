@@ -13,7 +13,7 @@
  * cost a person their save, so this never throws and never rejects.
  */
 
-import { saveToken } from "./host-attrs.js";
+import { hostRoute, hostUrl } from "./host-attrs.js";
 import { isDraftMode } from "./is-edit-mode.js";
 
 const META_PATH = "/_/meta";
@@ -266,11 +266,10 @@ export async function querySaveOutcome({ saveId, requestHash, signal } = {}) {
     if (hostMetaOutcome(meta) !== 'ok' || !meta.extensions.includes('save-history')) return null;
     if (controller.signal.aborted) return null;
 
-    const token = saveToken();
-    const path = token ? `${META_PATH}/${token}` : META_PATH;
-    const res = await fetch(new URL(path, window.location.origin).href, {
+    const { path, credentials } = hostRoute(META_PATH);
+    const res = await fetch(hostUrl(path), {
       method: 'GET',
-      credentials: token ? 'omit' : 'same-origin',
+      credentials,
       headers: {
         'Document-URL': window.location.href,
         'Save-ID': saveId,
@@ -312,24 +311,20 @@ async function fetchMeta() {
   // A file opened from disk has no host to ask, and fetch would only throw.
   if (!/^https?:$/.test(window.location.protocol)) return settle("none", bareHost(), asked, order);
 
-  const token = saveToken();
   // A host that mints tokens answers discovery per token, because on a sandboxed
   // document the token is the only identity there is: the browser gives it an
   // opaque origin, so it holds no cookie and gets the answer any stranger would.
   // Without this the `document` block, which carries whether this person may
   // upload and how large a file the host takes, is unreachable on exactly the
   // hosts that mint tokens.
-  const path = token ? `${META_PATH}/${token}` : META_PATH;
+  const { path, credentials } = hostRoute(META_PATH);
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), META_TIMEOUT_MS);
   try {
-    const res = await fetch(new URL(path, window.location.origin).href, {
+    const res = await fetch(hostUrl(path), {
       method: "GET",
-      // Same rule as the save lane. The token IS the credential, and a host that
-      // mints per-document tokens must never send Access-Control-Allow-Credentials
-      // back, so asking for cookies gets the answer blocked before it is read.
-      credentials: token ? "omit" : "same-origin",
+      credentials,
       headers: { "Document-URL": window.location.href },
       cache: "no-store",
       // A redirect is not an answer (§5), and following one would send the

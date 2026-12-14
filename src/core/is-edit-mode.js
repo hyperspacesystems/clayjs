@@ -1,6 +1,6 @@
 import cookie from "../lib/cookie.js";
 import query from "../lib/query.js";
-import { hasSaveToken, servedStaleToken, servedSiteVisibility } from "./host-attrs.js";
+import { hasSaveToken, servedStaleToken, servedSiteVisibility, servedHostMode } from "./host-attrs.js";
 import { draftEligible } from "./draft-mode.js";
 import { takeReceipt } from "./mode-receipt.js";
 
@@ -58,6 +58,13 @@ const ownerCookie = Boolean(cookie.get("isAdminOfCurrentResource"));
 // ?editmode=true nobody at the keyboard asked, so viewonly and a stale host still refuse.
 const documentChooses = query.editmode === "document";
 
+// Spec section 9: a host whose host-mode element names this load's mode owns the Edit
+// switch and has said this person may edit the file in some mode. Its frame's own
+// ?editmode= is the host's to set and is not read, because the element is the explicit
+// statement. Only what the file itself declares (viewonly, a stale token, a global that
+// turns editing off) still refuses.
+const hostNamesMode = servedHostMode === "edit" || servedHostMode === "view";
+
 const isDraftMode =
   draftCandidate &&
   query.editmode !== "false" &&
@@ -65,14 +72,17 @@ const isDraftMode =
   !isViewOnlyDocument &&
   !servedStaleToken() &&
   forcedEditMode == null &&
-  !hasSaveToken();
+  !hasSaveToken() &&
+  !hostNamesMode;
 
 const receipt = typeof window !== "undefined" ? takeReceipt() : null;
 const opensInEdit =
   typeof document !== "undefined" && document.documentElement.getAttribute("opens-in") === "edit";
 
 // May this person edit here? The old rule, read as permission.
-const hostCanEdit = documentChooses
+const hostCanEdit = hostNamesMode
+  ? !isViewOnlyDocument && !servedStaleToken() && forcedEditMode !== false
+  : documentChooses
   ? !isViewOnlyDocument && !servedStaleToken() && forcedEditMode !== false
   : query.editmode
   ? query.editmode === "true" || (!isViewOnlyDocument && !servedStaleToken() && (forcedEditMode ?? (hasSaveToken() || ownerCookie)))
@@ -87,7 +97,7 @@ const keptCanEdit =
 const hintCanEdit = hostCanEdit || keptCanEdit;
 // What the document or the URL itself rules out; a host's yes never overrides these.
 const authoredRestriction = isDraftMode || servedStaleToken() || forcedEditMode === false ||
-  query.editmode === "false" || (isViewOnlyDocument && query.editmode !== "true");
+  (!hostNamesMode && query.editmode === "false") || (isViewOnlyDocument && (hostNamesMode || query.editmode !== "true"));
 let canEdit = hintCanEdit;
 // The host's own answer as it stands, true or false, and null while it has said nothing
 // either way. Kept beside canEdit because it is the same answer read for a different
@@ -116,7 +126,10 @@ export function learnedHostWritable() {
 // A receipt the page left on its own hide records where the tab happened to be, not a
 // choice, so a tool page that now declares opens-in="edit" still opens editing. A switch
 // the person made leaves an internal receipt, and that one is kept.
-const startsEditing = receipt
+// A host that names the mode outranks every preference here, never a restriction.
+const startsEditing = hostNamesMode
+  ? servedHostMode === "edit"
+  : receipt
   ? receipt.mode === "edit" || (opensInEdit && !receipt.internal)
   : query.editmode && !documentChooses
     ? query.editmode === "true"

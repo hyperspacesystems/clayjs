@@ -90,7 +90,7 @@ export function startUnsavedReports(isUnsaved, hostMeta, hostMetaOutcome, saveTo
     }
   }
 
-  // Pinned to the page's own origin, as saves are (save-core.js resolveSaveUrl): a
+  // Pinned to the page's own origin, as saves are (host-attrs.js hostUrl): a
   // `<base href>` elsewhere would otherwise carry the token to the origin it names.
   function post(unsaved, { keepalive = false, frozen = false } = {}) {
     const token = saveToken();

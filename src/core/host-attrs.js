@@ -4,7 +4,9 @@
  * These are ephemeral: the host injects them into the response and strips them
  * back out of whatever the client saves, so they never reach disk. clayjs only
  * ever reads them, and reads them here so the two spellings of the save token
- * cannot drift between the edit-mode ladder and the save lane.
+ * cannot drift between the edit-mode ladder and the save lane. The route and URL a
+ * request to the host takes follow from the token, so they live here too: every page
+ * load already fetches this module, and a module of their own was one more request.
  */
 
 import { SAVE_TOKEN_ATTRS, LEGACY_SAVE_TOKEN_ATTRS } from "../lib/root-attrs.js";
@@ -32,6 +34,19 @@ export const servedSiteVisibility = (() => {
   if (typeof document === "undefined") return null;
   const value = document.documentElement.getAttribute("sitevisibility");
   return SITE_VISIBILITIES.has(value) ? value : null;
+})();
+
+// Spec section 9, host-owned mode: the element a host serves when it owns this page's
+// Edit switch, captured ONCE for the same reason as the two values above. "edit" or
+// "view" names the mode this load starts in, "page" is an element that names none, and
+// null is no element. Only the marked element counts: an author's unmarked meta would be
+// saved into the file, and a host never writes its own element there.
+export const servedHostMode = (() => {
+  if (typeof document === "undefined") return null;
+  const meta = document.querySelector('head > meta[name="host-mode"][no-snapshot]');
+  if (!meta) return null;
+  const content = meta.getAttribute("content");
+  return content === "edit" || content === "view" ? content : "page";
 })();
 
 let warnedAboutLegacyToken = false;
@@ -108,4 +123,24 @@ export function servedStaleToken() {
   return LEGACY_SAVE_TOKEN_ATTRS.some(
     (attr) => document.documentElement.getAttribute(attr)
   );
+}
+
+// The route a request to the host goes to, and its credentials. A host that mints a save
+// token answers on the token's own route with the token as the credential and never allows
+// credentials, so such a request asks for no cookies.
+export function hostRoute(base) {
+  const token = saveToken();
+  return token
+    ? { path: `${base}/${token}`, credentials: "omit" }
+    : { path: base, credentials: "same-origin" };
+}
+
+// The absolute URL of a host route, pinned to the page's real origin so a <base href> the
+// file sets cannot send a save, or the token in its path, to another origin. On a file://
+// page or in a sandboxed frame without allow-same-origin the origin is "null", and the
+// bare path is right: such a frame's host answers on the page's own address.
+export function hostUrl(path) {
+  const origin = window.location.origin;
+  if (!origin || origin === "null") return path;
+  return new URL(path, origin).href;
 }

@@ -3,6 +3,7 @@
 // (it's the way IN), and setPageTypeOnPageLoad marks <html> in either mode.
 import { canEdit, isDraftMode, isEditMode, isOwner, mode, modeState, registerModeParticipant } from "./is-edit-mode.js";
 import { writeReceipt } from "./mode-receipt.js";
+import { servedHostMode } from "./host-attrs.js";
 import onDomReady from "../lib/dom-ready.js";
 
 let leaving = false;
@@ -70,26 +71,48 @@ export async function setMode(next) {
 }
 
 async function request(next) {
-  // In a workspace frame the shell owns the frame and decides permission, so a mode change
-  // is its reload, not ours: hand it over before anything local starts. Only a shell that
-  // does not take part ("host-unsupported") leaves the switch to this document.
-  const host = typeof window !== "undefined" ? window.clay?._requestHostMode : undefined;
-  if (typeof host === "function" && next !== mode) {
-    let answer;
-    try {
-      answer = await host(next);
-    } catch {
-      return { ok: false, mode, code: "host-failed" };
-    }
-    if (answer?.reason !== "host-unsupported") {
-      if (!answer?.ok) return { ok: false, mode, code: answer?.reason || "host-refused" };
-      leaving = true;
-      return { ok: true, mode: next, changed: true, reloading: true };
-    }
+  // A host that owns the frame owns the switch, so a mode change is its new load, not
+  // ours: ask it before anything local starts. Only a host that turns out not to take
+  // part leaves the switch to this document.
+  if (next !== mode) {
+    const answer = await askHost(next);
+    if (answer) return answer;
   }
   if (next === "edit" && mode !== "edit") return enterEdit();
   if (!canEdit && !(next === "view" && mode === "edit")) return { ok: false, mode, code: "not-allowed" };
   return switchTo(next);
+}
+
+// The host is asked only when it said it owns the switch (spec section 9, the host-mode
+// element) or a Hyperclay workspace bridge installed its older hook. Leaving edit saves
+// first. The asking loads on the first switch, so a view load fetches none of it.
+async function askHost(next) {
+  const served = servedHostMode !== null;
+  if (!served && (typeof window === "undefined" || typeof window.clay?._requestHostMode !== "function")) return null;
+  if (served && mode === "edit") {
+    const refused = await saveBeforeLeaving();
+    if (refused) return refused;
+  }
+  try {
+    const { switchThroughHost } = await import("./host-mode.js");
+    return await switchThroughHost(next, mode, served, (on) => { leaving = on; });
+  } catch {
+    return { ok: false, mode, code: "host-failed" };
+  }
+}
+
+// Leaving edit saves first, and only a save that settled lets the page go.
+async function saveBeforeLeaving() {
+  let result;
+  try {
+    result = await window.clay?.save?.flush?.();
+  } catch (err) {
+    return { ok: false, mode, code: "save-failed", state: err?.state };
+  }
+  if (result && result.state && result.state !== "saved" && result.state !== "clean") {
+    return { ok: false, mode, code: "save-failed", state: result.state };
+  }
+  return null;
 }
 
 async function enterEdit() {
@@ -112,15 +135,8 @@ async function switchTo(next) {
   }
   if (next === mode) return { ok: true, mode, changed: false };
   if (mode === "edit") {
-    let result;
-    try {
-      result = await window.clay?.save?.flush?.();
-    } catch (err) {
-      return { ok: false, mode, code: "save-failed", state: err?.state };
-    }
-    if (result && result.state && result.state !== "saved" && result.state !== "clean") {
-      return { ok: false, mode, code: "save-failed", state: result.state };
-    }
+    const refused = await saveBeforeLeaving();
+    if (refused) return refused;
   }
   leaving = true;
   writeReceipt({ mode: next, canEdit, internal: true });
@@ -139,6 +155,9 @@ export const toggleEditMode = () =>
 
 function keepModeOnReload() {
   if (!canEdit || isDraftMode) return;
+  // A host that names each load's mode outranks any receipt, so one would only mislead a
+  // later load of this file on a host that does not.
+  if (servedHostMode === "edit" || servedHostMode === "view") return;
   window.addEventListener("pagehide", () => { if (!leaving) writeReceipt({ mode, canEdit, internal: false }); });
 }
 

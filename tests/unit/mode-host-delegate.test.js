@@ -1,5 +1,6 @@
 import { jest } from "@jest/globals";
 import { $, $$ } from "./helpers/editor-ui.js";
+import { modeRefusalText } from "../../src/core/mode-refusal.js";
 
 // Scenario: inside a workspace frame the shell owns the frame's URL, sandbox and
 // replacement, so a mode change from the document is the shell's reload, not the
@@ -509,7 +510,7 @@ test("the shortcut toasts what a workspace timeout means", async () => {
     press();
     await settle();
 
-    expect(toast).toHaveBeenCalledWith("The workspace didn't answer, so this page stays as it was.", "error");
+    expect(toast).toHaveBeenCalledWith(modeRefusalText({ ok: false, code: "host-timeout" }), "error");
     expect(fake.reload).not.toHaveBeenCalled();
   });
 });
@@ -524,14 +525,14 @@ test("a menu refusal says what the shell said instead of blaming the save", asyn
 
     const note = $(".clay-menu-note", "menu");
     expect(note.hidden).toBe(false);
-    expect(note.textContent).toBe("The workspace didn't answer, so this page stays as it was.");
+    expect(note.textContent).toBe(modeRefusalText({ ok: false, code: "host-timeout" }));
     expect(note.textContent).not.toBe("Couldn't save, so this page stays in edit mode.");
     expect(fake.reload).not.toHaveBeenCalled();
   });
 });
 
 test("a menu refusal with an unknown code falls back to a general message", async () => {
-  const hook = jest.fn(async () => ({ ok: false, reason: "host-refused" }));
+  const hook = jest.fn(async () => ({ ok: false, reason: "out-of-cheese" }));
   await bootMenu({ hook });
 
   await withFakeLocation(async () => {

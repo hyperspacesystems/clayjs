@@ -301,7 +301,7 @@ ClayJS runs in the page, while a **host** serves the file and accepts saves. The
 - **HTML Clay**, the desktop app that makes `.htmlclay` files open and save like documents. Single user, local disk.
 - **Hyperclay Local**, the desktop sync client. Local folder, device sync to hyperclay.com.
 - **hyperclay.com**, hosted files with accounts, teams, share links, presence, and version history.
-- **Any server** that implements `POST /_/save` (and optionally `/_/meta`, `/_/sync`, `/_/upload`). A plain static server or a file opened from disk can view the file but cannot save it.
+- **Any server** that implements `POST /_/save` (and optionally `/_/meta`, `/_/sync`, `/_/upload`), or a host that answers those routes inside the page it shows the HTML file in. A plain static server or a file opened from disk can view the file but cannot save it.
 
 [Hosts, assets and privacy](https://clayjs.com/docs/guide/hosts/) covers what each host adds.
 
@@ -519,11 +519,12 @@ Permission alone does not open edit. An owner on hyperclay.com opens in view, wi
 
 The mode this tab starts in is decided once, in this order:
 
-1. **Draft mode**, on a page that opted in ([Free HTML files for visitors](https://clayjs.com/docs/guide/free-documents/)). The visitor gets the editing UI, and their work stays in their own browser. `?editmode=false`, a `viewonly` attribute, a stale token, `window.clayEditMode`, or a save token all turn draft mode off. Only the owner cookie plus `?editmode=true` edits the original. On a `viewonly` file or one with a stale token, `?editmode=true` is plain edit mode as usual ([The mode ladder](https://clayjs.com/docs/guide/free-documents/#the-mode-ladder)).
-2. **The reload receipt.** A deliberate switch writes `sessionStorage` entry `clay:doc:<pathname>:mode-receipt` just before it reloads. Boot reads it once and removes it, accepts it only within 30 seconds and only for a reload of the same path, and then starts the tab in the mode it names. A tab that can edit also leaves a receipt when the page is hidden, and boot accepts it only for a browser reload, so reloading an editing tab comes back in edit. On a page that declares `<html opens-in="edit">`, that hide receipt never keeps a tab in view, so adding the attribute takes effect on the next reload; a deliberate switch to view still does. A receipt keeps a reload in the same tab, not a lasting preference.
-3. **`?editmode=`.** Only the literal `true` asks for edit.
-4. **`window.clayEditMode === true`** or `<html opens-in="edit">`.
-5. **Otherwise** the tab starts in view.
+1. **A host that owns the Edit switch.** Some hosts show the HTML file in a frame inside their own page and keep the Edit switch for themselves. Such a host serves `<meta name="host-mode" content="edit" no-snapshot>` (or `content="view"`) at the top of the head ([the specification](https://htmlfileapp.com), section 9, "Host-owned mode"). The tab starts in the mode it names, above every rung below, and the element also turns draft mode off. Only what the HTML file itself declares still wins: `<html viewonly>`, a stale token, or `window.clayEditMode = false`. An element whose `content` is empty names no mode, so the rest of this list decides, and only switching goes through the host ([Switching modes](https://clayjs.com/docs/guide/edit-mode/#switching-modes-clay-setmode)). An element without `no-snapshot` is the HTML file's own content and is ignored.
+2. **Draft mode**, on a page that opted in ([Free HTML files for visitors](https://clayjs.com/docs/guide/free-documents/)). The visitor gets the editing UI, and their work stays in their own browser. `?editmode=false`, a `viewonly` attribute, a stale token, `window.clayEditMode`, or a save token all turn draft mode off. Only the owner cookie plus `?editmode=true` edits the original. On a `viewonly` file or one with a stale token, `?editmode=true` is plain edit mode as usual ([The mode ladder](https://clayjs.com/docs/guide/free-documents/#the-mode-ladder)).
+3. **The reload receipt.** A deliberate switch writes `sessionStorage` entry `clay:doc:<pathname>:mode-receipt` just before it reloads. Boot reads it once and removes it, accepts it only within 30 seconds and only for a reload of the same path, and then starts the tab in the mode it names. A tab that can edit also leaves a receipt when the page is hidden, and boot accepts it only for a browser reload, so reloading an editing tab comes back in edit. On a page that declares `<html opens-in="edit">`, that hide receipt never keeps a tab in view, so adding the attribute takes effect on the next reload; a deliberate switch to view still does. A receipt keeps a reload in the same tab, not a lasting preference.
+4. **`?editmode=`.** Only the literal `true` asks for edit.
+5. **`window.clayEditMode === true`** or `<html opens-in="edit">`.
+6. **Otherwise** the tab starts in view.
 
 Nothing else opens edit, including a page whose own script makes text editable. An editor library such as OverType or CodeMirror, a `persist` field, and `contenteditable` set by your code all accept typing in view mode, and none of that typing is saved, because the save path runs only in edit. A tool page that must be editable the moment it opens, such as a journal or a notes pad, declares `<html opens-in="edit">`. Every other file needs a way into edit: the `menu` plugin, or a control that calls `clay.setMode("edit")`.
 
@@ -531,7 +532,7 @@ When someone who can edit types into a page in view anyway, ClayJS shows a notic
 
 `<html viewonly>` in the file forces view mode. So does a response carrying only the pre-1.9.0 token `htmlclaytoken` (an out-of-date HTML Clay, which also shows an update bar).
 
-`clay.canEdit` follows its own ladder: `?editmode=` first, then `viewonly` and a stale token, which take edit off the table, then `window.clayEditMode`, then a save token or the owner cookie.
+`clay.canEdit` follows its own ladder. A `host-mode` element that names a mode grants it unless the HTML file rules it out, and then nothing else in this ladder is read. Otherwise `?editmode=` comes first, then `viewonly` and a stale token, which take edit off the table, then `window.clayEditMode`, then a save token or the owner cookie.
 
 `clay.isOwner` reflects the cookie alone. On HTML Clay, an editable page has `isOwner === false`. Use `clay.canEdit` for whether a person may edit, and `clay.mode` for whether this tab is editing.
 
@@ -543,16 +544,19 @@ Three answers:
 
 - `{ ok: true, mode, changed }`: the switch committed. `changed` is `false` when the tab was already in that mode.
 - `{ ok: true, mode, changed: true, reloading: true }`: a reload is on its way.
-- `{ ok: false, mode, code }`: it refused, and `mode` is still the committed one.
+- `{ ok: false, mode, code }`: it refused, and `mode` is still the committed one. When a host that owns the Edit switch refused and said why, the answer also carries `message`, the host's own words.
 
 The refusal codes:
 
-- `busy`: another switch to the other mode is already running.
+- `busy`: another switch to the other mode is already running, here or in the host that owns the Edit switch.
 - `not-allowed`: this person may not edit, or the page is in draft mode.
 - `permission-denied`: the host answered that this caller may not write the HTML file.
-- `cancelled`: the page's address changed while the host answered.
-- `host-failed`: the workspace shell threw instead of answering.
-- `host-refused`: the workspace shell answered without success.
+- `cancelled`: the page's address changed while the host answered, or the person declined in the host's own interface.
+- `forbidden`: the host that owns the Edit switch will not let this person switch, or wants the switch to come from their own click.
+- `unauthorized`: the host that owns the Edit switch wants this person to sign in first.
+- `host-timeout`: the host that owns the Edit switch did not answer within 15 seconds, or said yes and did not replace the page within 15 seconds.
+- `host-failed`: the host that owns the Edit switch could not be reached, or a workspace shell threw instead of answering.
+- `host-refused`: the host refused without a code of its own.
 - `save-failed`: the save before leaving edit failed or did not settle as saved.
 - `pending-input`: text or a composition is still uncommitted in the page.
 - `conflict`: the file has an unresolved save conflict.
@@ -562,7 +566,7 @@ The refusal codes:
 - `load-failed`: a module the entry needed failed to import.
 - `unsupported-plugin`: a queued entry was not a participant.
 
-An undeclared file saves, writes the receipt and reloads. A file with `<html clay-mode-switch="live">` and supported participants switches live. A workspace frame hands the change to its shell, whose reload owns it.
+An undeclared file saves, writes the receipt and reloads. A file with `<html clay-mode-switch="live">` and supported participants switches live. A page whose host serves the `host-mode` element asks the host instead, with `POST /_/mode`. It saves first when it leaves edit, and the host's new load in the other mode is the switch: `setMode` changes nothing itself, and answers `reloading: true` as the page goes. A page the host has not replaced 15 seconds after its yes stays as it was, and `setMode` answers `host-timeout`. A host that answers `host-unsupported`, `404` or `405` leaves the switch to the page. A Hyperclay workspace frame serves an empty element and answers the route, and older ClayJS copies reach the same switch through a private hook.
 
 Draft mode always answers `not-allowed`: a draft stays local.
 
@@ -2642,6 +2646,10 @@ Hyperclay Local and HTML Clay each bundle one exact, published ClayJS release, c
 
 Why the whole release and not a boot closure: a sap page loads much of its code late. A Kanban board loaded with `plugins=sortable,people,upload,sync,visitor-drafts,unsent,menu` boots with a few dozen modules. It then asks for `derive`, the merge engine, SortableJS on the first drag and the live-sync modules as they are needed, about 116 release paths in all. None of those appear in what the page requests at boot, so a host that served only the boot graph would break on the first drag with the network off. ClayJS's cross-host contract test opens that real board in both local hosts and requests every one of those paths through the host.
 
+### 9.7 Hosts that show the HTML file in their own frame
+
+Some hosts show the HTML file in a frame inside their own page, answer `/_/save` and `/_/meta` there through a script they serve into the frame, and keep the Edit switch for themselves. ClayJS needs nothing extra on such a host. It sends its saves, discovery and mode requests through the page's `fetch`, so the host's script answers them, and it reads the host's `host-mode` element to learn that the host owns the switch ([How the mode is decided](https://clayjs.com/docs/guide/edit-mode/#how-the-mode-is-decided)). The host's script and element carry `no-snapshot`, so neither reaches the saved HTML file. The rules such a host follows are in [the specification](https://htmlfileapp.com), section 4, "Answering in the page", and section 9, "Host-owned mode".
+
 ---
 
 ## 10. What ClayJS does not do
@@ -2806,6 +2814,7 @@ The rung is where a free HTML file lives, so the details matter:
 - `?editmode=true` edits the original **only with the owner cookie**, and only on a page that draft mode would otherwise claim. A query parameter on its own never grants writes to the host: an anonymous visitor with `?editmode=true` stays in draft mode.
 - The owner cookie alone is not enough either. The signed in owner gets the same draft as everyone else until they open the page with `?editmode=true`, and the owner chip ([The download prompt and the intro area](https://clayjs.com/docs/guide/free-documents/#the-download-prompt-and-the-intro-area)) is their way there.
 - `viewonly`, a stale token, `window.clayEditMode` or a `savetoken` the host stamped on `<html>` all turn draft mode off. The first two leave it in view mode. `window.clayEditMode = true` starts the load in edit mode against the host, and a `savetoken` grants permission, so the page opens in view and `clay.setMode("edit")` edits the original. The host still decides who may write ([How the mode is decided](https://clayjs.com/docs/guide/edit-mode/#how-the-mode-is-decided)). On a `viewonly` file or one with a stale token, `?editmode=true` is not draft mode either: it is the same edit mode as before, saving to a host that refuses the write.
+- A `host-mode` element that names a mode turns draft mode off as well, because the host that serves it has said this person may edit the original ([How the mode is decided](https://clayjs.com/docs/guide/edit-mode/#how-the-mode-is-decided)).
 - Draft mode needs all four of the plugin name in `plugins=`, a valid slot, an `http:` or `https:` page and an `api` rules tag. That tag also has to carry `data-rules-version="1"` or `"2"` and hold JSON that parses; any other version or unreadable JSON leaves the page out of draft mode with one console warning naming the problem. On `file:` it never applies, which is exactly why the download is a real file.
 - `<html draftmode="true">` says which mode this load is in, beside `editmode` and `pageowner` ([The root attributes](https://clayjs.com/docs/guide/edit-mode/#the-root-attributes)), and is removed from every save.
 

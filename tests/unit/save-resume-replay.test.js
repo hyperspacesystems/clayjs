@@ -95,7 +95,9 @@ test("an explicit save drained while an exit holds admission is replayed when th
     holdPosts = true;
     setText("queued-alpha");
     const first = save.savePage();
-    await sleep(0);
+    // A large page prepares in slices that yield on real time, so a busy machine needs more
+    // than one task before the save reaches the wire.
+    for (let i = 0; i < 200 && posts.length === 0; i++) await sleep(5);
     expect(posts).toHaveLength(1);
 
     setText("queued-beta");

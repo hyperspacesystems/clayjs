@@ -12,7 +12,7 @@ export { onSaveAccepted } from "./save-accepted.js";
 import { isEditMode, isDraftMode } from "./is-edit-mode.js";
 import { draftTransport } from "./draft-mode.js";
 import { consumeUserDriven, consumeExplicitSave, markUserDriven } from "../lib/user-gesture.js";
-import { saveToken } from "./host-attrs.js";
+import { hostRoute, hostUrl } from "./host-attrs.js";
 import { lastSeenEtag, conditionalSaves, recordEtag } from "./etag.js";
 import { hostMeta } from "./host-meta.js";
 import { saveSize, storedFile, knownSaveLimit, saveLimit, announceSaveSize } from "./save-size.js";
@@ -524,11 +524,10 @@ function formatConversionHeader(conversion) {
  * @returns {{url: string, options: Object}}
  */
 export function buildSaveRequest(content, userDriven, signal, saveId, etag, keepalive = false, conversionHeader = null, perSaveHeaders = true) {
-  const token = saveToken();
-  const path = token ? `${SAVE_PATH}/${token}` : SAVE_PATH;
+  const { path, credentials } = hostRoute(SAVE_PATH);
   const options = {
     method: 'POST',
-    credentials: token ? 'omit' : 'same-origin',
+    credentials,
     signal,
     headers: {
       'Document-URL': window.location.href,
@@ -582,7 +581,7 @@ export function buildSaveRequest(content, userDriven, signal, saveId, etag, keep
   // out. A keepalive body is always under 64 KB, so it never reaches the Blob path.
   if (keepalive && content.length < KEEPALIVE_MAX_BODY && new Blob([content]).size < KEEPALIVE_MAX_BODY) options.keepalive = true;
 
-  return { url: resolveSaveUrl(path), options };
+  return { url: hostUrl(path), options };
 }
 
 /**
@@ -617,31 +616,6 @@ function bodyForSave(content) {
 function stampToSend() {
   const etag = lastSeenEtag();
   return conditionalSaves() && etag ? etag : null;
-}
-
-/**
- * The absolute URL a save goes to.
- *
- * A relative path is resolved by fetch against the DOCUMENT's base URL, which
- * `<base href>` sets and the author of an HTML file app controls. Left
- * relative, a `<base href="https://elsewhere.example/">` sends the document and
- * the per-document token in the path to an origin the document picked. Pinning to
- * the real origin is the whole fix.
- *
- * The guard is not defensive noise. `window.location.origin` is the STRING "null"
- * on a file:// document, and `new URL(path, "null")` throws a TypeError, which
- * would escape synchronously here rather than becoming a failed save. Documents
- * opened from disk are a first-class case (an exported app is just a file), and
- * there is no origin to pin to and no host to save to there anyway, so the
- * relative path is both the honest answer and the one that cannot throw.
- *
- * @param {string} path - Root-relative save path
- * @returns {string}
- */
-function resolveSaveUrl(path) {
-  const origin = window.location.origin;
-  if (!origin || origin === "null") return path;
-  return new URL(path, origin).href;
 }
 
 function draftResponse(status, body) {
