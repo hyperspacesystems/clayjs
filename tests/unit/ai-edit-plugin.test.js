@@ -1582,6 +1582,35 @@ describe("with a ready ai-edit helper", () => {
       expect(handle.payload.elementHTML).not.toContain("data-edit-id");
     });
 
+    test("Ctrl+J with nothing to open and AI editing unavailable opens the page so the note is read", async () => {
+      fakeWire.helpers.mockResolvedValue([{ name: "ai-edit", state: "unavailable", note: "No AI tool is set up yet." }]);
+      clickSection(mountPage());
+      await flush();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(panel().hidden).toBe(true);
+
+      mountPlain();
+      window.getSelection().removeAllRanges();
+      const event = ctrlJ();
+      expect(event.defaultPrevented).toBe(true);
+      expect(panel().hidden).toBe(false);
+      expect(statusEl().textContent).toBe("No AI tool is set up yet.");
+    });
+
+    test("Ctrl+J with nothing to open and a ready helper leaves the key to the browser", async () => {
+      fakeWire.helpers.mockResolvedValue([{ name: "ai-edit", state: "ready" }]);
+      clickSection(mountPage());
+      await flush();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(panel().hidden).toBe(true);
+
+      mountPlain();
+      window.getSelection().removeAllRanges();
+      const event = ctrlJ();
+      expect(event.defaultPrevented).toBe(false);
+      expect(panel().hidden).toBe(true);
+    });
+
     test("the panel is one row with a pointer, and no ring when words are selected", () => {
       mountPlain();
       const text = document.querySelector("#intro").firstChild;

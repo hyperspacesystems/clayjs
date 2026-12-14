@@ -1705,8 +1705,12 @@ function wireInteractions() {
         if (node && node.nodeType !== 1) node = node.parentElement;
         target = (node && unitFrom(node)) || chipTarget;
       }
-      // Nothing to open: leave the key to the browser.
-      if (!target) return;
+      // Nothing to open: leave the key to the browser, unless the host lists AI
+      // editing as unavailable. Then the whole page opens, so the person reads why.
+      if (!target) {
+        if (helperState !== 'unavailable') return;
+        target = document.body;
+      }
       event.preventDefault();
       openPanel(target, quoteFromSelection(target));
       return;
