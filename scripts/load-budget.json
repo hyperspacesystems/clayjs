@@ -33,11 +33,11 @@
   "kanban-local.html": {
     "view": { "requests": 63, "depth": 21, "brotli": 241664, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } },
     "edit": { "requests": 104, "depth": 47, "brotli": 475136, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } },
-    "draft": { "requests": 94, "depth": 39, "brotli": 389120, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } }
+    "draft": { "requests": 94, "depth": 39, "brotli": 393216, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } }
   },
   "sheet.html": {
     "view": { "requests": 45, "depth": 22, "brotli": 225280, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
-    "edit": { "requests": 126, "depth": 48, "brotli": 548864, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
+    "edit": { "requests": 126, "depth": 48, "brotli": 552960, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
     "draft": { "requests": 106, "depth": 42, "brotli": 479232, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } }
   },
   "built": {
@@ -59,12 +59,12 @@
       "draft": { "requests": 76, "depth": 3, "brotli": 182272, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 1, "depth": 1 } }
     },
     "journal.html": {
-      "view": { "requests": 49, "depth": 3, "brotli": 116736, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 8, "depth": 2 } },
+      "view": { "requests": 49, "depth": 3, "brotli": 117760, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 8, "depth": 2 } },
       "edit": { "requests": 78, "depth": 3, "brotli": 160768, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 8, "depth": 2 } },
       "draft": { "requests": 74, "depth": 3, "brotli": 168960, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 8, "depth": 2 } }
     },
     "journal-hyperclay.html": {
-      "view": { "requests": 46, "depth": 3, "brotli": 115712, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 8, "depth": 2 } },
+      "view": { "requests": 46, "depth": 3, "brotli": 116736, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 8, "depth": 2 } },
       "edit": { "requests": 75, "depth": 3, "brotli": 159744, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 8, "depth": 2 } }
     },
     "kanban-hyperclay.html": {
@@ -74,8 +74,8 @@
     },
     "kanban-local.html": {
       "view": { "requests": 48, "depth": 3, "brotli": 123904, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } },
-      "edit": { "requests": 88, "depth": 3, "brotli": 254976, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } },
-      "draft": { "requests": 77, "depth": 3, "brotli": 238592, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } }
+      "edit": { "requests": 88, "depth": 3, "brotli": 256000, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } },
+      "draft": { "requests": 77, "depth": 3, "brotli": 239616, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } }
     },
     "sheet.html": {
       "view": { "requests": 34, "depth": 3, "brotli": 163840, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },

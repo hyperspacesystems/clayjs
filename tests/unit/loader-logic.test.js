@@ -730,3 +730,33 @@ describe("the sheet and its reader half", () => {
     warn.mockRestore();
   });
 });
+
+// A page opened from disk has no host to save into, so the demo plugin keeps its edits
+// in this browser. It is added by itself on such a page and nowhere else.
+describe("resolveModules on a page opened from disk", () => {
+  test("a file opened from disk gets the demo plugin", () => {
+    expect(resolveModules(params(), false, { fromDisk: true }).plugins).toContain("plugins/demo.js");
+  });
+
+  test("a page served by a host does not", () => {
+    expect(resolveModules(params(), false, { fromDisk: false }).plugins).not.toContain("plugins/demo.js");
+    expect(resolveModules(params(), false).plugins).not.toContain("plugins/demo.js");
+  });
+
+  test("excluding demo leaves it out on a page opened from disk", () => {
+    expect(resolveModules(params({ exclude: "demo" }), false, { fromDisk: true }).plugins)
+      .not.toContain("plugins/demo.js");
+  });
+
+  test("live sync stays off, even when the tag names it, because there is no host to sync with", () => {
+    expect(resolveModules(params({ plugins: "sync" }), true, { fromDisk: true }).plugins)
+      .not.toContain("sync/live-sync.js");
+    expect(resolveModules(params({ plugins: "sync" }), true, { fromDisk: false }).plugins)
+      .toContain("sync/live-sync.js");
+  });
+
+  test("a visitor's draft drops it, because a draft saves into its host", () => {
+    expect(resolveModules(params(), true, { fromDisk: true, isDraftMode: true }).plugins)
+      .not.toContain("plugins/demo.js");
+  });
+});

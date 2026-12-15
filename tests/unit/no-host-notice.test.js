@@ -1,18 +1,20 @@
 import { jest } from "@jest/globals";
 
 /**
- * A page with editable parts that nothing can save tells the person before they type:
- * one console line for whoever has a console open, and, where the caller asks for it,
- * a notice with somewhere to go. The host's answer is the only input, so the test
- * stubs discovery and drives each outcome.
+ * An HTML file opened from disk keeps its edits in this browser, and once the person has used
+ * it for a while a card offers HTML Clay. The host's answer and the person's clicks and keys
+ * are the inputs, so the test stubs discovery and drives events.
  */
 
 const hostMeta = jest.fn();
 const hostMetaOutcome = jest.fn();
 jest.unstable_mockModule("../../src/core/host-meta.js", () => ({ hostMeta, hostMetaOutcome }));
+const downloadHtml = jest.fn(async () => {});
+jest.unstable_mockModule("../../src/core/download.js", () => ({ documentName: () => "weekend", downloadHtml }));
 
-const noticeEl = () => document.querySelector("[data-clay-no-host]");
-const dismissButton = () => noticeEl()?.querySelector('button[aria-label="Dismiss save notice"]');
+const card = () => document.querySelector("[data-clay-offer]");
+const button = (name) => [...(card()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === name || b.getAttribute("aria-label") === name);
+const flush = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 const load = async () => {
   jest.resetModules();
@@ -24,14 +26,30 @@ const settles = (outcome) => {
   hostMetaOutcome.mockReturnValue(outcome);
 };
 
+function page() {
+  document.body.innerHTML = '<h1 editable="plain">Title</h1><p persist>Note</p><input type="checkbox" persist><ul><li data-id="a">A</li></ul>';
+  return [...document.body.querySelectorAll("h1, p, input, li")];
+}
+
+function use(targets, times) {
+  for (let i = 0; i < times; i += 1) {
+    const el = targets[i % targets.length];
+    el.dispatchEvent(new Event(i % 2 ? "keydown" : "pointerdown", { bubbles: true }));
+  }
+}
+
 beforeEach(() => {
   document.body.innerHTML = "";
+  localStorage.clear();
+  delete window.clay;
   hostMeta.mockReset();
   hostMetaOutcome.mockReset();
+  downloadHtml.mockClear();
   jest.spyOn(console, "info").mockImplementation(() => {});
 });
 
 afterEach(() => {
+  card()?.remove();
   jest.restoreAllMocks();
 });
 
@@ -77,57 +95,129 @@ test("a page that says it is not editable gets nothing to say about saving", asy
   document.documentElement.removeAttribute("viewonly");
 });
 
-test("check with show puts up one notice with both links and logs one line", async () => {
+test("the card waits until the page has been used across several parts, then offers HTML Clay", async () => {
   settles("none");
-  const { check } = await load();
+  const { check, MIN_ACTIONS, COPY } = await load();
+  const targets = page();
 
   await check({ show: true });
-
   expect(console.info).toHaveBeenCalledTimes(1);
-  const line = console.info.mock.calls[0][0];
-  expect(line.startsWith("clayjs:")).toBe(true);
-  expect(line).toContain("HTML Clay");
-  expect(line).toContain("hyperclay.com");
-  expect(document.querySelectorAll("[data-clay-no-host]").length).toBe(1);
-  expect(noticeEl().getAttribute("clay")).toBe("no-save no-watch no-snapshot");
-  expect([...noticeEl().querySelectorAll("a")].map((a) => a.href)).toEqual(["https://htmlclay.com/", "https://hyperclay.com/"]);
-  const noticeText = noticeEl().querySelector("span").textContent;
-  expect(noticeText).toContain("HTML Clay");
-  expect(noticeText).toContain("hyperclay.com");
+  expect(card()).toBeNull();
+
+  use(targets, MIN_ACTIONS - 1);
+  await flush();
+  expect(card()).toBeNull();
+
+  use(targets, 1);
+  await flush();
+  expect(card()).not.toBeNull();
+  expect(card().getAttribute("clay")).toBe("no-save no-watch no-snapshot");
+  expect(card().textContent).toContain(COPY.title);
+  expect(button(COPY.primary)).toBeTruthy();
+  expect(card().querySelector('a[href^="https://github.com/"]').textContent).toBe(COPY.footerSource);
+});
+
+test("many clicks on one spot are not use of the page", async () => {
+  const { watchUse, MIN_ACTIONS } = await load();
+  const targets = page();
+  const show = jest.fn();
+  const stop = watchUse(show);
+
+  use([targets[0]], MIN_ACTIONS * 3);
+  expect(show).not.toHaveBeenCalled();
+
+  use(targets, MIN_ACTIONS);
+  expect(show).toHaveBeenCalledTimes(1);
+  stop();
+});
+
+test("Close holds the card for three days, and Don't show again holds it for good", async () => {
+  settles("none");
+  let mod = await load();
+  const targets = page();
+  await mod.check({ show: true });
+  use(targets, mod.MIN_ACTIONS);
+  await flush();
+
+  const before = Date.now();
+  button(mod.COPY.close).click();
+  const held = JSON.parse(localStorage.getItem(mod.STATE_KEY));
+  expect(held.until).toBeGreaterThanOrEqual(before + mod.SNOOZE_MS);
+  expect(mod.offerHeld()).toBe(true);
+  expect(mod.offerHeld(held.until + 1)).toBe(false);
+
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  mod = await load();
+  await mod.check({ show: true });
+  use(targets, mod.MIN_ACTIONS * 2);
+  await flush();
+  expect(card()).toBeNull();
+
+  localStorage.clear();
+  mod = await load();
+  await mod.check({ show: true });
+  use(targets, mod.MIN_ACTIONS);
+  await flush();
+  button(mod.COPY.never).click();
+  expect(JSON.parse(localStorage.getItem(mod.STATE_KEY))).toEqual({ never: true });
+  expect(mod.offerHeld(Date.now() + 10 * mod.SNOOZE_MS)).toBe(true);
+});
+
+test("Get HTML Clay turns the card into the next step, which saves an HTML Clay file with the changes", async () => {
+  settles("none");
+  const { check, MIN_ACTIONS, COPY } = await load();
+  const targets = page();
+  const open = jest.spyOn(window, "open").mockImplementation(() => null);
+  let edited = false;
+  window.clay = { demo: { hasEdits: () => edited }, getHTML: () => "<!DOCTYPE html><html><body>edited page</body></html>" };
+  await check({ show: true });
+  use(targets, MIN_ACTIONS);
+  await flush();
+
+  button(COPY.primary).click();
+  expect(open).toHaveBeenCalledWith("https://htmlclay.com/", "_blank", "noopener");
+  expect(card().textContent).toContain(COPY.nextUnchanged);
+  expect(button(COPY.nextButtonUnchanged)).toBeTruthy();
+
+  card().remove();
+  edited = true;
+  const again = await load();
+  page();
+  await again.check({ show: true });
+  use([...document.body.querySelectorAll("h1, p, input, li")], MIN_ACTIONS);
+  await flush();
+  button(COPY.primary).click();
+  button(COPY.nextButtonChanged).click();
+  await flush();
+  expect(downloadHtml).toHaveBeenCalledWith({ html: "<!DOCTYPE html><html><body>edited page</body></html>", name: "weekend.htmlclay" });
+  expect(card().textContent).toContain(COPY.after);
+});
+
+test("older edits moved aside are offered at once, even when the card is held", async () => {
+  settles("none");
+  const { check, STATE_KEY } = await load();
+  localStorage.setItem(STATE_KEY, JSON.stringify({ never: true }));
+  const downloadEarlier = jest.fn();
+  window.clay = { demo: { movedAside: () => true, downloadEarlier } };
+  page();
 
   await check({ show: true });
+  await flush();
 
-  expect(document.querySelectorAll("[data-clay-no-host]").length).toBe(1);
-  expect(console.info).toHaveBeenCalledTimes(1);
+  expect(card()).not.toBeNull();
+  button("Download earlier edits").click();
+  expect(downloadEarlier).toHaveBeenCalledTimes(1);
 });
 
 test("a page a host answered for gets nothing, in the console or the page", async () => {
   settles("ok");
-  const { check } = await load();
+  const { check, MIN_ACTIONS } = await load();
+  const targets = page();
 
   await check({ show: true });
+  use(targets, MIN_ACTIONS * 2);
+  await flush();
 
   expect(console.info).not.toHaveBeenCalled();
-  expect(noticeEl()).toBeNull();
-});
-
-test("check with show false logs the line and puts up nothing", async () => {
-  settles("none");
-  const { check } = await load();
-
-  await check({ show: false });
-
-  expect(console.info).toHaveBeenCalledTimes(1);
-  expect(noticeEl()).toBeNull();
-});
-
-test("the notice's Dismiss button hides it", async () => {
-  settles("none");
-  const { check } = await load();
-  await check({ show: true });
-  expect(noticeEl().style.getPropertyValue("display")).not.toBe("none");
-
-  dismissButton().click();
-
-  expect(noticeEl().style.getPropertyValue("display")).toBe("none");
+  expect(card()).toBeNull();
 });

@@ -102,7 +102,8 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // derive.js imports the sapjs core only when no sap.js script took the page over.
   const hasSapJs = Boolean(document.querySelector('script[src*="sap.js"]'));
   bootPhase.holdSettle = hasSap && isEditMode;
-  const plan = resolveModules(params, isEditMode, { isDraftMode, hasSap, hasVariants, hasSite, canEdit, templateSource: templateSource() });
+  const planFacts = { isDraftMode, hasSap, hasVariants, hasSite, canEdit, templateSource: templateSource(), fromDisk: editMode.fromDisk };
+  const plan = resolveModules(params, isEditMode, planFacts);
   // Where edits land, resolved once: a visitor draft saves into its draft slot, the
   // demo plugin into localStorage, and everything else to the host. setMode takes no
   // destination, and V4 has no draft-to-host transition.
@@ -140,13 +141,13 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // first switch, so this costs a reader with a declaration no more than one attribute.
   let editing = null;
   if (switchesLive) {
-    editing = resolveModules(params, true, { isDraftMode, hasSap, hasVariants, hasSite, canEdit, templateSource: templateSource() });
+    editing = resolveModules(params, true, planFacts);
     loaded["core/edit-mode.js"].noteLiveSwitch({
       edit: editing,
       // The plan a view boot would have resolved, not the edit plan this boot resolved: an
       // exit imports it and starts its reader, and an edit-only module belongs to the
       // session being left.
-      view: resolveModules(params, false, { isDraftMode, hasSap, hasVariants, hasSite, canEdit, templateSource: templateSource() }),
+      view: resolveModules(params, false, planFacts),
       loaded,
       modules: MODULES,
       // A live entry attaches the edit plugins after boot: clay.plugins names them from then on.
@@ -167,7 +168,7 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   await loaded["core/edit-mode.js"].activateInitialMode();
   window.clay.plugins = Object.freeze([...plan.plugins, ...plan.late].map((path) => PLUGIN_NAMES[path]));
   // What an edit session here would load, so view-mode chrome can offer an edit-only feature.
-  const editPlan = isEditMode ? plan : resolveModules(params, true, { isDraftMode, hasSap, hasVariants, hasSite, canEdit, templateSource: templateSource() });
+  const editPlan = isEditMode ? plan : resolveModules(params, true, planFacts);
   window.clay.editPlugins = Object.freeze([...editPlan.plugins, ...editPlan.late].map((path) => PLUGIN_NAMES[path]));
 
   for (const path of plan.plugins) {
@@ -238,9 +239,10 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
       return paths.length ? loadLate(paths, editMode) : undefined;
     })
     .catch(() => {});
-  // A page opened from disk has no host, so it learns that before anyone types into it.
+  // A page opened from disk has no host: its edits stay in this browser, and once the person
+  // has used it for a while a card offers HTML Clay to save them into the file.
   if (location.protocol === "file:" && !isDraftMode) {
-    import("./core/no-host-notice.js").then((m) => m.check({ show: !isEditMode && m.hasEditableParts() })).catch(() => {});
+    import("./core/no-host-notice.js").then((m) => m.check({ show: m.hasEditableParts() })).catch(() => {});
   }
 }
 

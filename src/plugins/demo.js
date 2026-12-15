@@ -21,15 +21,35 @@
 // The storage key includes <html demo-key> (fallback: the page's pathname).
 // Bump the attribute whenever the page's authored content changes, or
 // returning visitors' old saved bodies morph over the new page.
+//
+// ClayJS adds this plugin by itself on a page opened from disk (file://), so a
+// plain HTML file keeps its edits in this browser until HTML Clay or another host
+// opens it. On such a page the file can also change under the browser's copy (an
+// agent rewrites it): a copy made before the file changed on disk is moved aside
+// (EARLIER_KEY) instead of covering the new file.
 
 import { morph } from "../vendor/hyper-morph.vendor.js";
 import { STRIP_FROM_SAVE } from "../lib/region-policy.js";
 import { isEditMode } from "../core/is-edit-mode.js";
 import { ownedBytes } from "../lib/owned-regions.js";
+import { documentName, downloadHtml } from "../core/download.js";
 
 const KEY = "clay:demo:" +
   (document.documentElement.getAttribute("demo-key") || window.location.pathname);
 const LATENCY_MS = 800;
+// A file opened from disk can change under its browser copy (an agent rewrites it). The copy
+// remembers the file's lastModified it was made against; a file that changed since wins, and
+// the browser copy moves aside for the person to download. A browser that reports the load
+// time instead of the file's time gives no usable answer, so the copy always records the
+// time but a load whose time is its own load time never moves a copy aside (a file an agent
+// wrote seconds before it opened lands there too, and has no older copy to cover it).
+const fromDisk = window.location.protocol === "file:";
+const BASE_KEY = KEY + ":base";
+const EARLIER_KEY = KEY + ":earlier";
+const fileTime = Date.parse(document.lastModified);
+const fileTimeKnown = fromDisk && Number.isFinite(fileTime) &&
+  Math.abs(fileTime - (performance.timeOrigin || Date.now())) > 2000;
+let movedAside = false;
 // What the demo's fake server must not persist. The region half comes from
 // region-policy's STRIP_FROM_SAVE rather than being re-listed here: this used to
 // name "[save-remove]" alone and so missed the canonical clay="no-save" spelling,
@@ -97,6 +117,9 @@ window.fetch = (url, options = {}) => {
         }));
         return;
       }
+      if (fromDisk) {
+        try { localStorage.setItem(BASE_KEY, document.lastModified); } catch {}
+      }
       resolve(new Response(JSON.stringify({ msg: "Saved in your browser", msgType: "success" }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -106,8 +129,23 @@ window.fetch = (url, options = {}) => {
 };
 
 async function restore() {
-  const saved = localStorage.getItem(KEY);
+  let saved = null;
+  try { saved = localStorage.getItem(KEY); } catch { return; }
   if (!saved) return;
+  if (fileTimeKnown) {
+    let base = null;
+    try { base = localStorage.getItem(BASE_KEY); } catch {}
+    if (base && base !== document.lastModified) {
+      try {
+        localStorage.setItem(EARLIER_KEY, saved);
+        localStorage.removeItem(KEY);
+        localStorage.removeItem(BASE_KEY);
+      } catch {}
+      movedAside = true;
+      console.info("clayjs: this file changed on disk since it was edited in this browser, so the file is shown; the browser's copy is kept to download.");
+      return;
+    }
+  }
   const doc = new DOMParser().parseFromString(saved, "text/html");
 
   // The body was stored from an edit-mode page, so every [editable] in it carries
@@ -132,9 +170,29 @@ export const ready = restore();
 
 export const demo = {
   key: KEY,
+  fromDisk,
   failNext() { failNextSave = true; },
   reset() {
     localStorage.removeItem(KEY);
     window.location.reload();
+  },
+  // True when this load moved an older browser copy aside because the file changed on disk.
+  movedAside() { return movedAside; },
+  hasEdits() {
+    try { return localStorage.getItem(KEY) !== null; } catch { return false; }
+  },
+  hasEarlier() {
+    try { return Boolean(localStorage.getItem(EARLIER_KEY)); } catch { return false; }
+  },
+  // The page as it is now, with the browser's older body in place of this one.
+  async downloadEarlier() {
+    let body = null;
+    try { body = localStorage.getItem(EARLIER_KEY); } catch {}
+    if (!body) return false;
+    const current = typeof window.clay?.getHTML === "function" ? window.clay.getHTML({ purpose: "export" }) : document.documentElement.outerHTML;
+    const doc = new DOMParser().parseFromString(typeof current === "string" ? current : "", "text/html");
+    const old = new DOMParser().parseFromString(body, "text/html");
+    doc.body.replaceWith(doc.importNode(old.body, true));
+    return downloadHtml({ html: "<!DOCTYPE html>\n" + doc.documentElement.outerHTML, name: documentName() + "-earlier.html" });
   },
 };

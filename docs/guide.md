@@ -2541,7 +2541,7 @@ The `/_/meta` answer carries `document.maxBytes`: the maximum uncompressed UTF-8
 
 On hyperclay.com only, the same block carries `document.maxBytesMeasures: "file"`. It means the limit is measured without the `<script merge="blockeditor">` tag that holds the file's live state. HTML Clay and Hyperclay Local send no such field.
 
-A plain static server or a file opened from disk can show the file in view mode, but cannot save it. Use the `demo` plugin for a public demo that saves into each visitor's browser.
+A plain static server can show the file in view mode, but cannot save it. A file opened from disk keeps its changes in this browser (see Opened from disk below). Use the `demo` plugin for a public demo that saves into each visitor's browser.
 
 On hyperclay.com, every tab holds its own sync stream. The site serves HTTP/2, which carries every tab's stream over one connection, so the HTTP/1.1 limit of six connections per origin does not apply.
 
@@ -2552,7 +2552,7 @@ Hyperclay Local serves plain HTTP/1.1, where a browser opens at most six connect
 - **HTML Clay:** save the file as `name.htmlclay` and open it with HTML Clay 1.9.0 or newer. The extension changes nothing about the content. The file is ordinary HTML.
 - **Hyperclay Local:** put the file in the synced folder and open it from the app.
 - **hyperclay.com:** in your workspace, click **New**, choose **Import files…** and select the file. It becomes an editable HTML file whose changes save back into it. An upload does not do this: it stores the file as a static file.
-- **Opened from disk:** a page opened straight from disk (a `file://` address) has no host, so nothing can save it. ClayJS prints one console line there, and in view mode, when the page has parts a person can type into (`persist`, `editable`, `contenteditable`, an `editmode:` attribute, or a CMS rules tag), it shows a small notice at the bottom of the page pointing to HTML Clay and hyperclay.com. The notice is never saved into the file, and pages served over http or https never load it.
+- **Opened from disk:** a page opened straight from disk (a `file://` address) has no host, so ClayJS keeps its changes in this browser: the person who opened the file may edit it, the `demo` plugin is added by itself, and live sync stays off. The file on disk does not change. When the page has parts a person can type into (`persist`, `editable`, `contenteditable`, an `editmode:` attribute, or a CMS rules tag), a card slides in at the bottom right once the person has clicked or typed across a few parts of it, offering HTML Clay to save every change into the file. Close hides the card for three days; Don't show again hides it for good. After Get HTML Clay, the card offers the page as an `.htmlclay` download with the changes in it, ready to open in HTML Clay. If the file changed on disk since it was edited in this browser (an agent rewrote it), the file wins, and the card offers the earlier edits as a download. The card is never saved into the file, and pages served over http or https never load it.
 
 ### 9.3 Privacy
 

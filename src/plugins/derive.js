@@ -29,7 +29,16 @@ function fullSapjs() {
   return Boolean((sap && !sap.core) || window.clay?.loaded?.sap);
 }
 
+// While the page still parses, its own <script src="…/sap.js"> may not have run yet: module
+// code keeps running while the browser downloads that script. Choosing the core then mounts
+// a page that needs full sapjs, so the choice waits until the parser is done.
+function parsed() {
+  if (document.readyState !== "loading") return null;
+  return new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+}
+
 async function start() {
+  await parsed();
   if (!fullSapjs()) await import("../vendor/sap-core.vendor.js");
   const plugins = window.Sap?.plugins;
   if (!plugins) return;

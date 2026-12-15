@@ -298,3 +298,22 @@ test("a grid still downloading when the engine stops waiting leaves its table al
   expect(Sap.plugins.has("grid")).toBe(true);
   expect(document.querySelectorAll("[sap-error]")).toHaveLength(0);
 });
+
+test("while the page still parses, derive waits for the page's own full sapjs instead of loading the core", async () => {
+  page(PLAIN);
+  Object.defineProperty(document, "readyState", { configurable: true, get: () => "loading" });
+  try {
+    const { derive } = await importDerive();
+    await turn();
+    expect(window.Sap).toBeUndefined();
+
+    const Sap = loadFullSapjs();
+    delete document.readyState;
+    document.dispatchEvent(new Event("DOMContentLoaded"));
+    await derive.ready;
+    expect(window.Sap).toBe(Sap);
+    expect(Sap.core).toBeFalsy();
+  } finally {
+    delete document.readyState;
+  }
+});

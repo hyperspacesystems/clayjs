@@ -54,6 +54,10 @@ const isViewOnlyDocument =
 const draftCandidate = typeof document !== "undefined" && draftEligible();
 const ownerCookie = Boolean(cookie.get("isAdminOfCurrentResource"));
 
+// A page opened from disk has no host, and whoever opened the file owns it: they may edit it,
+// and the demo plugin keeps their edits in this browser (loader-logic.js adds it).
+export const fromDisk = typeof location !== "undefined" && location.protocol === "file:";
+
 // A workspace shell's frame: the shell grants edit, the document picks how it opens. Unlike
 // ?editmode=true nobody at the keyboard asked, so viewonly and a stale host still refuse.
 const documentChooses = query.editmode === "document";
@@ -85,12 +89,12 @@ const hostCanEdit = hostNamesMode
   : documentChooses
   ? !isViewOnlyDocument && !servedStaleToken() && forcedEditMode !== false
   : query.editmode
-  ? query.editmode === "true" || (!isViewOnlyDocument && !servedStaleToken() && (forcedEditMode ?? (hasSaveToken() || ownerCookie)))
+  ? query.editmode === "true" || (!isViewOnlyDocument && !servedStaleToken() && (forcedEditMode ?? (hasSaveToken() || ownerCookie || fromDisk)))
   : isViewOnlyDocument || servedStaleToken()
     ? false
     : forcedEditMode != null
       ? forcedEditMode
-      : hasSaveToken() || ownerCookie;
+      : hasSaveToken() || ownerCookie || fromDisk;
 const keptCanEdit =
   receipt?.canEdit === true && forcedEditMode !== false && !servedStaleToken() &&
   !(isViewOnlyDocument && query.editmode !== "true");

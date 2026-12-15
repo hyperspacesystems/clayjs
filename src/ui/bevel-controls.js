@@ -126,7 +126,7 @@ export function bevelButton(label, { variant = 'default', small = false, onClick
     }
     for (const [prop, value] of pinned) rules.push(`${prop}:${value}`);
     restyle(b, rules);
-    const labelRules = [...RESET, 'font:inherit', 'color:inherit', ...RULES.buttonLabel];
+    const labelRules = [...RESET, 'font:inherit', 'color:inherit', 'cursor:inherit', ...RULES.buttonLabel];
     if (flags.disabled) labelRules.push(...RULES.buttonDisabledLabel);
     else if (flags.pressed) labelRules.push(...(reducedMotion ? MEDIA.reducedMotion : RULES.buttonActiveLabel));
     labelRules.push(...labelExtra);
@@ -194,7 +194,7 @@ export function bevelIconButton(svg, { label, onClick = null, theme = null, part
     parts,
     labelParts,
     extra: ['width:26px', 'height:26px', 'padding:0', 'display:inline-grid', 'place-items:center'],
-    labelExtra: ['display:inline-grid', 'width:12px', 'height:12px'],
+    labelExtra: ['display:inline-grid', 'width:12px', 'height:12px', 'pointer-events:none'],
   });
   b.firstChild.innerHTML = svg;
   protectIcon(b.firstChild.firstElementChild, 12);

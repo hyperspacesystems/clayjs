@@ -267,7 +267,7 @@ const DRAFT_DROPS_CORE = ["attrs/refetch-on-save.js", "core/conflict-notice.js"]
 // Only that host's copies auto-add the update check; another source names it.
 const TEMPLATE_SOURCE_PREFIX = "https://hyperclay.com/templates/";
 
-export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap = false, hasVariants = false, hasSite = false, canEdit = false, templateSource = null } = {}) {
+export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap = false, hasVariants = false, hasSite = false, canEdit = false, templateSource = null, fromDisk = false } = {}) {
   const core = [...CORE_WAVES.always];
   if (isEditMode) core.push(...CORE_WAVES.editOnly);
   if (isEditMode && !isDraftMode && hasSite) core.splice(core.indexOf("core/save.js") + 1, 0, SITE_EDITS);
@@ -319,6 +319,13 @@ export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap
   if (!isDraftMode && canEdit && !excluded.has("upgrade") && templateSource &&
       templateSource.startsWith(TEMPLATE_SOURCE_PREFIX)) {
     enabled.add("upgrade");
+  }
+
+  // A file opened from disk has no host to save into, so its edits stay in this browser,
+  // and live sync, which only talks to a host, stays off even when the tag names it.
+  if (fromDisk && !isDraftMode) {
+    if (!excluded.has("demo")) enabled.add("demo");
+    enabled.delete("sync");
   }
 
   for (const [owner, names] of Object.entries(DISPLACES)) {

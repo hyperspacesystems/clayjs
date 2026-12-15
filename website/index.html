@@ -131,7 +131,7 @@
     <h1 class="display">Give HTML files super powers</h1>
     <p class="lede" style="margin-top: 14px;">One script tag to make HTML file apps whose changes save back into the file, with optional live sync, undo, and a visual CMS.</p>
     <p class="hero-buttons" style="margin-top: 18px;">
-      <button type="button" class="btn primary" data-connect="clayjs" data-hv-goal="connect_agent_copied" data-hv-where="hero" data-hv-site="clayjs">Connect your agent</button>
+      <button type="button" class="btn primary" data-connect="clayjs" data-hv-goal="connect_agent_copied" data-hv-where="hero" data-hv-site="clayjs">Build with your agent</button>
       <a class="btn ghost" href="https://journal.hyperclay.com/" data-hv-goal="try-example" data-hv-where="hero">Try an example</a>
       <a class="btn ghost" href="#configure" data-hv-goal="snippet-jump" data-hv-where="hero">Get your script tag</a>
     </p>
@@ -143,16 +143,16 @@
       </h2>
       <p class="connect-panel__agents">Works in Claude Code, Codex, Cursor, Gemini CLI and Antigravity.</p>
       <div class="connect-panel__line">
-        <code data-connect-line>Help me make my first HTML file app. Run curl -fsSL https://clayjs.com/docs/first-app.md and follow the steps it prints, in order. If you cannot run commands, read that address instead. Read only files I name, and install nothing without asking me.</code>
+        <code data-connect-line>Help me make my first HTML file app. Read https://clayjs.com/docs/first-app.md in full and follow its steps in order. Read only files I name, and install nothing.</code>
         <button type="button" class="connect-panel__again" data-connect-again>Copy again</button>
       </div>
       <h3 class="connect-panel__next">What happens next</h3>
       <ol class="connect-panel__steps">
         <li>Your agent reads one page of steps.</li>
         <li>It asks how you want to start.</li>
-        <li>It makes one HTML file app for HTML Clay or hyperclay.com.</li>
+        <li>It makes one HTML file app and opens it in your browser.</li>
       </ol>
-      <p class="connect-panel__privacy">Your agent reads only files you name and installs nothing without asking.</p>
+      <p class="connect-panel__privacy">Your agent reads only files you name and installs nothing.</p>
       <p class="connect-panel__none">No AI agent? <a href="https://htmlclay.com/?utm_source=clayjs.com&amp;utm_content=connect" data-hv-goal="connect-no-agent" data-hv-where="panel" data-hv-to="htmlclay">Download HTML Clay</a>, or <a href="https://hyperclay.com/free-signup?utm_source=clayjs.com" data-hv-goal="connect-no-agent" data-hv-where="panel" data-hv-to="hyperclay">start online</a>.</p>
       <button type="button" class="connect-panel__close" data-connect-close aria-label="Close">Close</button>
     </section>
@@ -573,7 +573,7 @@
 
 <script src="https://hyperclay.com/public/js/polite-pop.js" defer></script>
 <script>
-// Connect your agent: copy this site's line for an AI agent, then show what happens next.
+// Build with your agent: copy this site's line for an AI agent, then show what happens next.
 // Every [data-connect] button copies the line held in #connect-panel [data-connect-line].
 function initConnect() {
   var panel = document.getElementById("connect-panel");
