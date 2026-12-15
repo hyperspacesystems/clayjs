@@ -14,6 +14,7 @@ let posts = [];
 let latency = 0;
 let failNext = 0;
 let captureFailure = null;
+let hold = null;
 
 beforeAll(async () => {
   window.clayEditMode = true;
@@ -23,6 +24,7 @@ beforeAll(async () => {
       return { ok: false, status: 404, statusText: "NF", headers: { get: () => null }, text: async () => "", json: async () => ({}) };
     }
     posts.push(String(options.body ?? ""));
+    if (hold) await hold;
     if (latency) await sleep(latency);
     if (failNext > 0) {
       failNext--;
@@ -52,17 +54,25 @@ beforeEach(async () => {
 });
 
 test("an autosave during an in-flight save is queued, and the queued save writes the newer edit", async () => {
-  latency = 150;
+  // The first POST stays on the wire until the test lets it go. A fixed latency raced the
+  // test's own waits on a busy box, so the first save could land before the second was asked
+  // (box run 20261215-014103).
+  let release;
+  hold = new Promise((resolve) => { release = resolve; });
   const c = document.getElementById("c");
   c.textContent = "one";
   await sleep(0);
   const before = posts.length;
   const first = save.savePageThrottled();
-  await sleep(20);
+  const deadline = Date.now() + 5000;
+  while (posts.length === before && Date.now() < deadline) await sleep(10);
+  expect(posts.length - before).toBe(1);
   c.textContent = "two";
   await sleep(0);
   const second = await save.savePageThrottled();
   expect(second.msg).toBe("Save already in progress");
+  hold = null;
+  release();
   await first;
   await sleep(2500);
   expect(posts.length - before).toBe(2);
