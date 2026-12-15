@@ -313,6 +313,21 @@ test("a self view, GPC, navigator.webdriver, #clay-analytics-off and a European 
   }
 });
 
+// Guards British visitors being dropped by the exclusion switch, which covers only the EU, the EEA
+// and Switzerland since UK law allows a site's own statistics without consent.
+test("a British time zone with exclusion on still counts the visit", async () => {
+  const spy = jest.spyOn(Intl, "DateTimeFormat").mockReturnValue({ resolvedOptions: () => ({ timeZone: "Europe/London" }) });
+  try {
+    const page = harness({ config: async () => ({ ok: true, active: true, excludeEu: true }) });
+    trustedEvent(window, "pointerdown");
+    await wait();
+    expect(page.tracker.active()).toBe(true);
+    expect(page.sent.length).toBeGreaterThan(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 test("startAnalytics returns the same tracker the second time", () => {
   const options = { config: async () => ({ ok: false }), send: () => {} };
   const first = startAnalytics(options);
