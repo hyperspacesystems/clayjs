@@ -104,8 +104,9 @@ test("carries the core, every plugin and every satellite", () => {
   // headless-services host action (2026-12-09, 9,446,163 measured), then to 9.47 MB for asking a
   // host that owns the Edit switch (framed hosts, 2026-12-12, 9,460,688 measured),
   // then to 9.56 MB for Remote Send's agent action passkey step and status polling on top of
-  // framed hosts (2026-12-13, 9,552,127 measured).
-  expect(bundle.length).toBeLessThan(9_560_000);
+  // framed hosts (2026-12-13, 9,552,127 measured), then to 9.58 MB for pages opened from disk
+  // and the HTML Clay card (2026-12-15, 9,570,780 measured on the box).
+  expect(bundle.length).toBeLessThan(9_580_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the
