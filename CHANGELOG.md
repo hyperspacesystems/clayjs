@@ -2,8 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+- The analytics regional exclusion no longer covers Great Britain time zones, so UK visits are counted.
+
 ### Added
 - `ephemeral:children` keeps an element's child nodes in this tab: the element saves, syncs and moves with its record, and the file always holds it empty. Drawing inside it is never saved, synced, undone or counted as a change.
+- A page opened straight from disk (`file://`) can be edited: edit mode, the demo and derive plugins work there, and the no-host notice explains how to keep changes.
 - Bundles sapjs with saving at rest: `effect=` runs on the saved copy with rest values, every clock saves as null, and `now('day')`, `me()` and `people()` are new sources.
 
 ## [1.33.0] - 2026-12-11
