@@ -109,24 +109,25 @@ test("a file with content keeps the United States", async () => {
 });
 
 // Guards: ⌘; types today's date in the file's region and the grid reads it as a date under the
-// region's code. Bug: a German file gets 12/15/2026, which it stores as text.
+// region's code once Enter stores it. Bug: a German file gets 12/15/2026, which it stores as text.
 test("⌘; in a German file types a date the file reads", async () => {
   const { root, ui, textarea, grid } = await start(BOOK().replace("<script", '<script type="application/json" sheet-settings="">{"locale":"de"}</script><script'), "en-US");
   press(textarea, ";", { metaKey: true });
+  press(textarea, "Enter");
   expect([typeof grid.get("A1"), grid.cell("A1").fmt]).toEqual(["number", "d.m.yyyy"]);
   expect(settings(root)).toBe('{"locale":"de"}');
   ui.dispose();
 });
 
-// Guards: ⌘; as the first step in a new file types today's date in its creator's region, into the
-// active cell or into the editor. Bug: the text is made in United States order before the
+// Guards: ⌘; as the first step in a new file types today's date in its creator's region, opening
+// the active cell with it or typing into the open editor; Enter stores it. Bug: the text is made in United States order before the
 // creator's region is set, so a new British sheet stores 5 March as 3 May.
 test.each([["the active cell", []], ["the editor", ["F2"]]])("⌘; in a new British file types today's date day first, into %s", async (_, keys) => {
   jest.useFakeTimers({ now: new Date(2026, 2, 5, 9, 30), doNotFake: ["hrtime", "nextTick", "performance", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame", "requestIdleCallback", "cancelIdleCallback", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
   const { root, ui, textarea, grid } = await start(BOOK(), "en-GB");
   for (const key of keys) press(textarea, key);
   press(textarea, ";", { metaKey: true });
-  if (keys.length > 0) press(textarea, "Enter");
+  press(textarea, "Enter");
   expect([settings(root), grid.get("A1"), grid.cell("A1").fmt, grid.cell("A1").text]).toEqual(['{"locale":"en-GB"}', 46086, "d/m/yyyy", "5/3/2026"]);
   ui.dispose();
 });
