@@ -190,12 +190,13 @@ describe("sheet function help and completion", () => {
     const tokenize = Sap.grid.tokenize;
 
     const su = completionAt("=su", 3, { tokenize });
+    expect(su.items[0].name).toBe("SUM");
     expect(su.items.map((it) => it.name)).toEqual([
-      "SUBSTITUTE",
-      "SUBTOTAL",
       "SUM",
       "SUMIF",
       "SUMIFS",
+      "SUBSTITUTE",
+      "SUBTOTAL",
       "SUMPRODUCT",
     ]);
 
@@ -245,18 +246,19 @@ describe("sheet function help and completion", () => {
     expect(fnHelp.isCompletionOpen).toBe(true);
     const items = () => [...fnHelp.listSurface.querySelectorAll("[data-completion-item]")];
     expect(items().map((el) => el.getAttribute("data-completion-item"))).toEqual([
-      "SUBSTITUTE",
-      "SUBTOTAL",
       "SUM",
       "SUMIF",
       "SUMIFS",
+      "SUBSTITUTE",
+      "SUBTOTAL",
       "SUMPRODUCT",
     ]);
 
-    // Move down twice to SUM and press Tab: inserts SUM( and opens argument hint.
+    // Move down to SUMIF and back up to SUM, then Tab: inserts SUM( and opens argument hint.
     dispatchEditorKey(textarea, "ArrowDown");
-    dispatchEditorKey(textarea, "ArrowDown");
-    expect(items()[2].getAttribute("aria-selected")).toBe("true");
+    expect(items()[1].getAttribute("aria-selected")).toBe("true");
+    dispatchEditorKey(textarea, "ArrowUp");
+    expect(items()[0].getAttribute("aria-selected")).toBe("true");
     dispatchEditorKey(textarea, "Tab");
     expect(editor.buffer).toBe("=SUM(");
     expect(editor.editing).toBe(true);
@@ -268,7 +270,7 @@ describe("sheet function help and completion", () => {
     expect(fnHelp.isCompletionOpen).toBe(true);
     dispatchEditorKey(textarea, "Enter");
     expect(editor.editing).toBe(true);
-    expect(editor.buffer).toBe("=SUBSTITUTE(");
+    expect(editor.buffer).toBe("=SUM(");
     expect(grid.get("A1")).toBe(10);
 
     // Escape while completion list is shown closes only the list and keeps the editor open; a second Escape cancels.
@@ -285,7 +287,7 @@ describe("sheet function help and completion", () => {
     // Clicking an item inserts NAME(, and typing past a non-letter closes the list.
     typeText(textarea, "=su");
     expect(fnHelp.isCompletionOpen).toBe(true);
-    items()[3].click();
+    items()[1].click();
     expect(editor.buffer).toBe("=SUMIF(");
 
     typeText(textarea, "=su+");

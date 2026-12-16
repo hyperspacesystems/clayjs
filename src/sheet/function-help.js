@@ -4,6 +4,18 @@ import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { set } from "../lib/hostile-css.js";
 import { resolveTheme } from "../ui/theme.js";
 
+// The functions people reach for most, first in the suggestion list for a prefix they match.
+const COMMON_FUNCTIONS = [
+  "SUM", "AVERAGE", "COUNT", "IF", "MAX", "MIN", "ROUND", "VLOOKUP", "XLOOKUP", "SUMIF", "COUNTIF",
+  "IFERROR", "INDEX", "MATCH", "TODAY", "NOW", "DATE", "TEXT", "LEN", "LEFT", "RIGHT", "MID",
+  "CONCATENATE", "AND", "OR", "ABS", "COUNTA", "AVERAGEIF", "SUMIFS", "COUNTIFS", "TRIM", "UPPER",
+  "LOWER", "PROPER",
+];
+const commonRank = (name) => {
+  const i = COMMON_FUNCTIONS.indexOf(name);
+  return i === -1 ? COMMON_FUNCTIONS.length : i;
+};
+
 export const MAX_COMPLETIONS = 8;
 export const POPUP_WIDTH = 400;
 
@@ -39,7 +51,9 @@ export function completionAt(text, caret, { tokenize: customTokenize } = {}) {
     if (!lead || !/[=+\-*/^&<>(,]$/.test(lead)) return null;
   }
 
-  const items = FUNCTION_HELP.filter((entry) => entry.name.startsWith(prefix)).slice(0, MAX_COMPLETIONS);
+  const items = FUNCTION_HELP.filter((entry) => entry.name.startsWith(prefix))
+    .sort((a, b) => commonRank(a.name) - commonRank(b.name))
+    .slice(0, MAX_COMPLETIONS);
   if (items.length === 0) return null;
   return { prefix, start, end: caret, items };
 }
