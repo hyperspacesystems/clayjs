@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, expect, jest, test } from "@jest/globals";
 import seedWindowHelpers from "../../helpers/seed-window.cjs";
-import { shiftFormula } from "../../../src/sheet/refs.js";
+import { canInsertRef, shiftFormula } from "../../../src/sheet/refs.js";
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -189,6 +189,19 @@ test("tokens inside a word or with a fractional row are left alone", () => {
   expect(shiftFormula("=100A1", 1, 1, tokenize)).toBe("=100A1");
   expect(shiftFormula("=1.5:2", 1, 0, tokenize)).toBe("=1.5:2");
   expect(shiftFormula("=A1.5:2", 1, 0, tokenize)).toBe("=A1.5:2");
+});
+
+// Bug: in a decimal-comma region a reference could not be picked after ";", the region's argument
+// separator, or before one, so a click or an arrow left the formula instead of adding the cell.
+test("a reference can be picked after and before a German file's ; and after a decimal comma", () => {
+  const region = { separator: ";", point: ",", functions: { SUM: "SUMME", COUNTIF: "ZÄHLENWENN" } };
+  expect(canInsertRef("=SUMME(A1;", 10, 10, { tokenize, region })).toBe(true);
+  expect(canInsertRef("=SUMME(;B1)", 7, 7, { tokenize, region })).toBe(true);
+  expect(canInsertRef("=ZÄHLENWENN(A1:A5;", 18, 18, { tokenize, region })).toBe(true);
+  expect(canInsertRef("=1,5*", 5, 5, { tokenize, region })).toBe(true);
+  expect(canInsertRef('=WENN(A1="a;";', 14, 14, { tokenize, region })).toBe(true);
+  expect(canInsertRef('="a;', 4, 4, { tokenize, region })).toBe(false);
+  expect(canInsertRef("=SUMME(A1;", 10, 10, { tokenize })).toBe(false);
 });
 
 // Bug: the open end of a range written as a cell, colon, column triple did not move.

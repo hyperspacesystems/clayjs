@@ -1,6 +1,6 @@
 import { createGeometry, filteredRows, rowOutOfSight, ROW_ESTIMATE } from "./geometry.js";
 import { frozenCount, GUTTER_W, HEADER_H, lineRules, paneRules, pinState } from "./panes.js";
-import { readRow, rowLook, textMeasure } from "./text-spill.js";
+import { readRow, rotatedRules, rowLook, textMeasure } from "./text-spill.js";
 
 // The row window: every <tbody> group of a sheet table stays in the document, and one
 // constructable stylesheet per table hides the groups outside the viewport and gives
@@ -300,7 +300,7 @@ export function createRowWindow(table, {
   function paint(next, moved) {
     const extra = readPane() + readLines(next) + [...looks.values()].join("");
     if (!moved && extra === appliedExtra) return;
-    appliedText = ruleText(next, scope, geometry.width, [...filteredRows(table)], hiddenCols) + extra;
+    appliedText = ruleText(next, scope, geometry.width, [...filteredRows(table)], hiddenCols) + rotatedRules(scope) + extra;
     sheet.replaceSync(appliedText + printText);
     appliedBefore = next.before;
     appliedExtra = extra;

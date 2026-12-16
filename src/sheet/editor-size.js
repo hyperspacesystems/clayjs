@@ -3,6 +3,17 @@
 
 import { set } from "../lib/hostile-css.js";
 
+// A textarea draws its first line under its top padding, where a cell centres its text: the
+// editor's line (its font size times 1.35) gets the cell's inside height less the line as
+// padding above and below, so the text stays where it was when editing starts.
+export function centredLine(field, height) {
+  const style = field.ownerDocument.defaultView.getComputedStyle(field);
+  const frame = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+  const line = Math.round((parseFloat(style.fontSize) || 13) * 1.35);
+  const pad = Math.max(0, (height - frame - line) / 2);
+  return [`line-height:${line}px`, `padding-top:${pad}px`, `padding-bottom:${pad}px`];
+}
+
 export function editorBox({ cellWidth, textWidth, room }) {
   const most = Math.max(cellWidth, room);
   return { width: Math.min(most, Math.max(cellWidth, textWidth)), wrap: textWidth > most };

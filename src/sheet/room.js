@@ -93,6 +93,7 @@ export function createRoomBinding(
     redo,
     canUndo: () => stack.done.length > 0,
     canRedo: () => stack.undone.length > 0,
+    last: () => stack.done.at(-1) ?? null,
     admitting,
     quietCheck,
     reveal: (target) => (typeof revealTarget === "function" ? revealTarget(target) : false),
@@ -204,7 +205,8 @@ export function createRoomBinding(
 
   // Flushes collected actions from `group(tab, fn)` into room submissions and one compound undo
   // entry. `rules`, tab actions, moves and sorts each go alone, in order, because sapjs refuses them
-  // inside a `batch`; the other actions between them fold into batches.
+  // inside a `batch`; the other actions between them fold into batches, one per tab, because a
+  // batch changes one tab.
   function flushGroup(bucket) {
     if (bucket.actions.length === 0) return;
     const chunks = [];
@@ -213,6 +215,10 @@ export function createRoomBinding(
       if (pending.length === 0) return;
       chunks.push(pending.length === 1 ? pending[0] : { v: 1, t: "batch", actions: pending });
       pending = [];
+    };
+    const add = (one) => {
+      if (pending.length > 0 && sheetOf(one) !== sheetOf(pending[0])) pushPending();
+      pending.push(one);
     };
     for (const one of bucket.actions) {
       if (ALONE.has(one.t)) {
@@ -223,10 +229,10 @@ export function createRoomBinding(
           if (ALONE.has(inner.t)) {
             pushPending();
             chunks.push(inner);
-          } else pending.push(inner);
+          } else add(inner);
         }
       } else {
-        pending.push(one);
+        add(one);
       }
     }
     pushPending();
@@ -380,7 +386,7 @@ export function createRoomBinding(
     let appliedAny = false;
     let tooLarge = false;
     let rest = [];
-    const snapshot = (doc, revert) => (wide(revert) ? codec.write({ tabs: doc.tabs, settings: doc.settings }, {}) : tabSnapshot(codec, doc, tab));
+    const snapshot = (doc, revert) => (wide(revert) ? codec.write({ tabs: doc.tabs, settings: doc.settings }, {}) : tabSnapshot(codec, doc, sheetOf(revert?.step?.action) ?? tab));
 
     for (const [at, part] of popped.steps.entries()) {
       const view = room.view();
@@ -525,10 +531,15 @@ export function createRoomBinding(
         }
         syncTab(want, here.backing, touched, changed, whole, rule);
       }
-      if (JSON.stringify(workbook.settings()) !== JSON.stringify(doc.settings ?? {}) && touched()) workbook.setSettings(doc.settings ?? {});
+      // A coworker's region change redraws every result here, even when no cell's own text changed.
+      let resettled = false;
+      if (JSON.stringify(workbook.settings()) !== JSON.stringify(doc.settings ?? {}) && touched()) {
+        workbook.setSettings(doc.settings ?? {});
+        resettled = true;
+      }
       if (!dry) {
         if (tabChanges.length > 0) book.syncTabs?.(tabChanges);
-        if (changed.sheets.length > 0 || changed.cells.length > 0 || changed.rows.length > 0 || changed.cols.length > 0 || changed.table.length > 0 || changed.structure) {
+        if (resettled || changed.sheets.length > 0 || changed.cells.length > 0 || changed.rows.length > 0 || changed.cols.length > 0 || changed.table.length > 0 || changed.structure) {
           const results = made.engine.update(changed, { fromStep: false });
           made.engine.announce({ ...changed, results });
         }

@@ -6,6 +6,7 @@ import { resolveTheme } from "../ui/theme.js";
 import { mountEditorUI } from "../ui/editor-ui.js";
 
 const GRIP_PX = 6;
+const DRAG_PX = 4;
 const MIN_COL_W = 8;
 const MIN_ROW_H = 12;
 
@@ -287,6 +288,8 @@ export function createOverlays(
     onFilterButton,
     onChartResizeDown,
     onUnhide,
+    onMoveCols,
+    onMoveRows,
   } = {},
 ) {
   const doc = workbook.ownerDocument ?? document;
@@ -304,6 +307,8 @@ export function createOverlays(
 
   let lastState = { table: null, win: null, view: null };
   let resizing = null;
+  let dragging = null;
+  let pointer = "mouse";
 
   const corner = doc.createElement("div");
   corner.className = "sheet-corner";
@@ -367,6 +372,70 @@ export function createOverlays(
     paintGuide();
   }
 
+  const notePointer = (e) => {
+    pointer = e.pointerType || "mouse";
+  };
+
+  // A mouse press on a header inside a selection of whole columns or rows may start a move. Touch
+  // and pen presses select, as before: a touch moves rows and columns from the header menu.
+  function startDrag(axis, index, e) {
+    const { box, whole, editing } = lastState;
+    const drop = axis === "col" ? onMoveCols : onMoveRows;
+    if (!drop || editing || e.shiftKey || pointer !== "mouse" || !box || whole !== (axis === "col" ? "cols" : "rows")) return false;
+    const [first, last] = axis === "col" ? [box.left, box.right] : [box.top, box.bottom];
+    if (index < first || index > last) return false;
+    dragging = { axis, index, first, last, start: axis === "col" ? (e.clientX ?? 0) : (e.clientY ?? 0), moved: false, before: null };
+    return true;
+  }
+
+  // Past a few pixels the press is a drag: the block lands before the header under the pointer, or
+  // after it when the pointer is past its middle.
+  function dragOver(axis, e) {
+    if (!dragging || dragging.axis !== axis || !lastState.table) return;
+    const col = axis === "col";
+    const pos = col ? (e.clientX ?? 0) : (e.clientY ?? 0);
+    if (!dragging.moved && Math.abs(pos - dragging.start) < DRAG_PX) return;
+    dragging.moved = true;
+    const hdr = e.target?.closest?.(`[data-${axis}]`);
+    if (hdr) {
+      const idx = Number(hdr.getAttribute(`data-${axis}`));
+      const b = tableMetrics(lastState.table, lastState.win).cellBox(col ? 0 : idx, col ? idx : 0);
+      dragging.before = pos < (col ? b.left + b.width / 2 : b.top + b.height / 2) ? idx : idx + 1;
+    }
+    paintDrop();
+  }
+
+  // The drop line: at the start of the row or column the block lands before, or past the last one.
+  function paintDrop() {
+    if (!dragging || dragging.before === null || !lastState.table) return;
+    const origin = root.getBoundingClientRect();
+    const metrics = tableMetrics(lastState.table, lastState.win);
+    const first = metrics.cellBox(0, 0);
+    const col = dragging.axis === "col";
+    const count = col ? lastState.view.cols.length : lastState.view.rows.length;
+    const at = Math.min(dragging.before, count - 1);
+    const b = col ? metrics.cellBox(0, at) : metrics.cellBox(at, 0);
+    const past = dragging.before === count;
+    resizeGuide.hidden = false;
+    placeBox(
+      resizeGuide,
+      origin,
+      col
+        ? { left: b.left + (past ? b.width : 0) - 1, top: first.top - HEADER_H, width: 2, height: HEADER_H + Math.max(metrics.totalHeight, HEADER_H) }
+        : { left: first.left - GUTTER_W, top: b.top + (past ? b.height : 0) - 1, width: GUTTER_W + Math.max(metrics.width, GUTTER_W), height: 2 },
+    );
+  }
+
+  // A drag drops the block; a press that did not move selects that header alone.
+  function endDrag() {
+    const done = dragging;
+    dragging = null;
+    resizeGuide.hidden = true;
+    const col = done.axis === "col";
+    if (!done.moved) return (col ? onSelectCol : onSelectRow)?.(done.index, false);
+    if (done.before !== null) (col ? onMoveCols : onMoveRows)(done.first, done.last, done.before);
+  }
+
   const colsLayer = doc.createElement("div");
   colsLayer.addEventListener("mousedown", (e) => {
     if (e.button !== undefined && e.button !== 0) return;
@@ -380,8 +449,11 @@ export function createOverlays(
     const hdr = e.target?.closest?.("[data-col]");
     if (!hdr) return;
     e.preventDefault();
+    if (startDrag("col", Number(hdr.getAttribute("data-col")), e)) return;
     onSelectCol?.(Number(hdr.getAttribute("data-col")), e.shiftKey);
   });
+  colsLayer.addEventListener("pointerdown", notePointer);
+  colsLayer.addEventListener("mousemove", (e) => dragOver("col", e));
   colsLayer.addEventListener("dblclick", (e) => {
     const gripCol = gripOf(e, "data-col-resize", "data-col", true);
     if (gripCol === null) return;
@@ -410,8 +482,11 @@ export function createOverlays(
     const hdr = e.target?.closest?.("[data-row]");
     if (!hdr) return;
     e.preventDefault();
+    if (startDrag("row", Number(hdr.getAttribute("data-row")), e)) return;
     onSelectRow?.(Number(hdr.getAttribute("data-row")), e.shiftKey);
   });
+  rowsLayer.addEventListener("pointerdown", notePointer);
+  rowsLayer.addEventListener("mousemove", (e) => dragOver("row", e));
   rowsLayer.addEventListener("contextmenu", (e) => {
     const hdr = e.target?.closest?.("[data-row]");
     if (!hdr) return;
@@ -430,6 +505,7 @@ export function createOverlays(
   }
 
   function onWinMouseUp() {
+    if (dragging) return endDrag();
     if (!resizing) return;
     const done = resizing;
     resizing = null;
@@ -665,7 +741,7 @@ export function createOverlays(
     pin = null,
     more = [],
   }) {
-    lastState = { table, win, view };
+    lastState = { table, win, view, box, whole, editing };
     if (!table || !view || view.rows.length === 0 || view.cols.length === 0) {
       colsLayer.textContent = "";
       rowsLayer.textContent = "";

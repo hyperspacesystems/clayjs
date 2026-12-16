@@ -91,8 +91,8 @@ export function parseGoToRef(raw, tabs = [], activeTab = "") {
 
 // The name box's jump: selects the place `raw` names and gives the keys back to the cell editor at
 // once, so what a person types right after Enter lands in that place. A place past the tab's last
-// row or column goes to that last row or column, as in Sheets. `ctx` is the interface's shared
-// context.
+// row or column grows the tab to hold it, in its own undo step, up to the rows and columns one step
+// may add (`ctx.growLimit`). `ctx` is the interface's shared context.
 export function goTo(ctx, raw) {
   const trimmed = String(raw ?? "").trim();
   const sel = ctx.getSel();
@@ -106,17 +106,27 @@ export function goTo(ctx, raw) {
     ctx.chrome.showNotice(`"${hiddenName}" is hidden. Show it from the hidden tabs list first.`);
     return;
   }
-  const view = ctx.viewOf(parsed.tab);
+  let view = ctx.viewOf(parsed.tab);
   if (view.rows.length === 0 || view.cols.length === 0) return;
-  const lastR = view.rows.length - 1;
-  const lastC = view.cols.length - 1;
-  const r0 = Math.min(parsed.r0, lastR);
-  const c0 = Math.min(parsed.c0, lastC);
-  const r1 = parsed.whole === "cols" ? lastR : Math.min(parsed.r1, lastR);
-  const c1 = parsed.whole === "rows" ? lastC : Math.min(parsed.c1, lastC);
+  const moreRows = parsed.whole === "cols" ? 0 : Math.max(0, parsed.r1 + 1 - view.rows.length);
+  const moreCols = parsed.whole === "rows" ? 0 : Math.max(0, parsed.c1 + 1 - view.cols.length);
+  if (moreRows > ctx.growLimit.rows || moreCols > ctx.growLimit.cols) {
+    ctx.chrome.showNotice(`"${trimmed}" is too far past the end. The sheet adds up to ${ctx.growLimit.rows.toLocaleString("en-US")} rows and ${ctx.growLimit.cols} columns at a time.`);
+    return;
+  }
   ctx.chrome.hideNotice();
   const entered = parsed.tab !== sel?.tab;
   if (entered) ctx.tabs.show(parsed.tab);
+  if (moreRows + moreCols > 0) {
+    if (!ctx.growTab(parsed.tab, moreRows, moreCols)) return;
+    view = ctx.viewOf(parsed.tab);
+  }
+  const lastR = view.rows.length - 1;
+  const lastC = view.cols.length - 1;
+  const r0 = parsed.r0;
+  const c0 = parsed.c0;
+  const r1 = parsed.whole === "cols" ? lastR : parsed.r1;
+  const c1 = parsed.whole === "rows" ? lastC : parsed.c1;
   const anchor = parsed.whole === null ? ownerOf(view, r0, c0) : { r: r0, c: c0 };
   const nextSel = {
     tab: parsed.tab,

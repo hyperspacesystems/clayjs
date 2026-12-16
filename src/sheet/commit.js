@@ -66,12 +66,13 @@ export function nowText(date, time, { dateOrder, dateSep, clock }) {
 const FILLED = ":scope > section[item] > table[grid] td:not(:empty), :scope > section[item] > table[grid] td[f]";
 
 // A new file takes the region its creator's browser names (design 3.12), before the first person
-// write: a file with no region, no commit and no cell content yet. A browser whose language names
-// no launch region, or the United States, writes nothing. The region is its own step, so one undo
-// takes it back. Returns whether it set one.
+// write: a file with no region, no commit and no cell content yet. A browser language with no
+// launch region takes the first one with the same language; one with neither, or the United
+// States, writes nothing. The region is its own step, so one undo takes it back. Returns whether it
+// set one.
 export function claimRegion(root, grid, language) {
   const tag = window.Sap.grid.regionFor(language);
-  if (tag === null || tag === "en-US" || grid.region().tag !== "en-US") return false;
+  if (tag === "en-US" || grid.region().tag !== "en-US") return false;
   if (/"(?:commit|parent)"/.test(root.querySelector(":scope > script[sheet-commit]")?.textContent ?? "")) return false;
   if (root.querySelector(FILLED) !== null) return false;
   grid.setRegion(tag);
@@ -100,7 +101,7 @@ export function commitCell(root, { tab, row, col }, text) {
 }
 
 // The Number format menu's entries, named by their United States codes. Four of them are presets a
-// file keeps in its own region (`grid.region().codes`): Currency is euros and Date is d.m.yyyy in a
+// file keeps in its own region (`grid.region().codes`): Currency is euros and Date is dd.mm.yyyy in a
 // German file, so the toolbar, the menu's check mark and its previews read a stored code back
 // through the region.
 export const NUMBER_FORMATS = [

@@ -59,7 +59,7 @@ test("nowText writes the date and time the region types", () => {
 test("today's date typed in a German file is a date", async () => {
   const { grid } = await setup(BOOK({ settings: GERMAN }));
   grid.set("A2", nowText(new Date(2026, 2, 14), false, grid.region()));
-  expect([grid.get("A2"), grid.cell("A2").fmt, grid.cell("A2").text]).toEqual([46095, "d.m.yyyy", "14.3.2026"]);
+  expect([grid.get("A2"), grid.cell("A2").fmt, grid.cell("A2").text]).toEqual([46095, "dd.mm.yyyy", "14.03.2026"]);
 });
 
 // Guards: the Date, Time and Currency presets (keys, toolbar, menu) apply the file's region codes,
@@ -71,9 +71,9 @@ test("presets follow the file's region; a written code does not", async () => {
     applyNumberFormat(grid, view, sel, fmt, options);
     return grid.cell("A1").fmt;
   };
-  expect(fmtAfter("m/d/yyyy")).toBe("d.m.yyyy");
-  expect(fmtAfter("h:mm AM/PM")).toBe("h:mm");
-  expect(fmtAfter("m/d/yyyy h:mm")).toBe("d.m.yyyy h:mm");
+  expect(fmtAfter("m/d/yyyy")).toBe("dd.mm.yyyy");
+  expect(fmtAfter("h:mm AM/PM")).toBe("hh:mm");
+  expect(fmtAfter("m/d/yyyy h:mm")).toBe("dd.mm.yyyy hh:mm");
   expect(fmtAfter("$#,##0.00")).toBe("€#,##0.00");
   expect(fmtAfter("0.00%")).toBe("0.00%");
   expect(fmtAfter("$#,##0.00", { preset: false })).toBe("$#,##0.00");
@@ -88,8 +88,8 @@ test("a new file takes the creator's region once", async () => {
   const changes = [];
   grid.on("change", (event) => changes.push(event));
   expect(claimRegion(root, grid, "en-US")).toBe(false);
-  expect(claimRegion(root, grid, "de-CH")).toBe(false);
-  expect(claimRegion(root, grid, "de-DE")).toBe(true);
+  expect(claimRegion(root, grid, "ja")).toBe(false);
+  expect(claimRegion(root, grid, "de-CH")).toBe(true);
   expect(root.querySelector("script[sheet-settings]").textContent).toBe('{"locale":"de"}');
   expect(changes.map((event) => event.action)).toEqual([{ v: 1, t: "settings", set: { locale: "de" } }]);
   expect(claimRegion(root, grid, "fr-FR")).toBe(false);

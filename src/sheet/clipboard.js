@@ -176,7 +176,8 @@ export function googleFormula(f, r, c) {
 // `formatOnly`), with formulas moved by the distance from the source, or plain values when
 // `valuesOnly`. A foreign table gives { kind: "foreign", block, styles } of its shown texts, plus
 // `formulas` when Google Sheets wrote any: each cell's formula in A1 at the cell it lands on, or
-// null (none with `valuesOnly` or `transpose`), and `unread`, how many formulas it could not read
+// null (none with `valuesOnly` or `transpose`), with `sources`, Google's own R1C1 text of each, for
+// one formula pasted over a larger selection, and `unread`, how many formulas it could not read
 // and left as their shown values, when there are any. `transpose` swaps rows and columns and moves each
 // formula by the distance from its source cell to its transposed target cell. A cut gives `cut:
 // true` and its `stamp` (or null for a
@@ -202,13 +203,13 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
     const styled = rows.map((cells) => cells.map((td) => clipboardStyleMap(td.getAttribute("style"))));
     const styles = styled.some((line) => line.some((map) => Object.values(map).some((value) => value !== null))) ? styled : null;
     let unread = 0;
-    const formulas = valuesOnly || transpose ? null : rows.map((cells, i) => cells.map((td, j) => {
-      const f = td.getAttribute("data-sheets-formula");
-      const moved = f && f.startsWith("=") ? googleFormula(f, at.r + i, at.c + j) : null;
-      if (f && f.startsWith("=") && moved === null) unread += 1;
+    const sources = rows.map((cells) => cells.map((td) => (td.getAttribute("data-sheets-formula")?.startsWith("=") ? td.getAttribute("data-sheets-formula") : null)));
+    const formulas = valuesOnly || transpose ? null : sources.map((line, i) => line.map((f, j) => {
+      const moved = f === null ? null : googleFormula(f, at.r + i, at.c + j);
+      if (f !== null && moved === null) unread += 1;
       return moved;
     }));
-    const kept = { ...(formulas?.some((line) => line.some((f) => f !== null)) ? { formulas } : {}), ...(unread > 0 ? { unread } : {}) };
+    const kept = { ...(formulas?.some((line) => line.some((f) => f !== null)) ? { formulas, sources } : {}), ...(unread > 0 ? { unread } : {}) };
     return { kind: "foreign", block: transpose ? transposeMatrix(foreign, "") : foreign, styles: transpose ? null : styles, ...kept };
   }
   const [or, oc] = rawOrigin.split(",").map(Number);

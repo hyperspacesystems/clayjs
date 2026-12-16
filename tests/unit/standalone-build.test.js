@@ -121,8 +121,10 @@ test("carries the core, every plugin and every satellite", () => {
   // with the region setting on top (2026-12-16, 9,774,291 measured locally), then to 9.79 MB for the
   // formula review fixes (2026-12-16, 9,780,379 measured locally), then to 9.80 MB for the final
   // browser pass fixes: the name box jump, Custom formula is, region date codes and time functions
-  // (2026-12-16, 9,790,298 measured locally with lane B's work).
-  expect(bundle.length).toBeLessThan(9_800_000);
+  // (2026-12-16, 9,790,298 measured locally with lane B's work), then to 10.05 MB for the RE2
+  // matcher behind REGEXMATCH, REGEXEXTRACT and REGEXREPLACE, about 240 KB as this build prints
+  // its minified code (2026-12-16, 10,041,254 measured locally against 9,791,974 before).
+  expect(bundle.length).toBeLessThan(10_070_016);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

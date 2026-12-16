@@ -14,6 +14,7 @@ import {
 } from "./selection.js";
 import { buildRangeSortAction, buildSheetSortAction, rangeAnchorCutAtRight } from "./sort.js";
 import { createHiding } from "./hiding.js";
+import { createMoving } from "./moving.js";
 import { bevelBox, bevelInput, bevelText } from "../ui/bevel-controls.js";
 import { bevelDialog } from "../ui/bevel-dialog.js";
 import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
@@ -655,7 +656,7 @@ export function applyFillColor(grid, view, sel, hexOrNull) {
   grid.format(commandArea(view, sel), { style: { "background-color": hexOrNull } });
 }
 
-// A preset in the file's region: Currency is euros and Date is d.m.yyyy in a German file. A code a
+// A preset in the file's region: Currency is euros and Date is dd.mm.yyyy in a German file. A code a
 // person wrote (`preset: false`) is applied as written.
 export function applyNumberFormat(grid, view, sel, fmt, { preset = true } = {}) {
   const code = preset ? regionFmt(fmt, grid.region().codes) : fmt;
@@ -1016,6 +1017,7 @@ export function createCommandActions({
   refreshStatus = () => {},
   applySelection,
   applyMove,
+  getFilter,
   subscribeGrids,
   restart,
   showDialog,
@@ -1148,6 +1150,7 @@ export function createCommandActions({
   const deleteRowsAt = (top, bottom) => runFormat((grid) => grid.deleteRows(`${top + 1}:${bottom + 1}`));
   const deleteColsAt = (left, right) => runFormat((grid) => grid.deleteCols(`${colName(left)}:${colName(right)}`));
   const hiding = createHiding({ workbook, getSel, viewOf, runFormat, applySelection, ensureReadyForAction, chrome });
+  const moving = createMoving({ getSel, viewOf, runFormat, ensureReadyForAction, chrome, getFilter });
 
   function sortSheetByCol(tabId, col, direction) {
     if (editor.editing && editor.canPick()) return editor.focus();
@@ -1257,6 +1260,7 @@ export function createCommandActions({
         { id: "insert-above", label: `Insert ${count} above`, onSelect: () => insertRowsAt(span.first, count, span.first + 1, true) },
         { id: "insert-below", label: `Insert ${count} below`, onSelect: () => insertRowsAt(span.last + 1, count, span.last + 1, true) },
         { id: "delete-rows", label: `Delete ${spanLabel("rows", span.first, span.last)}`, onSelect: () => deleteRowsAt(span.first, span.last) },
+        ...moving.menuItems("rows", span),
         ...hiding.menuItems("rows", span),
         { type: "separator" },
         { id: "freeze-rows", label: `Freeze up to row ${r + 1}`, onSelect: () => runFormat((g) => g.freeze({ rows: r + 1, cols: frozen.cols })) },
@@ -1292,6 +1296,7 @@ export function createCommandActions({
         { id: "insert-left", label: `Insert ${count} left`, onSelect: () => insertColsAt(span.first, count, colName(span.first), true) },
         { id: "insert-right", label: `Insert ${count} right`, onSelect: () => insertColsAt(span.last + 1, count, colName(span.last), true) },
         { id: "delete-cols", label: `Delete ${spanLabel("cols", span.first, span.last)}`, onSelect: () => deleteColsAt(span.first, span.last) },
+        ...moving.menuItems("cols", span),
         ...hiding.menuItems("cols", span),
         { type: "separator" },
         { id: "sort-sheet-asc", label: "Sort sheet A to Z", disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "asc") },
@@ -2055,5 +2060,6 @@ export function createCommandActions({
     hide: hiding.hide,
     unhide: hiding.unhide,
     unhideSpan: hiding.unhideSpan,
+    moveSpan: moving.moveSpan,
   };
 }

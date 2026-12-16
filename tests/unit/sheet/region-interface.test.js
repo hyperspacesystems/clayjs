@@ -65,6 +65,26 @@ function typeInto(field, text) {
 }
 const settings = (root) => root.querySelector("script[sheet-settings]")?.textContent ?? null;
 
+// Two tabs: Sheet 1 holds 1.5 in a row Sheet 2 lacks, and its first column is set to show d/m/yyyy.
+const TWO_TABS = () => `<main sap plugins="grid"><div id="scroller" style="position:relative;overflow:auto"><div items="sheets" sheet-workbook>
+<section item data-id="s1" data-pos="V"><h2 bind="name">Sheet 1</h2><table grid><colgroup><col data-id="c1" data-pos="V" fmt="d/m/yyyy"><col data-id="c2" data-pos="l"></colgroup>
+<tbody>
+<tr data-id="r1" data-pos="V"><td></td><td></td></tr>
+<tr data-id="r3" data-pos="l"><td></td><td n v="1.5">1.5</td></tr>
+</tbody></table></section>
+<section item data-id="s2" data-pos="l"><h2 bind="name">Sheet 2</h2><table grid><colgroup><col data-id="c1" data-pos="V"><col data-id="c2" data-pos="l"></colgroup>
+<tbody>
+<tr data-id="r1" data-pos="V"><td n v="2.5">2.5</td><td></td></tr>
+</tbody></table></section>
+<script type="application/json" sheet-commit>{"rev":1}</script>
+</div></div></main>`;
+function regionRow(ui, root, textarea) {
+  const added = new Map();
+  window.clay.menu = { addItem: (item) => added.set(item.id, item), removeItem: (id) => added.delete(id) };
+  press(textarea, "ArrowRight");
+  return () => added.get("sheet.region").stepper;
+}
+
 beforeEach(() => {
   jest.spyOn(console, "log").mockImplementation(() => {});
 });
@@ -99,6 +119,21 @@ test("a German creator's first entry sets the region, as its own undo step", asy
 
 // Guards: a file someone already wrote in keeps its region. Bug: a German coworker's first edit
 // turns an existing United States file German.
+// Bug: in a decimal-comma region an arrow after ";", the region's argument separator, moved the
+// selection away instead of adding the cell to the formula.
+test("in a German file an arrow picks a reference after ; and after a translated function name", async () => {
+  const { ui, textarea } = await start(BOOK().replace("<script", '<script type="application/json" sheet-settings="">{"locale":"de"}</script><script'), "en-US");
+  typeInto(textarea, "=SUMME(A1;");
+  press(textarea, "ArrowDown");
+  expect(textarea.value).toBe("=SUMME(A1;A2");
+  press(textarea, "Escape");
+  typeInto(textarea, "=ZÄHLENWENN(B1:B2;");
+  press(textarea, "ArrowRight");
+  expect(textarea.value).toBe("=ZÄHLENWENN(B1:B2;B1");
+  press(textarea, "Escape");
+  ui.dispose();
+});
+
 test("a file with content keeps the United States", async () => {
   const { root, ui, textarea, grid } = await start(BOOK("<td>rent</td>"), "de-DE");
   press(textarea, "ArrowDown");
@@ -114,7 +149,7 @@ test("⌘; in a German file types a date the file reads", async () => {
   const { root, ui, textarea, grid } = await start(BOOK().replace("<script", '<script type="application/json" sheet-settings="">{"locale":"de"}</script><script'), "en-US");
   press(textarea, ";", { metaKey: true });
   press(textarea, "Enter");
-  expect([typeof grid.get("A1"), grid.cell("A1").fmt]).toEqual(["number", "d.m.yyyy"]);
+  expect([typeof grid.get("A1"), grid.cell("A1").fmt]).toEqual(["number", "dd.mm.yyyy"]);
   expect(settings(root)).toBe('{"locale":"de"}');
   ui.dispose();
 });
@@ -128,6 +163,37 @@ test.each([["the active cell", []], ["the editor", ["F2"]]])("⌘; in a new Brit
   for (const key of keys) press(textarea, key);
   press(textarea, ";", { metaKey: true });
   press(textarea, "Enter");
-  expect([settings(root), grid.get("A1"), grid.cell("A1").fmt, grid.cell("A1").text]).toEqual(['{"locale":"en-GB"}', 46086, "d/m/yyyy", "5/3/2026"]);
+  expect([settings(root), grid.get("A1"), grid.cell("A1").fmt, grid.cell("A1").text]).toEqual(['{"locale":"en-GB"}', 46086, "dd/mm/yyyy", "05/03/2026"]);
+  ui.dispose();
+});
+
+// Guards: a region change undoes from any tab. Bug: the undo looked for the first tab's redrawn
+// cells on the tab the person was on, found other rows, and said "Can't undo".
+test("a region change made on the second tab undoes there", async () => {
+  const { root, ui, textarea, grid } = await start(TWO_TABS(), "en-US");
+  const inst = ui.of(root);
+  const row = regionRow(ui, root, textarea);
+  inst.chrome.bottomShadow.querySelector('[data-tab-id="s2"]').click();
+  row().prev();
+  expect(grid.region().tag).toBe("pt-BR");
+  press(textarea, "z", { metaKey: true });
+  expect([grid.region().tag, grid.cell("B2").text]).toEqual(["en-US", "1.5"]);
+  ui.dispose();
+});
+
+// Guards: pressing the Region row several times is one step, from the region before the first press
+// straight to the one shown, and one undo takes it back. Bug: each press was its own step, so a
+// column set to d/m/yyyy in the United States became Australia's date preset on the way and came
+// out as dd.mm.yyyy in Germany, and getting back took six undos.
+test("pressing the Region row several times is one step from the first region", async () => {
+  const { root, ui, textarea, grid } = await start(TWO_TABS(), "en-US");
+  const row = regionRow(ui, root, textarea);
+  const colFmt = () => root.querySelector('section[data-id="s1"] col[data-id="c1"]').getAttribute("fmt");
+  for (let n = 0; n < 12 && grid.region().tag !== "de"; n++) row().next();
+  expect([grid.region().tag, row().value, colFmt()]).toEqual(["de", "Germany", "d/m/yyyy"]);
+  press(textarea, "z", { metaKey: true });
+  expect([grid.region().tag, colFmt()]).toEqual(["en-US", "d/m/yyyy"]);
+  press(textarea, "z", { metaKey: true });
+  expect(grid.region().tag).toBe("en-US");
   ui.dispose();
 });

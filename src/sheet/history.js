@@ -227,20 +227,22 @@ function collectAdded(events, key) {
 }
 
 // The sheet's own undo: one list for the workbook of the actions this interface made, each a Grid
-// change event's inverse (or a group's inverses), the tab it changed and the cells it wrote. An
-// entry of tab actions names the tab the last one named. An undo applies the inverse only when
-// every one of those cells still holds what the action wrote (content, fmt, style and merge state),
-// so a peer's later edit is never undone; a tab step is applied through any tab's Grid, and sapjs
-// refuses it when the tabs no longer allow it. Undo and redo return { ok, cells, tab } or
-// { ok: false, why } with why "empty" or "changed".
+// change event's inverse (or a group's inverses), the tab it changed and the cells it wrote. A step
+// that changed several tabs (an edit that grows an array on another tab, a region change made from
+// the second tab) keeps each event with the tab whose Grid sent it: its cells are checked, and its
+// inverse applied, on that tab. An entry of tab actions names the tab the last one named. An undo
+// applies the inverses only when every one of those cells still holds what the action wrote
+// (content, fmt, style and merge state), so a peer's later edit is never undone; a tab step is
+// applied through any tab's Grid, and sapjs refuses it when the tabs no longer allow it. Undo and
+// redo return { ok, cells, tab } or { ok: false, why } with why "empty" or "changed".
 export function createHistory(root, gridOf) {
   const list = { done: [], undone: [] };
   let open = null;
   let replaying = false;
 
-  // `from` is the tab the person was on when they made the step: an undo that removes the step's own
-  // tab (an added tab) shows it again.
-  function buildEntry(tab, events, from = tab) {
+  // What one tab's events wrote there: the cells, sorts, added rows and columns and changed axis
+  // formats an undo checks on that tab.
+  function partOf(tab, events) {
     const table = tabTable(root, tab);
     const grid = table ? gridOf(table) : null;
     const maps = tableMaps(table);
@@ -262,18 +264,26 @@ export function createHistory(root, gridOf) {
     const sorts = events
       .filter((e) => e.action?.t === "sort")
       .map((e) => buildSortSnap(grid, maps, e.action));
+    return { tab, cells, sorts, rows: collectAdded(events, "rows"), cols: collectAdded(events, "cols"), axisStates };
+  }
+
+  // `items` are [{ tab, event }], each event with the tab whose Grid sent it. `from` is the tab the
+  // person was on when they made the step: an undo that removes the step's own tab (an added tab)
+  // shows it again.
+  function buildEntry(tab, items, from = tab) {
+    const events = items.map((item) => item.event);
+    const byTab = new Map();
+    for (const item of items) byTab.set(item.tab, [...(byTab.get(item.tab) ?? []), item.event]);
+    const table = tabTable(root, tab);
     return {
       tab,
       from,
       tabs: events.some((e) => TAB_ACTIONS.has(e.action?.t)),
-      print: events.some((e) => e.action?.t === "insertSheet") ? tabPrint(table, grid) : null,
+      print: events.some((e) => e.action?.t === "insertSheet") ? tabPrint(table, table ? gridOf(table) : null) : null,
       inverses: events.map((ev) => ev.inverse),
-      cells,
-      sorts,
+      inverseTabs: items.map((item) => item.tab),
+      parts: [...byTab].map(([partTab, partEvents]) => partOf(partTab, partEvents)),
       sortActions: events.filter((e) => e.action?.t === "sort").map((e) => e.action),
-      rows: collectAdded(events, "rows"),
-      cols: collectAdded(events, "cols"),
-      axisStates,
     };
   }
 
@@ -289,34 +299,35 @@ export function createHistory(root, gridOf) {
   function record(tab, event) {
     if (replaying || event?.source !== "api" || !event.inverse) return;
     if (open) {
-      open.events.push(event);
+      open.items.push({ tab, event });
       return;
     }
-    pushDone(buildEntry(named(tab, [event]), [event], tab));
+    pushDone(buildEntry(named(tab, [event]), [{ tab, event }], tab));
   }
 
   function group(tab, fn) {
     if (open) return fn();
-    const bucket = { tab, events: [] };
+    const bucket = { tab, items: [] };
     open = bucket;
     try {
       return fn();
     } finally {
       open = null;
-      if (bucket.events.length > 0) pushDone(buildEntry(named(tab, bucket.events), bucket.events, tab));
+      const events = bucket.items.map((item) => item.event);
+      if (events.length > 0) pushDone(buildEntry(named(tab, events), bucket.items, tab));
     }
   }
 
-  function addedHoldOnlyOurs(table, grid, entry) {
-    const ours = (key, id) => entry.cells.filter((cell) => cell[key] === id && cell.after !== null).length;
+  function addedHoldOnlyOurs(table, grid, part) {
+    const ours = (key, id) => part.cells.filter((cell) => cell[key] === id && cell.after !== null).length;
     const { rows, cols } = grid.size;
-    for (const id of entry.rows) {
+    for (const id of part.rows) {
       const r = rowIndex(table, id);
       let filled = 0;
       if (r !== -1) for (let c = 0; c < cols; c++) if (grid.cell(a1(r, c)).content !== null) filled += 1;
       if (filled > ours("row", id)) return false;
     }
-    for (const id of entry.cols) {
+    for (const id of part.cols) {
       const c = colIndex(table, id);
       let filled = 0;
       if (c !== -1) for (let r = 0; r < rows; r++) if (grid.cell(a1(r, c)).content !== null) filled += 1;
@@ -325,20 +336,23 @@ export function createHistory(root, gridOf) {
     return true;
   }
 
-  function stillHolds(table, grid, entry) {
+  function stillHolds(part) {
+    const table = tabTable(root, part.tab);
+    const grid = table ? gridOf(table) : null;
+    if (!grid) return false;
     const maps = tableMaps(table);
-    for (const item of entry.cells) {
+    for (const item of part.cells) {
       if (!cellMatches(grid, maps, item)) return false;
     }
-    for (const snap of entry.sorts ?? []) {
+    for (const snap of part.sorts) {
       if (!sortStillHolds(grid, maps, snap)) return false;
     }
-    for (const { kind, id, fmt, style } of entry.axisStates ?? []) {
+    for (const { kind, id, fmt, style } of part.axisStates) {
       const el = kind === "col" ? maps.cols.get(id)?.el ?? null : maps.rows.get(id)?.tr ?? null;
       if (!el) return false;
       if ((el.getAttribute("fmt") ?? null) !== fmt || (el.getAttribute("style") ?? null) !== style) return false;
     }
-    return addedHoldOnlyOurs(table, grid, entry);
+    return addedHoldOnlyOurs(table, grid, part);
   }
 
   function replay(from, to) {
@@ -347,31 +361,35 @@ export function createHistory(root, gridOf) {
     const tab = entry.tab;
     const table = tabTable(root, tab);
     const grid = gridOf(table ?? (entry.tabs ? firstTable(root) : null));
-    if (!grid || (!entry.tabs && !stillHolds(table, grid, entry))) return { ok: false, why: "changed" };
+    if (!grid || (!entry.tabs && !entry.parts.every(stillHolds))) return { ok: false, why: "changed" };
     if (entry.print !== null && tabPrint(table, grid) !== entry.print) return { ok: false, why: "changed" };
     replaying = true;
-    const events = [];
+    const items = [];
     try {
       for (let i = entry.inverses.length - 1; i >= 0; i--) {
-        const curTable = tabTable(root, tab) ?? firstTable(root);
+        const own = entry.inverseTabs[i];
+        const curTable = tabTable(root, own) ?? firstTable(root);
         const curGrid = curTable ? gridOf(curTable) : grid;
         const event = curGrid.apply(entry.inverses[i]);
-        if (event?.inverse) events.push(event);
+        if (event?.inverse) items.push({ tab: own, event });
       }
     } finally {
       replaying = false;
     }
+    const events = items.map((item) => item.event);
     // sapjs undoes a narrow sort by writing each cell back, so its events name every cell of
     // the range; the step reports the sort's two corners instead, both ways, as a sort does.
     const sortActions = entry.sortActions ?? [];
     if (events.length > 0) {
-      const next = buildEntry(tab, events, entry.from);
+      const next = buildEntry(tab, items, entry.from);
       if (next.sortActions.length === 0 && sortActions.length > 0) {
         // The range must still read as it does now when this step replays, tied cells included.
         const now = tabTable(root, tab);
         const nowMaps = tableMaps(now);
         next.sortActions = sortActions;
-        next.sorts = sortActions.map((action) => buildSortSnap(gridOf(now), nowMaps, action));
+        let part = next.parts.find((one) => one.tab === tab);
+        if (!part) next.parts.push((part = partOf(tab, [])));
+        part.sorts = sortActions.map((action) => buildSortSnap(gridOf(now), nowMaps, action));
       }
       list[to].push(next);
     }
@@ -391,6 +409,7 @@ export function createHistory(root, gridOf) {
     redo: () => replay("undone", "done"),
     canUndo: () => list.done.length > 0,
     canRedo: () => list.undone.length > 0,
+    last: () => list.done.at(-1) ?? null,
     get replaying() {
       return replaying;
     },

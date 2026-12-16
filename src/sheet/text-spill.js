@@ -122,6 +122,16 @@ export function linkRules(scope, rowId, cols, color = "LinkText") {
   return `${cols.map((c) => `${row}>td:nth-child(${c + 1})`).join(",")}{color:${color};text-decoration:underline}`;
 }
 
+// Rotated text runs along a cell's height, and the template's 26px cell height is the length it
+// may take in that writing mode: Chromium cuts the text and Safari draws it over the rows around
+// it. A rotated cell's height is the length its text needs, which grows its row as Google Sheets
+// does, or the height someone gave its row, and its text never draws outside its box.
+export function rotatedRules(scope) {
+  const rotated = `td[style*="writing-mode"]`;
+  return `${scope}>tbody>tr>${rotated}{height:auto;padding-top:4px;padding-bottom:4px;text-overflow:clip;clip-path:inset(0)}` +
+    `${scope}>tbody>tr[style*="height"]>${rotated}{height:inherit;padding-top:0;padding-bottom:0}`;
+}
+
 // Every rule one body row needs, from its cells.
 export function rowLook(scope, rowId, cells, frozen = 0) {
   const links = cells.map((cell, c) => (cell.link ? c : -1)).filter((c) => c !== -1);

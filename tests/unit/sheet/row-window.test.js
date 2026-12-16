@@ -71,6 +71,7 @@ describe("the row window", () => {
     expect(win.shown.first).toBe(1);
     expect(sheet.text).toContain("{width:280px}");
     expect(sheet.text).toContain(`tbody:nth-of-type(n+${win.shown.last + 1}){display:none}`);
+    expect(sheet.text).toContain('section[data-id="s1"]>table[grid]>tbody>tr>td[style*="writing-mode"]{height:auto;');
     expect(document.body.innerHTML).toBe(before);
     win.dispose();
   });

@@ -69,7 +69,7 @@ test("a copy pasted elsewhere keeps contents and formats with formulas moved", a
 // Bug: a paste from Google Sheets kept only the shown values, so its formulas were lost.
 test("a Google Sheets table gives each cell's formula in A1 where it lands, text in quotes as written and a reference off the sheet as #REF!", () => {
   const html = '<google-sheets-html-origin><table><tbody><tr><td>2</td><td data-sheets-formula="=R[0]C[-1]*2">4</td></tr><tr><td data-sheets-formula="=SUM(R[-1]C:R[-1]C[1])">6</td><td data-sheets-formula="=R1C1+&quot;R1C1&quot;&amp;R[-5]C">x</td></tr></tbody></table>';
-  expect(pasteBlock(html, { r: 2, c: 1 })).toEqual({ kind: "foreign", block: [["2", "4"], ["6", "x"]], styles: null, formulas: [[null, "=B3*2"], ["=SUM(B3:C3)", '=$A$1+"R1C1"&#REF!']] });
+  expect(pasteBlock(html, { r: 2, c: 1 })).toEqual({ kind: "foreign", block: [["2", "4"], ["6", "x"]], styles: null, formulas: [[null, "=B3*2"], ["=SUM(B3:C3)", '=$A$1+"R1C1"&#REF!']], sources: [[null, "=R[0]C[-1]*2"], ["=SUM(R[-1]C:R[-1]C[1])", '=R1C1+"R1C1"&R[-5]C']] });
   expect(pasteBlock(html, { r: 2, c: 1 }, { valuesOnly: true }).formulas).toBeUndefined();
   expect(googleFormula("=ROUND(RC[-1],2)+COUNT(R[1]C:R[2]C)", 0, 1)).toBe("=ROUND(A1,2)+COUNT(B2:B3)");
   // Bug: whole columns stayed in R1C1, so C[1]:C[1] showed #ERROR!, C2:C2 (Google's $B:$B) became

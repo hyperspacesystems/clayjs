@@ -1,17 +1,19 @@
 import { boundRange, boxA1, COL_DEFAULT, isEmpty, listItems, matchKey, parseRuleStyle, readBox, readTexts, ROW_ESTIMATE, rowOutOfSight, tableMetrics, tableParts, tableNamed } from "./geometry.js";
 import { canAdopt, createRowWindow, EARLY, scopeOf } from "./row-window.js";
 
-// sapjs's two grid extensions, carried by this release but addressed only on sheet pages, so a
+// sapjs's grid extensions, carried by this release but addressed only on sheet pages, so a
 // Document page's plugin table stays as it was. Each is a literal import, so the chunk build splits it.
 const EXTENSIONS = {
   "grid-functions": () => import("../vendor/sap-grid-functions.vendor.js"),
   "grid-formats": () => import("../vendor/sap-grid-formats.vendor.js"),
+  "grid-regex": () => import("../vendor/sap-grid-regex.vendor.js"),
 };
+const PATTERN_CALL = /\bREGEX(?:MATCH|EXTRACT|REPLACE)\s*\(/i;
 
 const ADDRESSED = Symbol.for("clayjs.sheet.gridExtensions");
 
-// Teaches the page's plugin loader where the two extensions are, once; other names go to the
-// loader that was there before.
+// Teaches the page's plugin loader where the extensions are, once; other names go to the loader
+// that was there before.
 export function addressGridExtensions(plugins) {
   if (!plugins || plugins[ADDRESSED]) return;
   const before = plugins.loader;
@@ -195,6 +197,36 @@ export function startShell({ root = document, windowOptions = {} } = {}) {
     }
   }
 
+  // The pattern functions carry the largest extension, the RE2 matcher, so they load only once a
+  // formula or a formula rule calls one, at open or on a change.
+  let patternsRequested = false;
+  const calls = (f) => typeof f === "string" && PATTERN_CALL.test(f);
+  const rulesCall = (grid) => (grid?.rules?.() ?? []).some((rule) => calls(rule.f));
+
+  function requestPatterns(sapRef) {
+    if (disposed || win.Sap !== sapRef || patternsRequested || win.Sap?.plugins?.has?.("grid-regex")) return;
+    const load = win.Sap?.plugins?.load;
+    if (typeof load !== "function") return;
+    patternsRequested = true;
+    Promise.resolve(load.call(win.Sap.plugins, "grid-regex")).then(repaintFormulaRules, (error) => {
+      patternsRequested = false;
+      console.error("clayjs: the sheet could not load pattern functions", error);
+    });
+  }
+
+  function scanPatterns(tables, gridOf, sapRef) {
+    const named = [...root.querySelectorAll("[sheet-workbook] [f], [sap] table[grid] [f]")].some((el) => calls(el.getAttribute("f")));
+    if (named || tables.some((table) => rulesCall(gridOf(table)))) requestPatterns(sapRef);
+  }
+
+  function checkChangePatterns(table, grid, sapRef, event) {
+    if (disposed || patternsRequested || event?.source === "derived") return;
+    const cells = event?.cells ?? [];
+    const unread = event?.rescanned || cells.some((cell) => !("after" in cell));
+    if (unread ? [...table.querySelectorAll("[f]")].some((el) => calls(el.getAttribute("f"))) : cells.some((cell) => calls(cell.after?.f))) return requestPatterns(sapRef);
+    if (event?.structure && rulesCall(grid)) requestPatterns(sapRef);
+  }
+
   function cancelFunctionsSchedule() {
     if (delayTimer !== null) {
       win.clearTimeout(delayTimer);
@@ -265,6 +297,13 @@ const GRID_TABLES = "[sheet-workbook] table[grid], [sap] table[grid]";
     const sapRef = win.Sap;
     scanOpenFormats(gridOf, sapRef);
     const tables = [...root.querySelectorAll(GRID_TABLES)];
+    scanPatterns(tables, gridOf, sapRef);
+    if (!patternsRequested && typeof win.Sap?.plugins?.load === "function" && !win.Sap.plugins.has?.("grid-regex")) {
+      for (const table of tables) {
+        const grid = gridOf(table);
+        unsubscribe.push(grid.on("change", (ev) => checkChangePatterns(table, grid, sapRef, ev)));
+      }
+    }
     if (!formatsRequested && !formatsInstalled() && typeof gridOf?.fmtKind === "function") {
       for (const table of tables) {
         unsubscribe.push(gridOf(table).on("change", (ev) => checkChangeFormats(table, gridOf, sapRef, ev)));

@@ -492,3 +492,50 @@ test("the cells an array fills stay through a coworker's change and the quiet ch
   expect(saved).toMatch(/<td[^>]* spill[^>]*>4<\/td>/);
   document.removeEventListener("sheet:view-drift", drift);
 });
+
+// Guards: a command that changes two tabs (an edit on one that grows an array on another) reaches
+// the room, and one undo takes back both tabs. Bug: the group folded both tabs' changes into one
+// batch the room refuses, so the edit was rolled back on the page; and the undo checked only the
+// first tab, so the other tab's part was dropped as unchanged.
+test("a command that changes two tabs goes to the room as one step per tab and undoes both", async () => {
+  const two = BOOK().replace('<script type="application/json" sheet-commit>', `<section item data-id="s2" data-pos="l"><h2 bind="name">Sheet2</h2><table grid><colgroup><col data-id="c1" data-pos="V"></colgroup>
+<tbody><tr data-id="r1" data-pos="V"><td n v="5">5</td></tr></tbody></table></section>
+<script type="application/json" sheet-commit>`);
+  const { Sap, grid, room, binding } = await start(two);
+  const other = Sap.grid(tableOf("s2"));
+  other.dispatch = binding.dispatchFor(other, other.dispatch.bind(other));
+  await binding.start(room);
+
+  binding.group("s1", () => {
+    grid.set("A3", "x");
+    other.set("A1", "6");
+  });
+
+  const tab = (id) => room.view().tabs.find((one) => one.id === id).sheet;
+  expect([tab("s1").rows[2].cells[0].text, tab("s2").rows[0].cells[0].text]).toEqual(["x", "6"]);
+  expect([cellAt(2, 0).textContent, tableOf("s2").querySelector("td").textContent]).toEqual(["x", "6"]);
+  expect(binding.undo().ok).toBe(true);
+  expect([tab("s1").rows[2].cells[0]?.text ?? "", tab("s2").rows[0].cells[0].text]).toEqual(["", "5"]);
+  expect([cellAt(2, 0).textContent, tableOf("s2").querySelector("td").textContent]).toEqual(["", "5"]);
+});
+
+// Guards: a coworker's region change redraws every formula result on this page, and its save
+// writes them in the new region. Bug: with only whole numbers typed, no cell changed on the page,
+// so nothing was computed again: 10/4 stayed 2.5, TEXT stayed 1.50, VALUE("1,5") stayed #VALUE!,
+// and the save wrote those into the German file.
+test("a coworker's region change redraws formula results, and the save writes them", async () => {
+  const body = BOOK()
+    .replace('<td n f="=A1+B1" v="3">3</td>', '<td f="=10/4">2.5</td>')
+    .replace('<td n v="5">5</td><td n></td>', '<td f="=TEXT(1.5,&quot;0.00&quot;)">1.50</td><td f="=VALUE(&quot;1,5&quot;)">#VALUE!</td>')
+    .replace('<tr data-id="r3" data-pos="t"><td n></td>', '<tr data-id="r3" data-pos="t"><td f="=ARRAYFORMULA(A1/4)">0.25</td>');
+  const { room, binding } = await start(body);
+  await binding.start(room);
+
+  room.peer({ v: 1, t: "settings", set: { locale: "de" } });
+
+  expect([cellAt(0, 2).textContent, cellAt(1, 1).textContent, cellAt(1, 2).textContent, cellAt(2, 0).textContent]).toEqual(["2,5", "1,50", "1,5", "0,25"]);
+  const inner = binding.committedInner();
+  const saved = binding.page(inner, `<html><body><main sap plugins="grid"><div items="sheets" sheet-workbook>${inner}</div></main></body></html>`);
+  expect(saved).toContain(">2,5<");
+  expect(saved).not.toContain(">2.5<");
+});

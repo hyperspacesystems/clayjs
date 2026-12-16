@@ -36,7 +36,7 @@ import { NO_TRIGGER_AUTOSAVE_SELECTOR } from "../lib/region-policy.js";
 import { seedEtag, learnConditionalSaves, lastSeenEtag, recordEtag, conditionalSaves } from "./etag.js";
 import { saveToken } from "./host-attrs.js";
 import { startDirtyGate, gateCaptureToken, gateClearIfUnchanged, gateRevision, pageMaybeDirty } from "../lib/dirty-gate.js";
-import { hasUnsavedState } from "../lib/unsaved-state.js";
+import { flushUnsaved, hasUnsavedState } from "../lib/unsaved-state.js";
 import { autosaveActive } from "../lib/autosave-state.js";
 import { registerStyleAdoption } from "../lib/style-adoption.js";
 import { ROOT_LIBRARY_ATTRS, SAVE_TOKEN_ATTRS, LEGACY_SAVE_TOKEN_ATTRS, HOST_RESPONSE_ATTRS } from "../lib/root-attrs.js";
@@ -1821,10 +1821,12 @@ function nextEvent(name, deadline) {
 }
 
 // Save now; answer only when the host has accepted the bytes the page holds now.
+// Work registered through clay.registerUnsavedState that can finish on its own (a
+// sheet cell still being typed, which is entered as Enter enters it) is asked to first.
 // Resolves { state: 'view' | 'clean' | 'saved', etag }. Rejects with an Error carrying
 // state 'failed' (including a timeout), 'conflict', or 'blocked' (the bytes are on the
-// host but the page holds work a save cannot write, registered through
-// clay.registerUnsavedState; only a person can resolve that). Never overwrites.
+// host but the page holds work a save cannot write and only a person can resolve).
+// Never overwrites.
 // `keepalive` is a transport hint honoured under 60 KB of UTF-8.
 export async function flushSave({ keepalive = false, timeoutMs = 15000, permit = null } = {}) {
   if (!isEditMode) return { state: 'view', etag: null };
@@ -1854,6 +1856,8 @@ async function flushBytes(keepalive, deadline, permit, run = { over: false }) {
   // Load-time module churn is not the person's work: autosave never saves it, and
   // neither does a flush. Wait for the baseline to settle (at most MAX_SETTLE_MS).
   if (!baselineSettled()) await nextEvent('clay:baseline-settled', deadline);
+  if (run.over) return null;
+  await flushUnsaved({ permit, deadline, keepalive, timeoutMs: Math.max(0, deadline - Date.now()) });
   if (run.over) return null;
 
   let saved = false;

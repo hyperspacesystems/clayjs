@@ -50,12 +50,23 @@ export function hasUnsavedState() {
 }
 
 // Ask every pending source that can finish on its own (a checkpoint, a queued
-// upload) to do so, and wait. Sources without a flush (an open composition)
-// stay pending; they are listed in the answer, never waited on.
+// upload, a sheet cell still being typed) to do so, and wait. A flush can leave
+// work for another source (the cell's commit is a change its room then sends),
+// so a source that turns pending is asked next, and one asked alongside others
+// is asked once more while it stays pending; no source is asked a third time.
+// The answer is each source's latest flush. Sources without a flush (an open
+// composition) stay pending; they are listed in the answer, never waited on.
 export async function flushUnsaved(context = {}) {
-  const flushes = [...sources.values()].filter((s) => typeof s.flush === 'function' && isPending(s));
-  const results = await Promise.all(flushes.map((s) => Promise.resolve().then(() => s.flush(context)).catch(() => ({ ok: false }))));
-  return { ok: results.every((r) => r?.ok !== false), pending: pendingIds() };
+  const asked = new Map();
+  const latest = new Map();
+  const again = (s) => !asked.has(s) || (asked.get(s).times === 1 && asked.get(s).withOthers);
+  for (;;) {
+    const flushes = [...sources.values()].filter((s) => typeof s.flush === 'function' && again(s) && isPending(s));
+    if (flushes.length === 0) return { ok: [...latest.values()].every(Boolean), pending: pendingIds() };
+    for (const s of flushes) asked.set(s, { times: (asked.get(s)?.times ?? 0) + 1, withOthers: flushes.length > 1 });
+    const results = await Promise.all(flushes.map((s) => Promise.resolve().then(() => s.flush(context)).catch(() => ({ ok: false }))));
+    flushes.forEach((s, i) => latest.set(s, results[i]?.ok !== false));
+  }
 }
 
 // For the host's Quit, from the live plugin: "room" when a room on the host keeps the

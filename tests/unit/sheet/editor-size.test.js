@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { describe, expect, test } from "@jest/globals";
-import { editorBox, fitEditor } from "../../../src/sheet/editor-size.js";
+import { centredLine, editorBox, fitEditor } from "../../../src/sheet/editor-size.js";
 
 describe("the in-cell editor's size", () => {
   // Guards: short text keeps the cell's width. Fails if the editor shrinks under its cell.
@@ -21,6 +21,15 @@ describe("the in-cell editor's size", () => {
   test("a cell with less room than its own width keeps its width and wraps", () => {
     expect(editorBox({ cellWidth: 100, textWidth: 300, room: 60 })).toEqual({ width: 100, wrap: true });
   });
+});
+
+// Bug: the editor's text sat 2px under its top border whatever its cell's height, so it jumped
+// when editing started in a taller row.
+test("centredLine centres the editor's line in its cell's inside height", () => {
+  const field = (fontSize) => ({ ownerDocument: { defaultView: { getComputedStyle: () => ({ borderTopWidth: "2px", borderBottomWidth: "2px", fontSize }) } } });
+  expect(centredLine(field("13px"), 26)).toEqual(["line-height:18px", "padding-top:2px", "padding-bottom:2px"]);
+  expect(centredLine(field("13px"), 60)).toEqual(["line-height:18px", "padding-top:19px", "padding-bottom:19px"]);
+  expect(centredLine(field("32px"), 26)).toEqual(["line-height:43px", "padding-top:0px", "padding-bottom:0px"]);
 });
 
 // Bug: the editor is a Bevel field whose styles are all !important, so the plain style.width

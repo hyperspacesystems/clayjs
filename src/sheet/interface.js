@@ -1,14 +1,15 @@
 import { a1, claimRegion, colIndex, colName, formatLabelOf, nowText, REGION_ITEM_ID, regionItem, rowIndex, steppedRegion, tabTable } from "./commit.js";
 import { createChrome } from "./chrome.js";
-import { copyParts, fillBlock, fillFormula, joinedParts, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
+import { copyParts, fillBlock, fillFormula, googleFormula, joinedParts, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
 import { createEditor } from "./editor.js";
 import { goTo } from "./go-to.js";
 import { fitEditor } from "./editor-size.js";
 import { linkOf } from "./text-spill.js";
 import { allowedInList, boundRange, COL_DEFAULT, createGeometry, filteredRows, inputRuleAt, listItems, listSpelling, parseRuleStyle, ROW_ESTIMATE, rowOutOfSight, setFilteredRows, tableMetrics } from "./geometry.js";
 import { createHistory } from "./history.js";
-import { keyIntent } from "./keys.js";
+import { arrowOf, keyIntent } from "./keys.js";
 import { createOverlays } from "./overlays.js";
+import { regionTokenize } from "./refs.js";
 import { loadCharts, peekCharts, sheetHooks } from "./shell.js";
 import {
   addRange,
@@ -40,6 +41,8 @@ import { createTabs, shownTabs } from "./tabs.js";
 
 const WORKBOOK = "[sheet-workbook]";
 const GROW_LIMIT = { rows: 10000, cols: 200 };
+// How long ⌘⇧V waits for the browser's paste event before it reads the clipboard itself.
+const PASTE_WAIT = 100;
 const STATUS_CELL_CAP = 100_000;
 const CHANGED_MSG = "Can't undo: those cells changed after this step.";
 const REDONE_MSG = "Can't redo: those cells changed after this step.";
@@ -412,7 +415,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   // Enter on the last row, or Tab on the last column, adds one first, so the next entry has a cell
-  // to go to instead of landing on the last one again.
+  // to go to instead of landing on the last one again. It is a plain one, like the empty rows below
+  // a Google sheet: a format copied into its empty cells would show the next entry as a date.
   function growForMove({ dr, dc }) {
     const table = tabTable(workbook, sel.tab);
     const grid = gridOf(table);
@@ -420,8 +424,22 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const view = viewOf(sel.tab);
     const r = view.rows.indexOf(sel.focus.row);
     const c = view.cols.indexOf(sel.focus.col);
-    if (dr === 1 && dc === 0 && r !== -1 && r === view.rows.length - 1) writeGrid(() => grid.insertRows(r + 2, 1, { like: r + 1 }));
-    else if (dc === 1 && dr === 0 && c !== -1 && c === view.cols.length - 1) writeGrid(() => grid.insertCols(colName(c + 1), 1, { like: colName(c) }));
+    if (dr === 1 && dc === 0 && r !== -1 && r === view.rows.length - 1) writeGrid(() => grid.insertRows(r + 2, 1));
+    else if (dc === 1 && dr === 0 && c !== -1 && c === view.cols.length - 1) writeGrid(() => grid.insertCols(colName(c + 1), 1));
+  }
+
+  // Rows and columns added at a tab's end as one undo step of that tab, plain like the empty rows
+  // below a Google sheet: the name box naming a place past the end grows the tab to hold it.
+  function growTab(tab, rows, cols) {
+    const grid = gridOf(tabTable(workbook, tab));
+    if (!grid) return false;
+    return history.group(tab, () =>
+      writeGrid(() => {
+        const size = grid.size;
+        if (rows > 0) grid.insertRows(size.rows + 1, rows);
+        if (cols > 0) grid.insertCols(colName(size.cols), cols);
+      }),
+    );
   }
 
   function runTabStep(fn) {
@@ -893,9 +911,16 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     editor.focus();
   }
 
+  // A double-click on the paint format button keeps it on after each paint, until Escape or another
+  // press of the button.
+  function keepPaintFormat() {
+    if (!paintFmt) togglePaintFormat();
+    if (paintFmt) paintFmt.stays = true;
+  }
+
   function landPaintFormat() {
     const painted = paintFmt;
-    paintFmt = null;
+    paintFmt = painted.stays ? { ...painted, down: false } : null;
     runLazy(cmdTool, (b) => runArea((g, v, range) => b.applyPaintFormat(g, v, range, painted)), { guardSel: true });
     syncUI({ announce: false });
   }
@@ -968,6 +993,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     withMine,
     commitEdit,
     runTabStep,
+    growTab,
+    growLimit: GROW_LIMIT,
     syncUI,
     refreshStatus,
     applySelection,
@@ -1036,6 +1063,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       theme: chrome.theme,
       editor,
       overlays,
+      getTokenize: () => regionTokenize(regionGrid()?.region?.() ?? null, win.Sap?.grid?.tokenize),
+      getRegion: () => regionGrid()?.region?.() ?? null,
     });
     return fnHelp;
   }
@@ -1084,6 +1113,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     onColMenu: (c, hdr, x, y) => runLazy(cmdTool, (b) => ensureCommands(b).actions.openColHeaderMenu(c, hdr, x, y)),
     onRowMenu: (r, hdr, x, y) => runLazy(cmdTool, (b) => ensureCommands(b).actions.openRowHeaderMenu(r, hdr, x, y)),
     onUnhide: (axis, first, last) => runLazy(cmdTool, (b) => ensureCommands(b).actions.unhideSpan(axis, first, last)),
+    onMoveCols: (first, last, before) => runLazy(cmdTool, (b) => ensureCommands(b).actions.moveSpan("cols", first, last, before)),
+    onMoveRows: (first, last, before) => runLazy(cmdTool, (b) => ensureCommands(b).actions.moveSpan("rows", first, last, before)),
     onFillHandleDown(e) {
       if (editor.editing || !sel || sel.whole) return;
       const box = selectionBox(viewOf(sel.tab), sel);
@@ -1224,7 +1255,18 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       return rule?.kind === "list" ? listSpelling(table, rule, text) : text;
     },
     onClearNotice: () => chrome.hideNotice(),
+    getCellFont: cellFont,
+    getRegion: () => regionGrid()?.region?.() ?? null,
   });
+
+  // The font the page draws a cell in: its own style over the sheet's look for its kind of cell.
+  function cellFont(point) {
+    const table = point ? tabTable(workbook, point.tab) : null;
+    if (!table) return null;
+    const tr = [table.tHead, ...table.tBodies].flatMap((part) => (part ? [...part.rows] : [])).find((row) => row.getAttribute("data-id") === point.row);
+    const style = win.getComputedStyle(tr?.cells[colIndex(table, point.col)] ?? tr ?? table);
+    return { "font-family": style.fontFamily, "font-size": style.fontSize, "font-weight": style.fontWeight, "font-style": style.fontStyle };
+  }
 
   // The in-cell editor grows over the cells to its right as its text grows, up to the
   // scroll area's edge, then wraps and grows down.
@@ -1282,6 +1324,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     editorWork = win.clay?.registerUnsavedState?.({
       id: "sheet:editor",
       isPending: () => editor.editing && editor.buffer !== (activeCellInfo(editor.target)?.input ?? ""),
+      flush: () => ({ ok: !editor.editing || commitEdit().ok }),
     }) ?? { changed() {}, dispose() {} };
     editorWork.changed();
   }
@@ -1310,6 +1353,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
 
     chrome.registerCommand("undo", canEdit && canUndo() ? () => replayStep("undo") : null);
     chrome.registerCommand("paint-format", canEdit ? togglePaintFormat : null);
+    chrome.registerDoubleCommand("paint-format", canEdit ? keepPaintFormat : null);
     chrome.setButtonPressed("paint-format", Boolean(paintFmt));
     chrome.registerCommand("redo", canEdit && canRedo() ? () => replayStep("redo") : null);
     for (const id of LAZY_TOOLBAR_IDS) {
@@ -1495,11 +1539,20 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     menu.addItem(regionItem(tag, stepRegion));
   }
 
+  // Presses of the Region row in a row make one step, from the region before the first press
+  // straight to the one shown: the press before is taken back first, so formats are recoded once and
+  // one undo takes the whole run back.
+  let regionRun = null;
   function stepRegion(delta) {
     const grid = regionGrid();
     if (!grid || !ensureReadyForAction()) return;
+    const steps = room() ?? history;
     const next = steppedRegion(win.Sap?.grid?.vocabulary?.regions ?? [], grid.region().tag, delta);
-    if (runTabStep(() => grid.setRegion(next))) syncUI();
+    const run = regionRun !== null && regionRun.entry === steps.last() && regionRun.tag === grid.region().tag && steps.undo().ok ? regionRun : null;
+    regionRun = null;
+    const from = run?.from ?? grid.region().tag;
+    if (next !== from && runTabStep(() => grid.setRegion(next))) regionRun = { from, tag: next, entry: steps.last() };
+    syncUI();
     focusGridAfterMenu();
   }
 
@@ -1607,7 +1660,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       const blocked = result.reason === "spill-blocked";
       const clear = blocked ? cellsInWay(snap).length : 0;
       const filled = blocked && clear === 0 && engineNow()?.spillAt(snap.tab, result.at.row, result.at.col) != null;
-      const card = mod?.problemOf(result, { where: (point) => cellName(snap.tab, point), clear, filled });
+      const card = mod?.problemOf(result, { where: (point) => cellName(snap.tab, point), clear, filled, grow: GROW_LIMIT });
       if (!card || sel !== snap) return;
       problemShown = true;
       chrome.showNotice(card.text, card.action ? { label: card.action.label, onAction: () => fixProblem(snap, card.action) } : null);
@@ -1925,7 +1978,22 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const ticket = stamp
       ? { tab: sel.tab, rows: view.rows.filter((_, r) => r >= box.top && r <= box.bottom && !skipRows.has(r)), cols: view.cols.slice(box.left, box.right + 1), stamp }
       : null;
+    if (ticket && splitsArray(ticket)) {
+      chrome.showNotice("Can't cut part of an array formula's results.");
+      return null;
+    }
     return { grid, box, skipRows, ticket, parts: copyParts(grid, box, a1, { cut: stamp ?? cut, skipRows, homeOf: arrayHome(sel.tab, view) }) };
+  }
+
+  // Whether a cut holds some of an array formula's results without the formula's own cell: the move
+  // would carry blanks, since a filled cell holds no value of its own.
+  function splitsArray(ticket) {
+    const engine = engineNow();
+    if (!engine) return false;
+    return ticket.rows.some((row) => ticket.cols.some((col) => {
+      const held = engine.spillAt(ticket.tab, row, col);
+      return held != null && !(ticket.rows.includes(held.home.row) && ticket.cols.includes(held.home.col));
+    }));
   }
 
   // The row and column of the array formula whose results fill the cell at (r, c) of the tab, or
@@ -2001,14 +2069,16 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     return { grid, box: null, skipRows: new Set(), parts: joinedParts(grid, rows, cols, a1, arrayHome(sel.tab, view)) };
   }
 
-  async function runClipboard(kind, { touch = false } = {}) {
+  async function runClipboard(kind, { touch = false, valuesOnly = false } = {}) {
     const clip = win.navigator?.clipboard;
     const refuse = () =>
       chrome.showNotice(
         kind === "paste"
-          ? touch
-            ? "This browser didn't let the sheet read the clipboard. Tap the cell twice and paste into the edit bar."
-            : `This browser didn't let the sheet read the clipboard. Press ${isMac() ? "⌘V" : "Ctrl+V"} to paste.`
+          ? valuesOnly
+            ? "This browser didn't let the sheet read the clipboard. Right-click the cell and choose Paste special, then Values only."
+            : touch
+              ? "This browser didn't let the sheet read the clipboard. Tap the cell twice and paste into the edit bar."
+              : `This browser didn't let the sheet read the clipboard. Press ${isMac() ? "⌘V" : "Ctrl+V"} to paste.`
           : "This browser didn't let the sheet use the clipboard.",
       );
     if (!clip) return refuse();
@@ -2027,7 +2097,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       } catch {
         return refuse();
       }
-      if (!disposed) applyPasteData({ html, text });
+      if (!disposed) applyPasteData({ html, text, valuesOnly });
       return;
     }
     const before = sel;
@@ -2110,6 +2180,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     let rows = 0;
     let cols = 0;
     const googleFormulas = !valuesOnly && !transpose && parsed?.kind === "foreign" ? parsed.formulas ?? null : null;
+    // Google's formulas convert to the neutral English form; a paste types them as the file's region
+    // writes them (";" and "," in Germany), so the region's formula reader takes them.
+    const typed = (f) => (f === null ? undefined : grid.ruleFormulaText(f));
 
     if (formatOnly) {
       if (parsed?.kind !== "ours") {
@@ -2141,7 +2214,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         }),
       );
       if (!ok) return false;
-    } else if (parsed && (parsed.kind === "ours" || !text)) {
+    } else if (parsed && (parsed.kind === "ours" || (!text && !googleFormulas))) {
       const { kind, block, origin } = parsed;
       let write = block;
       if (
@@ -2173,7 +2246,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
             : { grow: true }
           : { grow: true, formulas: !valuesOnly };
       if (!writeGrid(() => grid.setRange(at, write, options))) return false;
-    } else if (text) {
+    } else if (text || googleFormulas) {
       const flat = text.replace(/\r?\n$/, "");
       let lines;
       if (!/[\t\r\n]/.test(flat)) {
@@ -2195,14 +2268,15 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       const options = { grow: true, formulas: !valuesOnly };
       let wrote;
       if (one) {
-        const formula = selRows === 1 && selCols === 1 ? googleFormulas?.[0]?.[0] : null;
-        wrote = writeGrid(() => grid.setRange(at, uncovered(formula ? [[formula]] : filled), options));
+        const source = googleFormulas?.[0]?.[0] ? parsed.sources[0][0] : null;
+        const write = source === null ? filled : filled.map((line, i) => line.map((item, j) => typed(googleFormula(source, box.top + i, box.left + j)) ?? item));
+        wrote = writeGrid(() => grid.setRange(at, uncovered(write), options));
       } else if (!transpose) {
         const styles = !valuesOnly && parsed?.kind === "foreign" ? parsed.styles : null;
         wrote = writeGrid(() =>
           history.group(sel.tab, () => {
             grid.importDelimited(text, at, { delimiter: "\t", formulas: !valuesOnly });
-            if (googleFormulas) grid.setRange(at, googleFormulas.map((line) => line.map((f) => f ?? undefined)), { formulas: true });
+            if (googleFormulas) grid.setRange(at, uncovered(googleFormulas.map((line) => line.map(typed))), { formulas: true });
             if (!styles) return;
             // The styles another app wrote come with its values, in the same undo step.
             styles.forEach((line, i) =>
@@ -2246,19 +2320,15 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   function onPaste(event) {
+    // Any paste event answers a ⌘⇧V, so the Safari fallback never pastes a second time.
+    const valuesOnly = valuesNext;
+    valuesNext = false;
     if (disposed || editor.editing || !sel) return;
-    if (activeChart()) {
-      event.preventDefault();
-      return;
-    }
     event.preventDefault();
-    try {
-      const html = event.clipboardData?.getData("text/html") ?? "";
-      const text = event.clipboardData?.getData("text/plain") ?? "";
-      applyPasteData({ html, text, valuesOnly: valuesNext });
-    } finally {
-      valuesNext = false;
-    }
+    if (activeChart()) return;
+    const html = event.clipboardData?.getData("text/html") ?? "";
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    applyPasteData({ html, text, valuesOnly });
   }
 
   function runKey(event) {
@@ -2322,10 +2392,16 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     });
     if (intent?.type === "pasteValues") {
       valuesNext = true;
+      // Safari sends no paste event for ⌘⇧V: when none came by then, the sheet reads the clipboard.
+      win.setTimeout(() => {
+        if (!valuesNext || disposed) return;
+        valuesNext = false;
+        runClipboard("paste", { valuesOnly: true });
+      }, PASTE_WAIT);
       return;
     }
     if (!["Shift", "Control", "Meta", "Alt"].includes(event.key) && intent?.type !== "pasteValues") valuesNext = false;
-    if (!editor.editing && event.altKey && event.key === "ArrowDown" && sel) {
+    if (!editor.editing && event.altKey && arrowOf(event)?.dr === 1 && sel) {
       const tabId = tabs.activeId;
       const table = tabTable(workbook, tabId);
       const grid = gridOf(table);
@@ -2581,23 +2657,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   const isModClick = (event) =>
     !event.shiftKey && !event.altKey && (isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
 
-  function cellLinkOf(hit) {
-    const view = viewOf(hit.tab);
-    const own = ownerOf(view, hit.r, hit.c);
-    return extractCellLink(view.cell(own.r, own.c), win.Sap?.grid?.tokenize);
-  }
-
-  // ⌘-click adds a range, except on a cell with a link, where it opens the link as before.
-  const addsRange = (event, hit) =>
-    !editor.editing && !isTouch() && hit.tab === sel?.tab && isModClick(event) && !cellLinkOf(hit);
-
-  function openCellLinkIfMod(event, hit) {
-    if (editor.editing || !isModClick(event)) return false;
-    const link = cellLinkOf(hit);
-    if (!link) return false;
-    win.open?.(link, "_blank", "noopener,noreferrer");
-    return true;
-  }
+  // ⌘-click adds a range on every cell, a link's too, as in Sheets: a link opens from its chip.
+  const addsRange = (event, hit) => !editor.editing && !isTouch() && hit.tab === sel?.tab && isModClick(event);
 
   let handledPointerDown = false;
   let dragging = false;
@@ -2873,11 +2934,6 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     }
     const add = !wasPicking && addsRange(event, hit);
     actOnCellPointer(hit, { extend: event.shiftKey, add });
-    if (!wasPicking && !add && openCellLinkIfMod(event, hit)) {
-      dragging = false;
-      pendingTick = null;
-      return;
-    }
     const chevron = !wasPicking ? dropdownChevronCell(event, hit) : null;
     if (chevron) {
       dragging = false;
@@ -3036,7 +3092,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (!hit) return;
     const wasPicking = editor.editing && editor.canPick();
     actOnCellPointer(hit, { extend: event.shiftKey });
-    if (!wasPicking && !openCellLinkIfMod(event, hit)) {
+    if (!wasPicking) {
       const chevron = dropdownChevronCell(event, hit);
       if (chevron) openPickListForCell(chevron.tab, chevron.r, chevron.c);
     }

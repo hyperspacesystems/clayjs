@@ -5,6 +5,10 @@ const ARROWS = {
   ArrowRight: { dr: 0, dc: 1 },
 };
 
+// An arrow key by its name, or by its place when the browser gives no arrow name (Safari under
+// automation sends "\x1F" for ⌥↓, with code "ArrowDown").
+export const arrowOf = (event) => ARROWS[event.key] ?? ARROWS[event.code] ?? null;
+
 const isMacPlatform = (platform) => /mac|iphone|ipad|ipod/i.test(String(platform ?? ""));
 
 // ⌘; and ⌘⇧; (Shift turns ; into : on a US keyboard).
@@ -33,14 +37,14 @@ export function keyIntent(event, { platform = "", editing = false, picking = fal
     }
     if (key === "Tab" && plain) return { type: "commit", dr: 0, dc: shift ? -1 : 1 };
     if (key === "F4" && plain && !shift) return { type: "cycleRef" };
-    const arrow = ARROWS[key];
+    const arrow = arrowOf(event);
     if (arrow && picking && plain) return { type: "pick", dr: arrow.dr, dc: arrow.dc, extend: shift };
     if (arrow && quick && plain && !shift) return { type: "commit", dr: arrow.dr, dc: arrow.dc, arrow: true };
     if (isSemicolon(event) && mod && !alt) return { type: "insertNow", time: shift };
     return null;
   }
 
-  const arrow = ARROWS[key];
+  const arrow = arrowOf(event);
   if (arrow) {
     // ⌥↑ and ⌥↓ go to the previous and next tab, as in Google Sheets.
     if (alt && !ctrl && !meta && !shift && arrow.dr !== 0) return { type: "tab", delta: arrow.dr };

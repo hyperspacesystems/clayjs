@@ -505,22 +505,68 @@ test("a scroll repaints the sheet without replacing the tab buttons", async () =
   ui.dispose();
 });
 
-// Bug: a page with a sans-serif body font replaced the mono font of the formula bar and the cell
-// editor on focus, so formulas and digits stopped lining up.
-test("the formula bar and the cell editor keep their mono font when focused", async () => {
+// Bug: a page with a sans-serif body font replaced the mono font of the formula bar on focus, so
+// formulas and digits stopped lining up.
+// Bug: the cell editor wrote in a monospace font while the cell drew its text in the page's sans
+// font (or its own font, size and weight), so the text changed shape when editing started.
+test("the formula bar keeps its mono font and the cell editor writes in the edited cell's font, size and weight", async () => {
   document.body.style.fontFamily = "Inter, sans-serif";
-  const { ui, inst } = await start();
+  const { Sap, ui, inst } = await start();
   const { formulaInput } = inst.chrome;
   const textarea = inst.editor.textarea;
+  Sap.grid(tableOf("s1")).format("A1", { style: { "font-family": "Georgia", "font-size": "14pt", "font-weight": "bold" } });
 
   formulaInput.dispatchEvent(new FocusEvent("focus"));
   expect(formulaInput.style.fontFamily).toContain("ui-monospace");
+  press(textarea, "Escape");
 
+  press(textarea, "F2");
   textarea.dispatchEvent(new FocusEvent("focus"));
-  expect(textarea.style.fontFamily).toContain("ui-monospace");
+  expect(inst.editor.editing).toBe(true);
+  expect(textarea.style.fontFamily).toBe("Georgia");
+  expect(textarea.style.fontSize).toBe("14pt");
+  expect(textarea.style.fontWeight).toBe("bold");
+  press(textarea, "Escape");
+
+  press(textarea, "ArrowDown");
+  press(textarea, "F2");
+  textarea.dispatchEvent(new FocusEvent("focus"));
+  expect(textarea.style.fontFamily).not.toContain("ui-monospace");
+  expect(textarea.style.fontFamily).not.toBe("Georgia");
 
   ui.dispose();
   document.body.removeAttribute("style");
+});
+
+// Bug: the formula bar's text sat low, because its line was 2px taller than its inside, and the cell
+// editor's text sat 2px under its top border whatever the cell's height: a textarea does not centre
+// its line as an input does, so its line height, padding and borders must add up to its height.
+// A one-line text box with a fixed height drifts off centre when the browser changes the font size
+// (Safari's minimum font size scales the line height too), so each one takes its height from its line.
+test("every one-line text field of the sheet takes its height from its line, so its text stays centred at any font size", async () => {
+  const { ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const px = (value) => parseFloat(value) || 0;
+  const fit = (el) => {
+    const style = getComputedStyle(el);
+    const line = style.lineHeight.endsWith("px") ? px(style.lineHeight) : NaN;
+    return [el.getAttribute("aria-label"), line + px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth), px(style.height)];
+  };
+  const oneLine = [inst.chrome.topShadow, inst.chrome.bottomShadow]
+    .flatMap((root) => [...root.querySelectorAll("textarea, [contenteditable]")])
+    .filter((el) => el !== textarea && (el.rows === 1 || el.getAttribute("contenteditable") === "plaintext-only"));
+  expect(oneLine.length).toBeGreaterThan(0);
+  for (const el of oneLine) {
+    const style = getComputedStyle(el);
+    expect([el.getAttribute("aria-label"), style.height, style.blockSize]).toEqual([el.getAttribute("aria-label"), "auto", "auto"]);
+  }
+
+  inst.overlays.editorSlot.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 26, width: 100, height: 26 });
+  press(textarea, "F2");
+  expect(inst.editor.editing).toBe(true);
+  expect(fit(textarea).slice(1)).toEqual([26, 26]);
+  press(textarea, "Escape");
+  ui.dispose();
 });
 
 // Bug: the sheet called preventDefault on browser shortcuts it does not own.
@@ -652,6 +698,29 @@ test("cut marks the cells and leaves them, the paste moves them in one step, and
   expect(grid.get("B2")).toBe(3);
   expect(grid.input("C3")).toBe("=B3*2");
   expect(grid.cell("E5").content).toBeNull();
+
+  ui.dispose();
+});
+
+// Bug: a cut holding a merged cell was refused, or the paste left the page's merge boxes where the
+// merge was, so the selection and drawing still showed it at its old place.
+test("a cut holding a whole merged cell pastes it merged, and one undo puts it back", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  grid.merge("B2:C2");
+  const events = [];
+  grid.on("change", (event) => events.push(event));
+
+  selectB2ToC3(textarea);
+  const cut = clipEvent("cut");
+  textarea.dispatchEvent(cut);
+  for (const key of ["ArrowRight", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowDown"]) press(textarea, key);
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": cut.clipboardData.getData("text/html"), "text/plain": cut.clipboardData.getData("text/plain") }));
+  expect([grid.cell("E5").span, grid.cell("F5").covered, grid.cell("B2").span, events.at(-1)?.structure]).toEqual([{ rows: 1, cols: 2 }, true, null, true]);
+
+  press(textarea, "z", { metaKey: true });
+  expect([grid.cell("B2").span, grid.cell("E5").span]).toEqual([{ rows: 1, cols: 2 }, null]);
 
   ui.dispose();
 });
@@ -1027,6 +1096,52 @@ test("values only switches off on a later key, so the next paste keeps the formu
   ui.dispose();
 });
 
+// Bug: ⌘⇧V did nothing in Safari, which sends no paste event for it: the sheet only waited for one.
+test("⌘⇧V with no paste event reads the clipboard and pastes values only, and says what to do when the browser refuses", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  selectB2ToC3(textarea);
+  const copy = clipEvent("copy");
+  textarea.dispatchEvent(copy);
+  let reads = 0;
+  let deny = false;
+  const item = { types: ["text/html", "text/plain"], getType: async (type) => ({ text: async () => copy.clipboardData.getData(type) }) };
+  Object.defineProperty(window.navigator, "clipboard", {
+    configurable: true,
+    value: {
+      read: async () => {
+        reads += 1;
+        if (deny) throw new Error("NotAllowedError");
+        return [item];
+      },
+    },
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+  moveToE5(textarea);
+  press(textarea, "V", { metaKey: true, shiftKey: true });
+  await settle();
+  expect(reads).toBe(1);
+  expect(grid.get("F6")).toBe(10);
+  expect(grid.input("F6")).not.toBe("=E6*2");
+
+  press(textarea, "V", { metaKey: true, shiftKey: true });
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": copy.clipboardData.getData("text/html") }));
+  await settle();
+  expect(reads).toBe(1);
+
+  deny = true;
+  press(textarea, "V", { metaKey: true, shiftKey: true });
+  await settle();
+  expect(reads).toBe(2);
+  expect(inst.chrome.noticeBar.hidden).toBe(false);
+  expect(inst.chrome.noticeBar.textContent).toContain("Paste special");
+
+  delete window.navigator.clipboard;
+  ui.dispose();
+});
+
 // Bug: one value pasted over a selection that holds a merge was refused, so nothing was written.
 test("one value over a selection that holds a merge fills every uncovered cell without a notice", async () => {
   const { Sap, ui, inst } = await start(SLICE_BOOK());
@@ -1162,7 +1277,7 @@ test("slice: format B2:C3 bold, currency, outer border and merge, insert row abo
   expect(tabBtns().map((b) => b.textContent)).toEqual(["Budget", "Sheet 1"]);
   const addedId = inst.tabs.activeId;
   expect(addedId).not.toBe("s1");
-  expect(Sap.grid(tableOf(addedId)).size).toEqual({ rows: 100, cols: 26 });
+  expect(Sap.grid(tableOf(addedId)).size).toEqual({ rows: 120, cols: 26 });
 
   tabBtns()[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
   const renameInput = inst.chrome.bottomShadow.querySelector("[data-tab-rename]");
@@ -1415,6 +1530,44 @@ test("paint format puts the active cell's style and number format on the next ra
   tapCell(rows()[2].children[0]);
   await turn();
   expect(grid().cell("A3").style).toBe(source);
+  expect(paint.getAttribute("aria-pressed")).toBe("false");
+
+  ui.dispose();
+});
+
+// Bug: a double-click on paint format still turned it off after one paint, so painting several
+// ranges took a press before each.
+test("a double-click on paint format keeps it on through several paints until Escape or another press", async () => {
+  const { Sap, ui, inst } = await start();
+  const grid = () => Sap.grid(tableOf("s1"));
+  const textarea = inst.editor.textarea;
+  const rows = () => [...tableOf("s1").querySelectorAll("tbody tr")];
+  const paintAt = async (el) => {
+    el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await turn();
+  };
+  grid().format("B1", { style: { "font-weight": "bold" } });
+  press(textarea, "ArrowRight");
+  await frame();
+  const paint = inst.chrome.topShadow.querySelector('[data-command="paint-format"]');
+  const click = (detail) => paint.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+
+  click(1);
+  click(2);
+  expect(paint.getAttribute("aria-pressed")).toBe("true");
+  await paintAt(rows()[1].children[0]);
+  expect(paint.getAttribute("aria-pressed")).toBe("true");
+  await paintAt(rows()[2].children[0]);
+  expect([grid().cell("A2").style, grid().cell("A3").style]).toEqual(["font-weight:bold", "font-weight:bold"]);
+  expect(paint.getAttribute("aria-pressed")).toBe("true");
+  press(textarea, "Escape");
+  expect(paint.getAttribute("aria-pressed")).toBe("false");
+
+  click(1);
+  click(2);
+  expect(paint.getAttribute("aria-pressed")).toBe("true");
+  click(1);
   expect(paint.getAttribute("aria-pressed")).toBe("false");
 
   ui.dispose();
@@ -2567,30 +2720,45 @@ test("keys typed right after a name box jump land in the cell it names, in order
 });
 
 // Bug: a place past the tab's last row showed a notice and left the focus in the name box, so the
-// next keys typed into the name box instead of a cell. Sheets goes to the last row.
-test("a name box place past the last row or column goes to the last one, and the next keys type into that cell", async () => {
+// next keys typed into the name box instead of a cell.
+// Bug: a place past the tab's last row or column went to the last one, so a person who typed G40
+// to paste into empty space pasted over the last rows instead. The tab grows to hold the place.
+test("a name box place past the last row or column grows the tab to hold it, in its own undo step, and the next keys type into that cell", async () => {
   const { Sap, ui, inst } = await start();
-  press(inst.editor.textarea, "j", { metaKey: true });
+  const grid = () => Sap.grid(tableOf("s1"));
   const nameBox = inst.chrome.nameBox;
-  nameBox.value = "B2:Z9";
-  press(nameBox, "Enter");
-  await turn();
-  expect(ui.selection).toEqual({ tab: "s1", anchor: { row: "r2", col: "c2" }, focus: { row: "r3", col: "c3" } });
-  expect(inst.chrome.noticeBar.hidden).toBe(true);
+  const jump = async (place) => {
+    press(inst.editor.textarea, "j", { metaKey: true });
+    nameBox.value = place;
+    press(nameBox, "Enter");
+    await turn();
+  };
 
-  press(inst.editor.textarea, "j", { metaKey: true });
-  nameBox.value = "B9";
-  press(nameBox, "Enter");
-  await turn();
-  expect(ui.selection).toEqual({ tab: "s1", anchor: { row: "r3", col: "c2" }, focus: { row: "r3", col: "c2" } });
+  await jump("B9");
+  expect(grid().size).toEqual({ rows: 9, cols: 3 });
+  expect(nameBox.value).toBe("B9");
+  expect(inst.chrome.noticeBar.hidden).toBe(true);
   typeKeys("7");
   press(inst.editor.textarea, "Enter");
-  expect(Sap.grid(tableOf("s1")).get("B3")).toBe(7);
+  expect(grid().get("B9")).toBe(7);
+  press(inst.editor.textarea, "z", { metaKey: true });
+  expect(grid().get("B9")).toBeNull();
+  expect(grid().size.rows).toBe(9);
+  press(inst.editor.textarea, "z", { metaKey: true });
+  expect(grid().size.rows).toBe(3);
+
+  await jump("B2:E4");
+  expect(grid().size).toEqual({ rows: 4, cols: 5 });
+  expect(nameBox.value).toBe("B2:E4");
+
+  await jump("A20000");
+  expect(grid().size).toEqual({ rows: 4, cols: 5 });
+  expect(inst.chrome.noticeBar.hidden).toBe(false);
   ui.dispose();
 });
 
-// Bug: link chip or Cmd+click opened javascript:/data: schemes, failed on HYPERLINK literals or mailto:, left >60-char URLs untruncated, or wrote <a> nodes into [sheet-workbook].
-test("link chip and Cmd+click open only http, https and mailto URLs or HYPERLINK string literals, truncate the chip text to 60 chars, and never write links into [sheet-workbook]", async () => {
+// Bug: link chip opened javascript:/data: schemes, failed on HYPERLINK literals or mailto:, left >60-char URLs untruncated, or wrote <a> nodes into [sheet-workbook]; Cmd+click on a link cell opened the link instead of adding a range.
+test("link chip opens only http, https and mailto URLs or HYPERLINK string literals, truncates the chip text to 60 chars, never writes links into [sheet-workbook], and Cmd+click on a link cell adds a range", async () => {
   const { Sap, root, ui, inst } = await start(SLICE_BOOK());
   const grid = Sap.grid(tableOf("s1"));
   const openSpy = jest.spyOn(window, "open").mockImplementation(() => null);
@@ -2617,16 +2785,21 @@ test("link chip and Cmd+click open only http, https and mailto URLs or HYPERLINK
   expect(chipOpen.getAttribute("rel")).toBe("noopener noreferrer");
   expect(root.querySelectorAll("a")).toHaveLength(0);
 
-  // Cmd+click on A2 (mailto:) and A3 (HYPERLINK string literal) opens each URL.
+  // Cmd+click on A2 (mailto:) and A3 (HYPERLINK string literal) adds each as a range, as on any
+  // cell, and opens nothing: the chip shows the active cell's link and its Open opens it.
   rows[1].children[0].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, metaKey: true }));
-  expect(openSpy).toHaveBeenLastCalledWith("mailto:team@example.com", "_blank", "noopener,noreferrer");
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   expect(chip.hidden).toBe(false);
   expect(chipUrl.textContent).toBe("mailto:team@example.com");
+  expect(chipOpen.getAttribute("href")).toBe("mailto:team@example.com");
 
   rows[2].children[0].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, metaKey: true }));
-  expect(openSpy).toHaveBeenLastCalledWith("http://example.org/guide", "_blank", "noopener,noreferrer");
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   expect(chip.hidden).toBe(false);
   expect(chipUrl.textContent).toBe("http://example.org/guide");
+  await frame();
+  expect(inst.overlays.shadow.querySelectorAll(".sheet-more-layer .sheet-sel-fill").length).toBe(2);
+  expect(openSpy).not.toHaveBeenCalled();
 
   // Unsafe schemes (javascript:, HYPERLINK("javascript:..."), data:) never show the chip and never open on Cmd+click.
   openSpy.mockClear();
@@ -5856,6 +6029,36 @@ test("Tab on the last column adds a column so the next entry lands in the column
   ui.dispose();
 });
 
+// Bug: the row Enter added past the end took the formats of the row above into its empty cells,
+// so a total typed under a date showed as a date (=A1+A2 showed 1/6/1900), and the column Tab
+// added took the percent format of the column beside it.
+test("a row or column added by typing past the end has no formats in its empty cells", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const grid = () => Sap.grid(tableOf("s1"));
+  press(textarea, "ArrowDown");
+  press(textarea, "ArrowDown");
+  typeInto(textarea, "3/4/2026");
+  press(textarea, "Enter");
+  expect(grid().cell("A3").fmt).toBe("m/d/yyyy");
+  expect(grid().size.rows).toBe(4);
+  expect(grid().cell("A4").fmt).toBeNull();
+  typeInto(textarea, "=A1+A2");
+  press(textarea, "Enter");
+  expect(grid().cell("A4").text).toBe("7");
+
+  inst.chrome.bottomShadow.querySelector('[data-tab-id="s2"]').click();
+  press(textarea, "ArrowRight");
+  typeInto(textarea, "5%");
+  press(textarea, "Tab");
+  const totals = Sap.grid(tableOf("s2"));
+  expect(totals.cell("B1").fmt).toBe("0%");
+  expect(totals.size.cols).toBe(3);
+  expect(totals.cell("C1").fmt).toBeNull();
+
+  ui.dispose();
+});
+
 // Bug: an arrow that commits a typed entry on the last row added a row, as Enter does.
 test("ArrowDown committing a typed entry on the last row does not add a row", async () => {
   const { Sap, ui, inst } = await start();
@@ -6016,6 +6219,32 @@ test("an open editor whose text differs from its cell is unsaved work until Ente
   press(textarea, "Enter");
   expect(inst.editor.editing).toBe(false);
   expect(hasUnsavedState()).toBe(false);
+
+  ui.dispose();
+});
+
+// Bug: HTML Clay's Quit and a mode switch flush the page, and a cell typed but not entered answered
+// "blocked", so the person could not quit or switch mode without pressing Enter first.
+test("a flush enters the open editor's text as Enter does, as one undo step", async () => {
+  const { Sap, ui, inst } = await start();
+  const { flushUnsaved, hasUnsavedState } = await import("../../../src/lib/unsaved-state.js");
+  const textarea = inst.editor.textarea;
+  const grid = () => Sap.grid(tableOf("s1"));
+  const before = grid().get("A1");
+
+  typeInto(textarea, "12");
+  await expect(flushUnsaved()).resolves.toEqual({ ok: true, pending: [] });
+  expect([inst.editor.editing, grid().get("A1"), hasUnsavedState()]).toEqual([false, 12, false]);
+  press(textarea, "z", { metaKey: true });
+  expect(grid().get("A1")).toBe(before);
+
+  typeInto(textarea, "=1+");
+  press(textarea, "Enter");
+  const entered = grid().input("A1");
+  press(textarea, "z", { metaKey: true });
+  typeInto(textarea, "=1+");
+  await flushUnsaved();
+  expect([inst.editor.editing, grid().input("A1")]).toEqual([false, entered]);
 
   ui.dispose();
 });

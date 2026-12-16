@@ -20,17 +20,22 @@ export const MAX_COMPLETIONS = 8;
 export const POPUP_WIDTH = 400;
 
 const WORD_BEFORE = /[A-Za-z0-9_$'!:.]/;
-const WORD_AFTER = /[A-Za-z0-9_.(]/;
+const WORD_AFTER = /[\p{L}\p{N}_.(]/u;
+
+// A function's name as the file's region writes it (`grid.region().functions`), and back: a
+// German file writes SUMME for SUM, and its own name wins over an English one, as its reader does.
+const localName = (name, region) => region?.functions?.[name] ?? name;
+const englishName = (name, region) => Object.keys(region?.functions ?? {}).find((en) => region.functions[en].toUpperCase() === name) ?? name;
 
 const getTokenize = (custom) => custom ?? globalThis.window?.Sap?.grid?.tokenize ?? null;
 
-export function completionAt(text, caret, { tokenize: customTokenize } = {}) {
+export function completionAt(text, caret, { tokenize: customTokenize, region = null } = {}) {
   if (typeof text !== "string" || !text.startsWith("=")) return null;
   if (typeof caret !== "number" || caret < 2 || caret > text.length) return null;
   if (WORD_AFTER.test(text[caret] ?? "")) return null;
 
   const beforeCaret = text.slice(1, caret);
-  const run = /([A-Za-z][A-Za-z.]*)$/.exec(beforeCaret);
+  const run = /(\p{L}[\p{L}.]*)$/u.exec(beforeCaret);
   if (!run) return null;
 
   const prefix = run[1].toUpperCase();
@@ -48,29 +53,31 @@ export function completionAt(text, caret, { tokenize: customTokenize } = {}) {
     }
   } else {
     const lead = text.slice(0, start).trimEnd();
-    if (!lead || !/[=+\-*/^&<>(,]$/.test(lead)) return null;
+    if (!lead || !/[=+\-*/^&<>(,;]$/.test(lead)) return null;
   }
 
-  const items = FUNCTION_HELP.filter((entry) => entry.name.startsWith(prefix))
+  const items = FUNCTION_HELP.filter((entry) => localName(entry.name, region).startsWith(prefix))
     .sort((a, b) => commonRank(a.name) - commonRank(b.name))
-    .slice(0, MAX_COMPLETIONS);
+    .slice(0, MAX_COMPLETIONS)
+    .map((entry) => (localName(entry.name, region) === entry.name ? entry : { ...entry, name: localName(entry.name, region) }));
   if (items.length === 0) return null;
   return { prefix, start, end: caret, items };
 }
 
-export function argumentHintAt(text, caret, { tokenize: customTokenize } = {}) {
+export function argumentHintAt(text, caret, { tokenize: customTokenize, region = null } = {}) {
   if (typeof text !== "string" || !text.startsWith("=")) return null;
   if (typeof caret !== "number" || caret < 2 || caret > text.length) return null;
   const tokenize = getTokenize(customTokenize);
   if (typeof tokenize !== "function") return null;
 
-  const tokens = tokenize(text.slice(1, caret));
+  const typed = text.slice(1, caret);
+  const tokens = tokenize(typed);
   const stack = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.type === "punct" && t.value === "(") {
       const prev = tokens[i - 1];
-      stack.push({ fnName: prev?.type === "name" ? prev.value.toUpperCase() : null, argIndex: 0 });
+      stack.push({ fnName: prev?.type === "name" ? englishName(typed.slice(prev.start, prev.end).toUpperCase(), region) : null, argIndex: 0 });
     } else if (t.type === "punct" && t.value === ",") {
       const top = stack[stack.length - 1];
       if (top && top.fnName !== null) top.argIndex += 1;
@@ -107,7 +114,7 @@ export function argumentHintAt(text, caret, { tokenize: customTokenize } = {}) {
     }
   }
 
-  return { entry, argIndex: call.argIndex, activeArgIndex };
+  return { entry, name: localName(entry.name, region), argIndex: call.argIndex, activeArgIndex };
 }
 
 export function createFunctionHelp({
@@ -118,6 +125,7 @@ export function createFunctionHelp({
   editor,
   overlays,
   getTokenize: customGetTokenize = null,
+  getRegion = () => null,
 } = {}) {
   const resolveTokenize = () => (typeof customGetTokenize === "function" ? customGetTokenize() : win?.Sap?.grid?.tokenize);
 
@@ -298,12 +306,13 @@ export function createFunctionHelp({
     optionButtons = [];
     setShown(listSurface, false, "flex");
 
-    const { entry, activeArgIndex } = hint;
+    const { entry, name, activeArgIndex } = hint;
+    const separator = `${getRegion()?.separator ?? ","} `;
     sigRow.textContent = "";
-    sigRow.append(bevelText("span", ["font:inherit", `color:${TOKENS.ink}`, "font-weight:600"], `${entry.name}(`, { theme, role: null }));
+    sigRow.append(bevelText("span", ["font:inherit", `color:${TOKENS.ink}`, "font-weight:600"], `${name}(`, { theme, role: null }));
     entry.args.forEach((arg, idx) => {
       if (idx > 0) {
-        sigRow.append(bevelText("span", ["font:inherit", `color:${TOKENS.muted}`], ", ", { theme, role: null }));
+        sigRow.append(bevelText("span", ["font:inherit", `color:${TOKENS.muted}`], separator, { theme, role: null }));
       }
       if (idx === activeArgIndex) {
         const boldEl = bevelText(
@@ -343,15 +352,16 @@ export function createFunctionHelp({
     if (dismissedKey && dismissedKey !== stateKey) dismissedKey = "";
 
     const tokenize = resolveTokenize();
+    const region = getRegion();
     if (dismissedKey !== stateKey) {
-      const comp = completionAt(text, caret, { tokenize });
+      const comp = completionAt(text, caret, { tokenize, region });
       if (comp) {
         renderCompletions(comp);
         return;
       }
     }
 
-    const hint = argumentHintAt(text, caret, { tokenize });
+    const hint = argumentHintAt(text, caret, { tokenize, region });
     if (hint) {
       renderHint(hint);
       return;
@@ -387,7 +397,7 @@ export function createFunctionHelp({
       activeCompletion = null;
       optionButtons = [];
       setShown(listSurface, false, "flex");
-      const hint = argumentHintAt(editor.buffer, editor.caret, { tokenize: resolveTokenize() });
+      const hint = argumentHintAt(editor.buffer, editor.caret, { tokenize: resolveTokenize(), region: getRegion() });
       if (hint && !isTooNarrow()) renderHint(hint);
       return true;
     }

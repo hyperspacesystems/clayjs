@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { alignRules, isLinkFormula, linkOf, linkRules, readRow, rowLook, spillPlan, spillRules } from "../../../src/sheet/text-spill.js";
+import { alignRules, isLinkFormula, linkOf, linkRules, readRow, rotatedRules, rowLook, spillPlan, spillRules } from "../../../src/sheet/text-spill.js";
 
 const S = 'section[data-id="s1"]>table[grid]';
 const cell = (over = {}) => ({ filled: false, covered: false, merged: false, width: 100, spills: false, link: false, over: 0, align: "", ...over });
@@ -124,6 +124,24 @@ describe("a spilling cell that is not left aligned", () => {
   });
   test("left aligned text needs no rule", () => {
     expect(alignRules(scope, "r1", [cell(80, "")], [{ c: 0, left: 0, right: 100 }])).toBe("");
+  });
+});
+
+// Bug: a rotated cell kept the template's 26px height, which in its turned writing mode is the
+// length its text may run, so Chromium cut the word to "H…" and Safari drew it over the rows
+// around it. Only a browser shows the row growing; this checks the rules the row window writes.
+describe("rotated text", () => {
+  test("a rotated cell grows its row unless the row has its own height, and never draws outside its box", () => {
+    document.body.innerHTML = `<section data-id="s1"><table grid><tbody>
+      <tr data-id="r1"><td style="writing-mode:sideways-lr">Housing</td><td>Plain</td></tr>
+      <tr data-id="r2" style="height:80px"><td style="writing-mode:vertical-rl;text-orientation:upright">Food</td><td>Plain</td></tr>
+    </tbody></table></section>`;
+    const rules = [...rotatedRules(S).matchAll(/([^{}]+)\{([^}]*)\}/g)].map(([, selector, body]) => ({ cells: [...document.querySelectorAll(selector)].map((td) => td.textContent), body }));
+    expect(rules).toEqual([
+      { cells: ["Housing", "Food"], body: "height:auto;padding-top:4px;padding-bottom:4px;text-overflow:clip;clip-path:inset(0)" },
+      { cells: ["Food"], body: "height:inherit;padding-top:0;padding-bottom:0" },
+    ]);
+    document.body.innerHTML = "";
   });
 });
 

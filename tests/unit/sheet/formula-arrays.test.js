@@ -158,6 +158,46 @@ test("the error card of an array past the tab's edge adds the rows it names", as
   ui.dispose();
 });
 
+// Guards: the card adds rows only up to the limit an array grows by itself. Bug: "Add 19997 rows"
+// inserted every row in one click, so =SEQUENCE(100000) could add 100,000 rows to the page.
+test("the error card of an array past the limit an array grows by offers no rows to add", async () => {
+  const { ui, inst } = await start(BOOK('<td f="=SEQUENCE(20000)">#REF!</td>'));
+  const textarea = inst.editor.textarea;
+  press(textarea, "ArrowRight");
+  await turn();
+  await turn();
+  const action = inst.chrome.topShadow.querySelector("[data-sheet-notice-action]");
+  expect(action.parentElement.textContent).toContain("The results need 19997 rows more than this tab has, more than Sheet adds at once.");
+  expect([action.style.display, rows()]).toEqual(["none", 3]);
+  ui.dispose();
+});
+
+// Two tabs: Inputs!A1 holds 2, and Summary!A1 lists that many numbers on a tab of 2 rows.
+const LINKED = () => `<main sap plugins="grid"><div id="scroller" style="position:relative;overflow:auto"><div items="sheets" sheet-workbook>
+<section item data-id="s1" data-pos="V"><h2 bind="name">Inputs</h2><table grid><colgroup><col data-id="c1" data-pos="V"></colgroup>
+<tbody><tr data-id="r1" data-pos="V"><td n v="2">2</td></tr></tbody></table></section>
+<section item data-id="s2" data-pos="l"><h2 bind="name">Summary</h2><table grid><colgroup><col data-id="c1" data-pos="V"></colgroup>
+<tbody><tr data-id="r1" data-pos="V"><td f="=SEQUENCE(Inputs!A1)" n v="1">1</td></tr><tr data-id="r2" data-pos="l"><td spill n v="2">2</td></tr></tbody></table></section>
+<script type="application/json" sheet-commit>{"rev":1}</script>
+</div></div></main>`;
+
+// Guards: an edit that grows an array on another tab undoes and redoes on both tabs. Bug: the step
+// kept the other tab's added rows under the edited tab, so redo set Inputs!A1 again but left Summary
+// two rows short, showing #REF!.
+test("an edit that grows an array on another tab undoes and redoes both tabs", async () => {
+  const { Sap, ui, inst } = await start(LINKED());
+  const textarea = inst.editor.textarea;
+  const summary = () => document.querySelector('section[data-id="s2"] table[grid]');
+  const state = () => [Sap.grid(tableOf()).cell("A1").text, summary().querySelectorAll("tbody tr").length, Sap.grid(summary()).cell("A1").text, Sap.grid(summary()).cell(`A${summary().querySelectorAll("tbody tr").length}`).text];
+  enter(textarea, "4");
+  expect(state()).toEqual(["4", 4, "1", "4"]);
+  press(textarea, "z", { metaKey: true });
+  expect(state()).toEqual(["2", 2, "1", "2"]);
+  press(textarea, "z", { metaKey: true, shiftKey: true });
+  expect(state()).toEqual(["4", 4, "1", "4"]);
+  ui.dispose();
+});
+
 function clipEvent(type, data = {}) {
   const event = new Event(type, { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: { getData: (kind) => data[kind] ?? "", setData: () => {} } });
@@ -196,6 +236,35 @@ test("array results copy as their values, and a copy that holds the array's form
   ui.dispose();
 });
 
+// Guards: a cut of an array's results without its formula cell is refused with a notice, and a cut
+// of the whole array still goes on the clipboard. Bug: the cut's paste moved the results as blanks,
+// so B1 and B2 lost what they held while A2 and A3 kept showing 2 and 3.
+test("a cut of part of an array's results is refused with a notice, and the cells it would land on keep their values", async () => {
+  const { Sap, ui, inst } = await start(BOOK("<td>keep1</td>", "<td></td><td>keep2</td>"));
+  const textarea = inst.editor.textarea;
+  const cut = () => {
+    const data = {};
+    const event = new Event("cut", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { setData: (kind, value) => { data[kind] = value; } } });
+    textarea.dispatchEvent(event);
+    return data;
+  };
+  enter(textarea, "=SEQUENCE(3)");
+  press(textarea, "ArrowDown", { shiftKey: true });
+  const results = cut();
+  expect(inst.chrome.topShadow.querySelector("[data-sheet-notice]")?.textContent).toContain("Can't cut part of an array formula's results.");
+  ["ArrowRight", "ArrowUp"].forEach((key) => press(textarea, key));
+  textarea.dispatchEvent(clipEvent("paste", results));
+  expect([shown(Sap, "A2"), shown(Sap, "A3"), shown(Sap, "B1"), shown(Sap, "B2")]).toEqual(["2", "3", "keep1", "keep2"]);
+
+  press(textarea, "ArrowLeft");
+  press(textarea, "ArrowUp");
+  press(textarea, "ArrowDown", { shiftKey: true });
+  press(textarea, "ArrowDown", { shiftKey: true });
+  expect(cut()["text/plain"].split(/\r?\n/)).toEqual(["1", "2", "3"]);
+  ui.dispose();
+});
+
 // Bug: a paste from Google Sheets dropped its formulas, and a formula with a function Sheet lacks
 // would have been lost with them.
 test("a paste from Google Sheets keeps its formulas, and one with an unknown function shows #NAME? with a notice", async () => {
@@ -217,5 +286,37 @@ test("a paste from Google Sheets keeps its formulas, and one with an unknown fun
   textarea.dispatchEvent(clipEvent("paste", { "text/html": columns, "text/plain": "0\t7" }));
   expect([grid.cell("A1").content?.f, grid.cell("B1").content]).toEqual(["=SUM(B:B)", 7]);
   expect(inst.chrome.topShadow.querySelector("[data-sheet-notice]").textContent).toContain("Sheet could not read 1 formula and pasted its value instead.");
+  ui.dispose();
+});
+
+// Bug: in a decimal-comma region every pasted Google formula was refused ("write the formula as this
+// locale does") or lost, because the converted formula, written with "," and ".", went through the
+// region's formula reader; a one-cell formula whose result is blank was dropped in every region; and
+// one copied formula pasted over several cells repeated its value instead of its formula.
+test("Google Sheets formulas paste in a German file, with a blank result, and from one cell over a larger selection", async () => {
+  const { Sap, ui, inst } = await start(BOOK().replace("<script", '<script type="application/json" sheet-settings="">{"locale":"de"}</script><script'));
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf());
+  const google = (...cells) => `<google-sheets-html-origin><table><tbody>${cells.map((f) => `<tr><td data-sheets-formula="${f.replace(/"/g, "&quot;")}">x</td></tr>`).join("")}</tbody></table>`;
+  grid.setRange("A1", [[2], [4]]);
+  press(textarea, "ArrowRight");
+
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": google("=ROUND(R[0]C[-1]*1.5, 2)"), "text/plain": "3" }));
+  expect([grid.cell("B1").content?.f, grid.get("B1")]).toEqual(["=ROUND(A1*1.5, 2)", 3]);
+  expect(inst.chrome.noticeBar.hidden).toBe(true);
+
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": google("=R[0]C[-1]*2", "=R[0]C[-1]*2+0.5"), "text/plain": "4\n8,5" }));
+  expect([grid.cell("B1").content?.f, grid.cell("B2").content?.f, grid.get("B2")]).toEqual(["=A1*2", "=A2*2+0.5", 8.5]);
+
+  press(textarea, "ArrowDown");
+  press(textarea, "ArrowDown");
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": google('=IF(R[0]C[-1]="","",R[0]C[-1]*2)'), "text/plain": "" }));
+  expect(grid.cell("B3").content?.f).toBe('=IF(A3="","",A3*2)');
+
+  press(textarea, "ArrowUp");
+  press(textarea, "ArrowUp");
+  press(textarea, "ArrowDown", { shiftKey: true });
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": google("=R[0]C[-1]*10"), "text/plain": "20" }));
+  expect([grid.cell("B1").content?.f, grid.cell("B2").content?.f, grid.get("B2")]).toEqual(["=A1*10", "=A2*10", 40]);
   ui.dispose();
 });

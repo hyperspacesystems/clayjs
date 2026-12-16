@@ -172,13 +172,44 @@ export function formulaRefs(text, { activeTab = null, tabs = [], tokenize: custo
   return refs;
 }
 
-export function canInsertRef(text, caret, end = caret, { tokenize: customTokenize } = {}) {
+// A formula as a person types it in the file's region (`grid.region()`), as the tokenizer reads it,
+// letter for letter: the region's ";" between arguments is ",", its decimal "," is ".", and a letter
+// outside A to Z (the Ä of ZÄHLENWENN) is "a", so every token keeps its place in the typed text.
+// Text in quotes stays as typed.
+export function tokenText(text, region) {
+  if (!region || (region.separator === "," && region.point === ".")) return text;
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      out += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+    } else if (ch === region.separator) out += ",";
+    else if (ch === region.point) out += ".";
+    else out += ch > "\x7f" && /\p{L}/u.test(ch) ? "a" : ch;
+  }
+  return out;
+}
+
+// The tokenizer for formulas typed in a region: it reads `tokenText`, so every token it gives
+// keeps its place in the typed text.
+export function regionTokenize(region, customTokenize) {
+  const tokenize = getTokenize(customTokenize);
+  return typeof tokenize === "function" && region ? (text) => tokenize(tokenText(text, region)) : tokenize;
+}
+
+export function canInsertRef(text, caret, end = caret, { tokenize: customTokenize, region = null } = {}) {
   if (typeof text !== "string" || !text.startsWith("=") || caret < 1 || end < caret || end > text.length) return false;
   const tokenize = getTokenize(customTokenize);
   if (typeof tokenize !== "function") return false;
-  const rest = text.slice(end).trimStart();
+  const typed = tokenText(text, region);
+  const rest = typed.slice(end).trimStart();
   if (rest && !/^[),:%+\-*/^&=<>]/.test(rest)) return false;
-  const last = tokenize(text.slice(0, caret)).at(-1);
+  const last = tokenize(typed.slice(0, caret)).at(-1);
   return Boolean(last && (last.type === "op" || (last.type === "punct" && (last.value === "(" || last.value === "," || (last.value === ":" && rest[0] !== ":")))));
 }
 

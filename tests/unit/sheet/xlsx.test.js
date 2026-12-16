@@ -450,7 +450,7 @@ test("Excel's short date and short date with a time take the file's region codes
   ws.getCell("A2").value = 46085.5;
   ws.getCell("A2").numFmt = "m/d/yy h:mm";
   const plan = await importXlsxFile(ctx, { name: "dates.xlsx", bytes: await bytesOf(book) }, { loadExcelJS: async () => ExcelJS });
-  expect(plan.tabs[0].block.map((line) => line[0])).toEqual([{ content: 46085, fmt: "d/m/yyyy" }, { content: 46085.5, fmt: "d/m/yyyy h:mm" }]);
+  expect(plan.tabs[0].block.map((line) => line[0])).toEqual([{ content: 46085, fmt: "dd/mm/yyyy" }, { content: 46085.5, fmt: "dd/mm/yyyy hh:mm" }]);
 });
 
 // Bug: an import had no cell limit, so a wide export froze the page while it wrote every cell.

@@ -44,6 +44,40 @@ test("flushUnsaved skips a source with no flush but still lists it as pending", 
   expect(result).toEqual({ ok: true, pending: ["open", "upload"] });
 });
 
+test("flushUnsaved also asks a source another source's flush left pending, each one once", async () => {
+  const flushed = [];
+  let sending = false;
+  register({ id: "room", isPending: () => sending, flush: async () => { flushed.push("room"); sending = false; return { ok: true }; } });
+  register({ id: "editor", isPending: () => !flushed.includes("editor"), flush: () => { flushed.push("editor"); sending = true; return { ok: true }; } });
+
+  await expect(unsaved.flushUnsaved()).resolves.toEqual({ ok: true, pending: [] });
+  expect(flushed).toEqual(["editor", "room"]);
+});
+
+// Bug: on Quit with a cell still being typed in a shared sheet, the room was asked before the editor
+// committed the cell, waited only for the edits it already had, and was never asked again.
+test("flushUnsaved asks a source flushed alongside others again while it stays pending", async () => {
+  const queued = ["A"];
+  const durable = [];
+  const asked = [];
+  register({
+    id: "room",
+    isPending: () => queued.length > 0,
+    flush: async () => {
+      asked.push("room");
+      const now = queued.splice(0, queued.length);
+      await Promise.resolve();
+      durable.push(...now);
+      return { ok: queued.length === 0 };
+    },
+  });
+  register({ id: "editor", isPending: () => !asked.includes("editor"), flush: () => { asked.push("editor"); queued.push("B"); return { ok: true }; } });
+
+  await expect(unsaved.flushUnsaved()).resolves.toEqual({ ok: true, pending: [] });
+  expect(durable).toEqual(["A", "B"]);
+  expect(asked).toEqual(["room", "editor", "room"]);
+});
+
 test("flushUnsaved reports not ok when a flush answers { ok: false }", async () => {
   register({ id: "bad", isPending: () => true, flush: async () => ({ ok: false }) });
 

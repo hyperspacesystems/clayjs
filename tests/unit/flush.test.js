@@ -156,6 +156,30 @@ test("work a save cannot write, with clean bytes, is reported as 'blocked'", asy
   }
 });
 
+// Bug: HTML Clay's Quit asks clay.save.flush, and a sheet cell typed but not entered (work whose
+// owner can finish it) answered 'blocked', so Quit reported unsaved work.
+test("registered work that can finish on its own is finished first and lands in the saved bytes", async () => {
+  await settleBaseline();
+  let open = true;
+  const handle = unsaved.registerUnsavedState({
+    id: "sheet:editor",
+    isPending: () => open,
+    flush: () => {
+      document.getElementById("c").textContent = "typed and entered";
+      open = false;
+      return { ok: true };
+    },
+  });
+  try {
+    global.fetch = jest.fn(async () => okResponse({ msg: "Saved", etag: "E1" }));
+    await expect(saveMod.flushSave()).resolves.toEqual({ state: "saved", etag: "E1" });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch.mock.calls[0][1].body).toContain("typed and entered");
+  } finally {
+    handle.dispose();
+  }
+});
+
 test("a server error rejects with state 'failed'", async () => {
   global.fetch = jest.fn(async () => ({
     ok: false, status: 500, statusText: "Server Error",

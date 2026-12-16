@@ -1,8 +1,9 @@
 import { commitCell } from "./commit.js";
 import { canInsertRef, cycleRefAtCaret, formatPickedRef, formulaRefs } from "./refs.js";
 import { ownerOf, visibleIndex } from "./selection.js";
+import { centredLine } from "./editor-size.js";
 import { bevelInput, restyleBox } from "../ui/bevel-controls.js";
-import { FONT_MONO, TOKENS } from "../ui/bevel.js";
+import { FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { resolveTheme } from "../ui/theme.js";
 
 const GONE_MESSAGE = "That cell was removed. Copy your text, then press Escape.";
@@ -33,11 +34,11 @@ const EDIT_RULES = [
   "margin:0",
   `background:${TOKENS.surface}`,
   `color:${TOKENS.ink}`,
-  `border:2px solid ${TOKENS.brass}`,
+  "border:2px solid",
+  `border-color:${TOKENS.brass}`,
   "outline:none",
   "resize:none",
-  `font:500 12.5px/1.35 ${FONT_MONO}`,
-  "font-variant-numeric:tabular-nums",
+  `font:400 13px/1.35 ${FONT_SANS}`,
   "opacity:1",
   "pointer-events:auto",
 ];
@@ -79,14 +80,16 @@ export function createEditor({
   refuseValue,
   normalizeValue,
   onClearNotice,
+  getCellFont,
+  getRegion,
 }) {
   const theme = resolveTheme();
-  const monoTheme = {
-    ...theme,
-    parts: { ...theme.parts, "sheet.editor": { ...theme.parts?.["sheet.editor"], base: { ...theme.parts?.["sheet.editor"]?.base, "font-family": FONT_MONO } } },
-  };
+  // The edited cell's font, last in the editor's part, so a page theme's font does not replace it.
+  const pagePart = theme.parts?.["sheet.editor"]?.base ?? {};
+  const cellFont = { ...pagePart };
+  const editorTheme = { ...theme, parts: { ...theme.parts, "sheet.editor": { ...theme.parts?.["sheet.editor"], base: cellFont } } };
   const liveRules = [...READY_RULES];
-  const textarea = bevelInput("textarea", { theme: monoTheme, rules: liveRules, parts: ["sheet.editor"] });
+  const textarea = bevelInput("textarea", { theme: editorTheme, rules: liveRules, parts: ["sheet.editor"] });
   textarea.rows = 1;
   textarea.spellcheck = false;
   textarea.setAttribute("autocomplete", "off");
@@ -102,10 +105,17 @@ export function createEditor({
   let pickState = null;
   let syncing = false;
 
+  // Editing writes in the cell's own font, size, weight and style, so the text keeps its shape.
   function applyTextareaLook() {
-    const next = editing ? EDIT_RULES : READY_RULES;
+    const font = editing ? Object.entries(getCellFont?.(target) ?? {}).filter(([, value]) => value) : [];
+    for (const prop of Object.keys(cellFont)) delete cellFont[prop];
+    Object.assign(cellFont, pagePart, Object.fromEntries(font));
+    const next = editing ? [...EDIT_RULES, ...font.map(([prop, value]) => `${prop}:${value}`)] : READY_RULES;
     liveRules.splice(0, liveRules.length, ...next);
     restyleBox(textarea, next);
+    if (!editing) return;
+    liveRules.push(...centredLine(textarea, editorSlot.getBoundingClientRect().height));
+    restyleBox(textarea, liveRules);
   }
 
   function syncFields(nextText, caret = null) {
@@ -196,7 +206,7 @@ export function createEditor({
     if (pickState) return true;
     const start = caretOf(activeField);
     const end = typeof activeField.selectionEnd === "number" ? activeField.selectionEnd : start;
-    return (!keyboard || start === end) && canInsertRef(buffer, start, end);
+    return (!keyboard || start === end) && canInsertRef(buffer, start, end, { region: getRegion?.() ?? null });
   }
 
   // Ends an IME composition before a pointer action that may commit, so the field holds the

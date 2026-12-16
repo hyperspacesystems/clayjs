@@ -13,6 +13,7 @@ import {
   POPUP_WIDTH,
 } from "../../../src/sheet/function-help.js";
 import { FUNCTION_BY_NAME, FUNCTION_HELP } from "../../../src/sheet/function-help-data.js";
+import { regionTokenize } from "../../../src/sheet/refs.js";
 import { addressGridExtensions } from "../../../src/sheet/shell.js";
 import { keyIntent } from "../../../src/sheet/keys.js";
 
@@ -44,7 +45,7 @@ async function ensureSap() {
   return sapPromise;
 }
 
-async function setupFormulaHarness() {
+async function setupFormulaHarness({ region = null } = {}) {
   window.innerWidth = 1024;
   window.innerHeight = 768;
   document.body.innerHTML = BOOK();
@@ -100,7 +101,8 @@ async function setupFormulaHarness() {
     win: window,
     editor,
     overlays: { editorSlot },
-    getTokenize: () => Sap.grid.tokenize,
+    getTokenize: () => regionTokenize(region, Sap.grid.tokenize),
+    getRegion: () => region,
   });
 
   const dispatchEditorKey = (field, key, init = {}) => {
@@ -235,6 +237,30 @@ describe("sheet function help and completion", () => {
     const sumExpr = "=SUM(A1, B1, C1, ";
     const sumHint = argumentHintAt(sumExpr, sumExpr.length, { tokenize });
     expect(sumHint.entry.args[sumHint.activeArgIndex]).toBe("[value2, ...]");
+  });
+
+  // Bug: in a decimal-comma region completion and the argument hint stopped after ";", the region's
+  // argument separator, and did not know the region's own function names.
+  test("completion and the argument hint follow a German file's ; and its translated function names", async () => {
+    const region = { separator: ";", point: ",", functions: { SUM: "SUMME", SUMIF: "SUMMEWENN", SUMIFS: "SUMMEWENNS", COUNTIF: "ZÄHLENWENN", COUNTIFS: "ZÄHLENWENNS", IF: "WENN" } };
+    const { Sap, editor, fnHelp, typeText } = await setupFormulaHarness({ region });
+    const tokenize = regionTokenize(region, Sap.grid.tokenize);
+
+    expect(completionAt("=SUMME(A1;su", 12, { tokenize, region })?.items.map((it) => it.name).slice(0, 3)).toEqual(["SUMME", "SUMMEWENN", "SUMMEWENNS"]);
+    expect(completionAt("=zä", 3, { tokenize, region })?.items.map((it) => it.name)).toEqual(["ZÄHLENWENN", "ZÄHLENWENNS"]);
+    const hint = argumentHintAt("=ZÄHLENWENN(A1:A5;", 18, { tokenize, region });
+    expect([hint?.entry.name, hint?.name, hint?.activeArgIndex]).toEqual(["COUNTIF", "ZÄHLENWENN", 1]);
+    const nested = '=WENN(SUMME(A1;B1)>0,5;"x;y";';
+    expect([argumentHintAt(nested, nested.length, { tokenize, region })?.name, argumentHintAt(nested, nested.length, { tokenize, region })?.activeArgIndex]).toEqual(["WENN", 2]);
+
+    typeText(editor.textarea, "=ZÄHLENWENN(A1:A5;");
+    expect(fnHelp.isHintOpen).toBe(true);
+    const args = FUNCTION_BY_NAME.get("COUNTIF").args;
+    expect(fnHelp.hintSurface.querySelector("[data-function-signature]").textContent).toBe(`ZÄHLENWENN(${args.join("; ")})`);
+    typeText(editor.textarea, "=SUMME(A1;su");
+    expect(fnHelp.isCompletionOpen).toBe(true);
+    expect(fnHelp.listSurface.querySelector("[data-completion-item]").getAttribute("data-completion-item")).toBe("SUMME");
+    fnHelp.dispose();
   });
 
   // Bug: Tab/Enter/click failed to insert NAME(, Enter committed the unfinished formula while the completion list was open, Escape cancelled editing instead of closing only the list, or typing past a non-letter left the list open.

@@ -372,6 +372,50 @@ describe("the sheet shell", () => {
     shell.dispose();
   });
 
+  // Bug: the RE2 matcher (about 45 KB) loaded on every sheet, or a formula calling REGEXMATCH,
+  // REGEXEXTRACT or REGEXREPLACE stayed #NAME? because nothing loaded the pattern functions.
+  test("loads grid-regex only when a formula calls a pattern function, at open or after an edit", async () => {
+    const open = async (cells) => {
+      jest.resetModules();
+      if (window.Sap) window.Sap.unmount?.();
+      delete window.Sap;
+      delete window.sapPlugins;
+      jest.spyOn(console, "log").mockImplementation(() => {});
+      jest.spyOn(console, "warn").mockImplementation(() => {});
+      document.body.innerHTML = `<main sap plugins="grid"><div items="sheets" sheet-workbook>
+        <section item data-id="s1" data-pos="V"><h2 bind="name">Words</h2><table grid><colgroup><col data-id="c1" data-pos="V"><col data-id="c2" data-pos="l"></colgroup>
+        <tbody><tr data-id="r1" data-pos="V"><td>pin</td>${cells}</tr></tbody></table></section>
+        <script type="application/json" sheet-commit>{"rev":1}</script>
+      </div></main>`;
+      window.clay = { ready: Promise.resolve() };
+      window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
+      const derive = await import("../../../src/plugins/derive.js");
+      await derive.ready;
+      const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
+      await ownWorkbooks({}).ready;
+      window.Sap.mount();
+      const loadSpy = jest.spyOn(window.Sap.plugins, "load");
+      const { startShell: freshShell } = await import("../../../src/sheet/shell.js");
+      const shell = freshShell({ windowOptions: windowOptions() });
+      await shell.followed;
+      return { shell, loadSpy, grid: window.Sap.grid(document.querySelector("table[grid]")) };
+    };
+
+    const plain = await open("<td>x</td>");
+    expect(plain.loadSpy).not.toHaveBeenCalledWith("grid-regex");
+    plain.grid.set("B1", '=REGEXREPLACE(A1,"p","b")');
+    expect(plain.loadSpy).toHaveBeenCalledWith("grid-regex");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([window.Sap.plugins.has("grid-regex"), plain.grid.cell("B1").text]).toEqual([true, "bin"]);
+    plain.shell.dispose();
+
+    const saved = await open('<td f="=REGEXMATCH(A1,&quot;^p&quot;)"></td>');
+    expect(saved.loadSpy).toHaveBeenCalledWith("grid-regex");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(saved.grid.cell("B1").text).toBe("TRUE");
+    saved.shell.dispose();
+  });
+
   // Bug: shell loaded grid-formats on built-in codes ($#,##0.00), or failed to load grid-formats on an unknown code at open or after a Grid change.
   test("loads grid-formats once when the workbook holds an unknown fmt at open or gains one on a Grid change, and never loads it for built-in formats", async () => {
     jest.resetModules();

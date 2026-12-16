@@ -137,7 +137,7 @@ function makeToolButton([id, label, icon, text, caret, extra, mono], theme, onCo
   const stateExtra = [...baseExtra];
   const btn = bevelButton(text ?? "", {
     small: true,
-    onClick: () => onCommand(id),
+    onClick: (event) => onCommand(id, event),
     theme,
     parts: ["sheet.tool"],
     extra: stateExtra,
@@ -188,6 +188,7 @@ export function createChrome({
   const parent = scrollBox.parentElement ?? doc.body;
   const theme = resolveTheme();
   const registry = new Map(Object.entries(commands));
+  const doubles = new Map();
   const buttons = new Map();
   const buttonMeta = new Map();
   let longPressTimer = null;
@@ -247,7 +248,7 @@ export function createChrome({
     groupEl.setAttribute("data-toolbar-group", name);
     for (const spec of items) {
       const id = spec[0];
-      const meta = makeToolButton(spec, theme, (cmdId) => registry.get(cmdId)?.());
+      const meta = makeToolButton(spec, theme, (cmdId, event) => (event?.detail === 2 && doubles.has(cmdId) ? doubles.get(cmdId)() : registry.get(cmdId)?.()));
       meta.btn.setDisabled(!registry.has(id));
       buttons.set(id, meta.btn);
       buttonMeta.set(id, meta);
@@ -379,10 +380,11 @@ export function createChrome({
     rules: [
       "flex:1 1 auto",
       "min-width:0",
-      "height:22px",
-      "block-size:22px",
+      "height:auto",
+      "block-size:auto",
       "padding:0 8px",
-      `font:400 12.5px/22px ${FONT_MONO}`,
+      `font:400 12.5px ${FONT_MONO}`,
+      "line-height:20px",
       "font-variant-numeric:tabular-nums",
       "resize:none",
       "overflow:hidden",
@@ -949,6 +951,12 @@ export function createChrome({
     if (layout) paintMore();
   }
 
+  // What the second click of a double-click on a toolbar button runs (paint format kept on).
+  function registerDoubleCommand(id, fn) {
+    if (typeof fn === "function") doubles.set(id, fn);
+    else doubles.delete(id);
+  }
+
   return {
     theme,
     topRoot,
@@ -987,6 +995,7 @@ export function createChrome({
     commitRename: () => renaming?.commit?.() ?? false,
     renderTabs,
     registerCommand,
+    registerDoubleCommand,
     dispose() {
       clearLongPress();
       resizeWatch?.disconnect();

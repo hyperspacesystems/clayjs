@@ -340,4 +340,14 @@ describe("sheet keyboard map", () => {
     expect(keyIntent({ key: "PageUp", ctrlKey: true, shiftKey: true }, { platform: "Win32" })).toEqual({ type: "tab", delta: -1 });
     expect(keyIntent({ key: "PageDown", metaKey: true, shiftKey: true }, { platform: "MacIntel" })).toBeNull();
   });
+
+  // Bug: an arrow whose key name the browser does not give (Safari under automation sends "\x1F"
+  // for ⌥↓, with code "ArrowDown") did nothing: the tab did not change and the selection stayed.
+  test("an arrow key is read by its code when its key is not an arrow name", () => {
+    const mac = { platform: "MacIntel" };
+    expect(keyIntent({ key: "\x1F", code: "ArrowDown", altKey: true }, mac)).toEqual({ type: "tab", delta: 1 });
+    expect(keyIntent({ key: "Unidentified", code: "ArrowRight", shiftKey: true }, mac)).toEqual({ type: "move", dr: 0, dc: 1, extend: true });
+    expect(keyIntent({ key: "\x1C", code: "ArrowLeft" }, { ...mac, editing: true, picking: true })).toEqual({ type: "pick", dr: 0, dc: -1, extend: false });
+    expect(keyIntent({ key: "a", code: "KeyA" }, mac)).toBeNull();
+  });
 });

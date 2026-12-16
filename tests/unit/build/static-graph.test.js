@@ -182,6 +182,7 @@ const SHEET_LAZY_C11A = [
   "src/sheet/shortcuts.js",
   "src/vendor/sap-grid-functions.vendor.js",
   "src/vendor/sap-grid-formats.vendor.js",
+  "src/vendor/sap-grid-regex.vendor.js",
 ];
 
 // Bug: a boot module statically imported function-help, paste-special, shortcuts, or the sapjs extension bundles instead of loading them lazily.
