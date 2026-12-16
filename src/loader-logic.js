@@ -48,6 +48,9 @@ export const PLUGIN_PATHS = {
   "blockeditor-view": { path: "plugins/page-view.js", editOnly: false, default: false, internal: true },
   sortable:  { path: "plugins/sortable.js",        editOnly: true,  default: false },
   undo:      { path: "plugins/undo.js",            editOnly: true,  default: false },
+  // editable="blocks": edit a finished page block by block. A page with a blocks
+  // container gets it (resolveModules, hasBlocks); exclude=blocks turns it off.
+  blocks:    { path: "plugins/blocks.js",          editOnly: true,  default: false },
   unsent:    { path: "plugins/unsent.js",          editOnly: true,  default: false },
   cms:       { path: "plugins/cms.js",             editOnly: false, default: false },
   quickcrop: { path: "plugins/quickcrop.js",       editOnly: false, default: false },
@@ -148,6 +151,7 @@ export const MODULES = {
   "attrs/add-from.js":          () => import("./attrs/add-from.js"),
   "lib/cache-bust.js":          () => import("./lib/cache-bust.js"),
   "plugins/richclay.js":        () => import("./plugins/richclay.js"),
+  "plugins/blocks.js":          () => import("./plugins/blocks.js"),
   "plugins/indicator.js":       () => import("./plugins/indicator.js"),
   "sync/live-sync.js":          () => import("./sync/live-sync.js"),
   "plugins/live.js":            () => import("./plugins/live.js"),
@@ -186,7 +190,7 @@ export const MODULES = {
 // `source` is last on purpose: its install captures a save clone, so it wants every
 // plugin that registers a document transform to have registered it first.
 // The sheet after derive: its windows follow the Grid that derive's grid plugin makes.
-const PLUGIN_ORDER = ["visitor-drafts", "visitor-menu", "richclay", "indicator", "sortable", "undo", "unsent", "quickcrop", "upload", "people", "menu", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "newsletter", "analytics", "wire", "ai-edit", "ai", "programs", "demo", "derive", "sheet-view", "sheet", "bind-text", "source"];
+const PLUGIN_ORDER = ["visitor-drafts", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "newsletter", "analytics", "wire", "ai-edit", "ai", "programs", "demo", "derive", "sheet-view", "sheet", "bind-text", "source"];
 
 // A plugin that cannot do its whole job alone. hypercms reads the cropper through
 // a capability lookup (`clay.quickcrop`) and silently uploads the raw file when it
@@ -216,7 +220,10 @@ const PLUGIN_ORDER = ["visitor-drafts", "visitor-menu", "richclay", "indicator",
 // The menu is how a person opens the CMS: hypercms adds no button of its own. It loads
 // in view too, because that is where a person starts, and it shows itself only to
 // someone who can edit. A page with its own control uses exclude=menu.
-const IMPLIES = { cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit"], sheet: ["sync", "live-room"] };
+// A blocks page makes, splits and joins blocks, and Cmd+Z has to walk those steps
+// with the typing: the one case that brings undo, because the page asked for a
+// document editor.
+const IMPLIES = { blocks: ["undo"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit"], sheet: ["sync", "live-room"] };
 
 // A Document's editor owns its article's rich text, so richclay (for [editable]) has
 // nothing to do there; plugins=blockeditor,richclay still loads it.
@@ -267,7 +274,7 @@ const DRAFT_DROPS_CORE = ["attrs/refetch-on-save.js", "core/conflict-notice.js"]
 // Only that host's copies auto-add the update check; another source names it.
 const TEMPLATE_SOURCE_PREFIX = "https://hyperclay.com/templates/";
 
-export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap = false, hasVariants = false, hasSite = false, canEdit = false, templateSource = null, fromDisk = false } = {}) {
+export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap = false, hasBlocks = false, hasVariants = false, hasSite = false, canEdit = false, templateSource = null, fromDisk = false } = {}) {
   const core = [...CORE_WAVES.always];
   if (isEditMode) core.push(...CORE_WAVES.editOnly);
   if (isEditMode && !isDraftMode && hasSite) core.splice(core.indexOf("core/save.js") + 1, 0, SITE_EDITS);
@@ -282,6 +289,7 @@ export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap
     if (spec.default) enabled.add(name);
   }
   if (hasSap) enabled.add("derive");
+  if (hasBlocks) enabled.add("blocks");
   // Two or more looks need the dock's variant pill, and only someone who can edit sees it.
   if (hasVariants && (isEditMode || canEdit)) enabled.add("menu");
   for (const [owner, reader] of Object.entries(READER_HALF)) {
@@ -331,6 +339,8 @@ export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap
   for (const [owner, names] of Object.entries(DISPLACES)) {
     if (enabled.has(owner)) for (const name of names) if (!explicit.has(name)) enabled.delete(name);
   }
+  // Blocks are edited with richclay's editor; without it there is nothing to mount.
+  if (!enabled.has("richclay")) enabled.delete("blocks");
 
   const plugins = [];
   const late = [];

@@ -37,12 +37,15 @@ const dropLayoutWhitespace = (root) => {
 };
 // Ephemeral attributes (selection marks and the like) never save, so they come off a
 // copy before the comparison, as they do for every other node undo certifies.
-const savedForm = (node) => {
+// `field` says the caller knows the node is a rich field, mounted or not (a block
+// of editable="blocks" carries no attribute of its own).
+const savedForm = (node, field) => {
   const copy = node.cloneNode(true);
   stripEphemeral(copy);
   dropLayoutWhitespace(copy);
-  return RichClay.savedContent(copy);
+  return RichClay.savedContent(copy, { field });
 };
+export const fieldForm = (node) => savedForm(node, true);
 
 // Parts of a field that history does not own (editor chrome, a widget the author marked
 // no-undo) never count as a change: the sample holds a placeholder for each, and a replay
@@ -55,7 +58,7 @@ const outermost = (root) => [...root.querySelectorAll(UNOWNED)].filter((el) => {
 const historyForm = (node) => {
   const copy = node.cloneNode(true);
   outermost(copy).forEach((el) => el.replaceWith(copy.ownerDocument.createElement("clay-kept")));
-  return savedForm(copy);
+  return savedForm(copy, true);
 };
 const withUnowned = (element, html) => {
   if (!html.includes("<clay-kept")) return html;
@@ -97,19 +100,36 @@ const pageOwnsTyping = () => window.clay?.undo?.pageHistory === true && window.c
 
 const tracked = new Map();
 
+// A field is tracked while its editor is mounted. Mounting again replaces the old
+// tracker, and the editor's unmount (heard on the field itself, which may already be
+// out of the page) disposes it, so a blocks page that mounts and unmounts a block per
+// click keeps one tracker per mounted field.
 const track = (field) => {
   const undo = window.clay?.undo;
   if (!pageOwnsTyping() || authoredNoUndo(field)) return;
-  tracked.set(field, undo.trackContent(field, { read: historyForm, write: (element, html) => { RichClay.setSavedContent(element, withUnowned(element, html), { morph: morphNow(element) }); } }));
+  untrack(field);
+  const dispose = undo.trackContent(field, { read: historyForm, write: (element, html) => { RichClay.setSavedContent(element, withUnowned(element, html), { morph: morphNow(element), field: true }); } });
+  const onUnmount = () => untrack(field);
+  field.addEventListener("richclay:unmount", onUnmount, { once: true });
+  tracked.set(field, () => {
+    dispose();
+    field.removeEventListener("richclay:unmount", onUnmount);
+  });
   if (!loadedEngine() && field.querySelector('[editor-ui], [clay~="editor-ui"]') && typeof undo.hold === "function") {
     const release = undo.hold();
     mergeEngine().catch(() => {}).finally(release);
   }
 };
 
+const untrack = (field) => {
+  const stop = tracked.get(field);
+  if (!stop) return;
+  tracked.delete(field);
+  stop();
+};
+
 const untrackAll = () => {
-  for (const dispose of tracked.values()) dispose();
-  tracked.clear();
+  for (const field of [...tracked.keys()]) untrack(field);
 };
 
 document.addEventListener("richclay:mount", (event) => track(event.target));

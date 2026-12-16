@@ -47,6 +47,7 @@ export const MODULE_SUPPORT = {
   "core/admin-attrs.js": "export",
   "plugins/indicator.js": "export",
   "plugins/richclay.js": "export",
+  "plugins/blocks.js": "export",
   "plugins/sortable.js": "export",
   "plugins/undo.js": "export",
   "plugins/unsent.js": "export",

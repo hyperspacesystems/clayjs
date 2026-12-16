@@ -95,6 +95,7 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   const regionPolicy = await MODULES["lib/region-policy.js"]();
 
   const hasSap = Boolean(document.querySelector("[sap]"));
+  const hasBlocks = Boolean(document.querySelector('[editable~="blocks"], [clay-editable~="blocks"]'));
   const hasVariants = document.querySelectorAll("head style[clay-variant]").length >= 2;
   // A page of a multi-page site names the values every page shares under `site` in its
   // rules tag. core/site-edits.js makes the same test before it does anything.
@@ -102,7 +103,7 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // derive.js imports the sapjs core only when no sap.js script took the page over.
   const hasSapJs = Boolean(document.querySelector('script[src*="sap.js"]'));
   bootPhase.holdSettle = hasSap && isEditMode;
-  const planFacts = { isDraftMode, hasSap, hasVariants, hasSite, canEdit, templateSource: templateSource(), fromDisk: editMode.fromDisk };
+  const planFacts = { isDraftMode, hasSap, hasBlocks, hasVariants, hasSite, canEdit, templateSource: templateSource(), fromDisk: editMode.fromDisk };
   const plan = resolveModules(params, isEditMode, planFacts);
   // Where edits land, resolved once: a visitor draft saves into its draft slot, the
   // demo plugin into localStorage, and everything else to the host. setMode takes no

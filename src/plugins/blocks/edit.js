@@ -1,0 +1,199 @@
+// The structural edits of a blocks container. Each works on the DOM alone, runs
+// inside the caller's undo commit, and answers where the caret goes next as
+// { block, offset } (a character count into the block, which survives an undo
+// rewriting the block's text), or { select } for a neighbour to highlight, or
+// null when the key is not this layer's.
+import { host } from "./host.js";
+import { atTop, blankRow, blocksIn, canRepeat, clearWords, exampleAfter, firstRow, isLocked, kindOf, lastRow, lookOf, newRowAfter, proseAfter, rowOf, siblingRow, unitOf } from "./rules.js";
+
+const clean = (node) => host.RichClay.savedClone(node);
+const VISIBLE = /[^\s​﻿]/;
+const MEDIA = "img, hr, input, iframe, svg, video, audio, canvas, object, embed";
+// Containers a row may leave with Enter on an empty last row, as a list item does.
+const LEAVES = new Set(["UL", "OL", "BLOCKQUOTE"]);
+
+const holdsSomething = (el) => VISIBLE.test(el.textContent) || el.querySelector(MEDIA) !== null;
+
+// The caret as a character count into a block, and back.
+export function textOffset(block, node, offset) {
+  const range = block.ownerDocument.createRange();
+  range.selectNodeContents(block);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+
+export function pointAt(block, offset) {
+  const walker = block.ownerDocument.createTreeWalker(block, 4);
+  let left = Math.max(0, offset);
+  let last = null;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (left <= node.data.length) return { node, offset: left };
+    left -= node.data.length;
+    last = node;
+  }
+  if (last) return { node: last, offset: last.data.length };
+  // An empty block: inside its look, so the first letter typed wears it.
+  return { node: lookOf(block).at(-1) ?? block, offset: 0 };
+}
+
+// Removes a row, and the list or quote it leaves empty.
+function removeRow(row, container) {
+  const parent = row.parentElement;
+  row.remove();
+  if (LEAVES.has(parent.nodeName) && !firstRow(parent) && parent !== container) rowOf(parent, container).remove();
+}
+
+// After a cut, each half drops the inline wrappers the cut left empty. A half with
+// no words left keeps its look and a <br>, so it still shows a line.
+function tidy(block) {
+  if (!holdsSomething(block)) {
+    clearWords(block);
+    return;
+  }
+  for (const el of [...block.querySelectorAll("*")].reverse()) {
+    if (el.matches(`br, ${MEDIA}`) || !host.RichClay.isInlineNode(el)) continue;
+    if (el.textContent === "" && !el.querySelector(`br, ${MEDIA}`)) el.remove();
+  }
+}
+
+// Enter in a <pre> is a newline. One that ends the block shows no line until a
+// second follows it.
+function newline(block, range) {
+  const doc = block.ownerDocument;
+  range.deleteContents();
+  const text = doc.createTextNode("\n");
+  range.insertNode(text);
+  const rest = doc.createRange();
+  rest.selectNodeContents(block);
+  rest.setStartAfter(text);
+  if (rest.toString() === "") text.data = "\n\n";
+  return { block, offset: textOffset(block, text, 1) };
+}
+
+// The rest of the block after the caret becomes a new row of the same look. A
+// wrapper the caret was inside is copied into both halves (a bold phrase stays bold
+// on both sides); each copy drops its id and gets a new data-id.
+function split(block, row, range) {
+  if (!range.collapsed) range.deleteContents();
+  const tail = block.ownerDocument.createRange();
+  tail.setStart(range.startContainer, range.startOffset);
+  tail.setEnd(block, block.childNodes.length);
+  let depth = 0;
+  for (let at = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentNode; at && at !== block; at = at.parentNode) depth++;
+  const moved = tail.extractContents();
+  for (let copy = moved.firstChild, i = 0; i < depth && copy?.nodeType === 1; i++, copy = copy.firstChild) {
+    copy.removeAttribute("id");
+    if (copy.hasAttribute("data-id")) copy.setAttribute("data-id", host.newId());
+  }
+  const made = blankRow(row, block, clean);
+  made.block.replaceChildren(moved);
+  tidy(block);
+  tidy(made.block);
+  row.after(made.row);
+  return { block: made.block, offset: 0 };
+}
+
+// Enter on the empty last item of a list (or last paragraph of a quote) leaves it:
+// the item goes, and a paragraph like the page's own follows the list.
+function leave(row, block, container) {
+  const list = row.parentElement;
+  const listRow = rowOf(list, container);
+  const made = newRowAfter(listRow, list, proseAfter(listRow, block, container), clean);
+  listRow.after(made.row);
+  removeRow(row, container);
+  return { block: made.block, offset: 0 };
+}
+
+export function enter(block, container, range, { atStart, atEnd }) {
+  if (block.nodeName === "PRE") return newline(block, range);
+  const row = rowOf(block, container);
+  if (!canRepeat(row)) return null;
+  const parent = row.parentElement;
+  if (LEAVES.has(parent.nodeName) && parent !== container && row === lastRow(parent) && !holdsSomething(block)) return leave(row, block, container);
+  if (range.collapsed && atEnd) {
+    const made = newRowAfter(row, block, exampleAfter(block, container), clean);
+    row.after(made.row);
+    return { block: made.block, offset: 0 };
+  }
+  if (range.collapsed && atStart && holdsSomething(block)) {
+    row.before(blankRow(row, block, clean).row);
+    return { block, offset: 0 };
+  }
+  return split(block, row, range);
+}
+
+// The block beside `row` across its parent: the block the sibling row holds, or
+// the last (back) or first block inside a sibling that holds several (a list, a
+// card). Null when there is no sibling, or it is locked or holds no block.
+function beside(row, back) {
+  const sibling = siblingRow(row, back);
+  if (!sibling || isLocked(sibling)) return null;
+  const top = atTop(sibling);
+  if (top) return { ...top, nested: false };
+  const inside = blocksIn(sibling);
+  const entry = back ? inside.at(-1) : inside[0];
+  return entry ? { ...entry, nested: true } : null;
+}
+
+// What Backspace or Delete removes when it lands on `other`: its unit, unless that
+// unit also holds the block the caret is in. A cell that cannot repeat is never
+// removed.
+function removable(other, block, container) {
+  const unit = unitOf(other, container);
+  const target = unit.contains(block) ? rowOf(other, container) : unit;
+  return canRepeat(target) ? target : null;
+}
+
+// Drops the <br> that held an empty line open, once words are joined after it.
+function dropPlaceholder(block) {
+  const inner = lookOf(block).at(-1) ?? block;
+  if (inner.lastChild?.nodeName === "BR") inner.lastChild.remove();
+}
+
+// A copy of `from`'s words goes to the end of `into`, inside `into`'s look when both
+// wear the same one, and `from`'s row goes whole. Copied rather than moved, so the
+// step is a change to one block's content and a removal of the other row, and undo
+// puts the row back exactly as it was. `into` must be the mounted block, so the page's
+// undo records the words it gains as that block's content.
+export function join(into, from, container) {
+  dropPlaceholder(into);
+  const offset = into.textContent.length;
+  const a = lookOf(into);
+  const b = lookOf(from);
+  const same = a.length === b.length && a.every((el, i) => el.cloneNode(false).isEqualNode(b[i].cloneNode(false)));
+  const source = clean(same ? (b.at(-1) ?? from) : from);
+  dropPlaceholder(source);
+  (same ? (a.at(-1) ?? into) : into).append(...source.childNodes);
+  removeRow(rowOf(from, container), container);
+  return { block: into, offset };
+}
+
+// Backspace at the start of `block` (back) or Delete at its end. An empty block goes
+// and the caret moves to its neighbour. A neighbour of the same kind joins: the answer
+// is { join: [into, from] } for the caller to mount `into` and run join(). An image,
+// a divider or a block of another kind is highlighted first and removed by the next
+// press. Answers { stay: true } when the key should do nothing at all.
+export function edge(block, container, back, selected) {
+  const row = rowOf(block, container);
+  const other = beside(row, back);
+  if (!other || !canRepeat(row)) return { stay: true };
+  if (!holdsSomething(block)) {
+    removeRow(row, container);
+    if (other.media) return { select: removable(other.block, block, container) };
+    return { block: other.block, offset: back ? other.block.textContent.length : 0 };
+  }
+  const target = removable(other.block, block, container);
+  if (target && target === selected) {
+    removeRow(target, container);
+    return { block, offset: back ? 0 : block.textContent.length };
+  }
+  if (!other.media && !other.nested && kindOf(other.block) === kindOf(block)) {
+    return { join: back ? [other.block, block] : [block, other.block] };
+  }
+  return target ? { select: target } : { stay: true };
+}
+
+// The selected unit, removed by Backspace or Delete with no block mounted.
+export function removeUnit(unit, container) {
+  removeRow(unit, container);
+}
