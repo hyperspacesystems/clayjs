@@ -177,6 +177,20 @@ function typeInto(field, text) {
   field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
 }
 
+// Keys as a browser delivers them: each goes to the focused element, through open shadow roots, and
+// a key the page does not take types its character there.
+function typeKeys(text) {
+  for (const key of text) {
+    let field = document.activeElement;
+    while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+    if (!field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true })) || !("value" in field)) continue;
+    const at = field.selectionStart ?? field.value.length;
+    field.value = field.value.slice(0, at) + key + field.value.slice(field.selectionEnd ?? at);
+    field.setSelectionRange(at + 1, at + 1);
+    field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  }
+}
+
 beforeEach(() => {
   jest.spyOn(console, "log").mockImplementation(() => {});
 });
@@ -2518,6 +2532,51 @@ test("Cmd+J focuses the name box input, Enter navigates to cells, ranges and oth
   ui.dispose();
 });
 
+// Bug: the first name box jump after the page loaded waited for find.js to load, and the keys typed
+// meanwhile went into the name box and were lost: Enter on C3, then 1234 at once, saved 34.
+test("keys typed right after a name box jump land in the cell it names, in order, while find.js still loads", async () => {
+  let release = () => {};
+  const loaded = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { Sap, ui, inst } = await start(BOOK(), { loaders: { find: () => loaded.then(() => import("../../../src/sheet/find.js")) } });
+  press(inst.editor.textarea, "j", { metaKey: true });
+  const nameBox = inst.chrome.nameBox;
+  nameBox.value = "C3";
+  press(nameBox, "Enter");
+  typeKeys("12");
+  release();
+  await turn();
+  await turn();
+  typeKeys("34");
+  press(inst.editor.textarea, "Enter");
+  expect(Sap.grid(tableOf("s1")).get("C3")).toBe(1234);
+  ui.dispose();
+});
+
+// Bug: a place past the tab's last row showed a notice and left the focus in the name box, so the
+// next keys typed into the name box instead of a cell. Sheets goes to the last row.
+test("a name box place past the last row or column goes to the last one, and the next keys type into that cell", async () => {
+  const { Sap, ui, inst } = await start();
+  press(inst.editor.textarea, "j", { metaKey: true });
+  const nameBox = inst.chrome.nameBox;
+  nameBox.value = "B2:Z9";
+  press(nameBox, "Enter");
+  await turn();
+  expect(ui.selection).toEqual({ tab: "s1", anchor: { row: "r2", col: "c2" }, focus: { row: "r3", col: "c3" } });
+  expect(inst.chrome.noticeBar.hidden).toBe(true);
+
+  press(inst.editor.textarea, "j", { metaKey: true });
+  nameBox.value = "B9";
+  press(nameBox, "Enter");
+  await turn();
+  expect(ui.selection).toEqual({ tab: "s1", anchor: { row: "r3", col: "c2" }, focus: { row: "r3", col: "c2" } });
+  typeKeys("7");
+  press(inst.editor.textarea, "Enter");
+  expect(Sap.grid(tableOf("s1")).get("B3")).toBe(7);
+  ui.dispose();
+});
+
 // Bug: link chip or Cmd+click opened javascript:/data: schemes, failed on HYPERLINK literals or mailto:, left >60-char URLs untruncated, or wrote <a> nodes into [sheet-workbook].
 test("link chip and Cmd+click open only http, https and mailto URLs or HYPERLINK string literals, truncate the chip text to 60 chars, and never write links into [sheet-workbook]", async () => {
   const { Sap, root, ui, inst } = await start(SLICE_BOOK());
@@ -4672,6 +4731,40 @@ test("the conditional formatting panel adds a when rule with the chosen test, va
   ui.dispose();
 });
 
+// Bug: the panel had no "Custom formula is", so a rule such as =$B2>100 could come only from the
+// file's HTML; or the panel saved a formula that does not parse, which paints nothing.
+test("the conditional formatting panel's Custom formula is saves a formula rule and refuses one that does not parse", async () => {
+  const { Sap, ui, inst } = await start();
+  const grid = Sap.grid(tableOf("s1"));
+  inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+  await turn();
+  await turn();
+  inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]').click();
+  await turn();
+  await turn();
+  const panel = inst.chrome.topShadow.querySelector("[data-conditional-panel]");
+  panel.querySelector("[data-cond-add]").click();
+  panel.querySelector("[data-cond-range]").value = "A1:C3";
+  const testSelect = panel.querySelector("[data-cond-test]");
+  testSelect.value = "formula";
+  testSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  const formula = panel.querySelector("[data-cond-formula-input]");
+  expect([formula.hidden, formula.placeholder, panel.querySelector("[data-cond-a]").hidden]).toEqual([false, "=$B2>100", true]);
+
+  formula.value = "=$B1>";
+  panel.querySelector("[data-cond-done]").click();
+  expect(grid.rules()).toEqual([]);
+  expect(inst.chrome.noticeBar.textContent).toContain("That formula has a mistake.");
+  expect(formula.getAttribute("aria-invalid")).toBe("true");
+  formula.value = "$B1>2";
+  formula.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(formula.hasAttribute("aria-invalid")).toBe(false);
+  panel.querySelector("[data-cond-done]").click();
+  expect(grid.rules()).toEqual([{ id: expect.stringMatching(/^k/), pos: "V", kind: "when", range: "A1:C3", test: "formula", f: "=$B1>2", style: "background-color:#dcebe7" }]);
+  expect(panel.querySelector("[data-cond-formula]").textContent).toBe("=$B1>2");
+  ui.dispose();
+});
+
 // Bug: interface.js imported or loaded rule-panels.js at start-up before any rule command ran.
 test("rule-panels.js is loaded only when one of the rule commands runs", async () => {
   let ruleLoads = 0;
@@ -4841,8 +4934,9 @@ test("Insert checkbox over one cell of a checkbox range removes that rule and ke
   ui.dispose();
 });
 
-// Bug: a file's formula rule opened as "Is not empty" and saving replaced the person's formula.
-test("the Conditional formatting panel lists a formula rule with no Edit and Delete removes it", async () => {
+// Bug: a file's formula rule opened as "Is not empty" and saving replaced the person's formula, or
+// the panel gave no way to see and change the formula.
+test("the Conditional formatting panel lists a formula rule, Edit shows its formula, and Delete removes it", async () => {
   const { Sap, ui, inst } = await start();
   const grid = Sap.grid(tableOf("s1"));
   const rule = { id: "k1", pos: "V", kind: "when", range: "A1", test: "formula", f: "=A1>0", style: "color:#7a2a1f" };
@@ -4860,7 +4954,11 @@ test("the Conditional formatting panel lists a formula rule with no Edit and Del
   let panel = await openList();
   expect(panel.querySelector("[data-cond-summary]").textContent).toBe("Custom formula");
   expect(panel.querySelector("[data-cond-formula]").textContent).toBe("=A1>0");
-  expect(panel.querySelector('[data-cond-edit="k1"]')).toBeNull();
+  panel.querySelector('[data-cond-edit="k1"]').click();
+  const formula = panel.querySelector("[data-cond-formula-input]");
+  expect([panel.querySelector("[data-cond-test]").value, formula.hidden, formula.value, panel.querySelector("[data-cond-a]").hidden]).toEqual(["formula", false, "=A1>0", true]);
+  panel.querySelector("[data-cond-done]").click();
+  expect(grid.rules()).toEqual([rule]);
 
   panel.querySelector("[data-cond-close]").click();
   expect(grid.rules()).toEqual([rule]);

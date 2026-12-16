@@ -50,8 +50,8 @@ export const SCALE_PRESETS = [
   { id: "white-red", label: "White to red", low: "#fffcf6", mid: "", high: "#f2c2b8" },
 ];
 
-// Every conditional-format test except `formula`, in sentence case. "Text is exactly"
-// saves as `eq` alongside "Is equal to".
+// Every conditional-format test, in sentence case. "Text is exactly" saves as `eq` alongside "Is
+// equal to"; "Custom formula is" takes a formula instead of values.
 export const WHEN_CONDITIONS = [
   { value: "empty", test: "empty", label: "Is empty", args: 0 },
   { value: "filled", test: "filled", label: "Is not empty", args: 0 },
@@ -69,6 +69,7 @@ export const WHEN_CONDITIONS = [
   { value: "outside", test: "outside", label: "Is not between", args: 2 },
   { value: "duplicate", test: "duplicate", label: "Duplicate values", args: 0 },
   { value: "unique", test: "unique", label: "Unique values", args: 0 },
+  { value: "formula", test: "formula", label: "Custom formula is", args: 0 },
 ];
 
 const PANEL_CSS = [
@@ -981,8 +982,8 @@ export function openConditionalPanel(ctx, anchor = null) {
         );
         row.setAttribute("data-cond-rule", rule.id);
 
-        // A formula rule is the person's own formula: the panel names it and can drop it, and
-        // never rewrites it as one of its tests.
+        // A formula rule is the person's own formula: the panel names it and shows the formula,
+        // and its editor opens on Custom formula is, never on one of the other tests.
         const custom = rule.kind === "when" && rule.test === "formula";
 
         const sample = makeRuleBadge(rule, theme);
@@ -997,19 +998,19 @@ export function openConditionalPanel(ctx, anchor = null) {
         const rangeText = bevelText(
           "div",
           [`font:500 11px/1.25 ${FONT_MONO}`, `color:${TOKENS.muted}`],
-          custom ? (rule.f ?? "") : rule.range,
+          custom ? (currentGrid()?.ruleFormulaText(rule.f ?? "") ?? rule.f ?? "") : rule.range,
           { theme, role: "mutedText" },
         );
         if (custom) rangeText.setAttribute("data-cond-formula", "");
         info.append(summary, rangeText);
 
-        const editBtn = custom ? null : bevelButton("Edit", {
+        const editBtn = bevelButton("Edit", {
           small: true,
           variant: "quiet",
           theme,
           onClick: () => renderEditor(rule),
         });
-        editBtn?.setAttribute("data-cond-edit", rule.id);
+        editBtn.setAttribute("data-cond-edit", rule.id);
 
         const delBtn = bevelButton("Delete", {
           small: true,
@@ -1162,8 +1163,17 @@ export function openConditionalPanel(ctx, anchor = null) {
     valB.placeholder = "And";
     valB.value = editingRule?.kind === "when" ? (editingRule.b ?? "") : "";
 
+    const formulaInput = bevelInput("input", { theme, rules: [`font-family:${FONT_MONO}`] });
+    formulaInput.setAttribute("aria-label", "Formula");
+    formulaInput.setAttribute("data-cond-formula-input", "");
+    formulaInput.spellcheck = false;
+    formulaInput.placeholder = "=$B2>100";
+    formulaInput.value = editingRule?.test === "formula" ? (currentGrid()?.ruleFormulaText(editingRule.f ?? "") ?? editingRule.f ?? "") : "";
+    formulaInput.addEventListener("input", () => formulaInput.removeAttribute("aria-invalid"));
+
     const syncArgs = () => {
       const found = WHEN_CONDITIONS.find((e) => e.value === testSelect.value) ?? WHEN_CONDITIONS[0];
+      setShown(formulaInput, found.test === "formula", "block");
       setShown(valA, found.args >= 1, "block");
       setShown(valB, found.args >= 2, "block");
     };
@@ -1226,7 +1236,7 @@ export function openConditionalPanel(ctx, anchor = null) {
     ]);
     togglesRow.append(boldBtn, italicBtn, strikeBtn);
 
-    whenBox.append(testSelect, valA, valB, fillLabel, fillRow, colorLabel, colorRow, togglesRow);
+    whenBox.append(testSelect, formulaInput, valA, valB, fillLabel, fillRow, colorLabel, colorRow, togglesRow);
 
     // Color scale section
     const scaleBox = bevelBox("div", ["display:flex", "flex-direction:column", "gap:8px"], { theme });
@@ -1355,7 +1365,15 @@ export function openConditionalPanel(ctx, anchor = null) {
           (value === "" ? valA : valB).focus();
           return;
         }
+        const f = cond.test === "formula" ? g.ruleFormula(formulaInput.value) : null;
+        if (cond.test === "formula" && f === null) {
+          ctx.chrome.showNotice(formulaInput.value.trim() === "" ? "Enter a formula." : "That formula has a mistake.");
+          formulaInput.setAttribute("aria-invalid", "true");
+          formulaInput.focus();
+          return;
+        }
         nextRule = { id, pos, kind: "when", range, test: cond.test };
+        if (f !== null) nextRule.f = f;
         if (cond.args >= 1) nextRule.a = value;
         if (cond.args >= 2) nextRule.b = second;
         nextRule.style = styleText;

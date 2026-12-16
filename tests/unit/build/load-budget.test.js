@@ -429,6 +429,7 @@ test("sheet edit: the blank sheet's exact module list", async () => {
     "src/sheet/editor-size.js",
     "src/sheet/editor.js",
     "src/sheet/geometry.js",
+    "src/sheet/go-to.js",
     "src/sheet/history.js",
     "src/sheet/interface.js",
     "src/sheet/keys.js",

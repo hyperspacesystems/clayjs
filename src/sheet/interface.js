@@ -2,6 +2,7 @@ import { a1, claimRegion, colIndex, colName, formatLabelOf, nowText, REGION_ITEM
 import { createChrome } from "./chrome.js";
 import { copyParts, fillBlock, fillFormula, joinedParts, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
 import { createEditor } from "./editor.js";
+import { goTo } from "./go-to.js";
 import { fitEditor } from "./editor-size.js";
 import { linkOf } from "./text-spill.js";
 import { allowedInList, boundRange, COL_DEFAULT, createGeometry, filteredRows, inputRuleAt, listItems, listSpelling, parseRuleStyle, ROW_ESTIMATE, rowOutOfSight, setFilteredRows, tableMetrics } from "./geometry.js";
@@ -1160,7 +1161,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     },
     onGoTo(raw) {
       if (!ensureReadyForAction()) return false;
-      runLazy(findTool, (f) => ensureFind(f).goTo(raw));
+      pendingLazy = null;
+      goTo(sharedCtx(), raw);
       return true;
     },
     onCancelGoTo: () => editor.focus(),

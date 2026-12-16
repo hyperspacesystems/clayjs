@@ -4,7 +4,8 @@
  */
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 import { tabTable } from "../../../src/sheet/commit.js";
-import { createFindBar, findMatches, isValidFormula, parseGoToRef } from "../../../src/sheet/find.js";
+import { createFindBar, findMatches, isValidFormula } from "../../../src/sheet/find.js";
+import { parseGoToRef } from "../../../src/sheet/go-to.js";
 import { createHistory } from "../../../src/sheet/history.js";
 import { resolveTheme } from "../../../src/ui/theme.js";
 
