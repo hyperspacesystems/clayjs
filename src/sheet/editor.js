@@ -48,6 +48,22 @@ function setCaret(field, pos) {
   } catch {}
 }
 
+// A formula missing closing parentheses gets them on commit, as in Sheets: =SUM(A1:A3 is
+// =SUM(A1:A3). Parentheses inside "text" or a 'tab name' do not count.
+export function closeParens(text) {
+  if (typeof text !== "string" || !text.startsWith("=")) return text;
+  let depth = 0;
+  let quote = null;
+  for (const ch of text) {
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+  }
+  return depth > 0 && quote === null ? text + ")".repeat(depth) : text;
+}
+
 export function createEditor({
   workbook,
   editorSlot,
@@ -61,6 +77,7 @@ export function createEditor({
   onCaretChange,
   onNotice,
   refuseValue,
+  normalizeValue,
   onClearNotice,
 }) {
   const theme = resolveTheme();
@@ -79,6 +96,7 @@ export function createEditor({
   let editing = false;
   let composing = false;
   let target = null;
+  let quick = false;
   let buffer = "";
   let activeField = textarea;
   let pickState = null;
@@ -119,11 +137,12 @@ export function createEditor({
     return typeof field?.selectionStart === "number" ? field.selectionStart : buffer.length;
   }
 
-  function beginEdit(initialText, focusField = textarea, caret = initialText.length) {
+  function beginEdit(initialText, focusField = textarea, caret = initialText.length, { quick: typed = false } = {}) {
     const active = getActiveCell();
     if (!active) return;
     onClearNotice?.();
     editing = true;
+    quick = typed;
     textarea.setAttribute("inputmode", "text");
     target = { tab: active.tab, row: active.row, col: active.col };
     pickState = null;
@@ -136,6 +155,7 @@ export function createEditor({
   function finishEdit() {
     const homeTab = target?.tab ?? null;
     editing = false;
+    quick = false;
     textarea.setAttribute("inputmode", "none");
     target = null;
     pickState = null;
@@ -318,10 +338,12 @@ export function createEditor({
   function commit() {
     if (!editing || !target) return { ok: true, changed: false };
     // The page may refuse a value before it reaches the Grid (a closed dropdown's list).
-    const refusal = refuseValue?.(target, buffer);
+    const typed = closeParens(buffer);
+    const text = normalizeValue?.(target, typed) ?? typed;
+    const refusal = refuseValue?.(target, text);
     const result = refusal
       ? { ok: false, why: "refused", error: Object.assign(new Error(refusal), { name: "GridRefused", code: "refused_by_page" }) }
-      : commitCell(workbook, target, buffer);
+      : commitCell(workbook, target, text);
     if (!result.ok) {
       if (result.why === "gone") onNotice?.(GONE_MESSAGE);
       else onNotice?.(result.error?.message || "That value could not be saved in this cell.");
@@ -335,10 +357,12 @@ export function createEditor({
 
   function commitWith(runner) {
     if (!editing || !target) return { ok: true, changed: false };
-    const refusal = refuseValue?.(target, buffer);
+    const typed = closeParens(buffer);
+    const text = normalizeValue?.(target, typed) ?? typed;
+    const refusal = refuseValue?.(target, text);
     const result = refusal
       ? { ok: false, why: "refused", error: Object.assign(new Error(refusal), { name: "GridRefused", code: "refused_by_page" }) }
-      : runner({ target, text: buffer, isText: isTextCell() });
+      : runner({ target, text, isText: isTextCell() });
     if (!result.ok) {
       if (result.why === "gone") onNotice?.(GONE_MESSAGE);
       else onNotice?.(result.error?.message || "That value could not be saved in this cell.");
@@ -376,12 +400,13 @@ export function createEditor({
   for (const field of [textarea, formulaInput]) {
     field.addEventListener("compositionstart", () => {
       composing = true;
-      if (!editing) beginEdit("", field, 0);
+      if (!editing) beginEdit("", field, 0, { quick: field === textarea });
     });
     field.addEventListener("compositionend", () => {
       composing = false;
     });
     field.addEventListener("click", () => {
+      quick = false;
       if (pickState && caretOf(field) !== pickState.end) pickState = null;
       if (editing && buffer.startsWith("=")) onCaretChange?.();
     });
@@ -398,7 +423,7 @@ export function createEditor({
     activeField = textarea;
     pickState = null;
     if (!editing) {
-      beginEdit(textarea.value, textarea, textarea.value.length);
+      beginEdit(textarea.value, textarea, textarea.value.length, { quick: true });
       return;
     }
     syncFields(textarea.value);
@@ -424,6 +449,9 @@ export function createEditor({
     formulaInput,
     get editing() {
       return editing;
+    },
+    get quick() {
+      return editing && quick;
     },
     get composing() {
       return composing;

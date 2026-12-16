@@ -26,6 +26,7 @@ describe("sheet keyboard map", () => {
     expect(keyIntent({ key: "a", ctrlKey: true }, { platform: "Win32" })).toEqual({ type: "selectAll" });
     expect(keyIntent({ key: "a", metaKey: true }, { platform: "MacIntel" })).toEqual({ type: "selectAll" });
     expect(keyIntent({ key: " ", ctrlKey: true }, { platform: "Win32" })).toEqual({ type: "selectCols" });
+    expect(keyIntent({ key: " ", ctrlKey: true }, { platform: "MacIntel" })).toEqual({ type: "selectCols" });
     expect(keyIntent({ key: " ", metaKey: true }, { platform: "MacIntel" })).toEqual({ type: "selectCols" });
     expect(keyIntent({ key: " ", shiftKey: true }, { platform: "Win32" })).toEqual({ type: "selectRows" });
 
@@ -80,6 +81,24 @@ describe("sheet keyboard map", () => {
       extend: true,
     });
     expect(keyIntent({ key: "ArrowUp" }, { editing: true, picking: false })).toBeNull();
+  });
+
+  // Bug: an entry started by typing kept arrow keys inside the text, so the next typing joined one cell.
+  test("an arrow commits a quick entry, but leaves a deliberate edit's arrows in the text", () => {
+    expect(keyIntent({ key: "ArrowRight" }, { editing: true, quick: true })).toEqual({
+      type: "commit",
+      dr: 0,
+      dc: 1,
+      arrow: true,
+    });
+    expect(keyIntent({ key: "ArrowRight" }, { editing: true, quick: false })).toBeNull();
+    expect(keyIntent({ key: "ArrowRight" }, { editing: true, quick: true, picking: true })).toEqual({
+      type: "pick",
+      dr: 0,
+      dc: 1,
+      extend: false,
+    });
+    expect(keyIntent({ key: "ArrowRight", shiftKey: true }, { editing: true, quick: true })).toBeNull();
   });
 
   // Bug: Alt+Enter (Option+Enter on macOS) committed and closed the cell instead of inserting a line break.

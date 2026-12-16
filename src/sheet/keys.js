@@ -7,7 +7,7 @@ const ARROWS = {
 
 const isMacPlatform = (platform) => /mac|iphone|ipad|ipod/i.test(String(platform ?? ""));
 
-export function keyIntent(event, { platform = "", editing = false, picking = false, composing = false } = {}) {
+export function keyIntent(event, { platform = "", editing = false, picking = false, composing = false, quick = false } = {}) {
   if (!event || composing || event.isComposing || event.keyCode === 229) return null;
 
   const mac = isMacPlatform(platform);
@@ -32,6 +32,7 @@ export function keyIntent(event, { platform = "", editing = false, picking = fal
     if (key === "F4" && plain && !shift) return { type: "cycleRef" };
     const arrow = ARROWS[key];
     if (arrow && picking && plain) return { type: "pick", dr: arrow.dr, dc: arrow.dc, extend: shift };
+    if (arrow && quick && plain && !shift) return { type: "commit", dr: arrow.dr, dc: arrow.dc, arrow: true };
     return null;
   }
 
@@ -67,7 +68,7 @@ export function keyIntent(event, { platform = "", editing = false, picking = fal
 
   if ((key === "a" || key === "A") && mod && !alt && !shift) return { type: "selectAll" };
   if (key === " ") {
-    if (mod && !alt && !shift) return { type: "selectCols" };
+    if (modOrMacCtrl && !alt && !shift) return { type: "selectCols" };
     if (shift && plain) return { type: "selectRows" };
   }
 

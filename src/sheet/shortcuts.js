@@ -30,7 +30,7 @@ export function shortcutGroups(platform = "") {
         { label: "Select one screen up or down", keys: `${shift}Page Up / ${shift}Page Down` },
         { label: "Next or previous sheet", keys: `${mod}Page Down / ${mod}Page Up` },
         { label: "Select all", keys: `${mod}A` },
-        { label: "Select columns", keys: `${mod}Space` },
+        { label: "Select columns", keys: mac ? "⌃Space" : "Ctrl+Space" },
         { label: "Select rows", keys: `${shift}Space` },
       ],
     },

@@ -119,6 +119,29 @@ test("slice: selecting B2, typing =A1*3 and pressing Enter commits the formula a
   ui.dispose();
 });
 
+// Bug: a formula missing its closing parentheses showed #ERROR! on commit instead of getting them.
+test("closeParens closes a formula's open parentheses and leaves quotes alone", async () => {
+  const { closeParens } = await import("../../../src/sheet/editor.js");
+  expect(closeParens("=SUM(1,2")).toBe("=SUM(1,2)");
+  expect(closeParens("=IF(A1>0,(1")).toBe("=IF(A1>0,(1))");
+  expect(closeParens('="("')).toBe('="("');
+  expect(closeParens("='My (tab)'!A1")).toBe("='My (tab)'!A1");
+  expect(closeParens("plain (")).toBe("plain (");
+  expect(closeParens("=SUM(1,2)")).toBe("=SUM(1,2)");
+});
+
+// Bug: committing =SUM(1,2 wrote the text as typed, so the cell showed #ERROR!.
+test("typing a formula missing its closing parenthesis and committing writes the closed formula", async () => {
+  const { Sap, ui, inst, textarea } = await start();
+
+  typeInto(textarea, "=SUM(1,2", inst);
+  press(textarea, "Enter");
+
+  expect(Sap.grid(tableOf("s1")).input("A1")).toBe("=SUM(1,2)");
+
+  ui.dispose();
+});
+
 // Bug: F2 opened an empty editor or showed the formatted cell text instead of grid.input, and Tab / Shift+Enter moved the wrong way.
 test("F2 opens with grid.input, Tab commits right, and Shift+Enter commits up", async () => {
   const { Sap, ui, inst, textarea } = await start();
