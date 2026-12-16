@@ -58,10 +58,17 @@ Promise.resolve(window.clay?.ready)
   })
   .then(() => {
     ui = startInterface({ shell });
+    startPresence();
     return joinRooms();
   })
   .catch((error) => console.error("clayjs: the sheet interface could not start", error));
 export default sheet;
+
+function startPresence() {
+  import("./presence.js")
+    .then(({ startGridPresence }) => startGridPresence({ ui, first: () => books.books.keys().next().value ?? null }))
+    .catch((error) => console.error("clayjs: sheet presence could not start", error));
+}
 
 // Every tab's Grid: the same objects the plugin keeps for each `<table grid>`.
 const gridsOf = (book) => [...book.root.querySelectorAll(":scope > section[item] > table[grid]")].map((table) => window.Sap.grid(table));

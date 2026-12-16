@@ -843,6 +843,7 @@ export function createOverlays(
     linkChip,
     live,
     render,
+    place: (el, box) => placeBox(el, root.getBoundingClientRect(), box),
     announce(text) {
       if (live.textContent !== text) live.textContent = text;
     },

@@ -241,7 +241,7 @@ export function extractCellLink(cell, tokenize) {
   return safeLinkUrl(cell.text);
 }
 
-function createWorkbookInterface(workbook, { shell, storage, tabOptions, commands, platform, measureText, loaders = {} }) {
+function createWorkbookInterface(workbook, { shell, storage, tabOptions, commands, platform, measureText, loaders = {}, onSync = null }) {
   const doc = workbook.ownerDocument ?? document;
   const win = doc.defaultView ?? window;
   const scrollBox = scrollerOf(workbook) ?? workbook;
@@ -1431,6 +1431,18 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     });
     findCtrl?.syncTab();
     syncFunctionHelp();
+    onSync?.(workbook);
+  }
+
+  function cellsBox(tab, [anchorRow, anchorCol], [headRow, headCol]) {
+    const table = tab === tabs.activeId ? tabTable(workbook, tab) : null;
+    if (!table) return null;
+    const view = viewOf(tab);
+    if (![anchorRow, headRow].every((id) => view.rows.includes(id)) || ![anchorCol, headCol].every((id) => view.cols.includes(id))) return null;
+    // A coworker on a row or column this person cannot see is not drawn.
+    if (view.rowHidden(view.rows.indexOf(anchorRow)) || view.colHidden(view.cols.indexOf(anchorCol)) || filteredRows(table).has(anchorRow)) return null;
+    const box = selectionBox(view, { anchor: { row: anchorRow, col: anchorCol }, focus: { row: headRow, col: headCol } });
+    return box ? tableMetrics(table, windowOf(table)).spanBox(box.top, box.left, box.bottom, box.right) : null;
   }
 
   function revealFocus() {
@@ -3260,6 +3272,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     reveal,
     setConflicts,
     follow,
+    cellsBox,
     restart,
     dispose,
   };
@@ -3276,6 +3289,10 @@ export function startInterface({
   loaders = {},
 } = {}) {
   const instances = new Map();
+  const syncListeners = new Set();
+  const onSync = (workbook) => {
+    for (const fn of syncListeners) fn(workbook);
+  };
 
   function mountMissing() {
     const live = new Set(root.querySelectorAll(WORKBOOK));
@@ -3286,7 +3303,7 @@ export function startInterface({
     }
     for (const el of live) {
       if (!instances.has(el)) {
-        instances.set(el, createWorkbookInterface(el, { shell, storage, tabOptions, commands, platform, measureText, loaders }));
+        instances.set(el, createWorkbookInterface(el, { shell, storage, tabOptions, commands, platform, measureText, loaders, onSync }));
       }
     }
   }
@@ -3299,6 +3316,10 @@ export function startInterface({
       return first ? first.selection : null;
     },
     of: (workbook) => instances.get(workbook) ?? null,
+    onSync(fn) {
+      syncListeners.add(fn);
+      return () => syncListeners.delete(fn);
+    },
     notice(text, action) {
       const first = instances.values().next().value;
       first?.notice(text, action);

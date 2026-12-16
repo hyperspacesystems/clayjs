@@ -112,8 +112,9 @@ test("carries the core, every plugin and every satellite", () => {
   // in rooms (2026-12-16, 9,639,035 measured locally), then to 9.67 MB for several ranges, find
   // options, the link form and print (2026-12-16, 9,656,674 measured on the box), then to 9.69 MB
   // for Sheet's new file markup: tab looks, the region, chart options and filled cells
-  // (2026-12-16, 9,671,277 measured locally).
-  expect(bundle.length).toBeLessThan(9_690_000);
+  // (2026-12-16, 9,671,277 measured locally), then to 9.70 MB for coworkers' cursors in Sheet
+  // (2026-12-16, 9,692,781 measured locally).
+  expect(bundle.length).toBeLessThan(9_700_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

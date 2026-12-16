@@ -201,6 +201,34 @@ describe("a page target", () => {
   });
 });
 
+const GRID = { kind: "grid", v: 1, tab: "s1", anchor: ["r4", "c2"], head: ["r9", "c5"] };
+
+describe("a grid target", () => {
+  test("a sheet cursor is accepted with its tab, anchor and head ids", () => {
+    expect(accepted(GRID)).toEqual(GRID);
+    expect(accepted({ ...GRID, edit: true })).toEqual({ ...GRID, edit: true });
+  });
+
+  test("ids, the version and the edit mark are checked, and nothing else rides along", () => {
+    refused({ ...GRID, v: 2 }, "version");
+    refused({ ...GRID, tab: "" }, "tab");
+    refused({ ...GRID, anchor: ["r4"] }, "cell");
+    refused({ ...GRID, head: ["r9", 5] }, "cell");
+    refused({ ...GRID, anchor: ["r4", "x".repeat(MAX_PAGE_ID_BYTES + 1)] }, "cell");
+    refused({ ...GRID, edit: false }, "edit");
+    refused({ ...GRID, text: "what I am typing" }, "key");
+  });
+
+  test("travels in the single-field shape on a host that issues no session, and in the envelope once one exists", () => {
+    const target = accepted(GRID);
+
+    expect(JSON.stringify(requestBody({ target }))).toBe('{"editing":{"kind":"grid","v":1,"tab":"s1","anchor":["r4","c2"],"head":["r9","c5"]}}');
+    expect(JSON.stringify(requestBody({ target, session: { id: "s", token: "opaque" }, n: 2 }))).toBe(
+      '{"v":1,"session":"opaque","n":2,"editing":{"kind":"grid","v":1,"tab":"s1","anchor":["r4","c2"],"head":["r9","c5"]}}'
+    );
+  });
+});
+
 describe("the target key", () => {
   test("is stable across key order and distinct across targets", () => {
     const one = accepted({ kind: "record", id: "c1", field: "title" });

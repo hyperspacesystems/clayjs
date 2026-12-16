@@ -339,6 +339,39 @@ test("the channel closes after the final lease is released", async () => {
   expect(channel.onmessage).toBeNull();
 });
 
+test("a sheet cursor set in one tab reaches the other tab over the same-browser channel, and clears", async () => {
+  const a = presenceTab();
+  const b = presenceTab();
+  await settle();
+  const cursor = { kind: "grid", v: 1, tab: "s1", anchor: ["r4", "c2"], head: ["r9", "c5"], edit: true };
+
+  a.store.setTarget(cursor);
+  await settle();
+  expect(editingOf(b, a.transport.sessionId)).toEqual(cursor);
+
+  a.store.setTarget(null);
+  await settle();
+  expect(editingOf(b, a.transport.sessionId)).toBeNull();
+});
+
+test("a host that announces only grid awareness gets the same-browser channel", async () => {
+  global.fetch = jest.fn(() => Promise.resolve({
+    ok: true,
+    text: async () => JSON.stringify({
+      spec: 1,
+      extensions: ["grid-awareness-v1"],
+      document: { awareness: { transport: "broadcast", scope: "id:sheet-1", label: "This computer" } },
+    }),
+  }));
+  resetHostMeta();
+
+  const store = new PresenceStore();
+  const transport = await store.connect({ send: async () => true });
+  expect(transport).not.toBeNull();
+  expect(store.owner).toBe(transport);
+  transport.stop();
+});
+
 test("a broadcast document's session goes with its lease (broadcast-cycle-session-survives)", async () => {
   global.fetch = jest.fn(() => Promise.resolve({
     ok: true,
