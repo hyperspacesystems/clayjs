@@ -135,8 +135,25 @@ export function freeImportTabName(fileName, existingTabs = []) {
   }
 }
 
+// The smallest area from A1 that holds every cell with a value, or null for an empty tab.
+function usedArea(grid) {
+  const { rows, cols } = grid.size;
+  let bottom = -1;
+  let right = -1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cell = grid.cell(a1(r, c));
+      if (cell.covered || cell.text === "") continue;
+      bottom = Math.max(bottom, r + (cell.span?.rows ?? 1) - 1);
+      right = Math.max(right, c + (cell.span?.cols ?? 1) - 1);
+    }
+  }
+  return bottom === -1 ? null : `A1:${a1(bottom, right)}`;
+}
+
 export function exportTabDelimited(grid, tabName, delimiter = ",", { doc = document, urlApi = globalThis.URL } = {}) {
-  const text = grid.toDelimited(undefined, { delimiter, values: "shown", protect: true });
+  const area = usedArea(grid);
+  const text = area ? grid.toDelimited(area, { delimiter, values: "shown" }) : "";
   const isTsv = delimiter === "\t";
   const ext = isTsv ? "tsv" : "csv";
   const mime = isTsv ? "text/tab-separated-values;charset=utf-8" : "text/csv;charset=utf-8";
@@ -254,11 +271,20 @@ export function openCsvFilePicker({ doc = document, container, onPickFile, onNot
   return input;
 }
 
-const selectCss = () =>
+// The browser's own arrow is replaced by a chevron drawn with two gradients, inset 10px from the right edge.
+const selectCss = ({ wide = false } = {}) =>
   [
     "height:26px",
-    "padding:0 6px",
-    `background:${TOKENS.sunk}`,
+    "padding:0 28px 0 6px",
+    "box-sizing:border-box",
+    "appearance:none",
+    "-webkit-appearance:none",
+    wide ? "width:100%" : "field-sizing:content",
+    `background-color:${TOKENS.sunk}`,
+    `background-image:linear-gradient(45deg, transparent 50%, ${TOKENS.muted} 50%), linear-gradient(135deg, ${TOKENS.muted} 50%, transparent 50%)`,
+    "background-position:calc(100% - 15px) 50%, calc(100% - 10px) 50%",
+    "background-size:5px 5px, 5px 5px",
+    "background-repeat:no-repeat",
     `color:${TOKENS.ink}`,
     `border:1px solid ${TOKENS["line-2"]}`,
     "border-radius:0",
@@ -423,7 +449,7 @@ export function openImportDialog({
       const typeSelect = doc.createElement("select");
       typeSelect.setAttribute("data-col-type", String(c));
       typeSelect.setAttribute("aria-label", `Column ${colName(c)} type`);
-      typeSelect.style.cssText = selectCss();
+      typeSelect.style.cssText = selectCss({ wide: true });
       for (const [val, label] of [["auto", "Automatic"], ["text", "Plain text"]]) {
         const opt = doc.createElement("option");
         opt.value = val;

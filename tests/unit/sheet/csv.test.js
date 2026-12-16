@@ -356,8 +356,9 @@ describe("sheet CSV and TSV import and export", () => {
     ).toBe("budget 3");
   });
 
-  // Bug: export omitted protect:true on formula-like text, exported raw values instead of shown values, used the wrong Blob filename, or failed to revoke the Blob URL after clicking.
-  test("exportTabDelimited writes shown values with protect:true, names the download <tab>.csv/.tsv, and revokes the Blob URL after click", async () => {
+  // Bug: export exported raw values instead of shown values, used the wrong Blob filename, or failed to revoke the Blob URL after clicking.
+  // Text that starts like a formula is written as it is, with no apostrophe, as Google Sheets writes it (David's call, 2026-12-15).
+  test("exportTabDelimited writes shown values as Google Sheets does, names the download <tab>.csv/.tsv, and revokes the Blob URL after click", async () => {
     const { grid } = await mountBook();
     jest.useFakeTimers();
     grid.set("A1", "$12.50");
@@ -392,7 +393,7 @@ describe("sheet CSV and TSV import and export", () => {
     const csvOut = exportTabDelimited(grid, "Budget", ",", { doc: document, urlApi });
     expect(clickedDownload).toBe("Budget.csv");
     expect(clickedHref).toBe("blob:https://example.com/test-csv");
-    expect(csvOut.text.split("\r\n")[0]).toBe('$12.50,15,"\'=SUM(1,2)"');
+    expect(csvOut.text.split("\r\n")[0]).toBe('$12.50,15,"=SUM(1,2)"');
     // Safari aborts a download whose Blob URL is revoked before WebKit reads it: hold the URL for 40 s.
     expect(order).toEqual(["create", "click"]);
     jest.advanceTimersByTime(39999);
@@ -402,7 +403,36 @@ describe("sheet CSV and TSV import and export", () => {
 
     const tsvOut = exportTabDelimited(grid, "Budget", "\t", { doc: document, urlApi });
     expect(tsvOut.filename).toBe("Budget.tsv");
-    expect(tsvOut.text.split("\r\n")[0]).toBe("$12.50\t15\t'=SUM(1,2)");
+    expect(tsvOut.text.split("\r\n")[0]).toBe("$12.50\t15\t=SUM(1,2)");
     jest.useRealTimers();
+  });
+
+  // Bug: exporting a tab wrote every row and column of the grid instead of the cells that hold data.
+  test("exportTabDelimited writes only the area that holds values", async () => {
+    const { grid } = await mountBook();
+    grid.insertRows(3, 98);
+    grid.insertCols("D", 23);
+    const urlApi = { createObjectURL: () => "blob:https://example.com/area", revokeObjectURL: () => {} };
+    const origCreateElement = document.createElement.bind(document);
+    jest.spyOn(document, "createElement").mockImplementation((tag, opts) => {
+      const el = origCreateElement(tag, opts);
+      if (tag === "a") el.click = () => {};
+      return el;
+    });
+    const exportText = () => exportTabDelimited(grid, "Budget", ",", { doc: document, urlApi }).text;
+
+    expect(exportText()).toBe("");
+
+    grid.set("A1", "a");
+    grid.set("B2", "b");
+    grid.set("C3", "c");
+    const lines = exportText().split("\r\n");
+    expect(lines).toHaveLength(3);
+    for (const line of lines) expect(line.split(",")).toHaveLength(3);
+
+    grid.merge("C3:D3");
+    const merged = exportText().split("\r\n");
+    expect(merged).toHaveLength(3);
+    expect(merged[2].split(",")).toHaveLength(4);
   });
 });
