@@ -1726,18 +1726,22 @@ Save-gated sync (`?plugins=sync`) merges whole HTML pages after each pause, and 
 ```js
 const room = clay.liveRoom("sheet", {
   codec: Sap.grid.roomCodec,
-  page: (inner, base) => spliceWorkbook(inner, base),
+  page: (inner, base) => buildPage(inner, base),
 });
 ```
 
-- **Typed actions in one total order:** the codec claims its DOM region (for `"sheet"`, `[sheet-workbook]` and its `<script type="application/json" sheet-commit>` record) through `clay.region.own`, keeping generic DOM morphing out of it. Editors submit typed actions with `room.submit(action)` (`/_/sync/room`), splitting multi-frame actions into parts automatically. Passive edit tabs that have not edited yet hold `establish` and open no room on the server until an edit is made or an active generation already exists.
+`page` is optional: given the region bytes the room agreed on (`inner`) and the page as the host served it (`base`), it returns the whole page to save. Without it, the room puts `inner` in place of the region as it is. The `sheet` plugin passes its own, which also writes formula results and chart drawings.
+
+- **Typed actions in one total order:** the room's DOM region (for `"sheet"`, `[sheet-workbook]` and its `<script type="application/json" sheet-commit>` record) is claimed through `clay.region.own` (the `sheet` plugin does this for its workbook), keeping generic DOM morphing out of it. Editors submit typed actions with `room.submit(action)` (`/_/sync/room`), splitting multi-frame actions into parts automatically. Passive edit tabs that have not edited yet hold `establish` and open no room on the server until an edit is made or an active generation already exists.
 - **Saves come from the admitted copy:** when writing the file back to disk, the room splices `room.capture()` (the admitted state agreed on by the room, never unadmitted local DOM edits) into the served page (`page(inner, base)`) with `If-Match`.
 
 Which transport `clay.liveRoom` runs on comes from `/_/meta` `extensions`:
 
 - **`ordered-room` (hyperclay.com, `room.status.mode === "ordered"`):** the server sequences actions in memory across open tabs, relays `room` frames over the live-sync stream, writes a final checkpoint when the last editor leaves, and opens a fresh generation when an outside save or version restore replaces the file.
-- **`ordered-file` (HTML Clay, `room.status.mode === "file"`):** file-backed mode with no server room, using conditional whole-file saves (`If-Match`) and `disk` frames. When a save answers `412`, unsaved local actions are judged against the newly read file.
-- **Neither (`room.status.mode === "unavailable"`):** edits stay in the tab and the save chip offers **Download copy**.
+- **`ordered-file` (HTML Clay, `room.status.mode === "file"`):** file-backed mode with no server room, using conditional whole-file saves (`If-Match`) and the file changes live sync reports. When a save answers `412`, unsaved local actions are judged against the newly read file.
+- **Neither (`room.status.mode === "unavailable"`):** edits stay in the tab and the save chip offers **Download copy**. The `sheet` plugin leaves the room in this case and saves the page the ordinary way.
+
+`room.status.mode` is `"connecting"` until `room.ready` settles, and `"closed"` when the room closed before it connected.
 
 **Recovery copies (`recovery-copies`, `/_/copies`).** When a room generation ends while a tab still holds unsettled edits (after a version restore, an outside edit, or a retired session), the client writes an immutable HTML recovery copy to `/_/copies` (`GET /_/copies`, `PUT` and `GET /_/copies/<id>`, and `POST /_/copies/<id>/done`, scoped under `/_/copies/<token>` on token hosts). On reconnect in `ordered` mode, non-conflicting edits replay automatically; overlapping cell edits open as cards in the **Recovered edits** panel (`Copy`, `Saw then`, and `Current`) alongside the live-room save chip.
 
@@ -2658,9 +2662,10 @@ ClayJS lets you build HTML file apps, one HTML file per page or app. Here is wha
 
 ### 10.1 What changed recently
 
-Two plugins replace the old advice to hand-build a [block writer](https://clayjs.com/docs/guide/recipes/#block-writer) or wait for autosave:
+Three plugins replace the old advice to hand-build a [block writer](https://clayjs.com/docs/guide/recipes/#block-writer) or a spreadsheet, or to wait for autosave:
 
 - **The [block editor](https://clayjs.com/docs/plugins/blockeditor/)** (`?plugins=blockeditor`) is a Notion-like editor for one `article[data-blockeditor]`, backed by Yjs, where typing reaches other people as they type. It includes headings, toggle headings, lists, checklists, toggles, callouts, code, images, files, typed tables, boards, charts from a table, mentions of people and dates, emoji, a page icon and cover, CSV and Markdown import, and Markdown and self-contained HTML export.
+- **The [sheet](https://clayjs.com/docs/plugins/sheet/)** plugin (`?plugins=sheet`) is a spreadsheet editor with tabs, A1 formulas, fill, formats, sort, per-viewer filters, checkboxes, dropdowns, conditional formatting, charts, CSV and Excel import and export, and co-editing in one ordered live room.
 - **[Live stores](https://clayjs.com/docs/plugins/live-sync/)** (`clay="live"` and `clay.live()`) move fast-changing state at network speed (25 frames per second) instead of save speed. Use [live data](https://clayjs.com/docs/guide/live-sync/#live-data-clay-live) for games, scores, and shared state.
 
 The old limits apply elsewhere. Ordinary `editable` regions and DOM records have no CRDT and merge at save time. Rich text outside the page editor has no tables, and without `live-data`, the page editor falls back to file saves.
@@ -2670,7 +2675,7 @@ The old limits apply elsewhere. Ordinary `editable` regions and DOM records have
 | What you are comparing to | What ClayJS gives | What is missing | What to build instead |
 |---|---|---|---|
 | **Google Docs** | Keystroke co-editing, tables, code, callouts, and images in the [page editor](https://clayjs.com/docs/plugins/blockeditor/); word-level save merge in `editable`; recoverable conflicts; version history; `ai-edit`; public discussion threads via [`comments`](https://clayjs.com/docs/plugins/comments/) | Inline margin comments, suggestion mode, live cursors outside the page editor, pagination, footnotes, `.docx` export, tables in `editable` rich text | The [page editor](https://clayjs.com/docs/plugins/blockeditor/) or a [block writer](https://clayjs.com/docs/guide/recipes/#block-writer); margin notes as `<aside data-id data-anchor>`; print CSS for PDF |
-| **Google Sheets** | Persisted inputs, sap formulas over named fields, aggregates, formats, CSV, page tables and charts from a table, 10,000-row pages saving in about 400 ms | A1 references, ranges, fill-down, recalculation graph, virtualization, range selection, pivots | A page table and chart, or a [typed table](https://clayjs.com/docs/guide/recipes/#typed-table-a-spreadsheet-you-can-be-honest-about) of a few thousand rows, one file per year |
+| **Google Sheets** | The [sheet](https://clayjs.com/docs/plugins/sheet/) plugin: tabs, A1 references and ranges, 112 functions, fill, number and date formats, merges, sort, per-viewer filters, checkboxes, dropdowns, conditional formatting, charts, find and replace, CSV and `.xlsx` import and export, a virtualized row window, and co-editing in an ordered live room | Pivot tables, array and spill functions (`UNIQUE`, `FILTER`, `QUERY`), named ranges, cell comments, hiding rows and columns, frozen rows and columns that stay in view while you scroll the editor ([Limits](https://clayjs.com/docs/plugins/sheet/#limits-in-v1)) | Summaries with `SUMIFS` and `COUNTIFS` on a second tab; a [typed table](https://clayjs.com/docs/guide/recipes/#typed-table-a-spreadsheet-you-can-be-honest-about) when rows are records with named fields |
 | **Google Slides** | Slides as sections, sortable, uploads, view mode as the published deck | Free positioning, guides, masters, presenter view in a second window, transitions, PPTX export | A flow-layout deck with fixed layouts per slide ([slides](https://clayjs.com/docs/guide/recipes/#slides)) |
 | **Trello and Linear** | Page boards where cards have an owner and a due date; sortable columns, inline editing, checklists, attachments, undo, per-card sync | Notifications, reminders, cross-board search, mentions, integrations, boards past a few thousand cards | A page board, or the [kanban with card detail](https://clayjs.com/docs/guide/recipes/#kanban-with-card-detail) with labels, due dates, and a due-soon projection |
 | **Notion** | One page per HTML file in the [page editor](https://clayjs.com/docs/plugins/blockeditor/) with real-time co-editing, Markdown shortcuts, derived titles, blocks, tables, CSV import, boards, and charts | A workspace of many pages, databases with relations and rollups, backlinks, sub-pages, workspace search, page permissions | A folder of files, one per page or database, plus an index file; links are `<a href>` |
