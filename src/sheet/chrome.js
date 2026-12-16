@@ -622,7 +622,8 @@ export function createChrome({
     setShown(noticeBar, true, "flex");
   }
 
-  function hideNotice() {
+  function hideNotice(only) {
+    if (only !== undefined && noticeText.textContent !== only) return;
     noticeText.textContent = "";
     noticeActionFn = null;
     noticeSecondaryFn = null;

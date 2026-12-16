@@ -83,6 +83,22 @@ const PANEL_CSS = [
   "z-index:2147483000",
 ];
 
+// A panel's own "fix this field" notice goes when the panel closes or returns to its list, unless
+// something else has replaced it in the notice bar since.
+const panelNotice = (chrome) => {
+  let shown = null;
+  return {
+    tell(message) {
+      chrome.showNotice(message);
+      shown = message;
+    },
+    clear() {
+      if (shown !== null) chrome.hideNotice(shown);
+      shown = null;
+    },
+  };
+};
+
 export function canonRange(raw) {
   const clean = String(raw ?? "").trim().replace(/\$/g, "").toUpperCase();
   const parts = clean.split(":");
@@ -762,10 +778,12 @@ export function openDropdownPanel(ctx, anchor = null) {
   ctx.chrome.topRoot.append(panel);
 
   let closed = false;
+  const notice = panelNotice(ctx.chrome);
 
   function close(restoreFocus = true) {
     if (closed) return;
     closed = true;
+    notice.clear();
     doc.removeEventListener("mousedown", onOutside, true);
     doc.removeEventListener("pointerdown", onOutside, true);
     doc.removeEventListener("keydown", onKey, true);
@@ -799,7 +817,7 @@ export function openDropdownPanel(ctx, anchor = null) {
     if (modeSelect.value === "source") {
       const source = sourceInput.value.trim();
       if (!source) {
-        ctx.chrome.showNotice("Enter a range for the values.");
+        notice.tell("Enter a range for the values.");
         sourceInput.focus();
         return;
       }
@@ -811,7 +829,7 @@ export function openDropdownPanel(ctx, anchor = null) {
         .map((line) => line.trim())
         .filter(Boolean);
       if (items.length === 0) {
-        ctx.chrome.showNotice("Add at least one item.");
+        notice.tell("Add at least one item.");
         itemsInput.focus();
         return;
       }
@@ -930,6 +948,7 @@ export function openConditionalPanel(ctx, anchor = null) {
   panel.setAttribute("data-conditional-panel", "");
 
   let closed = false;
+  const notice = panelNotice(ctx.chrome);
 
   const currentGrid = () => ctx.gridOf(tabTable(ctx.workbook, tabId));
   const condRules = () => (currentGrid()?.rules() ?? []).filter((r) => r.kind === "when" || r.kind === "scale");
@@ -942,6 +961,7 @@ export function openConditionalPanel(ctx, anchor = null) {
   function close(restoreFocus = true) {
     if (closed) return;
     closed = true;
+    notice.clear();
     doc.removeEventListener("mousedown", onOutside, true);
     doc.removeEventListener("pointerdown", onOutside, true);
     doc.removeEventListener("keydown", onKey, true);
@@ -951,6 +971,7 @@ export function openConditionalPanel(ctx, anchor = null) {
 
   function renderList() {
     panel.textContent = "";
+    notice.clear();
     const title = bevelText("div", [`font:600 13px/1.35 ${FONT_SANS}`], "Conditional formatting", { theme });
     const list = bevelBox("div", ["display:flex", "flex-direction:column", "gap:6px", "max-height:240px", "overflow-y:auto"], {
       theme,
@@ -1349,25 +1370,25 @@ export function openConditionalPanel(ctx, anchor = null) {
           fill: chosenFill,
         });
         if (styleText === "") {
-          ctx.chrome.showNotice("Choose a fill, a text colour or a text style.");
+          notice.tell("Choose a fill, a text colour or a text style.");
           fillRow.scrollIntoView?.({ block: "nearest" });
           return;
         }
         const value = valA.value.trim();
         const second = valB.value.trim();
         if (cond.args >= 1 && value === "") {
-          ctx.chrome.showNotice("Enter a value.");
+          notice.tell("Enter a value.");
           valA.focus();
           return;
         }
         if (cond.args >= 2 && (value === "" || second === "")) {
-          ctx.chrome.showNotice("Enter both values.");
+          notice.tell("Enter both values.");
           (value === "" ? valA : valB).focus();
           return;
         }
         const f = cond.test === "formula" ? g.ruleFormula(formulaInput.value) : null;
         if (cond.test === "formula" && f === null) {
-          ctx.chrome.showNotice(formulaInput.value.trim() === "" ? "Enter a formula." : "That formula has a mistake.");
+          notice.tell(formulaInput.value.trim() === "" ? "Enter a formula." : "That formula has a mistake.");
           formulaInput.setAttribute("aria-invalid", "true");
           formulaInput.focus();
           return;

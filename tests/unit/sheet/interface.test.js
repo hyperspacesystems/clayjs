@@ -4765,6 +4765,37 @@ test("the conditional formatting panel's Custom formula is saves a formula rule 
   ui.dispose();
 });
 
+test("a conditional formatting panel notice goes when the person cancels or closes the panel, and another notice stays", async () => {
+  const { ui, inst } = await start();
+  const open = async () => {
+    inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+    await turn();
+    await turn();
+    inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]').click();
+    await turn();
+    await turn();
+    const panel = inst.chrome.topShadow.querySelector("[data-conditional-panel]");
+    panel.querySelector("[data-cond-add]").click();
+    panel.querySelector("[data-cond-range]").value = "A1:C3";
+    const testSelect = panel.querySelector("[data-cond-test]");
+    testSelect.value = "formula";
+    testSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    panel.querySelector("[data-cond-formula-input]").value = "=$B1>";
+    panel.querySelector("[data-cond-done]").click();
+    expect(inst.chrome.noticeBar.textContent).toContain("That formula has a mistake.");
+    return panel;
+  };
+
+  (await open()).querySelector("[data-cond-cancel]").click();
+  expect(inst.chrome.noticeBar.textContent).not.toContain("That formula has a mistake.");
+
+  await open();
+  inst.chrome.showNotice("Something else happened.");
+  inst.chrome.topShadow.querySelector("[data-conditional-panel] [data-cond-cancel]").click();
+  expect(inst.chrome.noticeBar.textContent).toContain("Something else happened.");
+  ui.dispose();
+});
+
 // Bug: interface.js imported or loaded rule-panels.js at start-up before any rule command ran.
 test("rule-panels.js is loaded only when one of the rule commands runs", async () => {
   let ruleLoads = 0;
@@ -6540,5 +6571,44 @@ test("typing in the formula bar adds the one value of the column that continues 
   expect(field.value).toBe("food");
   expect([field.selectionStart, field.selectionEnd]).toEqual([2, 4]);
   expect(inst.editor.buffer).toBe("food");
+  ui.dispose();
+});
+
+// Bugs from the recheck pass: after a reload the gear menu had no Region row until a cell was
+// clicked (the menu loaded after the sheet's first redraw); after a region step, Escape left focus
+// on the gear button, so ⌘Z did nothing; Enter on the last row added its new row as its own undo
+// step, so the first ⌘Z removed only the blank row and the typed value stayed.
+test("the Region row appears when the menu loads late, a region step hands focus back to the sheet, and Enter's added row undoes with the entry", async () => {
+  const { ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const grid = window.Sap.grid(tableOf("s1"));
+  const added = new Map();
+  const button = document.createElement("button");
+  document.body.append(button);
+  window.clay.menu = { addItem: (item) => added.set(item.id, item), removeItem: (id) => added.delete(id), button };
+  expect(added.has("sheet.region")).toBe(false);
+  document.dispatchEvent(new CustomEvent("clay:plugin-ready", { detail: { plugin: "menu" } }));
+  expect(added.get("sheet.region").stepper.value).toBe("United States");
+
+  button.setAttribute("aria-expanded", "true");
+  added.get("sheet.region").stepper.next();
+  expect(grid.region().tag).toBe("en-GB");
+  button.focus();
+  button.setAttribute("aria-expanded", "false");
+  await turn();
+  expect(textarea.getRootNode().activeElement).toBe(textarea);
+  press(textarea, "z", { metaKey: true });
+  expect(grid.region().tag).toBe("en-US");
+
+  const rows = grid.size.rows;
+  for (let i = 0; i < rows; i++) press(textarea, "ArrowDown");
+  typeInto(textarea, "last");
+  press(textarea, "Enter");
+  expect(grid.size.rows).toBe(rows + 1);
+  expect(grid.input(`A${rows}`)).toBe("last");
+  press(textarea, "z", { metaKey: true });
+  expect(grid.size.rows).toBe(rows);
+  expect(grid.input(`A${rows}`)).not.toBe("last");
+  button.remove();
   ui.dispose();
 });
