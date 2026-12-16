@@ -110,8 +110,10 @@ test("carries the core, every plugin and every satellite", () => {
   // panes, text spill, the link look, autocomplete and the growing editor (2026-12-15, 9,609,924
   // measured on the box), then to 9.65 MB for Sheet's undo, cut and paste and the codec version
   // in rooms (2026-12-16, 9,639,035 measured locally), then to 9.67 MB for several ranges, find
-  // options, the link form and print (2026-12-16, 9,656,674 measured on the box).
-  expect(bundle.length).toBeLessThan(9_670_000);
+  // options, the link form and print (2026-12-16, 9,656,674 measured on the box), then to 9.69 MB
+  // for Sheet's new file markup: tab looks, the region, chart options and filled cells
+  // (2026-12-16, 9,671,277 measured locally).
+  expect(bundle.length).toBeLessThan(9_690_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

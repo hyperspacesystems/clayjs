@@ -49,7 +49,10 @@ function startTag(el) {
   return html.slice(0, html.length - `</${el.localName}>`.length);
 }
 
-const commitIn = (el) => (el ? childOf(el, (child) => child.localName === "script" && child.hasAttribute("sheet-commit")) : null);
+const blockIn = (el, name) => (el ? childOf(el, (child) => child.localName === "script" && child.hasAttribute(name)) : null);
+const commitIn = (el) => blockIn(el, "sheet-commit");
+// The workbook's own blocks, each merged as a whole: ours stays unless the peer's changed it and ours did not.
+const BLOCKS = { "sheet-settings": "region", "sheet-commit": "commit record" };
 
 // A table's content for a merge: its bytes after one trip through the HTML parser, so the
 // page's text and the writer's bytes compare in one form, with every formula's result left out.
@@ -69,6 +72,8 @@ function parsedTable(html) {
   return table.outerHTML;
 }
 
+const lookOf = (section) => `${section.getAttribute("tab-color") ?? ""} ${section.hasAttribute("tab-hidden")}`;
+
 // Tabs order by data-pos, then by id, as sapjs's `byPos` orders them.
 const before = (a, b) => (a.pos !== b.pos ? a.pos < b.pos : a.id < b.id);
 
@@ -82,6 +87,7 @@ function tabsOf(root) {
       section,
       name: nameIn(section)?.textContent ?? "",
       pos: section.getAttribute("data-pos") ?? "",
+      look: lookOf(section),
       table: table ? parsedTable(table.outerHTML) : "",
     });
   }
@@ -92,7 +98,7 @@ function tabsOf(root) {
 // a tab with no unsaved edit holds no work of ours, whatever the engine painted.
 function same(a, b, table) {
   if (a === null || b === null) return a === b;
-  return a.name === b.name && a.pos === b.pos && (!table || a.table === b.table);
+  return a.name === b.name && a.pos === b.pos && a.look === b.look && (!table || a.table === b.table);
 }
 
 function createBook(root, { onRebuild, notify }) {
@@ -205,6 +211,7 @@ function createBook(root, { onRebuild, notify }) {
         section,
         name: nameIn(section)?.textContent ?? "",
         pos: section.getAttribute("data-pos") ?? "",
+        look: lookOf(section),
         table: tab?.backing ? parsedTable(tabTable(tab)) : table ? parsedTable(table.outerHTML) : "",
       });
     }
@@ -216,7 +223,7 @@ function createBook(root, { onRebuild, notify }) {
     const key = { id: section.getAttribute("data-id"), pos: section.getAttribute("data-pos") ?? "" };
     const others = tabsIn(root).filter((el) => el !== section);
     const next = others.find((el) => before(key, { id: el.getAttribute("data-id"), pos: el.getAttribute("data-pos") ?? "" })) ?? null;
-    root.insertBefore(section, next ?? others.at(-1)?.nextSibling ?? commitIn(root));
+    root.insertBefore(section, next ?? others.at(-1)?.nextSibling ?? blockIn(root, "sheet-settings") ?? commitIn(root));
   }
 
   // A clash (a tab changed here and in the version that arrived, differently) throws: ClayJS
@@ -234,24 +241,28 @@ function createBook(root, { onRebuild, notify }) {
     const theirs = tabsOf(incoming.document?.querySelectorAll(WORKBOOK)[index] ?? null);
     const baseDoc = incoming.base;
     const base = baseDoc ? tabsOf(baseDoc.querySelectorAll(WORKBOOK)[index] ?? null) : null;
-    // The commit record: ours stays unless the peer's changed it and ours did not.
     const theirRoot = incoming.document?.querySelectorAll(WORKBOOK)[index] ?? null;
-    const theirCommit = commitIn(theirRoot);
-    const commitText = (el) => (el ? htmlOf(el) : null);
-    let takeCommit = false;
-    if (baseDoc) {
-      const was = commitText(commitIn(baseDoc.querySelectorAll(WORKBOOK)[index] ?? null));
-      const here = commitText(commitIn(root));
-      const there = commitText(theirCommit);
-      if (there !== was && here !== there) {
-        if (here !== was) throw new Error("the sheet's commit record changed here and in the version that arrived");
-        takeCommit = true;
+    const baseRoot = baseDoc ? (baseDoc.querySelectorAll(WORKBOOK)[index] ?? null) : null;
+    const blockText = (el) => (el ? htmlOf(el) : null);
+    // A block changed only here is work the arriving version does not hold: the page stays dirty.
+    let blockKept = false;
+    const takeBlocks = Object.keys(BLOCKS).filter((name) => {
+      if (!baseDoc) return false;
+      const was = blockText(blockIn(baseRoot, name));
+      const here = blockText(blockIn(root, name));
+      const there = blockText(blockIn(theirRoot, name));
+      if (there === was) {
+        if (here !== was && name !== "sheet-commit") blockKept = true;
+        return false;
       }
-    }
+      if (here === there) return false;
+      if (here !== was) throw new Error(`the sheet's ${BLOCKS[name]} changed here and in the version that arrived`);
+      return true;
+    });
     const mine = ours();
     const take = [];
     const agreed = [];
-    let diverged = false;
+    let diverged = blockKept;
     for (const id of new Set([...mine.keys(), ...theirs.keys(), ...(base ? base.keys() : [])])) {
       const here = mine.get(id) ?? null;
       const there = theirs.get(id) ?? null;
@@ -274,14 +285,15 @@ function createBook(root, { onRebuild, notify }) {
     return () => {
       for (const id of agreed) savedAt.set(id, editedAt.get(id) ?? 0);
       replaceTabs(take);
-      if (takeCommit) {
-        const ourCommit = commitIn(root);
-        if (!theirCommit) ourCommit?.remove();
-        else if (ourCommit) ourCommit.replaceWith(document.importNode(theirCommit, true));
-        else root.append(document.importNode(theirCommit, true));
+      for (const name of takeBlocks) {
+        const ours = blockIn(root, name);
+        const theirs = blockIn(theirRoot, name);
+        if (!theirs) ours?.remove();
+        else if (ours) ours.replaceWith(document.importNode(theirs, true));
+        else root.insertBefore(document.importNode(theirs, true), name === "sheet-commit" ? null : commitIn(root));
       }
       // Moved inside after(): live sync records it as the merge's, never as an edit.
-      if (takeCommit && take.length === 0) revision += 1;
+      if (takeBlocks.length > 0 && take.length === 0) revision += 1;
       if (take.length > 0) {
         build();
         revision += 1;
@@ -304,6 +316,12 @@ function createBook(root, { onRebuild, notify }) {
         place(document.importNode(there.section, true));
       } else {
         if (here.name !== there.name) nameIn(here.section).textContent = there.name;
+        if (here.look !== there.look) {
+          for (const name of ["tab-color", "tab-hidden"]) {
+            if (there.section.hasAttribute(name)) here.section.setAttribute(name, there.section.getAttribute(name));
+            else here.section.removeAttribute(name);
+          }
+        }
         if (here.table !== there.table) tableIn(here.section).replaceWith(document.importNode(tableIn(there.section), true));
         if (here.pos !== there.pos) {
           here.section.setAttribute("data-pos", there.pos);

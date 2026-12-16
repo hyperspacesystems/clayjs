@@ -1,7 +1,7 @@
 import { a1, colIndex, rowIndex, tabTable } from "./commit.js";
 
 const LIMIT = 200;
-const TAB_ACTIONS = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet"]);
+const TAB_ACTIONS = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet", "changeSheet"]);
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // The tab an action names: a tab insert carries the whole tab, every other tab action its id.
 const sheetOf = (action) => (typeof action?.sheet === "string" ? action.sheet : (action?.sheet?.id ?? null));

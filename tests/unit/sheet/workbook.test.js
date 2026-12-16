@@ -407,3 +407,58 @@ test("while bound, a merge hands the incoming page to the binding and leaves the
   expect(root.innerHTML).toBe(live);
   expect(tableOf("s1").querySelector("td").textContent).toBe("5");
 });
+
+// Bug: the merge compared tab names and places only, so a coworker's tab color was dropped and
+// a color set here counted as saved, so no save ever wrote it.
+test("a peer's tab color and hidden mark are taken, and a tab colored here keeps the page dirty", async () => {
+  const { Sap, book, root } = await start();
+  const saved = book.serialize({ purpose: "save" });
+  const peer = docOf(saved);
+  peer.querySelector('section[data-id="s2"]').setAttribute("tab-color", "#4a90e2");
+  peer.querySelector('section[data-id="s2"]').setAttribute("tab-hidden", "");
+
+  expect(book.merge({ document: peer, base: docOf(saved) })()).toBe(false);
+  expect(root.querySelector('section[data-id="s2"]').getAttribute("tab-color")).toBe("#4a90e2");
+  expect(root.querySelector('section[data-id="s2"]').hasAttribute("tab-hidden")).toBe(true);
+  expect(book.serialize({})).toContain('data-id="s2" data-pos="l" tab-color="#4a90e2" tab-hidden=""');
+
+  const next = book.serialize({ purpose: "save" });
+  Sap.grid(tableOf("s1")).dispatch({ v: 1, t: "changeSheet", sheet: "s1", color: "#e94e77" });
+  expect(book.merge({ document: withCell(next, "s2", "r1", 2, "theirs"), base: docOf(next) })()).toBe(true);
+  expect(root.querySelector('section[data-id="s1"]').getAttribute("tab-color")).toBe("#e94e77");
+});
+
+// Bug: a region changed here and not yet saved stopped counting as unsaved when a coworker's save
+// arrived first, so closing the file lost it.
+test("a region changed here keeps the page dirty through a coworker's merge", async () => {
+  const { Sap, book, root } = await start();
+  const saved = book.serialize({ purpose: "save" });
+  Sap.grid(tableOf("s1")).dispatch({ v: 1, t: "settings", set: { locale: "en-GB" } });
+
+  expect(book.merge({ document: withCell(saved, "s2", "r1", 2, "theirs"), base: docOf(saved) })()).toBe(true);
+  expect(JSON.parse(root.querySelector("script[sheet-settings]").textContent)).toEqual({ locale: "en-GB" });
+});
+
+// Bug: the merge carried only the commit record, so a coworker's region was dropped, and a region
+// changed on both sides was silently overwritten.
+test("a peer's region is taken before the commit record, and a region changed on both sides fails the merge", async () => {
+  const { Sap, book, root } = await start();
+  const saved = book.serialize({ purpose: "save" });
+  const peer = docOf(saved);
+  const block = peer.createElement("script");
+  block.setAttribute("type", "application/json");
+  block.setAttribute("sheet-settings", "");
+  block.textContent = '{"locale":"en-GB"}';
+  peer.querySelector("script[sheet-commit]").before(block);
+
+  expect(book.merge({ document: peer, base: docOf(saved) })()).toBe(false);
+  expect([...root.children].map((el) => (el.hasAttribute("sheet-settings") ? "settings" : el.localName))).toEqual(["section", "section", "settings", "script"]);
+  expect(JSON.parse(root.querySelector("script[sheet-settings]").textContent)).toEqual({ locale: "en-GB" });
+
+  const next = book.serialize({ purpose: "save" });
+  Sap.grid(tableOf("s1")).dispatch({ v: 1, t: "settings", set: { locale: "en-AU" } });
+  const theirs = docOf(next);
+  theirs.querySelector("script[sheet-settings]").textContent = '{"locale":"de"}';
+  expect(() => book.merge({ document: theirs, base: docOf(next) })).toThrow(/region/);
+  expect(JSON.parse(root.querySelector("script[sheet-settings]").textContent)).toEqual({ locale: "en-AU" });
+});

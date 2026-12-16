@@ -339,7 +339,7 @@ function servedRegionMark(inner) {
     inner
       .replace(/&nbsp;/g, "\u00a0")
       .replace(/<(?:"[^"]*"|'[^']*'|[^>"'])+>/g, (tag) =>
-        tag.replace(/\s(grid|item|sheet-commit|rules|stale|hidden|n|t|open|stacked)=""(?=[\s/>])/gi, " $1"),
+        tag.replace(/\s(grid|item|sheet-commit|rules|stale|hidden|n|t|open|stacked|spill|labels)=""(?=[\s/>])/gi, " $1"),
       )
       .trim(),
   );

@@ -423,3 +423,51 @@ test("undoing a range sort nobody else touched puts every cell back", async () =
     [2, 20],
   ]);
 });
+
+// Bug: reconcile compared tab names and places only, so a coworker's tab color and region never
+// reached the page.
+test("a peer's tab color and region reach the page", async () => {
+  const { root, room, binding } = await start();
+  await binding.start(room);
+
+  room.peer({ v: 1, t: "changeSheet", sheet: "s1", color: "#4a90e2" });
+  room.peer({ v: 1, t: "settings", set: { locale: "en-GB" } });
+
+  expect(root.querySelector('section[data-id="s1"]').getAttribute("tab-color")).toBe("#4a90e2");
+  expect(JSON.parse(root.querySelector("script[sheet-settings]").textContent)).toEqual({ locale: "en-GB" });
+});
+
+// Bug: a tab color change rode inside a command's batch, which the room refuses, so it was rolled
+// back on the page and never reached a coworker.
+test("a tab color change inside a command's group is sent alone and undoes on the page", async () => {
+  const { grid, root, room, binding } = await start();
+  await binding.start(room);
+
+  binding.group("s1", () => {
+    grid.set("A3", "x");
+    grid.dispatch({ v: 1, t: "changeSheet", sheet: "s1", color: "#4a90e2" });
+  });
+
+  expect(room.submitted.at(-1)).toEqual({ v: 1, t: "changeSheet", sheet: "s1", color: "#4a90e2" });
+  expect(room.view().tabs[0].color).toBe("#4a90e2");
+  expect(binding.undo()).toEqual(expect.objectContaining({ ok: true, tab: "s1" }));
+  expect(root.querySelector('section[data-id="s1"]').hasAttribute("tab-color")).toBe(false);
+  expect(cellAt(2, 0).textContent).toBe("");
+});
+
+// Bug: a region change rode inside a command's batch, which the room refuses.
+test("a region change inside a command's group is sent alone and undoes on the page", async () => {
+  const { grid, root, room, binding } = await start();
+  await binding.start(room);
+
+  binding.group("s1", () => {
+    grid.set("A3", "x");
+    grid.dispatch({ v: 1, t: "settings", set: { locale: "en-GB" } });
+  });
+
+  expect(room.submitted.at(-1)).toEqual({ v: 1, t: "settings", set: { locale: "en-GB" } });
+  expect(room.view().settings).toEqual({ locale: "en-GB" });
+  expect(binding.undo().ok).toBe(true);
+  expect(room.view().settings).toBeUndefined();
+  expect(root.querySelector("script[sheet-settings]")).toBeNull();
+});

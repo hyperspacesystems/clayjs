@@ -5,16 +5,18 @@ const UNDO_LIMIT = 200;
 const UNDO_MAX_BYTES = 64 * 1024 * 1024;
 const UNDO_CAP_NOTICE = "Undo history is full, so your oldest steps were cleared. Recent changes still undo.";
 const TOO_LARGE_NOTICE = "That change is too large to share.";
-const TAB_ACTIONS = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet"]);
+const TAB_ACTIONS = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet", "changeSheet"]);
 // The codec refuses these inside a `batch`, so a command's group sends each as its own submission.
-const ALONE = new Set(["rules", "move", "sort", ...TAB_ACTIONS]);
+const ALONE = new Set(["rules", "move", "sort", "settings", ...TAB_ACTIONS]);
+// Reverts that can change more than their entry's tab.
+const WIDE = new Set(["move", "settings", ...TAB_ACTIONS]);
 const TAB_GONE_NOTICE = "That tab was deleted by someone else.";
 const CUT_CHANGED_NOTICE = "The cells you cut have changed. Copy them again.";
 
 // The tab an action names: a tab insert carries the whole tab, every other action its id.
 const sheetOf = (action) => (action?.t === "batch" ? sheetOf(action.actions[0]) : typeof action?.sheet === "string" ? action.sheet : (action?.sheet?.id ?? null));
 // A revert that undoes a tab action or a move can change other tabs than its entry's.
-const wide = (revert) => TAB_ACTIONS.has(revert?.step?.action?.t) || revert?.step?.action?.t === "move";
+const wide = (revert) => WIDE.has(revert?.step?.action?.t);
 
 const isCodecMismatchError = (error) => {
   const msg = typeof error === "string" ? error : error?.message ?? "";
@@ -378,7 +380,7 @@ export function createRoomBinding(
     let appliedAny = false;
     let tooLarge = false;
     let rest = [];
-    const snapshot = (doc, revert) => (wide(revert) ? codec.write({ tabs: doc.tabs }, {}) : tabSnapshot(codec, doc, tab));
+    const snapshot = (doc, revert) => (wide(revert) ? codec.write({ tabs: doc.tabs, settings: doc.settings }, {}) : tabSnapshot(codec, doc, tab));
 
     for (const [at, part] of popped.steps.entries()) {
       const view = room.view();
@@ -502,7 +504,7 @@ export function createRoomBinding(
         const here = live.get(want.id);
         if (!here) {
           if (!touched()) continue;
-          workbook.insertSheet({ id: want.id, name: want.name, pos: want.pos, html: tableOf(codec, want) });
+          workbook.insertSheet({ id: want.id, name: want.name, pos: want.pos, color: want.color, hidden: want.hidden, html: tableOf(codec, want) });
           whole(want.id);
           tabChanges.push(want.id);
           continue;
@@ -517,8 +519,13 @@ export function createRoomBinding(
           changed.structure = true;
           tabChanges.push(want.id);
         }
+        if (((here.color ?? null) !== (want.color ?? null) || (here.hidden ?? false) !== (want.hidden ?? false)) && touched()) {
+          workbook.changeSheet(want.id, { color: want.color ?? null, hidden: want.hidden ?? false });
+          tabChanges.push(want.id);
+        }
         syncTab(want, here.backing, touched, changed, whole, rule);
       }
+      if (JSON.stringify(workbook.settings()) !== JSON.stringify(doc.settings ?? {}) && touched()) workbook.setSettings(doc.settings ?? {});
       if (!dry) {
         if (tabChanges.length > 0) book.syncTabs?.(tabChanges);
         if (changed.sheets.length > 0 || changed.cells.length > 0 || changed.rows.length > 0 || changed.cols.length > 0 || changed.table.length > 0 || changed.structure) {
@@ -887,7 +894,7 @@ function servedInner(incoming, index) {
   if (!root) return null;
   return root.innerHTML
     .replace(/<(?:"[^"]*"|'[^']*'|[^>"'])+>/g, (tag) =>
-      tag.replace(/\s(grid|item|sheet-commit|rules|stale|hidden|n|t|open|stacked)=""(?=[\s/>])/g, " $1"),
+      tag.replace(/\s(grid|item|sheet-commit|rules|stale|hidden|n|t|open|stacked|spill|labels)=""(?=[\s/>])/g, " $1"),
     )
     .replace(/&nbsp;/g, "\u00a0");
 }

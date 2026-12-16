@@ -136,9 +136,9 @@ test("an untouched region is not recorded even when canonical markup differs fro
   const doc = document.implementation.createHTMLDocument("sheet");
   doc.documentElement.setAttribute("visitor-drafts", w.slot);
   doc.head.innerHTML = `<script type="application/json" data-rules-name="api" data-rules-version="2">${RULES}</script>`;
-  // Include bare boolean attrs (grid, n, open, stacked), `>` inside an attribute, and `\u00a0`
+  // Include bare boolean attrs (grid, n, open, stacked, spill, labels), `>` inside an attribute, and `\u00a0`
   // so DOM innerHTML produces `grid=""`, `open=""`, `stacked=""`, `&nbsp;` while canonical HTML keeps them bare.
-  const canonical = `<section data-id="s1"><table grid><tbody><tr><td f="=IF(A1>0,1,0)" n>A\u00a0B</td></tr></tbody></table><template rules><rule id="k1" kind="list" range="A1" open></rule><rule id="c1" kind="chart" range="B1:C4" stacked></rule></template></section>`;
+  const canonical = `<section data-id="s1"><table grid><tbody><tr><td f="=IF(A1>0,1,0)" n>A\u00a0B</td><td n spill>2</td></tr></tbody></table><template rules><rule id="k1" kind="list" range="A1" open></rule><rule id="c1" kind="chart" range="B1:C4" stacked labels></rule></template></section>`;
   doc.body.innerHTML = `<h1 id="docName">Served</h1><div items="sheets">${canonical}</div>`;
   const store = createStore({ doc, storage: localStorage, path: w.path, now: () => new Date(w.clock) });
   store.restore();
