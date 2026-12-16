@@ -98,3 +98,82 @@ export function commitCell(root, { tab, row, col }, text) {
   }
   return { ok: true, changed: true };
 }
+
+// The Number format menu's entries, named by their United States codes. Four of them are presets a
+// file keeps in its own region (`grid.region().codes`): Currency is euros and Date is d.m.yyyy in a
+// German file, so the toolbar, the menu's check mark and its previews read a stored code back
+// through the region.
+export const NUMBER_FORMATS = [
+  { id: "auto", label: "Automatic", fmt: null, group: 0 },
+  { id: "text", label: "Plain text", fmt: "@", group: 0 },
+  { id: "number", label: "Number", fmt: "#,##0.00", group: 1 },
+  { id: "thousands", label: "Thousands", fmt: "#,##0", group: 1 },
+  { id: "percent", label: "Percent", fmt: "0.00%", group: 1 },
+  { id: "currency", label: "Currency", fmt: "$#,##0.00", group: 1 },
+  { id: "date", label: "Date", fmt: "m/d/yyyy", group: 2 },
+  { id: "long-date", label: "Long date", fmt: "mmmm d, yyyy", group: 2 },
+  { id: "time", label: "Time", fmt: "h:mm AM/PM", group: 2 },
+  { id: "datetime", label: "Date and time", fmt: "m/d/yyyy h:mm", group: 2 },
+];
+
+const PRESETS = { "$#,##0.00": "currency", "m/d/yyyy": "date", "m/d/yyyy h:mm": "datetime", "h:mm AM/PM": "time" };
+
+// The code a menu entry (or a shortcut) writes in a region.
+export function regionFmt(fmt, codes) {
+  const key = PRESETS[fmt];
+  return key && codes?.[key] ? codes[key] : fmt;
+}
+
+// The menu entry's code for a stored code: a region's preset reads as the entry it came from.
+export function entryFmt(fmt, codes) {
+  const norm = fmt === "" || fmt === undefined ? null : fmt;
+  if (norm === null || !codes) return norm;
+  for (const [us, key] of Object.entries(PRESETS)) if (codes[key] === norm) return us;
+  return norm;
+}
+
+export function formatLabelOf(fmt, codes = null) {
+  const us = entryFmt(fmt, codes);
+  return NUMBER_FORMATS.find((entry) => entry.fmt === us)?.label ?? "Custom";
+}
+
+// The gear menu's Region row: the file's region (`grid.region()`, Google Sheets' Locale), stepped
+// through the regions the engine keeps (`Sap.grid.vocabulary.regions`). The region sets how the
+// file reads and shows dates, numbers and money, and which presets Currency and Date write.
+export const REGION_ITEM_ID = "sheet.region";
+
+export const REGION_NAMES = {
+  "en-US": "United States",
+  "en-GB": "United Kingdom",
+  "en-IE": "Ireland",
+  "en-CA": "Canada",
+  "en-AU": "Australia",
+  "en-NZ": "New Zealand",
+  de: "Germany",
+  fr: "France",
+  es: "Spain",
+  it: "Italy",
+  nl: "Netherlands",
+  "pt-BR": "Brazil",
+};
+
+// The region one step from `tag` in `regions`, wrapping at both ends.
+export function steppedRegion(regions, tag, delta) {
+  if (regions.length === 0) return tag;
+  const at = Math.max(0, regions.indexOf(tag));
+  return regions[(at + delta + regions.length) % regions.length];
+}
+
+export function regionItem(tag, step) {
+  return {
+    id: REGION_ITEM_ID,
+    stepper: {
+      label: "Region:",
+      value: REGION_NAMES[tag] ?? tag,
+      prev: () => step(-1),
+      next: () => step(1),
+      prevLabel: "Previous region",
+      nextLabel: "Next region",
+    },
+  };
+}

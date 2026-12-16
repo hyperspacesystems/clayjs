@@ -224,6 +224,11 @@ export function moveSelection(view, sel, { dr = 0, dc = 0, extend = false } = {}
     const c = dc > 0 ? ownA.c + ownA.cols - 1 + dc : ownA.c + dc;
     return landSingle(view, sel.tab, r, c, dr, dc);
   }
+  // Shift+arrow along whole rows (or whole columns) grows them by whole rows (columns), so the
+  // header menu still offers every selected row.
+  const more = sel.more?.length ? { more: sel.more } : {};
+  if (sel.whole === "rows" && dc === 0 && dr !== 0) return { ...selectRowsAt(view, sel, visibleRow(view, fr + dr, dr), { extend: true }), ...more };
+  if (sel.whole === "cols" && dr === 0 && dc !== 0) return { ...selectColsAt(view, sel, visibleCol(view, fc + dc, dc), { extend: true }), ...more };
   const ownF = ownerOf(view, fr, fc);
   const r = dr > 0 ? ownF.r + ownF.rows - 1 + dr : dr < 0 ? ownF.r + dr : fr;
   const c = dc > 0 ? ownF.c + ownF.cols - 1 + dc : dc < 0 ? ownF.c + dc : fc;

@@ -1,4 +1,4 @@
-import { a1, claimRegion, colIndex, colName, nowText, rowIndex, tabTable } from "./commit.js";
+import { a1, claimRegion, colIndex, colName, formatLabelOf, nowText, REGION_ITEM_ID, regionItem, rowIndex, steppedRegion, tabTable } from "./commit.js";
 import { createChrome } from "./chrome.js";
 import { copyParts, fillBlock, fillFormula, joinedParts, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
 import { createEditor } from "./editor.js";
@@ -42,19 +42,6 @@ const GROW_LIMIT = { rows: 10000, cols: 200 };
 const STATUS_CELL_CAP = 100_000;
 const CHANGED_MSG = "Can't undo: those cells changed after this step.";
 const REDONE_MSG = "Can't redo: those cells changed after this step.";
-
-const FORMAT_LABELS = new Map([
-  [null, "Automatic"],
-  ["@", "Plain text"],
-  ["#,##0.00", "Number"],
-  ["#,##0", "Thousands"],
-  ["0.00%", "Percent"],
-  ["$#,##0.00", "Currency"],
-  ["m/d/yyyy", "Date"],
-  ["mmmm d, yyyy", "Long date"],
-  ["h:mm AM/PM", "Time"],
-  ["m/d/yyyy h:mm", "Date and time"],
-]);
 
 const LAZY_TOOLBAR_IDS = [
   "number-format",
@@ -163,7 +150,7 @@ function columnOfCell(td) {
 
 const formatCount = (n, singular, plural) => `${n.toLocaleString("en-US")} ${n === 1 ? singular : plural}`;
 
-function quickToolbarStyle(cell) {
+function quickToolbarStyle(cell, codes = null) {
   const css = typeof cell?.style === "string" ? cell.style : "";
   let fw = "";
   let fs = "";
@@ -195,7 +182,7 @@ function quickToolbarStyle(cell) {
     // A cell with no size shows 10, the size Google Sheets starts at.
     fontSize: /^\d+pt$/.test(size) ? String(Number.parseInt(size, 10)) : "10",
     fontFamily: family || "Default",
-    formatLabel: FORMAT_LABELS.get(normFmt) ?? "Custom",
+    formatLabel: formatLabelOf(normFmt, codes),
   };
 }
 
@@ -911,21 +898,15 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     syncUI({ announce: false });
   }
 
-  // ⌘; and ⌘⇧; type today's date or the time now: into the editor while editing, or into
-  // the active cell, which the grid then reads as a date or a time with its format. A new file
+  // ⌘; and ⌘⇧; type today's date or the time now into the editor, opening the active cell first
+  // when it is not being edited, as Google Sheets does; Enter stores it as a date or a time. A new file
   // takes its creator's region first (`withMine`), so the text is in that region's order.
   function insertNow(time) {
     const grid = sel ? gridOf(tabTable(workbook, sel.tab)) : null;
     if (!grid) return;
     const text = withMine(() => nowText(new Date(), time, grid.region()));
-    if (editor.editing) {
-      editor.insertText(text);
-      return;
-    }
-    runFormat((grid, view) => {
-      const box = selectionBox(view, sel);
-      if (box) grid.set(a1(box.active.r, box.active.c), text);
-    });
+    if (editor.editing) editor.insertText(text);
+    else if (ensureReadyForAction()) editor.startWith(text);
   }
 
   const isFormulaCell = (cell) => typeof cell?.content?.f === "string";
@@ -1252,11 +1233,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   // Column autocomplete: once the editor took a typed character, the rest of the one value
-  // in the column that continues the text is added and selected, so typing on replaces it.
+  // in the column that continues the text is added and selected, so typing on replaces it. It
+  // runs in whichever field is editing: the cell, or the formula bar (a phone edits there).
   let suggesting = false;
-  editor.textarea.addEventListener("input", (event) => {
-    if (suggesting || event.inputType !== "insertText" || !editor.editing || editor.composing || !editor.target) return;
-    const field = editor.textarea;
+  function suggestRest(event) {
+    const field = event.currentTarget;
+    if (suggesting || event.inputType !== "insertText" || !editor.editing || editor.composing || !editor.target || field !== editor.activeField) return;
     const typed = field.value;
     if (field.selectionStart !== typed.length || field.selectionEnd !== typed.length) return;
     const tool = autocompleteTool.peek();
@@ -1276,7 +1258,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     suggesting = false;
     if (!typedIn) editor.replaceRange(typed.length, typed.length, rest);
     field.setSelectionRange(typed.length, typed.length + rest.length);
-  });
+  }
+  for (const field of [editor.textarea, chrome.formulaInput]) field.addEventListener("input", suggestRest);
 
   // While the editor is open: its cell's value as last seen, so only a coworker's change of that
   // value (not of its format) is told, and typing the cell does not hold yet counts as unsaved
@@ -1306,7 +1289,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (editor.editing && liveMenu?.isOpen) liveMenu.close({ restoreFocus: false });
 
     const info = activeCellInfo();
-    const st = quickToolbarStyle(info?.cell);
+    const st = quickToolbarStyle(info?.cell, selGrid?.region?.().codes);
     chrome.setButtonPressed("bold", st.bold);
     chrome.setButtonPressed("italic", st.italic);
     chrome.setButtonPressed("strikethrough", st.strikethrough);
@@ -1493,7 +1476,27 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     });
     findCtrl?.syncTab();
     syncFunctionHelp();
+    syncRegionItem();
     onSync?.(workbook);
+  }
+
+  // The gear menu's Region row, written again only when the file's region changes (a step, an undo,
+  // a coworker's change). The region is the workbook's, so any tab's Grid reads it.
+  let regionShown = null;
+  const regionGrid = () => gridOf(tabs.list()[0]?.table);
+  function syncRegionItem() {
+    const menu = win.clay?.menu;
+    const tag = regionGrid()?.region?.().tag ?? null;
+    if (typeof menu?.addItem !== "function" || !tag || tag === regionShown) return;
+    regionShown = tag;
+    menu.addItem(regionItem(tag, stepRegion));
+  }
+
+  function stepRegion(delta) {
+    const grid = regionGrid();
+    if (!grid || !ensureReadyForAction()) return;
+    const next = steppedRegion(win.Sap?.grid?.vocabulary?.regions ?? [], grid.region().tag, delta);
+    if (runTabStep(() => grid.setRegion(next))) syncUI();
   }
 
   function cellsBox(tab, [anchorRow, anchorCol], [headRow, headCol]) {
@@ -1814,9 +1817,11 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
 
   // A step that added or removed a tab rebuilds the tab strip; then the step's own tab is shown, so
   // the person sees what undo changed.
-  function showStepTab(tabId, tabsBefore) {
+  function showStepTab(stepTab, tabsBefore, from = null) {
     if (tabIds() !== tabsBefore) restart();
-    if (!tabId || tabId === sel.tab || !tabs.list().some((tab) => tab.id === tabId)) return;
+    const shown = shownTabs(tabs.list());
+    const tabId = shown.some((tab) => tab.id === stepTab) ? stepTab : from;
+    if (!tabId || tabId === sel.tab || !shown.some((tab) => tab.id === tabId)) return;
     closeTransient();
     tabs.show(tabId);
     sel = createSelection(viewOf(tabId), tabId);
@@ -1861,7 +1866,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     }
     if (!res.ok) return;
     chrome.hideNotice();
-    showStepTab(res.tab, tabsBefore);
+    showStepTab(res.tab, tabsBefore, res.from);
     const table = tabTable(workbook, sel.tab);
     const coords = [];
     for (const { row, col } of res.cells) {
@@ -3290,6 +3295,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     for (const off of cleanups.splice(0)) off();
     for (const table of workbook.querySelectorAll("table[grid]")) setFilteredRows(table, null);
     resizeObserver?.disconnect();
+    if (regionShown !== null) win.clay?.menu?.removeItem?.(REGION_ITEM_ID);
     tabs.dispose();
     overlays.dispose();
     chrome.dispose();

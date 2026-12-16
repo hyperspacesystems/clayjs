@@ -1,4 +1,5 @@
-import { a1, colName, tabTable } from "./commit.js";
+import { a1, colName, entryFmt, formatLabelOf, NUMBER_FORMATS, regionFmt, spanLabel, tabTable } from "./commit.js";
+export { formatLabelOf, NUMBER_FORMATS };
 import { SWATCHES, createMenu, mountSheetDialog, openDeleteTabDialog, openMergeKeepDialog } from "./menu.js";
 export { createMenu };
 import {
@@ -61,18 +62,6 @@ export function rememberColor(win, raw) {
   }
 }
 
-export const NUMBER_FORMATS = [
-  { id: "auto", label: "Automatic", fmt: null, group: 0 },
-  { id: "text", label: "Plain text", fmt: "@", group: 0 },
-  { id: "number", label: "Number", fmt: "#,##0.00", group: 1 },
-  { id: "thousands", label: "Thousands", fmt: "#,##0", group: 1 },
-  { id: "percent", label: "Percent", fmt: "0.00%", group: 1 },
-  { id: "currency", label: "Currency", fmt: "$#,##0.00", group: 1 },
-  { id: "date", label: "Date", fmt: "m/d/yyyy", group: 2 },
-  { id: "long-date", label: "Long date", fmt: "mmmm d, yyyy", group: 2 },
-  { id: "time", label: "Time", fmt: "h:mm AM/PM", group: 2 },
-  { id: "datetime", label: "Date and time", fmt: "m/d/yyyy h:mm", group: 2 },
-];
 
 export const BORDER_PRESETS = [
   { id: "all", label: "All", preset: "all" },
@@ -126,18 +115,15 @@ export const CLEAR_STYLE = {
   "text-orientation": null,
 };
 
-export function formatLabelOf(fmt) {
-  const norm = fmt === "" || fmt === undefined ? null : fmt;
-  const found = NUMBER_FORMATS.find((entry) => entry.fmt === norm);
-  return found ? found.label : "Custom";
-}
 
 export const UNKNOWN_FORMAT_MESSAGE = "That code isn't a number format the sheet knows.";
 export const FORMATS_FAILED_MESSAGE = "Number formats couldn't load. Check your connection and try again.";
 export const LOADING_FORMATS_MESSAGE = "Loading formats...";
 
-export function numberFormatMenuItems({ activeValue, activeFmt, formatValue, onPick, onCustom }) {
-  const norm = activeFmt === "" || activeFmt === undefined ? null : activeFmt;
+// `region` is the file's (`grid.region()`): the check mark and each preview read its codes and marks.
+export function numberFormatMenuItems({ activeValue, activeFmt, formatValue, region = null, shownOf = null, onPick, onCustom }) {
+  const norm = entryFmt(activeFmt, region?.codes);
+  const marks = region && typeof shownOf === "function" ? shownOf(region) : undefined;
   const out = [];
   let prevGroup = 0;
   for (const entry of NUMBER_FORMATS) {
@@ -147,7 +133,7 @@ export function numberFormatMenuItems({ activeValue, activeFmt, formatValue, onP
     }
     const detail = activeValue === null || activeValue === undefined || typeof formatValue !== "function"
       ? ""
-      : (formatValue(activeValue, entry.fmt) ?? "");
+      : (formatValue(activeValue, regionFmt(entry.fmt, region?.codes), marks) ?? "");
     out.push({
       id: entry.id,
       label: entry.label,
@@ -531,7 +517,6 @@ export function cellStyleState(cell) {
     color: style.color?.toLowerCase() ?? null,
     fillColor: (style["background-color"] ?? style.background)?.toLowerCase() ?? null,
     effectiveFmt: cell?.effectiveFmt ?? null,
-    formatLabel: formatLabelOf(cell?.effectiveFmt ?? null),
   };
 }
 
@@ -670,14 +655,10 @@ export function applyFillColor(grid, view, sel, hexOrNull) {
   grid.format(commandArea(view, sel), { style: { "background-color": hexOrNull } });
 }
 
-// The United States codes the keys (⌘⇧2, ⌘⇧3, ⌘⇧4), the toolbar and the Number format menu name,
-// by the preset each one is (`grid.region().codes`).
-const PRESETS = { "$#,##0.00": "currency", "m/d/yyyy": "date", "m/d/yyyy h:mm": "datetime", "h:mm AM/PM": "time" };
-
 // A preset in the file's region: Currency is euros and Date is d.m.yyyy in a German file. A code a
 // person wrote (`preset: false`) is applied as written.
 export function applyNumberFormat(grid, view, sel, fmt, { preset = true } = {}) {
-  const code = preset && PRESETS[fmt] !== undefined ? grid.region().codes[PRESETS[fmt]] : fmt;
+  const code = preset ? regionFmt(fmt, grid.region().codes) : fmt;
   grid.format(commandArea(view, sel), { fmt: code });
 }
 
@@ -1272,7 +1253,7 @@ export function createCommandActions({
       items: [
         { id: "insert-above", label: `Insert ${count} above`, onSelect: () => insertRowsAt(span.first, count, span.first + 1, true) },
         { id: "insert-below", label: `Insert ${count} below`, onSelect: () => insertRowsAt(span.last + 1, count, span.last + 1, true) },
-        { id: "delete-rows", label: "Delete rows", onSelect: () => deleteRowsAt(span.first, span.last) },
+        { id: "delete-rows", label: `Delete ${spanLabel("rows", span.first, span.last)}`, onSelect: () => deleteRowsAt(span.first, span.last) },
         ...hiding.menuItems("rows", span),
         { type: "separator" },
         { id: "freeze-rows", label: `Freeze up to row ${r + 1}`, onSelect: () => runFormat((g) => g.freeze({ rows: r + 1, cols: frozen.cols })) },
@@ -1307,7 +1288,7 @@ export function createCommandActions({
       items: [
         { id: "insert-left", label: `Insert ${count} left`, onSelect: () => insertColsAt(span.first, count, colName(span.first), true) },
         { id: "insert-right", label: `Insert ${count} right`, onSelect: () => insertColsAt(span.last + 1, count, colName(span.last), true) },
-        { id: "delete-cols", label: "Delete columns", onSelect: () => deleteColsAt(span.first, span.last) },
+        { id: "delete-cols", label: `Delete ${spanLabel("cols", span.first, span.last)}`, onSelect: () => deleteColsAt(span.first, span.last) },
         ...hiding.menuItems("cols", span),
         { type: "separator" },
         { id: "sort-sheet-asc", label: "Sort sheet A to Z", disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "asc") },
@@ -1633,6 +1614,8 @@ export function createCommandActions({
         activeValue: info?.cell?.value ?? null,
         activeFmt: info?.effectiveFmt ?? null,
         formatValue: win.Sap?.grid?.formatValue,
+        region: gridOf(tabTable(workbook, getSel()?.tab))?.region?.() ?? null,
+        shownOf: win.Sap?.grid?.shownOf,
         onPick: (fmt) => runArea((g, v, range) => applyNumberFormat(g, v, range, fmt)),
         onCustom: openCustomNumberFormat,
       }),

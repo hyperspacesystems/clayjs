@@ -238,7 +238,9 @@ export function createHistory(root, gridOf) {
   let open = null;
   let replaying = false;
 
-  function buildEntry(tab, events) {
+  // `from` is the tab the person was on when they made the step: an undo that removes the step's own
+  // tab (an added tab) shows it again.
+  function buildEntry(tab, events, from = tab) {
     const table = tabTable(root, tab);
     const grid = table ? gridOf(table) : null;
     const maps = tableMaps(table);
@@ -262,6 +264,7 @@ export function createHistory(root, gridOf) {
       .map((e) => buildSortSnap(grid, maps, e.action));
     return {
       tab,
+      from,
       tabs: events.some((e) => TAB_ACTIONS.has(e.action?.t)),
       print: events.some((e) => e.action?.t === "insertSheet") ? tabPrint(table, grid) : null,
       inverses: events.map((ev) => ev.inverse),
@@ -289,7 +292,7 @@ export function createHistory(root, gridOf) {
       open.events.push(event);
       return;
     }
-    pushDone(buildEntry(named(tab, [event]), [event]));
+    pushDone(buildEntry(named(tab, [event]), [event], tab));
   }
 
   function group(tab, fn) {
@@ -300,7 +303,7 @@ export function createHistory(root, gridOf) {
       return fn();
     } finally {
       open = null;
-      if (bucket.events.length > 0) pushDone(buildEntry(named(tab, bucket.events), bucket.events));
+      if (bucket.events.length > 0) pushDone(buildEntry(named(tab, bucket.events), bucket.events, tab));
     }
   }
 
@@ -362,7 +365,7 @@ export function createHistory(root, gridOf) {
     // the range; the step reports the sort's two corners instead, both ways, as a sort does.
     const sortActions = entry.sortActions ?? [];
     if (events.length > 0) {
-      const next = buildEntry(tab, events);
+      const next = buildEntry(tab, events, entry.from);
       if (next.sortActions.length === 0 && sortActions.length > 0) {
         // The range must still read as it does now when this step replays, tied cells included.
         const now = tabTable(root, tab);
@@ -373,12 +376,12 @@ export function createHistory(root, gridOf) {
       list[to].push(next);
     }
     const landed = landing(entry.inverses);
-    if (landed) return { ok: true, ...landed };
+    if (landed) return { ok: true, ...landed, from: entry.from };
     const maps = tableMaps(tabTable(root, tab));
     const cells = sortActions.length > 0
       ? [...new Map(sortActions.flatMap((action) => sortCorners(action, maps)).map((c) => [`${c.row}\u0000${c.col}`, c])).values()]
       : replayCoords(events, maps);
-    return { ok: true, cells, tab };
+    return { ok: true, cells, tab, from: entry.from };
   }
 
   return {

@@ -177,8 +177,8 @@ test("align, colors with Reset, borders, number formats on cells and whole colum
     align: "center",
     color: "#8f6310",
     fillColor: "#f0e4cc",
-    formatLabel: "Currency",
   });
+  expect(formatLabelOf(grid.cell("A1").effectiveFmt, grid.region().codes)).toBe("Currency");
   expect(grid.cell("A1").text).toBe("$12.50");
   expect(grid.cell("A1").style).toContain("1px solid #5F6368");
 
@@ -524,4 +524,37 @@ describe("merges across the frozen columns", () => {
     expect(mergeCrossesCol(view, 4)).toBe(false);
     expect(mergeCrossesCol(view, 0)).toBe(false);
   });
+});
+
+
+// Bug: in a file set to another region, a preset is stored in that region's code (€#,##0.00,
+// d.m.yyyy), and the toolbar said Custom, the menu checked nothing and previewed in dollars.
+test("in a German file the Currency and Date presets keep their names, check marks and the file's own marks", async () => {
+  const { Sap, grid, view } = await setup();
+  expect(grid.setRegion("de").ok).not.toBe(false);
+  const codes = grid.region().codes;
+  expect(codes.currency).not.toBe("$#,##0.00");
+  const selA1 = createSelection(view(), "s1");
+
+  applyNumberFormat(grid, view(), selA1, "$#,##0.00");
+  const stored = grid.cell("A1").effectiveFmt;
+  expect(stored).toBe(codes.currency);
+  expect(formatLabelOf(stored, codes)).toBe("Currency");
+  const marks = { point: "," };
+  const calls = [];
+  const items = numberFormatMenuItems({
+    activeValue: 12.5,
+    activeFmt: stored,
+    formatValue: (value, fmt, shown) => (calls.push([fmt, shown]), Sap.grid.formatValue(value, fmt)),
+    region: grid.region(),
+    shownOf: (region) => (region === grid.region() ? marks : null),
+    onPick: () => {},
+  });
+  expect(items.filter((it) => it.checked).map((it) => it.id)).toEqual(["currency"]);
+  expect(calls).toContainEqual([codes.currency, marks]);
+  expect(calls).toContainEqual([codes.date, marks]);
+
+  applyNumberFormat(grid, view(), selA1, "m/d/yyyy");
+  expect(grid.cell("A1").effectiveFmt).toBe(codes.date);
+  expect(formatLabelOf(codes.date, codes)).toBe("Date");
 });

@@ -6053,32 +6053,38 @@ test("copy joins ranges that share their rows and refuses ranges that share noth
   ui.dispose();
 });
 
-// Bug: ⌘; wrote the date as text the grid could not sort or format, ⌘⇧; wrote nothing, or
-// ⌘; while editing replaced the cell instead of typing at the caret.
-test("⌘; and ⌘⇧; write today's date and the time as real values, and ⌘; types at the caret while editing", async () => {
+// Bug: ⌘; wrote the date as text the grid could not sort or format, ⌘⇧; wrote nothing, ⌘; stored
+// the date at once instead of opening the cell with it typed in (Google Sheets), or ⌘; while
+// editing replaced the cell instead of typing at the caret.
+test("⌘; and ⌘⇧; type today's date and the time into the cell, Enter stores real values, and ⌘; types at the caret while editing", async () => {
   const { Sap, ui, inst } = await start(SLICE_BOOK());
   const textarea = inst.editor.textarea;
   const grid = Sap.grid(tableOf("s1"));
   const now = new Date();
+  const today = `${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`;
 
   press(textarea, "ArrowDown");
   press(textarea, "ArrowDown");
   press(textarea, "ArrowDown");
+  const before = grid.input("A4");
   press(textarea, ";", { metaKey: true });
-  expect(grid.input("A4")).toBe(`${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`);
+  expect(inst.editor.editing).toBe(true);
+  expect(textarea.value).toBe(today);
+  expect(grid.input("A4")).toBe(before);
+  press(textarea, "Enter");
+  expect(grid.input("A4")).toBe(today);
   expect(typeof grid.get("A4")).toBe("number");
   expect(grid.cell("A4").effectiveFmt).toBe("m/d/yyyy");
 
-  press(textarea, "ArrowDown");
   press(textarea, ":", { metaKey: true, shiftKey: true, code: "Semicolon" });
+  press(textarea, "Enter");
   expect(typeof grid.get("A5")).toBe("number");
   expect(grid.cell("A5").text).toMatch(/^\d{1,2}:\d{2}:\d{2} [AP]M$/);
 
-  press(textarea, "ArrowDown");
   typeInto(textarea, "Due ");
   press(textarea, ";", { metaKey: true });
   press(textarea, "Enter");
-  expect(grid.input("A6")).toBe(`Due ${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`);
+  expect(grid.input("A6")).toBe(`Due ${today}`);
   ui.dispose();
 });
 
@@ -6336,5 +6342,105 @@ test("Find and the name box stay out of hidden tabs, and a cancelled rename keep
   press(inst.chrome.bottomShadow.querySelector("[data-tab-rename]"), "Escape");
   expect(inst.chrome.bottomShadow.querySelector("[data-hidden-tabs]").hidden).toBe(false);
   expect(inst.chrome.bottomShadow.querySelector("[data-hidden-tabs]").textContent).toBe("1 hidden");
+  ui.dispose();
+});
+
+
+// Bug: in a file set to another region, Currency is stored as that region's code (€#,##0.00) and the
+// toolbar called it Custom.
+test("in a German file the toolbar names the Currency preset", async () => {
+  const { ui, inst } = await start();
+  const cmd = (id) => inst.chrome.topShadow.querySelector(`[data-command="${id}"]`);
+  const grid = window.Sap.grid(tableOf("s1"));
+  grid.setRegion("de");
+  expect(grid.region().codes.currency).not.toBe("$#,##0.00");
+  cmd("currency").click();
+  await turn();
+  expect(grid.cell("A1").effectiveFmt).toBe(grid.region().codes.currency);
+  expect(cmd("number-format").textContent).toBe("Currency");
+  ui.dispose();
+});
+
+
+// Bug: no control changed a file's region (Google Sheets' Locale), a step was not one undo step, the
+// row kept showing a region an undo had put back, or the row stayed in the gear menu after dispose.
+// Also: a single row's or column's header menu said "Delete rows" or "Delete columns".
+test("the gear menu's Region row steps the region in one undo step, and header menus name the span they delete", async () => {
+  const { ui, inst } = await start();
+  const added = new Map();
+  window.clay.menu = { addItem: (item) => added.set(item.id, item), removeItem: (id) => added.delete(id) };
+  press(inst.editor.textarea, "ArrowRight");
+  const row = () => added.get("sheet.region");
+  const grid = window.Sap.grid(tableOf("s1"));
+  expect(row().stepper.value).toBe("United States");
+
+  row().stepper.next();
+  expect(grid.region().tag).toBe("en-GB");
+  expect(row().stepper.value).toBe("United Kingdom");
+  press(inst.editor.textarea, "z", { metaKey: true });
+  expect(grid.region().tag).toBe("en-US");
+  expect(row().stepper.value).toBe("United States");
+  row().stepper.prev();
+  expect(grid.region().tag).toBe("pt-BR");
+  expect(row().stepper.value).toBe("Brazil");
+
+  inst.overlays.shadow.querySelector('[data-row="1"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 60 }));
+  await turn();
+  expect(inst.chrome.topShadow.querySelector('[data-menu-item="delete-rows"]').textContent).toContain("Delete row 2");
+  press(inst.chrome.topShadow.activeElement ?? inst.editor.textarea, "Escape");
+
+  ui.dispose();
+  expect(added.has("sheet.region")).toBe(false);
+});
+
+
+// Bug: Shift+Down from a whole row lost the whole-row selection, so the row menu offered one row;
+// undoing "add tab" showed the first tab instead of the one the person was on.
+test("Shift+arrow keeps whole rows whole, and undoing an added tab goes back to the tab you were on", async () => {
+  const { ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  press(textarea, " ", { shiftKey: true });
+  const rowOne = inst.chrome.nameBox.textContent;
+  expect(rowOne).toMatch(/^A1:[A-Z]+1$/);
+  press(textarea, "ArrowDown", { shiftKey: true });
+  expect(inst.chrome.nameBox.textContent).toBe(rowOne.replace(/1$/, "2"));
+  inst.overlays.shadow.querySelector('[data-row="0"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 40 }));
+  await turn();
+  expect(inst.chrome.topShadow.querySelector('[data-menu-item="delete-rows"]').textContent).toContain("Delete rows 1 to 2");
+  press(inst.chrome.topShadow.activeElement ?? textarea, "Escape");
+
+  [...inst.chrome.bottomShadow.querySelectorAll('[role="tab"]')][1].click();
+  expect(inst.tabs.activeId).toBe("s2");
+  inst.chrome.bottomShadow.querySelector('[data-command="add-tab"]').click();
+  expect(inst.tabs.activeId).not.toBe("s2");
+  press(textarea, "z", { metaKey: true });
+  expect(inst.tabs.list().map((t) => t.id)).toEqual(["s1", "s2"]);
+  expect(inst.tabs.activeId).toBe("s2");
+  ui.dispose();
+});
+
+// Bug: column autocomplete listened only to the in-cell editor, so on a phone, where editing
+// happens in the formula bar, typing never offered the rest of a value.
+test("typing in the formula bar adds the one value of the column that continues it", async () => {
+  const book = SLICE_BOOK()
+    .replace('<td n v="1">1</td>', "<td>Rent</td>")
+    .replace('<tr data-id="r2" data-pos="l"><td n></td>', '<tr data-id="r2" data-pos="l"><td>Food</td>');
+  const { ui, inst } = await start(book);
+  const field = inst.chrome.formulaInput;
+  const typeChar = (text) => {
+    field.value = text;
+    field.setSelectionRange(text.length, text.length);
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: text.slice(-1) }));
+  };
+  tableOf("s1").querySelector('tr[data-id="r3"]').children[0].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  field.focus();
+  typeChar("f");
+  await turn();
+  await turn();
+  typeChar("fo");
+  expect(field.value).toBe("food");
+  expect([field.selectionStart, field.selectionEnd]).toEqual([2, 4]);
+  expect(inst.editor.buffer).toBe("food");
   ui.dispose();
 });

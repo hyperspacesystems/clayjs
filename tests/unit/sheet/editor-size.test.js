@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { describe, expect, test } from "@jest/globals";
-import { editorBox } from "../../../src/sheet/editor-size.js";
+import { editorBox, fitEditor } from "../../../src/sheet/editor-size.js";
 
 describe("the in-cell editor's size", () => {
   // Guards: short text keeps the cell's width. Fails if the editor shrinks under its cell.
@@ -21,4 +21,19 @@ describe("the in-cell editor's size", () => {
   test("a cell with less room than its own width keeps its width and wraps", () => {
     expect(editorBox({ cellWidth: 100, textWidth: 300, room: 60 })).toEqual({ width: 100, wrap: true });
   });
+});
+
+// Bug: the editor is a Bevel field whose styles are all !important, so the plain style.width
+// that fitEditor wrote lost to them and the editor never grew past the textarea's own width.
+test("fitEditor sets the editor's size as !important, so it beats the field's Bevel styles", () => {
+  const set = new Map();
+  const field = {
+    style: { setProperty: (prop, value, priority) => set.set(prop, [value, priority]) },
+    offsetWidth: 104, clientWidth: 100, scrollWidth: 400, offsetHeight: 24, clientHeight: 20, scrollHeight: 20,
+  };
+  const slot = { getBoundingClientRect: () => ({ left: 50, width: 100, height: 24 }) };
+  fitEditor(field, slot, 900);
+  expect(set.get("width")).toEqual(["404px", "important"]);
+  expect(set.get("white-space")).toEqual(["pre", "important"]);
+  expect(set.get("height")).toEqual(["24px", "important"]);
 });

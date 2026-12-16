@@ -473,6 +473,11 @@ export function createEditor({
     canPick,
     settle,
     openWithInput,
+    // Open the active cell with `text` typed in, as if a person typed it (⌘; and ⌘⇧;).
+    startWith(text) {
+      beginEdit(text, textarea, text.length, { quick: true });
+      textarea.focus();
+    },
     pickCell,
     pickMove,
     insertText,

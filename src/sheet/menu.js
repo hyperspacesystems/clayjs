@@ -83,10 +83,14 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
   }
 
   // A menu taller than the room below its top moves up, and one taller than the screen scrolls:
-  // on a phone the More menu and the touch cell menu are longer than the screen is tall.
+  // on a phone the More menu and the touch cell menu are longer than the screen is tall. A menu
+  // wider than the room to its right (the color swatch grids on a phone) moves left.
   function fitInView(surface, top) {
+    const maxW = win.innerWidth || 0;
+    const box = surface.getBoundingClientRect();
+    if (maxW > 220 && box.width > 0 && box.right > maxW - 4) set(surface, "left", `${Math.max(4, maxW - 4 - box.width)}px`);
     const maxH = win.innerHeight || 0;
-    const height = surface.getBoundingClientRect().height;
+    const height = box.height;
     if (!(maxH > 160) || !(height > 0)) return;
     const nextTop = Math.max(4, Math.min(top, maxH - 4 - height));
     set(surface, "top", `${nextTop}px`);

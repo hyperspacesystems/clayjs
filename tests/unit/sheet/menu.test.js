@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { afterEach, describe, expect, test } from "@jest/globals";
+import { afterEach, describe, expect, jest, test } from "@jest/globals";
 import { createMenu, SWATCHES } from "../../../src/sheet/menu.js";
 
 function setupHost() {
@@ -281,4 +281,25 @@ describe("sheet Bevel menu", () => {
       menu.dispose();
     }
   });
+});
+
+// Bug: the menu was placed as if no menu were wider than 200 px, so on a 390 px phone the color
+// menus (a 10-column swatch grid, about 243 px) ended past the screen's right edge.
+test("a menu wider than the room to its right moves left to stay on screen", () => {
+  const { anchor, menu, shadow } = setupHost();
+  const width = Object.getOwnPropertyDescriptor(window, "innerWidth");
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+  const rect = jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
+    if (this === anchor) return { left: 300, right: 340, top: 0, bottom: 30, width: 40, height: 30 };
+    const left = parseFloat(this.style?.getPropertyValue("left")) || 0;
+    return { left, right: left + 243, top: 32, bottom: 332, width: 243, height: 300 };
+  });
+  try {
+    menu.open({ anchor, items: [{ id: "a", label: "Red", onSelect() {} }] });
+    const surface = shadow.querySelector('[role="menu"]');
+    expect(surface.style.getPropertyValue("left")).toBe("143px");
+  } finally {
+    rect.mockRestore();
+    Object.defineProperty(window, "innerWidth", width);
+  }
 });
