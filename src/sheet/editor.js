@@ -483,6 +483,13 @@ export function createEditor({
     commitWith,
     cancel,
     refreshReady,
+    // A coworker's move or range sort carried the open editor's cell elsewhere: the editor goes
+    // with it and keeps its text and caret.
+    retarget(next) {
+      if (!editing || !target) return;
+      target = { tab: next.tab, row: next.row, col: next.col };
+      onStateChange?.();
+    },
     setAriaLabel(label) {
       if (textarea.getAttribute("aria-label") !== label) textarea.setAttribute("aria-label", label);
     },

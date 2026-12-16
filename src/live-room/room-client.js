@@ -48,7 +48,7 @@ function openConflicts(notices, store) {
  *   copies?: boolean, extras?: ((doc: object) => unknown) | null }} options
  * `copies` is whether the host announces `recovery-copies`.
  */
-export function createRoomClient({ page, codec, clientId, fetch, subscribe, limits = REAL_LIMITS, idleMs = 2000, maxMs = 8000, waitMs = 10000, firstId = Math.floor(Math.random() * 2 ** 40), copies = true, extras = null }) {
+export function createRoomClient({ page, codec, clientId, fetch, subscribe, limits = REAL_LIMITS, idleMs = 2000, maxMs = 8000, waitMs = 10000, firstId = Math.floor(Math.random() * 2 ** 40), copies = true, extras = null, onAdmit = null }) {
   const tab = newTab(clientId);
   const timers = new Set();
   let lastEstablish = -Infinity;
@@ -79,6 +79,8 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
   let spaceMarks = 0;
   let lastGen = null;
   let lastThrough = 0;
+  // The last coworker frame onAdmit heard. A new room generation numbers its frames from 1 again.
+  let admitted = { gen: null, seq: -1 };
   // The store asks for a read when the host answered: the core's read retries unstored copies and
   // unwritten marks (`storeAgain`, `writeMarks`). It needs no new download of the page: the read
   // works on the file this tab holds.
@@ -149,6 +151,9 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
     const joined = await fetch(`/_/sync/room?${query}&client-id=${encodeURIComponent(clientId)}`);
     if (!joined.ok) throw new Error(`the host did not answer the room read (${joined.status})`);
     const room = await joined.json();
+    // A server on another codec version would refuse or misread this tab's edits, so the tab stops
+    // and the page asks for a reload (Sheet's binding reads "sheet codec:" as a codec mismatch).
+    if (Number.isSafeInteger(room.version) && room.version !== codec.version) throw new Error(`${codec.name} codec: the room reads version ${room.version} and this page reads version ${codec.version}`);
     if (!mirror || mirror.id !== room.id || mirror.gen !== room.gen) mirror = { id: room.id, gen: room.gen, base: room.base, log: [], floor: room.floor };
     else {
       if (room.base) mirror.base = room.base;
@@ -193,6 +198,11 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
               if (applied?.inverse) handle.inverse = applied.inverse;
             } catch {}
           }
+        } else if (onAdmit && nextFrame && nextFrame.k !== "receipt" && nextFrame.action && !handles.has(nextFrame.e) && tab.state?.wb && (mirror.gen !== admitted.gen || nextFrame.seq > admitted.seq)) {
+          admitted = { gen: mirror.gen, seq: nextFrame.seq };
+          try {
+            onAdmit(tab.state.wb, nextFrame.action, nextFrame.c);
+          } catch {}
         }
       }
       if (!toTab(env, tab)) break;

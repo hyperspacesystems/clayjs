@@ -68,7 +68,8 @@ export function copyParts(grid, { top, left, bottom, right }, a1, { cut = false,
     }
     rows.push(`<tr data-sheet-row="${r - (kept[0] ?? top)}">${cells.join("")}</tr>`);
   }
-  const html = `<table data-sheet-origin="${kept[0] ?? top},${left}"${cut ? " data-sheet-cut" : ""}><tbody>${rows.join("")}</tbody></table>`;
+  const mark = typeof cut === "string" ? ` data-sheet-cut="${escapeHtml(cut)}"` : cut ? " data-sheet-cut" : "";
+  const html = `<table data-sheet-origin="${kept[0] ?? top},${left}"${mark}><tbody>${rows.join("")}</tbody></table>`;
   const text = skipRows?.size > 0
     ? kept
         .map((r) => grid.toDelimited(`${a1(r, left)}:${a1(r, right)}`, { delimiter: "\t", values: "shown" }).replace(/^""$/, ""))
@@ -98,8 +99,9 @@ export function transposeMatrix(matrix, emptyValue = "") {
 // gives { kind: "ours", block, origin }: items { content, fmt, style } (or { fmt, style } when
 // `formatOnly`), with formulas moved by the distance from the source, or plain values when
 // `valuesOnly`. `transpose` swaps rows and columns and moves each formula by the distance from its
-// source cell to its transposed target cell.
-export function pasteBlock(html, at, { valuesOnly = false, transpose = false, formatOnly = false } = {}) {
+// source cell to its transposed target cell. A cut gives `cut: true` and its `stamp` (or null for a
+// cut that emptied its cells already); `asCopy` reads a cut as a copy.
+export function pasteBlock(html, at, { valuesOnly = false, transpose = false, formatOnly = false, asCopy = false } = {}) {
   if (!html) return null;
   const doc = new DOMParser().parseFromString(html, "text/html");
   const tables = [...doc.body.querySelectorAll("table")].filter((t) => !t.parentElement.closest("table"));
@@ -122,7 +124,8 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
     return { kind: "foreign", block: transpose ? transposeMatrix(foreign, "") : foreign, styles: transpose ? null : styles };
   }
   const [or, oc] = rawOrigin.split(",").map(Number);
-  const cut = table.hasAttribute("data-sheet-cut");
+  const cut = table.hasAttribute("data-sheet-cut") && !asCopy;
+  const stamp = table.getAttribute("data-sheet-cut") || null;
   const one = rows.length === 1 && rows[0].length === 1;
 
   const buildItem = (td, srcR, srcC, dstR, dstC) => {
@@ -156,7 +159,7 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
       Array.from({ length: rowCount }, (_, i) => buildItem(rows[i]?.[j] ?? null, or + offsets[i], oc + j, at.r + j, at.c + i)),
     );
   }
-  return { kind: "ours", block, origin: cut ? { r: at.r, c: at.c } : { r: or, c: oc }, cut };
+  return { kind: "ours", block, origin: cut ? { r: at.r, c: at.c } : { r: or, c: oc }, cut, stamp };
 }
 
 // One cell's item repeated over a larger selection, as a one-cell paste fills it.

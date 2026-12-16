@@ -284,8 +284,9 @@ export async function joinRooms() {
       onLeave: (reason, detail) => leaveRoom(reason, detail),
       reveal: (target) => ui?.reveal?.(target) ?? false,
       setConflicts: (targets) => ui?.setConflicts?.(targets),
+      onLanding: (land) => ui?.follow?.(land),
     });
-    const room = window.clay.liveRoom("sheet", { codec: window.Sap.grid.roomCodec, page: binding.page });
+    const room = window.clay.liveRoom("sheet", { codec: window.Sap.grid.roomCodec, page: binding.page, onAdmit: binding.admitting });
     joined = { book, binding };
     wrapGrids();
     const started = await binding.start(room).then(() => true, () => false);

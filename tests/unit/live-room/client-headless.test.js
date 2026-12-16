@@ -31,8 +31,8 @@ function world() {
   useCodec(tiny);
   host.put("doc", serialize(RECORD, START));
   const clients = [];
-  const join = (clientId) => {
-    const client = createRoomClient({ page: "doc", codec: tiny, clientId, fetch: host.fetch, subscribe: host.subscribe, limits: labLimits(), firstId: 10_000 * (clients.length + 1), idleMs: 5, maxMs: 20, waitMs: 20 });
+  const join = (clientId, { onAdmit = null } = {}) => {
+    const client = createRoomClient({ page: "doc", codec: tiny, clientId, fetch: host.fetch, subscribe: host.subscribe, limits: labLimits(), firstId: 10_000 * (clients.length + 1), idleMs: 5, maxMs: 20, waitMs: 20, onAdmit });
     clients.push(client);
     open.push(client);
     return client;
@@ -194,6 +194,29 @@ test("a tab that only looks changes nothing, and sees a coworker's edit once the
   const typed = ben.submit(set("r2", "c1", "ben"));
   expect(await ben.flush()).toEqual({ [typed.id]: "saved" });
   await until(() => ana.view().rows.r2.cells.c1 === "ben");
+});
+
+// Bug it catches: onAdmit remembered the last coworker frame by its number alone, and a new room
+// generation numbers frames from 1 again, so after a room was lost the tab stopped following a
+// coworker's moves and sorts until the numbers passed the old ones.
+test("onAdmit hears every coworker frame after the room starts a new generation", async () => {
+  const w = world();
+  const heard = [];
+  const ana = w.join("ana");
+  const ben = w.join("ben", { onAdmit: (doc, action) => heard.push(action.value) });
+  await Promise.all([ana.ready, ben.ready]);
+  for (const value of ["a1", "a2", "a3"]) await ana.submit(set("r1", "c1", value)).admitted;
+  await ana.flush();
+  await until(() => heard.includes("a3"));
+
+  w.host.loseRoom("doc");
+  await ana.submit(set("r2", "c1", "b1")).admitted;
+  await ana.flush();
+  await until(() => ben.view()?.rows.r2.cells.c1 === "b1");
+  for (const value of ["b2", "b3", "b4"]) await ana.submit(set("r2", "c1", value)).admitted;
+  await until(() => ben.view()?.rows.r2.cells.c1 === "b4");
+
+  expect(heard.filter((value) => value !== "b1")).toEqual(["a1", "a2", "a3", "b2", "b3", "b4"]);
 });
 
 // Bug it catches: flush waits out the idle pause (seconds by default) before it saves.

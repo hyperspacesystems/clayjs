@@ -72,6 +72,56 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+const NEW_TAB = '<table grid><colgroup><col data-id="cx" data-pos="V"></colgroup>\n<tbody>\n<tr data-id="rx" data-pos="V"><td n></td></tr>\n</tbody></table>';
+
+// Bug: each tab kept its own list, so undo on one tab skipped a newer edit on another tab.
+test("one undo list for the workbook: undo takes the newest edit on any tab and answers its tab", async () => {
+  const { grid, history } = await start();
+  grid("s1").set("B1", "1");
+  grid("s2").set("B1", "2");
+
+  expect(history.undo()).toEqual(expect.objectContaining({ ok: true, tab: "s2" }));
+  expect(grid("s2").get("B1")).toBeNull();
+  expect(grid("s1").get("B1")).toBe(1);
+  expect(history.undo()).toEqual(expect.objectContaining({ ok: true, tab: "s1" }));
+  expect(history.canUndo()).toBe(false);
+  expect(history.redo()).toEqual(expect.objectContaining({ ok: true, tab: "s1" }));
+  expect(grid("s1").get("B1")).toBe(1);
+});
+
+// Bug: tab changes were never recorded, so undo after adding a tab undid an older cell edit.
+test("adding a tab is one undo step that removes the tab, and redo puts it back", async () => {
+  const { grid, history } = await start();
+  grid("s1").set("B1", "1");
+  history.group("s1", () => grid("s1").dispatch({ v: 1, t: "insertSheet", sheet: { id: "s3", name: "New", pos: "t", html: NEW_TAB } }));
+
+  expect(history.undo()).toEqual(expect.objectContaining({ ok: true, tab: "s3" }));
+  expect(document.querySelector('section[data-id="s3"]')).toBeNull();
+  expect(grid("s1").get("B1")).toBe(1);
+  expect(history.redo()).toEqual(expect.objectContaining({ ok: true, tab: "s3" }));
+  expect(document.querySelector('section[data-id="s3"]')).not.toBeNull();
+});
+
+// Bug: undo of a tab insert deleted the tab with a coworker's later typing in it.
+test("undo of a tab insert a coworker typed into since keeps the tab", async () => {
+  const { grid, history, peer } = await start();
+  history.group("s1", () => grid("s1").dispatch({ v: 1, t: "insertSheet", sheet: { id: "s3", name: "New", pos: "t", html: NEW_TAB } }));
+  peer(() => grid("s3").set("A1", "ben's data"));
+
+  expect(history.undo()).toEqual({ ok: false, why: "changed" });
+  expect(grid("s3").get("A1")).toBe("ben's data");
+});
+
+// Bug: a deleted tab could not come back, because its own list went with it.
+test("undo of a tab delete brings the tab back with its cells", async () => {
+  const { grid, history } = await start();
+  grid("s1").dispatch({ v: 1, t: "deleteSheet", sheet: "s2" });
+  expect(document.querySelector('section[data-id="s2"]')).toBeNull();
+
+  expect(history.undo()).toEqual(expect.objectContaining({ ok: true, tab: "s2" }));
+  expect(grid("s2").get("A1")).toBe(6);
+});
+
 // Bug: undo and redo kept the wrong inverse, so a redo put back a later value or an earlier one.
 test("two commits undo one at a time back to the original and redo puts the first back", async () => {
   const { grid, history } = await start();
@@ -277,11 +327,11 @@ test("a sort undo restores the original order and redo sorts again, while a peer
 
   // A peer edit on frozen row 1 outside the sorted rows leaves undo allowed.
   peer(() => grid("s1").set("A1", "Items"));
-  expect(history.undo("s1")).toEqual({ ok: true, cells: [] });
+  expect(history.undo("s1")).toEqual({ ok: true, cells: [], tab: "s1" });
   expect(grid("s1").get("A1:A4")).toEqual([["Items"], [30], [10], [20]]);
   expect(rowIds()).toEqual([r1, r2, r3, r4]);
 
-  expect(history.redo("s1")).toEqual({ ok: true, cells: [] });
+  expect(history.redo("s1")).toEqual({ ok: true, cells: [], tab: "s1" });
   expect(rowIds()).toEqual([r1, r3, r4, r2]);
 
   // Peer moves one of the sorted rows without changing any cell's own content: undo must refuse.

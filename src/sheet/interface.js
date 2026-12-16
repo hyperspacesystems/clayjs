@@ -258,12 +258,18 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   // Enter after a run of Tab commits goes to the next row of the column the run started in, as in
   // Sheets: { tab, row, col } is the cell the last Tab moved to, startCol where the run began.
   let tabRun = null;
-  let tabChangeLast = false;
   // The cell being edited when someone else's change rewrote other cells of its row and of other
   // rows too (a range sort moves content between rows): the next commit there stops once so the
   // person can check the row. One coworker typing into another cell of the row does not count.
   let rowChangedUnder = null;
+  // The edit a coworker's save of the same cell was told about, so the notice shows once, and the
+  // editor's cell that a coworker's move or sort just carried, whose arrival is neither.
+  let overwriteNoticed = null;
+  let landed = null;
   let valuesNext = false;
+  // A cut leaves its cells in place, marked, until a paste moves them in one step.
+  let cutTicket = null;
+
   let activeDialog = null;
   let dialogTab = "";
   let liveMenu = null;
@@ -331,8 +337,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       return rawHistory.group(tab, fn);
     },
   };
-  const canUndo = (tab) => room()?.canUndo(tab) ?? history.canUndo(tab);
-  const canRedo = (tab) => room()?.canRedo(tab) ?? history.canRedo(tab);
+  const canUndo = () => room()?.canUndo() ?? history.canUndo();
+  const canRedo = () => room()?.canRedo() ?? history.canRedo();
   let conflictTargets = [];
   const isMac = () => /mac|iphone|ipad|ipod/i.test(String(platform ?? win.navigator?.platform ?? ""));
 
@@ -374,8 +380,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
 
   function runTabStep(fn) {
     try {
-      fn();
-      tabChangeLast = true;
+      withMine(() => history.group(sel?.tab ?? "", fn));
       chrome.hideNotice();
       return true;
     } catch (error) {
@@ -631,7 +636,15 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   function onForeignChange(tabId, event = null) {
     const editing = editor.editing ? editor.target : null;
     const cells = event?.cells ?? [];
-    if (editing && editing.tab === tabId && cells.some((cell) => cell.row === editing.row && cell.col !== editing.col) && cells.some((cell) => cell.row !== editing.row)) {
+    const followed = editing !== null && editing === landed;
+    if (followed) landed = null;
+    const seen = editedValue;
+    if (editing?.tab === tabId) editedValue = valueAt(editing);
+    if (!followed && editing && editing.tab === tabId && overwriteNoticed !== editing && editedValue !== seen && cells.some((cell) => cell.row === editing.row && cell.col === editing.col)) {
+      overwriteNoticed = editing;
+      chrome.showNotice("Someone else just changed this cell. Press Enter to replace their value, or Esc to keep it.");
+    }
+    if (!followed && editing && editing.tab === tabId && cells.some((cell) => cell.row === editing.row && cell.col !== editing.col) && cells.some((cell) => cell.row !== editing.row)) {
       rowChangedUnder = { ...editing };
     }
     if (room() && event) {
@@ -1065,6 +1078,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     getShownTab: () => tabs.activeId,
     showTab: (id) => tabs.show(id),
     onStateChange: () => {
+      trackEditor();
       syncUI();
       growEditor();
     },
@@ -1130,6 +1144,28 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     field.setSelectionRange(typed.length, typed.length + rest.length);
   });
 
+  // While the editor is open: its cell's value as last seen, so only a coworker's change of that
+  // value (not of its format) is told, and typing the cell does not hold yet counts as unsaved
+  // work, so closing the page warns and a hidden tab does not reload under it.
+  let editedValue = null;
+  let editorWork = null;
+  const valueAt = (point) => JSON.stringify(activeCellInfo(point)?.cell?.content ?? null);
+  function trackEditor() {
+    if (disposed || !editor.editing) {
+      editorWork?.changed();
+      editorWork?.dispose();
+      editorWork = null;
+      return;
+    }
+    if (editorWork) return;
+    editedValue = valueAt(editor.target);
+    editorWork = win.clay?.registerUnsavedState?.({
+      id: "sheet:editor",
+      isPending: () => editor.editing && editor.buffer !== (activeCellInfo(editor.target)?.input ?? ""),
+    }) ?? { changed() {}, dispose() {} };
+    editorWork.changed();
+  }
+
   function syncToolbar(selView) {
     const selGrid = gridOf(tabTable(workbook, sel.tab));
     const canEdit = !editor.editing && Boolean(selGrid);
@@ -1150,8 +1186,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       mState.isSingleMerge ? "Unmerge cells" : "Merge cells",
     );
 
-    chrome.registerCommand("undo", canEdit && canUndo(sel.tab) ? () => replayStep("undo") : null);
-    chrome.registerCommand("redo", canEdit && canRedo(sel.tab) ? () => replayStep("redo") : null);
+    chrome.registerCommand("undo", canEdit && canUndo() ? () => replayStep("undo") : null);
+    chrome.registerCommand("redo", canEdit && canRedo() ? () => replayStep("redo") : null);
     for (const id of LAZY_TOOLBAR_IDS) {
       const ok = canEdit && (id !== "merge" || mState.canAct);
       chrome.registerCommand(id, ok ? () => runLazy(cmdTool, (b) => ensureCommands(b).actions.runToolbarCommand(id)) : null);
@@ -1306,6 +1342,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       conflicts: resolveConflictBoxes(),
       shownTab: shownId,
       fillPreviewBox: fillDrag?.tab === shownId ? fillDrag.targetBox : null,
+      cutBox: cutBoxOn(shownId, table),
       linkUrl,
       touch: isTouch(),
       filterButtons,
@@ -1531,17 +1568,27 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     };
   }
 
+  const tabIds = () => tabs.list().map((tab) => tab.id).join("\u0000");
+
+  // A step that added or removed a tab rebuilds the tab strip; then the step's own tab is shown, so
+  // the person sees what undo changed.
+  function showStepTab(tabId, tabsBefore) {
+    if (tabIds() !== tabsBefore) restart();
+    if (!tabId || tabId === sel.tab || !tabs.list().some((tab) => tab.id === tabId)) return;
+    closeTransient();
+    tabs.show(tabId);
+    sel = createSelection(viewOf(tabId), tabId);
+    writeSelection(storage, path, sel);
+  }
+
   function replayStep(kind) {
-    if (kind === "undo" && tabChangeLast) {
-      tabChangeLast = false;
-      chrome.showNotice("Tab changes can't be undone. Undo again to undo your last edit on this tab.");
-      return;
-    }
+    const tabsBefore = tabIds();
     const live = room();
     if (live) {
-      const res = kind === "undo" ? live.undo(sel.tab) : live.redo(sel.tab);
+      const res = kind === "undo" ? live.undo() : live.redo();
       if (res.ok) {
         if (!res.skipped?.length) chrome.hideNotice();
+        showStepTab(res.tab, tabsBefore);
         const coords = [];
         for (const target of res.targets ?? []) {
           const box = resolveTarget(target);
@@ -1558,7 +1605,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     }
     let res;
     try {
-      res = kind === "undo" ? history.undo(sel.tab) : history.redo(sel.tab);
+      res = kind === "undo" ? history.undo() : history.redo();
     } catch (error) {
       if (error?.name !== "GridRefused") throw error;
       chrome.showNotice(error.message || "That step could not be applied.");
@@ -1572,6 +1619,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     }
     if (!res.ok) return;
     chrome.hideNotice();
+    showStepTab(res.tab, tabsBefore);
     const table = tabTable(workbook, sel.tab);
     const coords = [];
     for (const { row, col } of res.cells) {
@@ -1593,10 +1641,64 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (view.rows.length === 0 || view.cols.length === 0) return null;
     const box = selectionBox(view, sel);
     if (!box) return null;
+    if (cutTicket) {
+      cutTicket = null;
+      syncUI();
+    }
     const filtered = filteredRows(tabTable(workbook, sel.tab));
     const skipRows = new Set();
     for (let r = box.top; r <= box.bottom; r++) if (filtered.has(view.rows[r])) skipRows.add(r);
-    return { grid, box, skipRows, parts: copyParts(grid, box, a1, { cut, skipRows }) };
+    const stamp = cut ? `${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 10)}` : null;
+    const ticket = stamp
+      ? { tab: sel.tab, rows: view.rows.filter((_, r) => r >= box.top && r <= box.bottom && !skipRows.has(r)), cols: view.cols.slice(box.left, box.right + 1), stamp }
+      : null;
+    return { grid, box, skipRows, ticket, parts: copyParts(grid, box, a1, { cut: stamp ?? cut, skipRows }) };
+  }
+
+  // After the clipboard holds the cut, its cells wait, marked, for the paste that moves them.
+  function finishCut(copied) {
+    cutTicket = copied.ticket;
+    syncUI();
+  }
+
+  function cutBoxOn(tabId, table) {
+    if (!cutTicket || cutTicket.tab !== tabId || !table) return null;
+    const view = viewOf(tabId);
+    const rs = cutTicket.rows.map((id) => view.rows.indexOf(id)).filter((r) => r >= 0);
+    const cs = cutTicket.cols.map((id) => view.cols.indexOf(id)).filter((c) => c >= 0);
+    if (rs.length === 0 || cs.length === 0) return null;
+    return tableMetrics(table, windowOf(table)).spanBox(Math.min(...rs), Math.min(...cs), Math.max(...rs), Math.max(...cs));
+  }
+
+  // The paste of the waiting cut is one move: the cells go with their formats, and formulas that
+  // pointed at them follow. A sheet too small for the block grows first, in the same undo step.
+  function pasteCut(ticket, view, box) {
+    const from = viewOf(ticket.tab);
+    if (ticket.rows.some((id) => !from.rows.includes(id)) || ticket.cols.some((id) => !from.cols.includes(id))) {
+      chrome.showNotice("The cells you cut have changed. Copy them again.");
+      syncUI();
+      return false;
+    }
+    const grid = gridOf(tabTable(workbook, sel.tab));
+    const tab = sel.tab;
+    let to = null;
+    const ok = writeGrid(() =>
+      history.group(tab, () => {
+        const short = box.top + ticket.rows.length - view.rows.length;
+        if (short > 0) grid.insertRows(view.rows.length + 1, short);
+        const narrow = box.left + ticket.cols.length - view.cols.length;
+        if (narrow > 0) grid.insertCols(colName(view.cols.length), narrow);
+        const now = viewOf(tab);
+        to = { sheet: tab, rows: now.rows.slice(box.top, box.top + ticket.rows.length), cols: now.cols.slice(box.left, box.left + ticket.cols.length) };
+        grid.dispatch({ v: 1, t: "move", sheet: ticket.tab, rows: ticket.rows, cols: ticket.cols, to });
+      }),
+    );
+    if (!ok) {
+      syncUI();
+      return false;
+    }
+    applyMove({ tab, anchor: { row: to.rows[0], col: to.cols[0] }, focus: { row: to.rows.at(-1), col: to.cols.at(-1) } });
+    return true;
   }
 
   async function runClipboard(kind, { touch = false } = {}) {
@@ -1646,7 +1748,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     } catch {
       return refuse();
     }
-    if (kind === "cut" && !disposed && sel === before) clearSelectedCells();
+    if (kind === "cut" && !disposed && sel === before) finishCut(copied);
   }
 
   function onCopy(event) {
@@ -1673,7 +1775,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     event.preventDefault();
     event.clipboardData.setData("text/plain", copied.parts.text);
     event.clipboardData.setData("text/html", copied.parts.html);
-    clearSelectedCells();
+    finishCut(copied);
   }
 
   function onBeforeClipboard(event) {
@@ -1695,7 +1797,13 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       box.bottom === box.active.r + box.active.rows - 1 &&
       box.right === box.active.c + box.active.cols - 1;
     const [selRows, selCols] = singleMerge ? [1, 1] : [box.bottom - box.top + 1, box.right - box.left + 1];
-    const parsed = pasteBlock(html, { r: box.top, c: box.left }, { valuesOnly, transpose, formatOnly });
+    let parsed = pasteBlock(html, { r: box.top, c: box.left }, { valuesOnly, transpose, formatOnly });
+    if (parsed?.stamp) {
+      const ticket = parsed.stamp === cutTicket?.stamp ? cutTicket : null;
+      cutTicket = null;
+      if (ticket && !valuesOnly && !transpose && !formatOnly) return pasteCut(ticket, view, box);
+      parsed = pasteBlock(html, { r: box.top, c: box.left }, { valuesOnly, transpose, formatOnly, asCopy: true });
+    }
     const uncovered = (write) =>
       write.map((line, i) => line.map((item, j) => (view.cell(box.top + i, box.left + j)?.covered ? undefined : item)));
 
@@ -1852,6 +1960,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
 
     if (!editor.editing) {
       const plainKey = !event.ctrlKey && !event.metaKey && !event.altKey;
+      if (cutTicket && event.key === "Escape" && plainKey) {
+        event.preventDefault();
+        cutTicket = null;
+        syncUI({ announce: false });
+        return;
+      }
       if (chartDrag && event.key === "Escape" && plainKey) {
         event.preventDefault();
         chartDrag = null;
@@ -2660,7 +2774,6 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         grid.on("change", (event) => {
           if (disposed) return;
           if (mine) {
-            tabChangeLast = false;
             if (!room()) history.record(tab.id, event);
           } else if (event.source !== "derived") {
             onForeignChange(tab.id, event);
@@ -2816,6 +2929,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   function dispose() {
     if (disposed) return;
     disposed = true;
+    editorWork?.dispose();
+    editorWork = null;
     cancelLongPress();
     fillDrag = null;
     chartDrag = null;
@@ -2936,6 +3051,30 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     syncUI({ announce: false });
   }
 
+  // A coworker's move or range sort is about to reach this tab: the open editor's cell and the
+  // selection go where their content lands. A waiting cut whose cells moved ends.
+  function follow(land) {
+    const at = (tab, { row, col }) => land({ sheet: tab, row, col });
+    const same = (a, tab, b) => a.sheet === tab && a.row === b.row && a.col === b.col;
+    const t = editor.editing ? editor.target : null;
+    if (t) {
+      const next = at(t.tab, t);
+      if (!same(next, t.tab, t)) {
+        editor.retarget({ tab: next.sheet, row: next.row, col: next.col });
+        landed = editor.target;
+      }
+    }
+    if (sel) {
+      const anchor = at(sel.tab, sel.anchor);
+      const focus = at(sel.tab, sel.focus);
+      if (anchor.sheet === sel.tab && focus.sheet === sel.tab && !(same(anchor, sel.tab, sel.anchor) && same(focus, sel.tab, sel.focus))) {
+        sel = { ...sel, anchor: { row: anchor.row, col: anchor.col }, focus: { row: focus.row, col: focus.col } };
+        writeSelection(storage, path, sel);
+      }
+    }
+    if (cutTicket && cutTicket.rows.some((row) => cutTicket.cols.some((col) => !same(at(cutTicket.tab, { row, col }), cutTicket.tab, { row, col })))) cutTicket = null;
+  }
+
   return {
     workbook,
     chrome,
@@ -2956,6 +3095,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     hideNotice: () => chrome.hideNotice(),
     reveal,
     setConflicts,
+    follow,
     restart,
     dispose,
   };
@@ -3010,6 +3150,9 @@ export function startInterface({
     setConflicts(targets) {
       const first = instances.values().next().value;
       first?.setConflicts(targets);
+    },
+    follow(land) {
+      for (const inst of instances.values()) inst.follow(land);
     },
     restart() {
       mountMissing();

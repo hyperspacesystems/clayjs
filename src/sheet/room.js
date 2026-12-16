@@ -1,16 +1,20 @@
 import { findRegion, spliceRegion } from "../live-room/region.js";
 import { savedPage } from "../live-room/browser.js";
 
-// A sort inside some columns moves contents between rows that stay put, so its undo writes each
-// cell back by position: it is undone whole or not at all, or a coworker's later edit would stay
-// on a row that now holds another record.
-const cellSort = (action) => (action?.t === "batch" ? action.actions.some(cellSort) : action?.t === "sort" && action.cols !== null);
-
 const UNDO_LIMIT = 200;
 const UNDO_MAX_BYTES = 64 * 1024 * 1024;
 const UNDO_CAP_NOTICE = "Undo history is full, so your oldest steps were cleared. Recent changes still undo.";
 const TOO_LARGE_NOTICE = "That change is too large to share.";
 const TAB_ACTIONS = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet"]);
+// The codec refuses these inside a `batch`, so a command's group sends each as its own submission.
+const ALONE = new Set(["rules", "move", "sort", ...TAB_ACTIONS]);
+const TAB_GONE_NOTICE = "That tab was deleted by someone else.";
+const CUT_CHANGED_NOTICE = "The cells you cut have changed. Copy them again.";
+
+// The tab an action names: a tab insert carries the whole tab, every other action its id.
+const sheetOf = (action) => (action?.t === "batch" ? sheetOf(action.actions[0]) : typeof action?.sheet === "string" ? action.sheet : (action?.sheet?.id ?? null));
+// A revert that undoes a tab action or a move can change other tabs than its entry's.
+const wide = (revert) => TAB_ACTIONS.has(revert?.step?.action?.t) || revert?.step?.action?.t === "move";
 
 const isCodecMismatchError = (error) => {
   const msg = typeof error === "string" ? error : error?.message ?? "";
@@ -41,6 +45,7 @@ export function createRoomBinding(
     onLeave = () => {},
     reveal: revealTarget = null,
     setConflicts: paintConflicts = null,
+    onLanding = null,
     maxBytes = UNDO_MAX_BYTES,
     quietMs = 2000,
     win = window,
@@ -56,7 +61,7 @@ export function createRoomBinding(
   let capNoticed = false;
   let activeGroup = null;                // { tab, before, actions } while inside `group(tab, fn)`
   const queue = [];                      // edits made before the room was ready
-  const stacks = new Map();              // tab id -> { done: [{ steps, bytes }], undone: [{ steps, bytes }], bytes }
+  const stack = { done: [], undone: [], bytes: 0 }; // one list for the workbook: entries { tab, steps, bytes }
   let committed = initialInner(book);    // the region inner bytes of the newest file this tab knows
 
   function hasUnsaved() {
@@ -84,8 +89,9 @@ export function createRoomBinding(
     reconcile,
     undo,
     redo,
-    canUndo: (tab) => (stacks.get(tab)?.done.length ?? 0) > 0,
-    canRedo: (tab) => (stacks.get(tab)?.undone.length ?? 0) > 0,
+    canUndo: () => stack.done.length > 0,
+    canRedo: () => stack.undone.length > 0,
+    admitting,
     quietCheck,
     reveal: (target) => (typeof revealTarget === "function" ? revealTarget(target) : false),
     setConflicts: (targets) => paintConflicts?.(targets),
@@ -93,6 +99,15 @@ export function createRoomBinding(
     stop,
   };
   return binding;
+
+  // The room client's onAdmit: a coworker's move or range sort is about to reach this tab, so the
+  // page moves what it points at (the open editor's cell, the selection, a waiting cut) to where
+  // that content lands. Every other action leaves cells where they are.
+  function admitting(doc, action) {
+    if (!onLanding || typeof codec.landing !== "function") return;
+    if (action?.t !== "move" && !(action?.t === "sort" && action.cols !== null)) return;
+    onLanding((cell) => codec.landing(doc, action, cell));
+  }
 
   function committedInner() {
     const fromRoom = room?.committed?.();
@@ -151,7 +166,7 @@ export function createRoomBinding(
 
   // Submits one bound action (plain or batched) against `before`. When `collect` is provided (from
   // `flushGroup`), the guarded revert is appended there so one command stays one undo step; else
-  // it is pushed onto the tab's undo stack directly.
+  // it is pushed onto the workbook's undo list directly. A tab action's entry names the tab it changed.
   function sendAction(action, before, tabId, collect = null) {
     if (!ready) {
       queue.push({ action, tab: tabId });
@@ -166,29 +181,28 @@ export function createRoomBinding(
       throw gridRefused(TOO_LARGE_NOTICE);
     }
     unsavedHandle?.changed();
-    const targetTab = tabId ?? action.sheet ?? (action.t === "batch" ? action.actions[0]?.sheet : null);
-    if (probe?.inverse && targetTab && !TAB_ACTIONS.has(action.t)) {
-      const stepItem = { revert: { ...probe.inverse, of: handle.id }, of: handle.id, ...(cellSort(action) ? { whole: true } : {}) };
+    const targetTab = TAB_ACTIONS.has(action.t) ? sheetOf(action) : (tabId ?? sheetOf(action));
+    if (probe?.inverse && targetTab) {
+      const stepItem = { revert: { ...probe.inverse, of: handle.id }, of: handle.id };
       handle.admitted?.then?.(() => {
         if (handle.inverse) {
           stepItem.revert = { ...handle.inverse, of: handle.id };
-          recomputeStackBytes(targetTab);
+          recomputeStackBytes();
         }
       });
       if (collect) {
-        collect.push({ tab: targetTab, step: stepItem, handle });
+        collect.push({ tab: targetTab, step: stepItem, handle, action, named: TAB_ACTIONS.has(action.t) });
       } else {
         push(targetTab, [stepItem]);
-        handle.durable?.then?.((state) => {
-          if (state === "refused" || state === "dropped") dropEntry(targetTab, handle.id);
-        });
+        whenRefused(handle, action);
       }
     }
     return true;
   }
 
-  // Flushes collected actions from `group(tab, fn)` into one room batch (keeping `rules` separate,
-  // because sapjs forbids `rules` inside a `batch`) and one compound undo entry.
+  // Flushes collected actions from `group(tab, fn)` into room submissions and one compound undo
+  // entry. `rules`, tab actions, moves and sorts each go alone, in order, because sapjs refuses them
+  // inside a `batch`; the other actions between them fold into batches.
   function flushGroup(bucket) {
     if (bucket.actions.length === 0) return;
     const chunks = [];
@@ -199,12 +213,12 @@ export function createRoomBinding(
       pending = [];
     };
     for (const one of bucket.actions) {
-      if (one.t === "rules" || TAB_ACTIONS.has(one.t)) {
+      if (ALONE.has(one.t)) {
         pushPending();
         chunks.push(one);
       } else if (one.t === "batch") {
         for (const inner of one.actions) {
-          if (inner.t === "rules" || TAB_ACTIONS.has(inner.t)) {
+          if (ALONE.has(inner.t)) {
             pushPending();
             chunks.push(inner);
           } else pending.push(inner);
@@ -223,14 +237,10 @@ export function createRoomBinding(
       }
     } finally {
       if (collected.length > 0) {
-        const targetTab = bucket.tab ?? collected[0].tab;
+        const targetTab = collected.findLast((one) => one.named)?.tab ?? bucket.tab ?? collected[0].tab;
         const steps = collected.map((one) => one.step).reverse();
         push(targetTab, steps);
-        for (const one of collected) {
-          one.handle.durable?.then?.((state) => {
-            if (state === "refused" || state === "dropped") dropEntry(targetTab, one.step.of);
-          });
-        }
+        for (const one of collected) whenRefused(one.handle, one.action);
       }
     }
   }
@@ -279,16 +289,7 @@ export function createRoomBinding(
     return JSON.stringify(steps).length * 2;
   }
 
-  function stackOf(tab) {
-    let stack = stacks.get(tab);
-    if (!stack) {
-      stack = { done: [], undone: [], bytes: 0 };
-      stacks.set(tab, stack);
-    }
-    return stack;
-  }
-
-  function trimStack(stack) {
+  function trimStack() {
     let droppedForCap = false;
     while (stack.done.length > UNDO_LIMIT) {
       const old = stack.done.shift();
@@ -311,33 +312,24 @@ export function createRoomBinding(
   }
 
   function push(tab, steps) {
-    const stack = stackOf(tab);
     for (const item of stack.undone) stack.bytes -= item.bytes;
     stack.undone.length = 0;
-    const item = { steps, bytes: entryBytes(steps) };
+    const item = { tab, steps, bytes: entryBytes(steps) };
     stack.done.push(item);
     stack.bytes += item.bytes;
-    trimStack(stack);
+    trimStack();
   }
 
-  function recomputeStackBytes(tab) {
-    const stack = stacks.get(tab);
-    if (!stack) return;
+  function recomputeStackBytes() {
     let total = 0;
-    for (const item of stack.done) {
-      item.bytes = entryBytes(item.steps);
-      total += item.bytes;
-    }
-    for (const item of stack.undone) {
+    for (const item of [...stack.done, ...stack.undone]) {
       item.bytes = entryBytes(item.steps);
       total += item.bytes;
     }
     stack.bytes = total;
   }
 
-  function dropEntry(tab, id) {
-    const stack = stacks.get(tab);
-    if (!stack) return;
+  function dropEntry(id) {
     for (const list of [stack.done, stack.undone]) {
       const at = list.findIndex((item) => item.steps.some((s) => s.of === id));
       if (at >= 0) {
@@ -347,73 +339,105 @@ export function createRoomBinding(
     }
   }
 
+  // An action the room refused never happened, so its undo entry goes. A cut's paste the room
+  // refused (a coworker deleted one of its rows at the same moment) says so: its cells stay put.
+  function whenRefused(handle, action) {
+    handle.durable?.then?.((state) => {
+      if (state !== "refused" && state !== "dropped") return;
+      dropEntry(handle.id);
+      if (action?.t === "move") notice(CUT_CHANGED_NOTICE);
+    });
+  }
+
   // Undo is the guarded revert: a target a coworker changed since is skipped, never overwritten.
-  function undo(tab) {
-    return step(tab, "done", "undone");
+  // Both answer the tab the page shows: the entry's tab, or for a cut and paste the tab its cells land on.
+  function undo() {
+    return step("done", "undone");
   }
-  function redo(tab) {
-    return step(tab, "undone", "done");
+  function redo() {
+    return step("undone", "done");
   }
-  function step(tab, from, to) {
-    const stack = stacks.get(tab);
-    const popped = stack?.[from].pop();
+  function step(from, to) {
+    const popped = stack[from].pop();
     if (!popped) return { ok: false, why: "empty" };
     stack.bytes -= popped.bytes;
+    const tab = popped.tab;
     const verb = from === "done" ? "undo" : "redo";
     const past = from === "done" ? "Undid" : "Redid";
     const initialView = room.view();
+    const bringsBack = popped.steps.some((part) => part.revert?.step?.action?.t === "insertSheet" && part.revert.step.action.sheet?.id === tab);
+    if (!initialView.tabs.some((one) => one.id === tab) && !bringsBack) {
+      notice(TAB_GONE_NOTICE);
+      return { ok: false, why: "gone", tab };
+    }
     const skippedAll = [];
     const nextSteps = [];
     const targets = [];
     let lastAction = null;
+    let shown = tab;
     let appliedAny = false;
     let tooLarge = false;
+    let rest = [];
+    const snapshot = (doc, revert) => (wide(revert) ? codec.write({ tabs: doc.tabs }, {}) : tabSnapshot(codec, doc, tab));
 
-    for (const part of popped.steps) {
+    for (const [at, part] of popped.steps.entries()) {
       const view = room.view();
       const revert = part.revert;
       lastAction = revert;
-      const beforeBytes = tabSnapshot(codec, view, tab);
+      // A step takes a tab, row or column away only while it holds what the step left: typing a
+      // coworker did in it since keeps it, named like any cell a coworker changed.
+      const typedSince = codec.removes(revert).length > 0 ? codec.unseen(view, revert, null) : [];
+      if (typedSince.length > 0) {
+        skippedAll.push(...typedSince.map(([target]) => target));
+        continue;
+      }
+      const beforeBytes = snapshot(view, revert);
       const probeDoc = JSON.parse(JSON.stringify(view));
       const probe = codec.apply(probeDoc, revert);
       if (probe.skipped?.length) skippedAll.push(...probe.skipped);
-      if (part.whole && probe.skipped?.length) continue;
       const changedTab =
         probe.out === "applied" &&
         probe.inverse &&
         probe.inverse.step !== null &&
-        tabSnapshot(codec, probeDoc, tab) !== beforeBytes;
+        snapshot(probeDoc, revert) !== beforeBytes;
       if (!changedTab) continue;
       const handle = room.submit(revert);
       if (!handle) {
         tooLarge = true;
+        rest = popped.steps.slice(at);
         break;
       }
       appliedAny = true;
+      if (revert.step?.action?.t === "move") shown = revert.step.action.to.sheet;
       unsavedHandle?.changed();
       const stepTargets = codec.targets?.(probe.inverse, probeDoc) ?? codec.targets?.(revert, view) ?? [];
       for (const t of stepTargets) if (!targets.includes(t)) targets.push(t);
-      const nextStep = { revert: { ...probe.inverse, of: handle.id }, of: handle.id, ...(part.whole ? { whole: true } : {}) };
+      const nextStep = { revert: { ...probe.inverse, of: handle.id }, of: handle.id };
       nextSteps.push(nextStep);
-      handle.durable?.then?.((state) => {
-        if (state === "refused" || state === "dropped") dropEntry(tab, handle.id);
-      });
+      whenRefused(handle, revert);
     }
 
     if (tooLarge && !appliedAny) {
+      stack[from].push(popped);
+      stack.bytes += popped.bytes;
       notice(TOO_LARGE_NOTICE);
-      return { ok: false, why: "too_large" };
+      return { ok: false, why: "too_large", tab };
     }
     if (!appliedAny) {
       const who = labels(initialView, skippedAll, lastAction);
       notice(who ? `Can't ${verb}: ${who} changed after your edit.` : `Can't ${verb}: this sheet changed after your edit.`);
-      return { ok: false, why: "changed", skipped: skippedAll };
+      return { ok: false, why: "changed", skipped: skippedAll, tab };
     }
-    const next = { steps: nextSteps.reverse(), bytes: 0 };
+    const next = { tab, steps: nextSteps.reverse(), bytes: 0 };
     next.bytes = entryBytes(next.steps);
     stack[to].push(next);
     stack.bytes += next.bytes;
-    trimStack(stack);
+    if (rest.length > 0) {
+      const kept = { tab, steps: rest, bytes: entryBytes(rest) };
+      stack[from].push(kept);
+      stack.bytes += kept.bytes;
+    }
+    trimStack();
     if (tooLarge) {
       notice(TOO_LARGE_NOTICE);
     } else if (skippedAll.length) {
@@ -421,7 +445,7 @@ export function createRoomBinding(
       notice(who ? `${past} your edit, leaving ${who} as changed since.` : `${past} the parts nobody else changed.`);
     }
     reconcile(room.view());
-    return { ok: true, skipped: skippedAll, targets };
+    return { ok: true, skipped: skippedAll, targets, tab: shown };
   }
 
   // Names for skipped targets, as the codec names them, else clean sheet/row/column names.

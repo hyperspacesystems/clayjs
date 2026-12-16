@@ -260,7 +260,7 @@ export function createOrderedRooms({ codecs, limits = REAL_LIMITS, now = Date.no
       byConn.set(conn, slot);
       (slot.conns ??= new Map()).set(conn, clientId);
       rejoin(room, clientId);
-      return { gen: room.gen, base: { ...room.base }, tail: retained(room) };
+      return { gen: room.gen, base: { ...room.base }, tail: retained(room), version: codecs[slot.codec].version };
     },
 
     frame(room, clientId, frame) {

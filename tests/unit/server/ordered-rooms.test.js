@@ -49,7 +49,7 @@ test("a session: the host establishes, opens after its write, admits frames and 
   expect(rooms.get("doc")).toBe(room);
   const ana = rooms.attach(room, "ana", "conn-ana");
   rooms.attach(room, "ben", "conn-ben");
-  expect(ana).toEqual({ gen: room.gen, base: room.base, tail: [] });
+  expect(ana).toEqual({ gen: room.gen, base: room.base, tail: [], version: 1 });
   const sent = rooms.frame(room, "ben", request(room, "ben", 1, set("r1", "c1", "ben")));
   expect(sent.answer).toBe("ok");
   expect(sent.send).toEqual([expect.objectContaining({ k: "act", seq: 1, c: "ben" })]);

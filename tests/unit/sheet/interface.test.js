@@ -595,8 +595,9 @@ test("a paste in edit mode does nothing to the Grid", async () => {
   ui.dispose();
 });
 
-// Bug: cut copied nothing, or its clear was not one undoable action.
-test("cut leaves the copied text on the clipboard, empties the cells and one undo brings them back", async () => {
+// Bug: cut emptied the cells at once, so a cut never pasted lost them, and its paste wrote copies
+// that no formula followed.
+test("cut marks the cells and leaves them, the paste moves them in one step, and one undo puts them back", async () => {
   const { Sap, ui, inst } = await start(SLICE_BOOK());
   const textarea = inst.editor.textarea;
   const grid = Sap.grid(tableOf("s1"));
@@ -607,13 +608,89 @@ test("cut leaves the copied text on the clipboard, empties the cells and one und
 
   expect(cut.defaultPrevented).toBe(true);
   expect(cut.clipboardData.getData("text/plain")).toContain("3");
+  expect(grid.get("B2")).toBe(3);
+  expect(inst.overlays.cutMark.hidden).toBe(false);
+
+  moveToE5(textarea);
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": cut.clipboardData.getData("text/html"), "text/plain": cut.clipboardData.getData("text/plain") }));
   expect(grid.cell("B2").content).toBeNull();
   expect(grid.cell("C3").content).toBeNull();
+  expect(grid.get("E5:F6")).toEqual([
+    [3, 4],
+    [5, 10],
+  ]);
+  expect(grid.input("F6")).toBe("=E6*2");
+  expect(inst.overlays.cutMark.hidden).toBe(true);
 
   press(textarea, "z", { metaKey: true });
   expect(grid.get("B2")).toBe(3);
   expect(grid.input("C3")).toBe("=B3*2");
+  expect(grid.cell("E5").content).toBeNull();
 
+  ui.dispose();
+});
+
+// Bug: undo of a cut pasted on another tab stayed on that tab while the cells went back to the
+// first tab, out of sight.
+test("undo of a cut pasted on another tab shows the cells back on their tab, and redo shows them where they went", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  press(textarea, "ArrowDown");
+  press(textarea, "ArrowRight", { shiftKey: true });
+  const cut = clipEvent("cut");
+  textarea.dispatchEvent(cut);
+  inst.chrome.bottomShadow.querySelector('[data-tab-id="s2"]').click();
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": cut.clipboardData.getData("text/html"), "text/plain": cut.clipboardData.getData("text/plain") }));
+  expect(Sap.grid(tableOf("s2")).get("A1:B1")).toEqual([[4, 8]]);
+
+  press(textarea, "z", { metaKey: true });
+  expect(Sap.grid(tableOf("s1")).get("A2:B2")).toEqual([[4, 8]]);
+  expect(inst.tabs.activeId).toBe("s1");
+  expect(inst.selection).toEqual({ tab: "s1", anchor: { row: "r2", col: "c1" }, focus: { row: "r2", col: "c2" } });
+
+  press(textarea, "z", { metaKey: true, shiftKey: true });
+  expect(inst.tabs.activeId).toBe("s2");
+  expect(inst.selection).toEqual({ tab: "s2", anchor: { row: "r1", col: "c1" }, focus: { row: "r1", col: "c2" } });
+
+  ui.dispose();
+});
+
+// Bug: a cut stayed armed after Escape, so a later paste emptied cells the person meant to keep.
+test("Escape ends the cut mark, and a later paste of that cut is a copy that leaves the cells", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  selectB2ToC3(textarea);
+  const cut = clipEvent("cut");
+  textarea.dispatchEvent(cut);
+  press(textarea, "Escape");
+  expect(inst.overlays.cutMark.hidden).toBe(true);
+
+  moveToE5(textarea);
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": cut.clipboardData.getData("text/html"), "text/plain": cut.clipboardData.getData("text/plain") }));
+  expect(grid.get("B2")).toBe(3);
+  expect(grid.input("C3")).toBe("=B3*2");
+  expect(grid.get("E5")).toBe(3);
+  expect(grid.input("F6")).toBe("=E6*2");
+
+  ui.dispose();
+});
+
+// Bug: a cut and paste moved the values but left the block's checkboxes on the cells it left.
+test("a cut and paste carries the checkboxes inside the block to where it lands", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  grid.dispatch({ v: 1, t: "rules", sheet: "s1", set: [{ id: "k_cb", pos: "V", kind: "check", range: "B2:C3" }], remove: [] });
+  expect(grid.rules().find((rule) => rule.id === "k_cb")?.range).toBe("B2:C3");
+
+  selectB2ToC3(textarea);
+  const cut = clipEvent("cut");
+  textarea.dispatchEvent(cut);
+  moveToE5(textarea);
+  textarea.dispatchEvent(clipEvent("paste", { "text/html": cut.clipboardData.getData("text/html"), "text/plain": cut.clipboardData.getData("text/plain") }));
+
+  expect(grid.rules().find((rule) => rule.id === "k_cb")?.range).toBe("E5:F6");
   ui.dispose();
 });
 
@@ -790,7 +867,7 @@ test("cut then paste keeps the formula's references", async () => {
   const cut = clipEvent("cut");
   textarea.dispatchEvent(cut);
   expect(cut.clipboardData.getData("text/html")).toContain("data-sheet-cut");
-  expect(grid.cell("C3").content).toBeNull();
+  expect(grid.input("C3")).toBe("=B3*2");
 
   for (let i = 0; i < 3; i++) press(textarea, "ArrowRight");
   for (let i = 0; i < 3; i++) press(textarea, "ArrowDown");
@@ -801,6 +878,7 @@ test("cut then paste keeps the formula's references", async () => {
 
   expect(grid.input("F6")).toBe("=B3*2");
   expect(grid.get("F6")).toBe(10);
+  expect(grid.cell("C3").content).toBeNull();
 
   ui.dispose();
 });
@@ -1070,9 +1148,13 @@ test("slice: format B2:C3 bold, currency, outer border and merge, insert row abo
   tabBtns()[0].click();
   expect(inst.tabs.activeId).toBe("s1");
 
-  // A tab change cannot be undone yet, so the first Ctrl+Z says so and leaves the sheet alone.
+  // Ctrl+Z walks back the tab steps first, each shown on its own tab: the rename, then the add.
   press(textarea, "z", { metaKey: true });
-  expect(inst.chrome.noticeBar.textContent).toContain("Tab changes can't be undone.");
+  expect(inst.tabs.activeId).toBe(addedId);
+  expect(tabBtns().map((b) => b.textContent)).toEqual(["Budget", "Sheet 1"]);
+  press(textarea, "z", { metaKey: true });
+  expect(tabBtns().map((b) => b.textContent)).toEqual(["Budget"]);
+  expect(inst.tabs.activeId).toBe("s1");
   expect(tableOf("s1").querySelector('col[data-id="c2"]').getAttribute("style")).toBe("width:160px");
 
   // 1) Undo column B width drag
@@ -1106,7 +1188,7 @@ test("slice: format B2:C3 bold, currency, outer border and merge, insert row abo
   // 6) Undo bold
   press(textarea, "z", { metaKey: true });
   expect(grid().cell("B2").style).toBeNull();
-  expect(tabBtns().map((b) => b.textContent)).toEqual(["Budget", "Notes"]);
+  expect(tabBtns().map((b) => b.textContent)).toEqual(["Budget"]);
 
   ui.dispose();
 });
@@ -1862,13 +1944,10 @@ test("c8b slice: drag fill B2:B3 to B6, double-click fill C2 formulas, find '4',
     window.URL.revokeObjectURL = prevRevokeObj;
   }
 
-  // Each write (CSV import on Inventory, autofill C3:C6 on Budget, drag fill B4:B6 on Budget) is one undo step.
+  // Each write (CSV import into the new Inventory tab, autofill C3:C6 on Budget, drag fill B4:B6 on Budget) is one undo step.
   press(textarea, "z", { metaKey: true });
-  expect(invGrid().get("A1:B3")).toEqual([
-    [null, null],
-    [null, null],
-    [null, null],
-  ]);
+  expect(tabLabels(inst)).toEqual(["Budget"]);
+  expect(tableOf(invId)).toBeNull();
 
   inst.chrome.bottomShadow.querySelector('[data-tab-id="s1"]').click();
   press(textarea, "z", { metaKey: true });
@@ -5362,8 +5441,34 @@ test("a page sort command runs instead of the built-in sort menu", async () => {
   ui.dispose();
 });
 
-// Bug: Cmd+Z right after a tab change silently undid an older cell edit on the tab.
-test("Cmd+Z right after a tab rename says tab changes cannot be undone, and the next Cmd+Z undoes the edit", async () => {
+// Bug: typing in an open editor was not unsaved work, so a hidden tab reloaded for a code change
+// (code-notice) and closed the editor with the typing in it, and closing the page did not warn.
+test("an open editor whose text differs from its cell is unsaved work until Enter or Escape", async () => {
+  const { ui, inst } = await start();
+  const { hasUnsavedState } = await import("../../../src/lib/unsaved-state.js");
+  const textarea = inst.editor.textarea;
+
+  press(textarea, "Enter");
+  expect(inst.editor.editing).toBe(true);
+  expect(hasUnsavedState()).toBe(false);
+  press(textarea, "Escape");
+
+  typeInto(textarea, "12");
+  expect(hasUnsavedState()).toBe(true);
+  press(textarea, "Escape");
+  expect(inst.editor.editing).toBe(false);
+  expect(hasUnsavedState()).toBe(false);
+
+  typeInto(textarea, "12");
+  press(textarea, "Enter");
+  expect(inst.editor.editing).toBe(false);
+  expect(hasUnsavedState()).toBe(false);
+
+  ui.dispose();
+});
+
+// Bug: Cmd+Z right after a tab change skipped the tab change and undid an older cell edit.
+test("Cmd+Z right after a tab rename undoes the rename on that tab, and the next Cmd+Z undoes the edit", async () => {
   const { Sap, ui, inst } = await start();
   const textarea = inst.editor.textarea;
   const grid = () => Sap.grid(tableOf("s1"));
@@ -5382,15 +5487,15 @@ test("Cmd+Z right after a tab rename says tab changes cannot be undone, and the 
   await turn();
   expect(inst.tabs.list()[1].name).toBe("Renamed");
 
+  tabBtns()[0].click();
   press(textarea, "z", { metaKey: true });
   expect(grid().get("A1")).toBe("x");
-  expect(inst.chrome.noticeBar.hidden).toBe(false);
-  expect(inst.chrome.noticeBar.textContent).toContain(
-    "Tab changes can't be undone. Undo again to undo your last edit on this tab.",
-  );
+  expect(inst.tabs.list()[1].name).toBe("Totals");
+  expect(inst.tabs.activeId).toBe("s2");
 
   press(textarea, "z", { metaKey: true });
   expect(grid().get("A1")).toBe(3);
+  expect(inst.tabs.activeId).toBe("s1");
 
   ui.dispose();
 });

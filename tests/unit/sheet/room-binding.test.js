@@ -69,6 +69,7 @@ function fakeRoom(codec, inner) {
     view: () => JSON.parse(JSON.stringify(doc)),
     submit(action) {
       submitted.push(action);
+      if (!codec.validate(action)) return null;
       const out = codec.apply(doc, action);
       if (out.out !== "applied") return null;
       doc = out.doc ?? doc;
@@ -159,7 +160,7 @@ test("undo leaves a value a coworker changed since and says why", async () => {
 
   const result = binding.undo("s1");
 
-  expect(result).toEqual({ ok: false, why: "changed", skipped: ["s1/r2/c2"] });
+  expect(result).toEqual({ ok: false, why: "changed", skipped: ["s1/r2/c2"], tab: "s1" });
   expect(cellAt(1, 1).textContent).toBe("9");
   expect(notice).toHaveBeenCalledWith(expect.stringContaining("Sheet1!B2"));
 });
@@ -251,10 +252,131 @@ test("an edit before ready is in the DOM at once and is submitted when ready", a
   expect(room.view().tabs[0].sheet.rows[1].cells[1].text).toBe("7");
 });
 
-// Bug: undoing a range sort skipped only the cell a coworker changed, moving the other cells of
-// another record's row under the coworker's value.
-test("undoing a range sort a coworker edited inside is all or nothing", async () => {
+const NEW_TAB = '<table grid><colgroup><col data-id="cx" data-pos="V"></colgroup>\n<tbody>\n<tr data-id="rx" data-pos="V"><td n></td></tr>\n</tbody></table>';
+
+// Bug: each tab kept its own undo list and tab changes kept none, so undo after adding a tab
+// skipped the tab and undid an older edit on another tab.
+test("one undo list for the workbook: a tab insert and a cell edit undo newest first and each answers its tab", async () => {
+  const { grid, room, binding } = await start();
+  await binding.start(room);
+  grid.set("A3", "first");
+  grid.dispatch({ v: 1, t: "insertSheet", sheet: { id: "s2", name: "Draft", pos: "l", html: NEW_TAB } });
+
+  expect(binding.undo()).toEqual(expect.objectContaining({ ok: true, tab: "s2" }));
+  expect(room.view().tabs.map((tab) => tab.id)).toEqual(["s1"]);
+  expect(binding.undo()).toEqual(expect.objectContaining({ ok: true, tab: "s1" }));
+  expect(cellAt(2, 0).textContent).toBe("");
+  expect(binding.canUndo()).toBe(false);
+  expect(binding.redo()).toEqual(expect.objectContaining({ ok: true, tab: "s1" }));
+  expect(binding.redo()).toEqual(expect.objectContaining({ ok: true, tab: "s2" }));
+  expect(room.view().tabs.map((tab) => tab.id)).toEqual(["s1", "s2"]);
+  expect(cellAt(2, 0).textContent).toBe("first");
+});
+
+// Bug: undo of an edit on a tab a coworker deleted failed with a cell message and blocked every
+// older step behind it.
+test("an undo step whose tab a coworker deleted is dropped with one notice, and the next undo goes on", async () => {
   const { grid, room, binding, notice } = await start();
+  await binding.start(room);
+  room.peer({ v: 1, t: "insertSheet", sheet: { id: "s2", name: "Draft", pos: "l", html: NEW_TAB } });
+  grid.set("A3", "mine");
+  binding.group("s2", () => grid.dispatch({ v: 1, t: "renameSheet", sheet: "s2", name: "Mine" }));
+  room.peer({ v: 1, t: "deleteSheet", sheet: "s2" });
+
+  expect(binding.undo()).toEqual({ ok: false, why: "gone", tab: "s2" });
+  expect(notice).toHaveBeenLastCalledWith("That tab was deleted by someone else.");
+  expect(binding.undo()).toEqual(expect.objectContaining({ ok: true, tab: "s1" }));
+  expect(cellAt(2, 0).textContent).toBe("");
+});
+
+// Bug: undo of my tab insert deleted the tab with a coworker's typing in it, with no word.
+test("undo of a tab insert a coworker typed into since keeps the tab and names the cell", async () => {
+  const { grid, room, binding, notice } = await start();
+  await binding.start(room);
+  grid.dispatch({ v: 1, t: "insertSheet", sheet: { id: "s2", name: "Draft", pos: "l", html: NEW_TAB } });
+  room.peer({ v: 1, t: "set", sheet: "s2", cells: [["rx", "cx", "ben's data"]] });
+
+  expect(binding.undo()).toEqual({ ok: false, why: "changed", skipped: ["s2/rx/cx"], tab: "s2" });
+  expect(room.view().tabs.map((tab) => tab.id)).toEqual(["s1", "s2"]);
+  expect(notice).toHaveBeenLastCalledWith("Can't undo: Draft!A1 changed after your edit.");
+});
+
+// Bug: undo of my row insert deleted the row with a coworker's typing in it, with no word.
+test("undo of a row insert a coworker typed into since keeps the row and names the cell", async () => {
+  const { grid, room, binding, notice } = await start();
+  await binding.start(room);
+  grid.insertRows(4, 1);
+  const row = room.view().tabs[0].sheet.rows[3].id;
+  room.peer({ v: 1, t: "set", sheet: "s1", cells: [[row, "c1", "ben's data"]] });
+
+  expect(binding.undo()).toEqual({ ok: false, why: "changed", skipped: [`s1/${row}/c1`], tab: "s1" });
+  expect(room.view().tabs[0].sheet.rows).toHaveLength(4);
+  expect(notice).toHaveBeenLastCalledWith("Can't undo: Sheet1!A4 changed after your edit.");
+});
+
+// Bug: undo of a cut pasted on another tab answered the tab it was pasted on, so the page stayed
+// there while the cells went back to the first tab out of sight.
+test("undo of a cut pasted on another tab answers the tab the cells went back to, and redo the tab they went to", async () => {
+  const { grid, room, binding } = await start();
+  await binding.start(room);
+  room.peer({ v: 1, t: "insertSheet", sheet: { id: "s2", name: "Draft", pos: "l", html: NEW_TAB } });
+  binding.group("s2", () => grid.dispatch({ v: 1, t: "move", sheet: "s1", rows: ["r2"], cols: ["c1"], to: { sheet: "s2", rows: ["rx"], cols: ["cx"] } }));
+  expect(cellAt(1, 0).textContent).toBe("");
+
+  expect(binding.undo()).toEqual(expect.objectContaining({ ok: true, tab: "s1" }));
+  expect(cellAt(1, 0).textContent).toBe("4");
+  expect(binding.redo()).toEqual(expect.objectContaining({ ok: true, tab: "s2" }));
+  expect(cellAt(1, 0).textContent).toBe("");
+});
+
+// Bug: when the room refused a cut's paste (a coworker deleted one of its rows at the same moment),
+// the cells snapped back with no word.
+test("a cut's paste the room refuses says the cut cells changed and leaves no undo step", async () => {
+  const { grid, room, binding, notice } = await start();
+  await binding.start(room);
+  const submit = room.submit.bind(room);
+  room.submit = (action) => {
+    const handle = submit(action);
+    return action.t === "move" ? { ...handle, durable: Promise.resolve("dropped") } : handle;
+  };
+
+  binding.group("s1", () => grid.dispatch({ v: 1, t: "move", sheet: "s1", rows: ["r2"], cols: ["c1"], to: { sheet: "s1", rows: ["r3"], cols: ["c1"] } }));
+  await turn();
+
+  expect(notice).toHaveBeenLastCalledWith("The cells you cut have changed. Copy them again.");
+  expect(binding.canUndo()).toBe(false);
+});
+
+// Bug: a command's group folded its sort into a batch, which the room refuses, so the sort
+// was rolled back on the page.
+test("a sort inside a command's group is sent alone and the command stays one undo step", async () => {
+  const { grid, room, binding } = await start();
+  await binding.start(room);
+  const was = grid.get("A1:B3");
+  binding.group("s1", () => {
+    grid.setRange("A1", [
+      [3, 30],
+      [1, 10],
+      [2, 20],
+    ]);
+    grid.dispatch({ v: 1, t: "sort", sheet: "s1", rows: ["r2", "r3", "r1"], cols: ["c1", "c2"] });
+  });
+
+  expect(room.submitted.at(-1)).toEqual(expect.objectContaining({ t: "sort" }));
+  expect(grid.get("A1:B3")).toEqual([
+    [1, 10],
+    [2, 20],
+    [3, 30],
+  ]);
+  expect(binding.undo().ok).toBe(true);
+  expect(grid.get("A1:B3")).toEqual(was);
+  expect(binding.canUndo()).toBe(false);
+});
+
+// Bug: a range sort's undo wrote each cell back by position and was skipped whole once a coworker
+// edited a sorted cell, so the coworker's record lost its place.
+test("a range sort's undo is the sort back, and a coworker's later edit goes home with its row", async () => {
+  const { grid, room, binding } = await start();
   await binding.start(room);
   grid.setRange("A1", [
     [3, 30],
@@ -262,22 +384,23 @@ test("undoing a range sort a coworker edited inside is all or nothing", async ()
     [2, 20],
   ]);
   grid.dispatch({ v: 1, t: "sort", sheet: "s1", rows: ["r2", "r3", "r1"], cols: ["c1", "c2"] });
-  expect(grid.get("A1:B3")).toEqual([
-    [1, 10],
-    [2, 20],
-    [3, 30],
-  ]);
   room.peer({ v: 1, t: "set", sheet: "s1", cells: [["r2", "c1", 7]] });
 
   const result = binding.undo("s1");
 
-  expect(result).toEqual({ ok: false, why: "changed", skipped: ["s1/r2/c1"] });
+  expect(result).toEqual(expect.objectContaining({ ok: true, skipped: [] }));
+  expect(room.submitted.at(-1).step.action).toEqual(expect.objectContaining({ t: "sort", to: ["r2", "r3", "r1"] }));
+  expect(grid.get("A1:B3")).toEqual([
+    [3, 30],
+    [1, 10],
+    [7, 20],
+  ]);
+  expect(binding.redo("s1").ok).toBe(true);
   expect(grid.get("A1:B3")).toEqual([
     [1, 10],
     [7, 20],
     [3, 30],
   ]);
-  expect(notice).toHaveBeenCalledWith(expect.stringContaining("Can't undo"));
 });
 
 // Bug: the all-or-nothing range sort undo also blocked the plain undo of a range sort nobody else changed.

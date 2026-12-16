@@ -81,6 +81,15 @@ if (typeof globalThis.Request !== "function") {
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+function typeInto(field, text) {
+  field.value = text;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function press(field, key) {
+  field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true }));
+}
+
 async function until(check, ms = 3000) {
   const end = Date.now() + ms;
   while (!check()) {
@@ -198,6 +207,7 @@ async function setupPair({ chart = false, allowDrift = false, mountUI = false, a
         notices.push(text);
         ui?.notice?.(text, action);
       },
+      onLanding: (land) => ui?.follow?.(land),
       quietMs: 0,
     });
     openBindings.push(binding);
@@ -227,6 +237,7 @@ async function setupPair({ chart = false, allowDrift = false, mountUI = false, a
       idleMs: 10,
       maxMs: 40,
       waitMs: 25,
+      onAdmit: binding.admitting,
     });
     openClients.push(client);
     const startPromise = binding.start(client);
@@ -725,6 +736,65 @@ test("18. Pre-ready tab insert stays mounted on ready, and outside corruption wh
   expect(ana.client.status.connected).toBe(false);
   assertNoDrift();
 });
+
+// Bug (D4, found on hyperclay.com 2026-12-15): a coworker's save of the cell being edited gave the
+// person no word, and their Enter seemed to save nothing.
+test("a coworker's save of the cell being edited keeps the typing, says so once, and Enter saves over it", async () => {
+  const { ana, ben, assertNoDrift } = await setupPair({ mountUI: true });
+  const inst = ana.ui.of(ana.root);
+  typeInto(inst.editor.textarea, "Bwins2");
+
+  ben.grid().set("A1", "Awins");
+  await ben.client.flush();
+  await until(() => ana.cell(0, 0).textContent === "Awins");
+  expect(inst.editor.buffer).toBe("Bwins2");
+  expect(inst.chrome.noticeBar.textContent).toContain("Someone else just changed this cell. Press Enter to replace their value, or Esc to keep it.");
+
+  press(inst.editor.textarea, "Enter");
+  expect(inst.editor.editing).toBe(false);
+  await ana.client.flush();
+  await until(() => ben.cell(0, 0).textContent === "Bwins2");
+  assertNoDrift();
+});
+
+// Bug: a coworker's format change of the cell being edited said "Someone else just changed this
+// cell. Press Enter to replace their value", though the value was the same.
+test("a coworker's format change of the cell being edited keeps the typing and says nothing", async () => {
+  const { ana, ben, assertNoDrift } = await setupPair({ mountUI: true });
+  const inst = ana.ui.of(ana.root);
+  typeInto(inst.editor.textarea, "Bwins2");
+
+  ben.grid().format("A1", { style: { "font-weight": "bold" } });
+  await ben.client.flush();
+  await until(() => ana.grid().cell("A1").style !== null);
+  expect(inst.editor.buffer).toBe("Bwins2");
+  expect(inst.chrome.noticeBar.hidden ? "" : inst.chrome.noticeBar.textContent).not.toContain("Someone else just changed this cell");
+  assertNoDrift();
+});
+
+// Bug: a coworker's range sort carried the edited cell's record to another row, and the open
+// editor saved into the old row, over another record (or was refused once with no reason).
+test("the open editor follows its cell through a coworker's range sort and Enter saves on the row it moved to", async () => {
+  const { ana, ben, assertNoDrift } = await setupPair({ mountUI: true });
+  const inst = ana.ui.of(ana.root);
+  typeInto(inst.editor.textarea, "x");
+  expect(inst.editor.target).toEqual({ tab: "s1", row: "r1", col: "c1" });
+
+  ben.grid().dispatch({ v: 1, t: "sort", sheet: "s1", rows: ["r2", "r1"], cols: ["c1", "c2"] });
+  await ben.client.flush();
+  await until(() => ana.cell(0, 0).textContent === "4");
+  expect(inst.editor.target).toEqual({ tab: "s1", row: "r2", col: "c1" });
+  expect(inst.editor.buffer).toBe("x");
+
+  press(inst.editor.textarea, "Enter");
+  expect(inst.editor.editing).toBe(false);
+  await ana.client.flush();
+  await until(() => ben.cell(1, 0).textContent === "x");
+  expect(ben.cell(0, 0).textContent).toBe("4");
+  expect(ben.cell(1, 1).textContent).toBe("2");
+  assertNoDrift();
+});
+
 
 // Case 19. X2 round 1 #2: guarded undo uses admission-time inverse so a concurrent peer edit is not clobbered.
 test("19. Guarded undo after a concurrent peer edit on the same cell restores the peer's admitted value", async () => {

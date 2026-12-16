@@ -519,23 +519,28 @@ export function openCsvMenu(ctx, menu) {
   function applyCsvImport(choice, text) {
     const { delimiter, types, destination, tabName, rowCount, colCount } = choice;
     if (destination === "new") {
-      const added = appendBlankTab({
-        tabs,
-        sapGrid: win.Sap?.grid,
-        gridOf: ctx.gridOf,
-        runTabStep: ctx.runTabStep,
-        customName: tabName,
-        rowsCount: Math.max(100, rowCount),
-        colsCount: Math.max(26, colCount),
+      const grouped = (fn) => (ctx.history?.group ? ctx.history.group(ctx.getSel()?.tab ?? "", fn) : fn());
+      const added = grouped(() => {
+        const made = appendBlankTab({
+          tabs,
+          sapGrid: win.Sap?.grid,
+          gridOf: ctx.gridOf,
+          runTabStep: ctx.runTabStep,
+          customName: tabName,
+          rowsCount: Math.max(100, rowCount),
+          colsCount: Math.max(26, colCount),
+        });
+        if (!made) return null;
+        ctx.subscribeGrids();
+        const newGrid = ctx.gridOf(tabTable(workbook, made.id));
+        tabs.show(made.id);
+        ctx.setSel(createSelection(ctx.viewOf(made.id), made.id));
+        if (newGrid) {
+          ctx.writeGrid(() => importCsvIntoGrid(newGrid, text, "A1", { delimiter, types }));
+        }
+        return made;
       });
       if (!added) return;
-      ctx.subscribeGrids();
-      const newGrid = ctx.gridOf(tabTable(workbook, added.id));
-      tabs.show(added.id);
-      ctx.setSel(createSelection(ctx.viewOf(added.id), added.id));
-      if (newGrid) {
-        ctx.writeGrid(() => importCsvIntoGrid(newGrid, text, "A1", { delimiter, types }));
-      }
       ctx.applySelection(createSelection(ctx.viewOf(added.id), added.id), { announce: true, enteredTab: true });
       editor.focus();
       return;

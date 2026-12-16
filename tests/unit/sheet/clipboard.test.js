@@ -202,6 +202,21 @@ test("a cut table pastes its formulas unmoved while a copy still moves them", as
   expect(res.origin).toEqual({ r: 5, c: 5 });
 });
 
+// Bug: a paste could not tell this tab's waiting cut from another cut, so it moved cells from the
+// wrong place, or a cut whose mark had ended pasted unmoved formulas over cells it never emptied.
+test("a waiting cut carries its stamp, and asCopy reads it as a copy", async () => {
+  const { grid } = await start();
+  grid.set("B1", "=A1*3");
+
+  const cut = copyParts(grid, { top: 0, left: 1, bottom: 1, right: 1 }, a1, { cut: "k1.ab" });
+  expect(cut.html).toContain('data-sheet-cut="k1.ab"');
+  expect(pasteBlock(cut.html, { r: 5, c: 5 })).toEqual(expect.objectContaining({ cut: true, stamp: "k1.ab" }));
+  const copy = pasteBlock(cut.html, { r: 5, c: 5 }, { asCopy: true });
+  expect(copy).toEqual(expect.objectContaining({ cut: false, stamp: "k1.ab" }));
+  expect(copy.block[0][0].content).toEqual({ f: "=E6*3" });
+  expect(pasteBlock(copyParts(grid, { top: 0, left: 1, bottom: 0, right: 1 }, a1, { cut: true }).html, { r: 5, c: 5 }).stamp).toBeNull();
+});
+
 // Bug: copyParts omitted data-style, or pasteBlock with formatOnly included cell content instead of only fmt and style.
 test("copyParts writes data-style and pasteBlock carries style on regular paste and fmt+style only on formatOnly", async () => {
   const { grid } = await start();

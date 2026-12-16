@@ -152,7 +152,8 @@ const OVERLAY_CSS = `
   background: var(--sheet-sel);
   border: 2px solid var(--sheet-surface);
 }
-.sheet-fill-preview {
+.sheet-fill-preview,
+.sheet-cut-mark {
   position: absolute;
   pointer-events: none;
   border: 1.5px dashed var(--sheet-sel);
@@ -445,6 +446,11 @@ export function createOverlays(
   fillPreview.setAttribute("data-fill-preview", "");
   fillPreview.hidden = true;
 
+  const cutMark = doc.createElement("div");
+  cutMark.className = "sheet-cut-mark";
+  cutMark.setAttribute("data-cut-mark", "");
+  cutMark.hidden = true;
+
   const fillHandle = doc.createElement("div");
   fillHandle.className = "sheet-fill-handle";
   fillHandle.setAttribute("data-fill-handle", "");
@@ -514,7 +520,7 @@ export function createOverlays(
   live.setAttribute("aria-live", "polite");
   live.setAttribute("aria-atomic", "true");
 
-  root.append(corner, colsLayer, rowsLayer, conflictLayer, refsLayer, filterLayer, selFill, activeRing, fillPreview, fillHandle, startHandle, endHandle, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
+  root.append(corner, colsLayer, rowsLayer, conflictLayer, refsLayer, filterLayer, selFill, activeRing, fillPreview, cutMark, fillHandle, startHandle, endHandle, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
 
   const ui = mountEditorUI({
     name: "sheet-overlays",
@@ -550,6 +556,7 @@ export function createOverlays(
     conflicts = [],
     shownTab = "",
     fillPreviewBox = null,
+    cutBox = null,
     linkUrl = null,
     touch = false,
     filterButtons = [],
@@ -571,6 +578,7 @@ export function createOverlays(
       chartRing.hidden = true;
       chartHandle.hidden = true;
       fillPreview.hidden = true;
+      cutMark.hidden = true;
       linkChip.hidden = true;
       corner.hidden = true;
       return;
@@ -713,6 +721,9 @@ export function createOverlays(
       });
     }
 
+    cutMark.hidden = !cutBox;
+    if (cutBox) placeBox(cutMark, origin, cutBox);
+
     if (!box) {
       selFill.hidden = true;
       activeRing.hidden = true;
@@ -808,6 +819,7 @@ export function createOverlays(
     resizeGuide,
     fillHandle,
     fillPreview,
+    cutMark,
     chartRing,
     chartHandle,
     linkChip,
