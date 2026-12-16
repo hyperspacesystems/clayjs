@@ -28,6 +28,19 @@ const BODY = `
     <tr><td style="padding:0 0 16px"><p style="margin:0;font-size:16px">After image</p></td></tr>
   </tbody></table>
   <div editable="off"><p>Locked</p></div>
+  <div class="lead" id="lead">Lead words here</div>
+  <div class="lead">Second lead</div>
+  <ul class="features"><li id="feature"><i class="icon"></i> Fast and small</li><li>Second feature</li></ul>
+  <h3 id="anchored"><a class="anchor" href="#intro" aria-hidden="true"></a>Intro heading</h3>
+</main>
+<div editor-ui id="chrome"><input id="search" type="text" value="abc"></div>
+`;
+
+// A paragraph holding its own editable field, which richclay refuses to mount.
+const PRICED = `
+<main editable="blocks">
+  <p class="body" id="first">One two</p>
+  <p class="body" id="priced">Team plan: <span editable>$12</span> per seat.</p>
 </main>
 `;
 
@@ -54,7 +67,7 @@ afterEach(async () => {
   for (const clay of booted.splice(0)) clay?.undo?.stop?.();
 });
 
-async function boot({ edit = true } = {}) {
+async function boot({ edit = true, body = BODY } = {}) {
   jest.resetModules();
   sessionStorage.clear();
   localStorage.clear();
@@ -64,7 +77,7 @@ async function boot({ edit = true } = {}) {
   for (const name of Array.from(document.documentElement.attributes, (a) => a.name)) document.documentElement.removeAttribute(name);
   window.history.replaceState({}, "", edit ? `${SLOT}?editmode=true` : SLOT);
   document.head.innerHTML = "";
-  document.body.innerHTML = BODY;
+  document.body.innerHTML = body;
   window.fetch = async (input, options = {}) => {
     const method = options?.method || "GET";
     if (method === "HEAD") return response();
@@ -122,6 +135,12 @@ async function key(el, name, init = {}) {
   await rest();
   return event;
 }
+
+const innermostText = (el) => {
+  let at = el;
+  while (at.firstChild?.nodeType === 1) at = at.firstChild;
+  return at.firstChild;
+};
 
 test("a blocks page resolves blocks and undo in Edit, and nothing of them in View", () => {
   const edit = resolveModules(new URLSearchParams(""), true, { hasBlocks: true });
@@ -288,4 +307,94 @@ test("the save carries no editor state while a block is mounted", async () => {
   const copy = document.documentElement.cloneNode(true);
   clay.RichClay.stripFromClone(copy);
   expect(copy.querySelector("main").outerHTML).toBe(before);
+});
+
+
+test("typing in a <div> text block keeps its markup across editing sessions", async () => {
+  const clay = await boot();
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  const lead = document.getElementById("lead");
+  const opened = clay.RichClay.savedClone(lead).outerHTML;
+  for (let i = 0; i < 2; i++) {
+    const text = innermostText(lead);
+    await press(text.parentElement);
+    caret(text, 4);
+    await key(text.parentElement, "a");
+    await press(document.getElementById("first"));
+  }
+  warn.mockRestore();
+  expect(lead.querySelector("div")).toBeNull();
+  expect(clay.RichClay.savedClone(lead).outerHTML).toBe(opened);
+});
+
+test("a held Backspace stops at the start of a block and never removes the image above", async () => {
+  const clay = await boot();
+  const after = [...main().querySelectorAll("td p")].find((p) => p.textContent === "After image");
+  const imageRow = main().querySelector("img").closest("tr");
+  await press(after);
+  caret(after.firstChild, 0);
+  await key(after, "Backspace", { repeat: true });
+  await key(after, "Backspace", { repeat: true });
+  expect(imageRow.isConnected).toBe(true);
+  expect(labels(clay)).toEqual([]);
+});
+
+test("Backspace typed in ClayJS's own interface never removes a highlighted image", async () => {
+  const clay = await boot();
+  const imageRow = main().querySelector("img").closest("tr");
+  await press(main().querySelector("img"));
+  const input = document.getElementById("search");
+  await press(input);
+  input.focus();
+  const event = await key(input, "Backspace");
+  clay.undo.flush();
+  expect(imageRow.isConnected).toBe(true);
+  expect(event.defaultPrevented).toBe(false);
+  expect(labels(clay)).toEqual([]);
+});
+
+test("Enter in the middle keeps the empty icons and anchors the cut never touched", async () => {
+  await boot();
+  const feature = document.getElementById("feature");
+  await press(feature);
+  caret(feature.lastChild, 6);
+  await key(feature, "Enter");
+  expect(feature.innerHTML).toBe('<i class="icon"></i> Fast ');
+  expect(next(feature).innerHTML).toBe("and small");
+  const heading = document.getElementById("anchored");
+  await press(heading);
+  caret(heading.lastChild, 6);
+  await key(heading, "Enter");
+  expect(heading.innerHTML).toBe('<a class="anchor" href="#intro" aria-hidden="true"></a>Intro ');
+  expect(next(heading).innerHTML).toBe("heading");
+});
+
+test("a click on a block richclay refuses leaves no richclay marker in the saved file", async () => {
+  const clay = await boot({ body: PRICED });
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  await press(document.getElementById("priced"));
+  await press(document.getElementById("first"));
+  warn.mockRestore();
+  const copy = document.documentElement.cloneNode(true);
+  clay.RichClay.stripFromClone(copy);
+  const priced = copy.querySelector("#priced");
+  expect(priced.hasAttribute("data-richclay")).toBe(false);
+  expect(priced.hasAttribute("data-richclay-runtime-marker")).toBe(false);
+  expect(document.getElementById("first").getAttribute("data-richclay-active")).toBe("true");
+});
+
+test("a live sync frame that strips the mounted block's editor state gives the editor back, caret in place", async () => {
+  await boot();
+  const first = document.getElementById("first");
+  await press(first);
+  caret(first.lastChild, 2);
+  for (const name of [...first.getAttributeNames()]) {
+    if (name === "contenteditable" || name === "role" || name === "aria-multiline" || name === "no-undo" || name.startsWith("data-richclay")) first.removeAttribute(name);
+  }
+  first.classList.remove("richclay-inline", "richclay-active", "richclay-focused");
+  document.dispatchEvent(new Event("clay:sync-applied"));
+  await rest();
+  expect(active()).toEqual([first]);
+  expect(document.getSelection().anchorNode).toBe(first.lastChild);
+  expect(document.getSelection().anchorOffset).toBe(2);
 });

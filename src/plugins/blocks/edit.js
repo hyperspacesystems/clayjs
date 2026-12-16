@@ -43,15 +43,21 @@ function removeRow(row, container) {
   if (LEAVES.has(parent.nodeName) && !firstRow(parent) && parent !== container) rowOf(parent, container).remove();
 }
 
-// After a cut, each half drops the inline wrappers the cut left empty. A half with
-// no words left keeps its look and a <br>, so it still shows a line.
-function tidy(block) {
+// After a cut, each half drops the inline wrappers the cut split and left empty: the
+// last-child chain of the upper half (`end`) and the first-child chain of the lower.
+// An icon, an anchor or any other empty element the cut never touched stays. A half
+// with no words left keeps its look and a <br>, so it still shows a line.
+function tidy(block, end) {
   if (!holdsSomething(block)) {
     clearWords(block);
     return;
   }
-  for (const el of [...block.querySelectorAll("*")].reverse()) {
-    if (el.matches(`br, ${MEDIA}`) || !host.RichClay.isInlineNode(el)) continue;
+  const chain = [];
+  for (let at = end ? block.lastChild : block.firstChild; at?.nodeType === 1; at = end ? at.lastChild : at.firstChild) {
+    if (at.matches(`br, ${MEDIA}`) || !host.RichClay.isInlineNode(at)) break;
+    chain.push(at);
+  }
+  for (const el of chain.reverse()) {
     if (el.textContent === "" && !el.querySelector(`br, ${MEDIA}`)) el.remove();
   }
 }
@@ -87,8 +93,8 @@ function split(block, row, range) {
   }
   const made = blankRow(row, block, clean);
   made.block.replaceChildren(moved);
-  tidy(block);
-  tidy(made.block);
+  tidy(block, true);
+  tidy(made.block, false);
   row.after(made.row);
   return { block: made.block, offset: 0 };
 }
@@ -172,25 +178,29 @@ export function join(into, from, container) {
 // and the caret moves to its neighbour. A neighbour of the same kind joins: the answer
 // is { join: [into, from] } for the caller to mount `into` and run join(). An image,
 // a divider or a block of another kind is highlighted first and removed by the next
-// press. Answers { stay: true } when the key should do nothing at all.
-export function edge(block, container, back, selected) {
+// press. Answers { stay: true } when the key should do nothing at all. A held key
+// (`repeat`) still joins and removes an empty block, but never highlights or
+// removes a neighbour: it stops at the block's edge until the key is pressed again.
+export function edge(block, container, back, selected, repeat = false) {
   const row = rowOf(block, container);
   const other = beside(row, back);
   if (!other || !canRepeat(row)) return { stay: true };
   if (!holdsSomething(block)) {
+    if (repeat && other.media) return { stay: true };
     removeRow(row, container);
     if (other.media) return { select: removable(other.block, block, container) };
     return { block: other.block, offset: back ? other.block.textContent.length : 0 };
   }
   const target = removable(other.block, block, container);
   if (target && target === selected) {
+    if (repeat) return { stay: true };
     removeRow(target, container);
     return { block, offset: back ? 0 : block.textContent.length };
   }
   if (!other.media && !other.nested && kindOf(other.block) === kindOf(block)) {
     return { join: back ? [other.block, block] : [block, other.block] };
   }
-  return target ? { select: target } : { stay: true };
+  return target && !repeat ? { select: target } : { stay: true };
 }
 
 // The selected unit, removed by Backspace or Delete with no block mounted.

@@ -15,7 +15,7 @@ const MODIFIERS = new Set(["Shift", "Meta", "Control", "Alt", "CapsLock"]);
 
 const inChrome = (event) => event.composedPath().some((node) => node.nodeType === 1 && node.matches(CHROME));
 const tokensOf = (container) => (container.getAttribute("editable") ?? container.getAttribute("clay-editable") ?? "").split(/\s+/);
-const optionsFor = (container) => ({ inline: true, toolbarOnSelect: true, toolbar: tokensOf(container).includes("no-toolbar") ? false : TOOLBAR });
+const optionsFor = (container) => ({ inline: true, keepTextShape: true, toolbarOnSelect: true, toolbar: tokensOf(container).includes("no-toolbar") ? false : TOOLBAR });
 
 // Moving the editor from one block to another is not an edit: the mount, the strip
 // and the zero-width cleanup Squire does on blur stay out of history.
@@ -74,7 +74,7 @@ function pointFrom(block, x, up) {
 let session = null;
 
 function createSession(root) {
-  return { root, admitted: false, block: null, container: null, selected: null, typing: false, overlay: null, steps: new Map(), off: [], undo: null };
+  return { root, admitted: false, block: null, container: null, leaving: null, selected: null, typing: false, overlay: null, steps: new Map(), off: [], undo: null };
 }
 
 function mount(record, block, container, point) {
@@ -83,34 +83,54 @@ function mount(record, block, container, point) {
     return;
   }
   const previous = record.block;
-  quietly(() => {
+  const previousContainer = record.container;
+  const mounted = quietly(() => {
     record.block = block;
     record.container = container;
     const editor = new host.RichClay(block, optionsFor(container));
     if (editor.unsupported) {
+      // A block richclay refuses (one holding its own editable field) gets no editor,
+      // and the previous block keeps its own.
+      host.RichClay.stripElement(block);
       record.block = previous;
-      return;
+      record.container = previousContainer;
+      return false;
     }
     block.addEventListener("richclay:unmount", () => gone(record, block), { once: true });
     block.focus({ preventScroll: true });
     place(block, point);
     if (previous) host.RichClay.stripElement(previous);
+    return true;
   });
-  record.typing = record.block === block;
-  record.overlay?.show("focus", record.block);
+  if (!mounted) return;
+  record.typing = true;
+  record.overlay?.show("focus", block);
 }
 
-// The editor went away under the layer: undo removed its block, or the page left Edit.
+// The editor went away. When the layer asked (`unmount`), the block is done. Otherwise
+// something else ended it: undo removed the block, the page left Edit, or a live sync
+// update stripped the editor from the block the person is typing in. A block still on
+// the page in an admitted session gets its editor back, with the caret where it was.
 function gone(record, block) {
   if (record.block !== block) return;
+  const asked = record.leaving === block;
+  const offset = asked ? 0 : caretOffset(block);
+  record.leaving = null;
   record.block = null;
   record.overlay?.show("focus", null);
+  if (asked) return;
+  queueMicrotask(() => {
+    if (!record.admitted || record.block || !block.isConnected) return;
+    const container = block.closest(BLOCKS);
+    if (container && isBlockField(block)) mount(record, block, container, pointAt(block, offset));
+  });
 }
 
 function unmount(record) {
   record.typing = false;
   const block = record.block;
   if (!block) return;
+  record.leaving = block;
   quietly(() => host.RichClay.stripElement(block));
   gone(record, block);
 }
@@ -148,13 +168,25 @@ function onClick(record, event) {
   if (!selection?.rangeCount || !hit.block.contains(selection.anchorNode)) place(hit.block, pointUnder(hit.block, event.clientX, event.clientY) ?? pointAt(hit.block, Infinity));
 }
 
-// Focus that moves to a page control or another field ends the block's editor.
+// Focus that moves to a page control or another field ends the block's editor and
+// the highlight. Focus in ClayJS's own interface keeps both.
 function onFocusIn(record, event) {
-  if (record.block && !record.block.contains(event.target) && !inChrome(event)) unmount(record);
+  if (inChrome(event)) return;
+  if (record.block && !record.block.contains(event.target)) unmount(record);
+  if (record.selected && !record.selected.contains(event.target)) select(record, null);
+}
+
+// A key typed in ClayJS's own interface, or in a field that is not the mounted block,
+// is never a key for the highlighted block.
+function typesElsewhere(record, event) {
+  if (inChrome(event)) return true;
+  const target = event.composedPath()[0];
+  if (target?.nodeType !== 1 || record.block?.contains(target)) return false;
+  return target.matches("input, textarea, select") || Boolean(target.closest('[contenteditable]:not([contenteditable="false"])'));
 }
 
 function onKeyDown(record, event) {
-  if (!record.selected || MODIFIERS.has(event.key)) return;
+  if (!record.selected || MODIFIERS.has(event.key) || typesElsewhere(record, event)) return;
   if (event.key === "Escape") return select(record, null);
   if ((event.key === "Backspace" || event.key === "Delete") && !record.block) {
     event.preventDefault();
@@ -171,12 +203,12 @@ function onEdge(record, event) {
   const block = event.target;
   if (!record.admitted || block !== record.block) return;
   const container = record.container;
-  const { key, range, atStart, atEnd, rect } = event.detail;
+  const { key, range, atStart, atEnd, rect, repeat } = event.detail;
   if (ARROWS.has(key)) return move(record, event, block, container, key, rect);
   const before = { block, offset: caretOffset(block) };
   const label = key === "Enter" ? "New block" : "Delete";
   const { result, id } = step(label, () => {
-    const done = key === "Enter" ? enter(block, container, range, { atStart, atEnd }) : edge(block, container, key === "Backspace", record.selected);
+    const done = key === "Enter" ? enter(block, container, range, { atStart, atEnd }) : edge(block, container, key === "Backspace", record.selected, repeat);
     if (!done?.join) return done;
     const [into, from] = done.join;
     mount(record, into, container, null);
