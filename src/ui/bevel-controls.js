@@ -240,7 +240,7 @@ export function bevelCornerClose({ label = 'Close', onClick = null } = {}) {
 // surface (rows, stacks, backdrops) that carries no material of its own. `role` names the
 // token declarations it takes, or null for parts only.
 export function bevelBox(tag, rules = [], { theme = null, parts = [], role = null } = {}) {
-  const el = runtime(make(tag, [...RESET, 'box-sizing:border-box', ...rules]));
+  const el = runtime(make(tag, [...RESET, 'box-sizing:border-box', 'font:inherit', ...rules]));
   if (themed(theme)) {
     if (role) style(el, tokenRulesFor(theme, role, {}));
     const names = [...(['text', 'mutedText', 'well'].includes(role) ? [role] : []), ...parts];

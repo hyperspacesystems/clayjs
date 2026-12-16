@@ -232,4 +232,40 @@ describe("sheet Bevel menu", () => {
     expect(menu.isOpen).toBe(false);
     expect(document.activeElement).toBe(textarea);
   });
+
+  // Bug: a menu item's text fell back to the browser's default font because bevelBox reset all styles without restoring the font.
+  test("menu item text inherits the menu's font through every wrapper", () => {
+    const { anchor, menu } = setupHost();
+    const proto = globalThis.CSSStyleDeclaration?.prototype;
+    const original = proto?.setProperty;
+    const inherited = new WeakSet();
+    if (proto) {
+      proto.setProperty = function (prop, value, priority) {
+        if ((prop === "font" || prop === "font-family") && String(value).trim() === "inherit") inherited.add(this);
+        return original.call(this, prop, value, priority);
+      };
+    }
+    try {
+      menu.open({
+        anchor,
+        label: "Options",
+        items: [{ id: "plain", label: "Plain", onSelect: () => {} }],
+      });
+      const btn = anchor.getRootNode().querySelector('[data-menu-item="plain"]');
+      expect(btn).not.toBeNull();
+      const textSpan = [...btn.querySelectorAll("span")].find(
+        (el) => el.children.length === 0 && el.textContent === "Plain",
+      );
+      expect(textSpan).not.toBeUndefined();
+      for (let el = textSpan; el && el !== btn; el = el.parentElement) {
+        const style = el.style;
+        const font = style.getPropertyValue("font");
+        const family = style.getPropertyValue("font-family");
+        expect(font === "inherit" || family === "inherit" || inherited.has(style)).toBe(true);
+      }
+    } finally {
+      if (proto) proto.setProperty = original;
+      menu.dispose();
+    }
+  });
 });
