@@ -2,6 +2,8 @@ import { a1, colIndex, colName, rowIndex, tabTable } from "./commit.js";
 import { createChrome } from "./chrome.js";
 import { copyParts, fillBlock, fillFormula, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
 import { createEditor } from "./editor.js";
+import { fitEditor } from "./editor-size.js";
+import { linkOf } from "./text-spill.js";
 import { allowedInList, boundRange, COL_DEFAULT, createGeometry, filteredRows, inputRuleAt, listItems, listSpelling, parseRuleStyle, ROW_ESTIMATE, rowOutOfSight, setFilteredRows, tableMetrics } from "./geometry.js";
 import { createHistory } from "./history.js";
 import { keyIntent } from "./keys.js";
@@ -196,20 +198,7 @@ function quickMergeState(grid, view, sel) {
   };
 }
 
-function safeLinkUrl(raw) {
-  if (typeof raw !== "string") return null;
-  const str = raw.trim();
-  if (!str || /\s/.test(str) || !/^(?:https?:\/\/|mailto:)/i.test(str)) return null;
-  let parsed;
-  try {
-    parsed = new URL(str);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.hostname ? str : null;
-  if (parsed.protocol === "mailto:") return parsed.pathname.trim() ? str : null;
-  return null;
-}
+const safeLinkUrl = (raw) => linkOf(raw);
 
 function extractHyperlinkLiteral(formula, tokenize) {
   if (typeof tokenize !== "function") return null;
@@ -309,6 +298,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   const filterTool = lazyModule(loaders.filter ?? (() => import("./filter.js")), onLazyFail);
   const rulesTool = lazyModule(loaders.rules ?? (() => import("./rule-panels.js")), onLazyFail);
   const chartPanelTool = lazyModule(loaders.chartPanel ?? (() => import("./chart-panel.js")), onLazyFail);
+  // Loaded on a keystroke, so a failed load stays quiet instead of a notice per keystroke.
+  const autocompleteTool = lazyModule(loaders.autocomplete ?? (() => import("./autocomplete.js")), null);
   let pendingLazy = null;
 
   function runLazy(holder, fn, { guardSel = false } = {}) {
@@ -1073,7 +1064,10 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     getTabs: () => tabs.list(),
     getShownTab: () => tabs.activeId,
     showTab: (id) => tabs.show(id),
-    onStateChange: () => syncUI(),
+    onStateChange: () => {
+      syncUI();
+      growEditor();
+    },
     onCaretChange: () => fnHelp?.update(),
     onNotice: (msg) => chrome.showNotice(msg),
     refuseValue: ({ tab, row, col }, text) => {
@@ -1098,6 +1092,42 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       return rule?.kind === "list" ? listSpelling(table, rule, text) : text;
     },
     onClearNotice: () => chrome.hideNotice(),
+  });
+
+  // The in-cell editor grows over the cells to its right as its text grows, up to the
+  // scroll area's edge, then wraps and grows down.
+  function growEditor() {
+    if (!editor.editing) return;
+    const scroller = scrollerOf(workbook);
+    const rightEdge = scroller ? scroller.getBoundingClientRect().left + scroller.clientLeft + scroller.clientWidth : (win.innerWidth ?? 0);
+    fitEditor(editor.textarea, overlays.editorSlot, rightEdge);
+  }
+
+  // Column autocomplete: once the editor took a typed character, the rest of the one value
+  // in the column that continues the text is added and selected, so typing on replaces it.
+  let suggesting = false;
+  editor.textarea.addEventListener("input", (event) => {
+    if (suggesting || event.inputType !== "insertText" || !editor.editing || editor.composing || !editor.target) return;
+    const field = editor.textarea;
+    const typed = field.value;
+    if (field.selectionStart !== typed.length || field.selectionEnd !== typed.length) return;
+    const tool = autocompleteTool.peek();
+    if (!tool) {
+      autocompleteTool.load();
+      return;
+    }
+    const view = viewOf(editor.target.tab);
+    const r = view.rows.indexOf(editor.target.row);
+    const c = view.cols.indexOf(editor.target.col);
+    if (r === -1 || c === -1) return;
+    const rest = tool.suggest(typed, tool.columnValues(view, r, c));
+    if (!rest) return;
+    // Inserted as typing, so the field's own undo can take the suggestion back.
+    suggesting = true;
+    const typedIn = field.ownerDocument.execCommand?.("insertText", false, rest) === true;
+    suggesting = false;
+    if (!typedIn) editor.replaceRange(typed.length, typed.length, rest);
+    field.setSelectionRange(typed.length, typed.length + rest.length);
   });
 
   function syncToolbar(selView) {
@@ -1294,23 +1324,27 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const c = colIndex(table, sel.focus.col);
     if (r < (table.tHead?.rows.length ?? 0) || c < 0) return;
     const cb = overlays.cellBox(table, windowOf(table), r, c);
-    if (cb) revealBox(table, cb);
+    if (cb) revealBox(table, cb, c);
   }
 
   // Scrolls the least distance that brings a box into view; a box larger than the view shows its top-left corner.
-  function revealBox(table, cb) {
+  function revealBox(table, cb, c = -1) {
     const scroller = scrollerOf(workbook);
     if (scroller && scroller.clientHeight <= 0) return;
     const sb = scroller
       ? scroller.getBoundingClientRect()
       : { top: 0, left: 0, bottom: win.innerHeight ?? 0, right: win.innerWidth ?? 0 };
-    const topEdge = sb.top + (table.tHead?.offsetHeight ?? 0) + 24;
-    const leftEdge = sb.left + 42;
+    // Frozen rows and columns cover the top and left of the scroll area only while pinned.
+    const pins = windowOf(table)?.pins?.() ?? null;
+    const topEdge = sb.top + 24 + (!pins || pins.rows ? (table.tHead?.offsetHeight ?? 0) : 0);
+    const leftEdge = sb.left + 42 + (pins?.cols ? pins.width : 0);
     let dy = 0;
     let dx = 0;
     if (cb.top < topEdge) dy = cb.top - topEdge;
     else if (cb.top + cb.height > sb.bottom) dy = Math.min(cb.top + cb.height - sb.bottom, cb.top - topEdge);
-    if (cb.left < leftEdge) dx = cb.left - leftEdge;
+    // A frozen column is always in view: it never scrolls the sheet sideways.
+    if (pins?.cols && c >= 0 && c < pins.count) dx = 0;
+    else if (cb.left < leftEdge) dx = cb.left - leftEdge;
     else if (cb.left + cb.width > sb.right) dx = Math.min(cb.left + cb.width - sb.right, cb.left - leftEdge);
     if (!dy && !dx) return;
     if (scroller) {
@@ -1918,7 +1952,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         applyMove(pageSelection(view, sel, { ...intent, pageSize: pageRowsCount() }));
         break;
       case "selectAll":
-        applyMove(selectAll(view, sel));
+        applyMove(selectAll(view, sel, { block: true }));
         break;
       case "selectCols":
         applySelection(selectCols(view, sel));
@@ -2049,6 +2083,15 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         if (table && section?.matches("section[item]") && tr?.localName === "tr") {
           const tab = section.getAttribute("data-id") ?? "";
           const r = tableRows(table).indexOf(tr);
+          // Text that spills over its empty neighbors is the element under the pointer there,
+          // so a point outside the hit cell's own box is mapped by position instead.
+          const box = cellEl.getBoundingClientRect();
+          const x = event.clientX ?? 0;
+          const y = event.clientY ?? 0;
+          if (box.width > 0 && (x < box.left || x >= box.right || y < box.top || y >= box.bottom)) {
+            const hit = overlays.cellAtPoint(table, windowOf(table), x, y);
+            if (hit) return { tab, r: hit.r, c: hit.c };
+          }
           if (r !== -1) return { tab, r, c: columnOfCell(cellEl) };
         }
       }

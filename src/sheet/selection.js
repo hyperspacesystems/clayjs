@@ -313,8 +313,54 @@ export function pageSelection(view, sel, { dir = 1, pageSize = 20, extend = fals
   return landExtend(view, sel, ownA, fr + step, fc, step, 0);
 }
 
-export function selectAll(view, sel) {
+// The unbroken block of values around (r, c): the box grows while a row or column just
+// outside it holds a value beside it.
+export function dataBlock(view, r, c) {
+  const filled = (rr, cc) => rr >= 0 && cc >= 0 && rr < view.rows.length && cc < view.cols.length && holdsValue(view.cell(rr, cc));
+  let top = r;
+  let bottom = r;
+  let left = c;
+  let right = c;
+  const rowHas = (rr) => {
+    for (let cc = left - 1; cc <= right + 1; cc++) if (filled(rr, cc)) return true;
+    return false;
+  };
+  const colHas = (cc) => {
+    for (let rr = top - 1; rr <= bottom + 1; rr++) if (filled(rr, cc)) return true;
+    return false;
+  };
+  // Rows grow until they stop, then columns: a column scan costs the block's height, so it
+  // runs once per added column, not once per added row.
+  for (let grew = true; grew;) {
+    grew = false;
+    while (rowHas(top - 1)) { top--; grew = true; }
+    while (rowHas(bottom + 1)) { bottom++; grew = true; }
+    while (colHas(left - 1)) { left--; grew = true; }
+    while (colHas(right + 1)) { right++; grew = true; }
+  }
+  return { top, left, bottom, right };
+}
+
+// With `block`, the first call selects the data block around the active cell; a call with
+// that block already selected, or on a cell with no values beside it, selects the whole tab.
+export function selectAll(view, sel, { block = false } = {}) {
   if (view.rows.length === 0 || view.cols.length === 0) return sel;
+  if (block && typeof view.cell === "function") {
+    const { ar, ac } = coordsOf(view, sel);
+    const area = dataBlock(view, ar, ac);
+    // The selection grows to whole merges, so the block is compared after the same growth.
+    const grown = growBox(view, area.top, area.left, area.bottom, area.right);
+    const box = selectionBox(view, sel);
+    const lone = area.top === area.bottom && area.left === area.right;
+    const same = Boolean(box) && box.top === grown.top && box.left === grown.left && box.bottom === grown.bottom && box.right === grown.right;
+    if (!lone && !same) {
+      return {
+        tab: sel.tab,
+        anchor: { row: view.rows[grown.top], col: view.cols[grown.left] },
+        focus: { row: view.rows[grown.bottom], col: view.cols[grown.right] },
+      };
+    }
+  }
   const own = ownerOf(view, 0, 0);
   return {
     tab: sel.tab,

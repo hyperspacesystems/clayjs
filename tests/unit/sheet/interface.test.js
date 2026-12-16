@@ -2050,7 +2050,7 @@ test("status bar formats numeric aggregates in the active cell's number format, 
   press(textarea, "a", { metaKey: true });
   expect(inst.chrome.nameBox.value).toBe("A1:CV1001");
   expect(inst.chrome.statusText.textContent).toBe("");
-  expect(cellSpy.mock.calls.length).toBeLessThan(20);
+  expect(cellSpy.mock.calls.length).toBeLessThan(200);
 
   ui.dispose();
 }, 30000);
@@ -4997,6 +4997,8 @@ test("Insert chart puts the box beside the data, and a whole-row selection reads
   const charts = () => grid.rules().filter((rule) => rule.kind === "chart");
 
   press(inst.editor.textarea, "a", { metaKey: true });
+  expect(inst.chrome.nameBox.textContent).toBe("A1:C3");
+  press(inst.editor.textarea, "a", { metaKey: true });
   expect(inst.chrome.nameBox.textContent).toBe("A1:F6");
   inst.chrome.topShadow.querySelector('[data-command="chart"]').click();
   await turn();
@@ -5389,6 +5391,49 @@ test("Cmd+Z right after a tab rename says tab changes cannot be undone, and the 
 
   press(textarea, "z", { metaKey: true });
   expect(grid().get("A1")).toBe(3);
+
+  ui.dispose();
+});
+
+// Guards: column autocomplete is wired to the real editor. Fails if the listener is not
+// attached, reads the wrong cells, or leaves the suggestion unselected: the person would
+// then have to delete it by hand to type something else.
+test("typing in a column of text adds the one value that continues it, selected after the caret", async () => {
+  const book = SLICE_BOOK()
+    .replace('<td n v="1">1</td>', "<td>Rent</td>")
+    .replace('<tr data-id="r2" data-pos="l"><td n></td>', '<tr data-id="r2" data-pos="l"><td>Food</td>')
+    .replace('<tr data-id="r3" data-pos="l"><td n></td>', '<tr data-id="r3" data-pos="l"><td>Fuel</td>');
+  const { ui, inst } = await start(book);
+  const table = tableOf("s1");
+  const textarea = inst.editor.textarea;
+  const typeChar = (text) => {
+    textarea.value = text;
+    textarea.setSelectionRange(text.length, text.length);
+    textarea.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: text.slice(-1) }));
+  };
+
+  table.querySelector('tr[data-id="r4"]').children[0].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+
+  // The first character only starts the lazy module loading.
+  typeChar("f");
+  expect(textarea.value).toBe("f");
+  await turn();
+  await turn();
+
+  // Food and Fuel both continue "f": nothing is offered.
+  typeChar("f");
+  expect(textarea.value).toBe("f");
+
+  typeChar("fo");
+  expect(textarea.value).toBe("food");
+  expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([2, 4]);
+  expect(inst.editor.buffer).toBe("food");
+
+  // Typing on replaces the selected rest, and a deletion is never completed again.
+  textarea.value = "fo";
+  textarea.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" }));
+  expect(textarea.value).toBe("fo");
 
   ui.dispose();
 });

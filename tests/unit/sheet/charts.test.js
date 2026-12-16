@@ -358,7 +358,7 @@ test("chartRect gives a chart's box and chartAt picks the last overlapping chart
   const charts = chartsOf(Sap);
   charts.watch(table, grid, () => null);
 
-  expect(charts.chartRect(table, "c1")).toEqual({ left: 0, top: 0, width: 200, height: 78 });
+  expect(charts.chartRect(table, "c1")).toEqual({ left: 0, top: 0, width: 200, height: 78, clip: { left: 0, top: 0 } });
   expect(charts.chartRect(table, "nope")).toBeNull();
   expect(charts.chartAt(50, 10)?.rule.id).toBe("c1");
   expect(charts.chartAt(150, 40)?.rule.id).toBe("c2");

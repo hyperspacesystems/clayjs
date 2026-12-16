@@ -473,3 +473,28 @@ test("Custom format... opens a Bevel dialog prefilled with the active code, load
   expect(grid.cell("A1").text).toBe("12.5");
   expect(grid.cell("B1").text).toBe("0.25");
 });
+
+// A title merged across A1:D1 above values in A2:C6, on 8 rows and 5 columns.
+function mergedTitleView() {
+  const cells = { "0,0": { text: "Budget", content: "Budget", span: { rows: 1, cols: 4 } } };
+  for (let c = 1; c < 4; c++) cells[`0,${c}`] = { text: "", covered: true };
+  for (let r = 1; r <= 5; r++) for (let c = 0; c < 3; c++) cells[`${r},${c}`] = { text: "v", content: "v" };
+  return {
+    rows: Array.from({ length: 8 }, (_, i) => `r${i}`),
+    cols: Array.from({ length: 5 }, (_, i) => `c${i}`),
+    cell: (r, c) => cells[`${r},${c}`] ?? { text: "" },
+  };
+}
+
+describe("merges across the frozen columns", () => {
+  // Guards: freezing refuses a line through a merged cell, which would pin the whole merge
+  // over the columns that scroll under it. Fails if only the merge's first column is read.
+  test("finds a merge that runs across the line", async () => {
+    const { mergeCrossesCol } = await import("../../../src/sheet/format-commands.js");
+    const view = mergedTitleView();
+    expect(mergeCrossesCol(view, 1)).toBe(true);
+    expect(mergeCrossesCol(view, 3)).toBe(true);
+    expect(mergeCrossesCol(view, 4)).toBe(false);
+    expect(mergeCrossesCol(view, 0)).toBe(false);
+  });
+});

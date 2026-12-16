@@ -106,8 +106,10 @@ test("carries the core, every plugin and every satellite", () => {
   // then to 9.56 MB for Remote Send's agent action passkey step and status polling on top of
   // framed hosts (2026-12-13, 9,552,127 measured), then to 9.58 MB for pages opened from disk
   // and the HTML Clay card (2026-12-15, 9,570,780 measured on the box), then to 9.60 MB for the
-  // Sheet review fixes (2026-12-15, 9,590,706 measured on the box).
-  expect(bundle.length).toBeLessThan(9_600_000);
+  // Sheet review fixes (2026-12-15, 9,590,706 measured on the box), then to 9.62 MB for frozen
+  // panes, text spill, the link look, autocomplete and the growing editor (2026-12-15, 9,609,924
+  // measured on the box).
+  expect(bundle.length).toBeLessThan(9_620_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

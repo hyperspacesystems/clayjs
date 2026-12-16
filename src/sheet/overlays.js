@@ -1,11 +1,10 @@
 import { ROW_ESTIMATE, tableMetrics } from "./geometry.js";
+import { GUTTER_W, HEADER_H } from "./panes.js";
 import { colName } from "./commit.js";
 import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { resolveTheme } from "../ui/theme.js";
 import { mountEditorUI } from "../ui/editor-ui.js";
 
-const GUTTER_W = 42;
-const HEADER_H = 24;
 const GRIP_PX = 6;
 const MIN_COL_W = 8;
 const MIN_ROW_H = 12;
@@ -242,11 +241,15 @@ const OVERLAY_CSS = `
 }
 `;
 
-function placeBox(el, origin, box) {
+// A box that scrolled under the frozen rows or columns is cut where they start
+// (`box.clip`, from tableMetrics), so nothing is drawn on top of a frozen cell.
+export function placeBox(el, origin, box) {
   el.style.left = `${box.left - origin.left}px`;
   el.style.top = `${box.top - origin.top}px`;
   el.style.width = `${box.width}px`;
   el.style.height = `${box.height}px`;
+  const cut = box.clip && (box.clip.left > 0 || box.clip.top > 0) ? `inset(${box.clip.top}px 0 0 ${box.clip.left}px)` : "";
+  if ((el.style.clipPath ?? "") !== cut) el.style.clipPath = cut;
 }
 
 export function createOverlays(
@@ -602,7 +605,7 @@ export function createOverlays(
       el.setAttribute("data-col", String(c));
       el.setAttribute("data-active", box && c >= box.left && c <= box.right ? "true" : "false");
       setHeaderContent(el, colName(c), "sheet-col-grip", "data-col-resize", c);
-      placeBox(el, origin, { left: cb.left, top: headTop, width: cb.width, height: HEADER_H });
+      placeBox(el, origin, { left: cb.left, top: headTop, width: cb.width, height: HEADER_H, clip: { left: cb.clip?.left ?? 0, top: 0 } });
     }
 
     const visRows = metrics.visibleRows(view.rows.length);
@@ -621,7 +624,7 @@ export function createOverlays(
       el.setAttribute("data-active", active ? "true" : "false");
       el.setAttribute("data-active-next", active && r < box.bottom ? "true" : "false");
       setHeaderContent(el, String(r + 1), "sheet-row-grip", "data-row-resize", r);
-      placeBox(el, origin, { left: gutterLeft, top: rb.top, width: GUTTER_W, height: rb.height });
+      placeBox(el, origin, { left: gutterLeft, top: rb.top, width: GUTTER_W, height: rb.height, clip: { left: 0, top: rb.clip?.top ?? 0 } });
     });
 
     const visibleConflicts = conflicts.filter((item) => item.tab === shownTab);
@@ -685,7 +688,7 @@ export function createOverlays(
       el.setAttribute("aria-label", `Filter column ${colName(item.c)}`);
       el.setAttribute("data-active", item.active ? "true" : "false");
       const cell = metrics.spanBox(item.r, item.c, item.r, item.c);
-      const visible = cell.width > 0 && cell.height > 0;
+      const visible = cell.width > 0 && cell.height > 0 && !(cell.clip?.left > 0) && !(cell.clip?.top > 0);
       el.style.display = visible ? "" : "none";
       if (visible) {
         placeBox(el, origin, {
@@ -739,7 +742,7 @@ export function createOverlays(
       box.bottom !== box.active.r + box.active.rows - 1 ||
       box.right !== box.active.c + box.active.cols - 1;
 
-    placeBox(editorSlot, origin, activeBox);
+    placeBox(editorSlot, origin, { ...activeBox, clip: null });
     if (hasChart) {
       selFill.hidden = true;
       activeRing.hidden = true;
@@ -758,7 +761,10 @@ export function createOverlays(
     activeRing.setAttribute("data-editing", editing ? "true" : "false");
     placeBox(activeRing, origin, activeBox);
 
-    const showHandle = !editing && whole !== "rows" && whole !== "cols" && wholeBox.width > 0 && wholeBox.height > 0;
+    // The fill handle sits on the selection's last cell: hidden with it under the frozen cells.
+    const lastBox = metrics.cellBox(box.bottom, box.right);
+    const lastHidden = lastBox.clip.left >= lastBox.width || lastBox.clip.top >= lastBox.height;
+    const showHandle = !editing && whole !== "rows" && whole !== "cols" && wholeBox.width > 0 && wholeBox.height > 0 && !lastHidden;
     fillHandle.hidden = !showHandle || touch;
     startHandle.hidden = !showHandle || !touch;
     endHandle.hidden = !showHandle || !touch;

@@ -134,8 +134,20 @@ export function tableMetrics(table, win) {
   const tBox = table.getBoundingClientRect();
   const headHeight = table.tHead?.offsetHeight ?? headRows * ROW_ESTIMATE;
   const bodyBox = win ? win.frame(tBox, table.tHead?.offsetHeight ?? 0) : null;
+  // Frozen rows and columns are pinned by the row window (position: sticky), so a frozen
+  // cell is where its pin holds it, not where the table scrolled to. A cell that scrolled
+  // under the frozen ones says how much of it they hide: `clip`, pixels from its left and top.
+  const pins = win?.pins?.() ?? null;
+  const pinCols = pins?.cols ? pins.count : 0;
+  const pinRows = Boolean(pins?.rows) && headRows > 0;
+  const shiftX = pinCols > 0 ? Math.max(0, pins.left - tBox.left) : 0;
+  const shiftY = pinRows ? Math.max(0, pins.top - tBox.top) : 0;
+  const frozenRight = tBox.left + shiftX + (pinCols > 0 ? geom.colLeft(pinCols) : 0);
+  const frozenBottom = tBox.top + shiftY + headHeight;
+  const hiddenLeft = (left, width, c) => (pinCols > 0 && c >= pinCols ? Math.min(width, Math.max(0, frozenRight - left)) : 0);
+  const hiddenTop = (top, height, r) => (pinRows && r >= headRows ? Math.min(height, Math.max(0, frozenBottom - top)) : 0);
 
-  function cellBox(r, c) {
+  function scrolledBox(r, c) {
     if (r >= headRows && bodyBox) return bodyBox(r - headRows, c);
     if (r < headRows) {
       const tr = table.tHead.rows[r];
@@ -155,15 +167,22 @@ export function tableMetrics(table, win) {
     };
   }
 
+  function cellBox(r, c) {
+    const box = scrolledBox(r, c);
+    const left = c < pinCols ? box.left + shiftX : box.left;
+    const top = pinRows && r < headRows ? box.top + shiftY : box.top;
+    return { left, top, width: box.width, height: box.height, clip: { left: hiddenLeft(left, box.width, c), top: hiddenTop(top, box.height, r) } };
+  }
+
+  // A span that starts in the frozen cells and ends in the scrolled ones keeps its frozen part.
   function spanBox(top, left, bottom, right) {
     const tl = cellBox(top, left);
     const br = cellBox(bottom, right);
-    return {
-      left: tl.left,
-      top: tl.top,
-      width: Math.max(0, br.left + br.width - tl.left),
-      height: Math.max(0, br.top + br.height - tl.top),
-    };
+    const endX = left < pinCols && right >= pinCols ? Math.max(br.left + br.width, frozenRight) : br.left + br.width;
+    const endY = pinRows && top < headRows && bottom >= headRows ? Math.max(br.top + br.height, frozenBottom) : br.top + br.height;
+    const width = Math.max(0, endX - tl.left);
+    const height = Math.max(0, endY - tl.top);
+    return { left: tl.left, top: tl.top, width, height, clip: { left: hiddenLeft(tl.left, width, left), top: hiddenTop(tl.top, height, top) } };
   }
 
   function visibleRows(totalRows) {
@@ -180,10 +199,14 @@ export function tableMetrics(table, win) {
     return list;
   }
 
+  // The frozen cells are tested first: a point over a frozen column or row is that cell,
+  // whatever scrolled under it.
   function cellAt(x, y) {
-    if (headRows > 0 && x >= tBox.left && x < tBox.left + geom.width && y >= tBox.top && y < tBox.top + headHeight) {
-      const c = geom.colAt(x - tBox.left);
-      if (c === -1) return null;
+    if (x < tBox.left || x >= tBox.left + geom.width) return null;
+    const c = pinCols > 0 && x >= tBox.left + shiftX && x < frozenRight ? geom.colAt(x - tBox.left - shiftX) : geom.colAt(x - tBox.left);
+    if (c === -1) return null;
+    const headTop = tBox.top + shiftY;
+    if (headRows > 0 && y >= headTop && y < headTop + headHeight) {
       for (let r = 0; r < headRows; r++) {
         const b = cellBox(r, c);
         if (y >= b.top && y < b.top + b.height) return { r, c };
@@ -191,16 +214,15 @@ export function tableMetrics(table, win) {
     }
     if (win) {
       const hit = win.cellAt(x, y);
-      return hit ? { r: hit.r + headRows, c: hit.c } : null;
+      return hit ? { r: hit.r + headRows, c } : null;
     }
     const bodyTop = tBox.top + headHeight;
-    if (x < tBox.left || x >= tBox.left + geom.width || y < bodyTop || y >= bodyTop + geom.total()) return null;
+    if (y < bodyTop || y >= bodyTop + geom.total()) return null;
     const br = geom.rowAt(y - bodyTop);
-    const c = geom.colAt(x - tBox.left);
-    return br === -1 || c === -1 ? null : { r: br + headRows, c };
+    return br === -1 ? null : { r: br + headRows, c };
   }
 
-  return { cellBox, spanBox, visibleRows, cellAt, width: geom.width, totalHeight: headHeight + geom.total() };
+  return { cellBox, scrolledBox, spanBox, visibleRows, cellAt, width: geom.width, totalHeight: headHeight + geom.total() };
 }
 
 // Rows this viewer filtered out, per table: a view of the sheet, never saved and never shared.

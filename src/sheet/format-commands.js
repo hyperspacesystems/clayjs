@@ -724,6 +724,16 @@ export function duplicateTableHtml(tabId, table, sapGrid) {
   return sapGrid.createSheetWriter().table(tabId, sheet);
 }
 
+export const FREEZE_MERGE_MESSAGE = "Merged cells can't cross the frozen columns. Unmerge them first, or freeze at another column.";
+export const MERGE_FREEZE_MESSAGE = "Merged cells can't cross the frozen columns. Merge on one side of the line, or unfreeze columns first.";
+
+// Whether a merged cell runs across the line after the first `cols` columns.
+export function mergeCrossesCol(view, cols) {
+  if (cols <= 0 || cols >= view.cols.length) return false;
+  for (let r = 0; r < view.rows.length; r++) if (ownerOf(view, r, cols).c < cols) return true;
+  return false;
+}
+
 export function frozenOf(table) {
   const rows = table?.tHead?.rows.length ?? 0;
   const rawCols = Number.parseInt(table?.getAttribute("freeze-cols") ?? "", 10);
@@ -1048,7 +1058,7 @@ export function createCommandActions({
         { id: "sort-sheet-asc", label: "Sort sheet A to Z", disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "asc") },
         { id: "sort-sheet-desc", label: "Sort sheet Z to A", disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "desc") },
         { type: "separator" },
-        { id: "freeze-cols", label: `Freeze up to column ${letter}`, onSelect: () => runFormat((g) => g.freeze({ rows: frozen.rows, cols: c + 1 })) },
+        { id: "freeze-cols", label: `Freeze up to column ${letter}`, onSelect: () => (mergeCrossesCol(curView, c + 1) ? chrome.showNotice(FREEZE_MERGE_MESSAGE) : runFormat((g) => g.freeze({ rows: frozen.rows, cols: c + 1 }))) },
         { id: "unfreeze-cols", label: "Unfreeze columns", disabled: frozen.cols === 0, onSelect: () => runFormat((g) => g.freeze({ rows: frozen.rows, cols: 0 })) },
       ],
     });
@@ -1371,6 +1381,12 @@ export function createCommandActions({
     const grid = gridOf(table);
     if (!grid) return;
     const view = viewOf(sel.tab);
+    const frozenCols = frozenOf(table).cols;
+    const box = selectionBox(view, sel);
+    if (frozenCols > 0 && box && box.left < frozenCols && box.right >= frozenCols && !inspectMerge(grid, view, sel).isSingleMerge) {
+      chrome.showNotice(MERGE_FREEZE_MESSAGE);
+      return;
+    }
     runMergeCommand({
       grid,
       view,

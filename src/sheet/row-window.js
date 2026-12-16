@@ -1,4 +1,6 @@
-import { createGeometry, filteredRows, rowOutOfSight } from "./geometry.js";
+import { createGeometry, filteredRows, rowOutOfSight, ROW_ESTIMATE } from "./geometry.js";
+import { frozenCount, GUTTER_W, HEADER_H, lineRules, paneRules, pinState } from "./panes.js";
+import { readRow, rowLook, textMeasure } from "./text-spill.js";
 
 // The row window: every <tbody> group of a sheet table stays in the document, and one
 // constructable stylesheet per table hides the groups outside the viewport and gives
@@ -105,6 +107,13 @@ export function createRowWindow(table, {
   let appliedBefore = 0;
   let queued = false;
   let disposed = false;
+  // Frozen panes, the grid lines of missing cells, and each shown group's spill and link
+  // rules ride in the same sheet, after the window's own rule.
+  const looks = new Map();
+  const looked = new Set();
+  let colCount = table.querySelectorAll(":scope > colgroup > col").length;
+  let pane = { rows: false, cols: false, height: 0, width: 0, top: 0, left: 0, count: 0, headHeights: [], colWidths: [] };
+  let appliedExtra = "";
 
   const view = () =>
     scroller
@@ -147,6 +156,93 @@ export function createRowWindow(table, {
     return changed;
   }
 
+  // The scroll area's inner edges on screen, and whether the overlay layer draws its
+  // strips there (the template gives the workbook that much padding when it does).
+  function port() {
+    if (!scroller) return { top: 0, left: 0, height: window.innerHeight, width: window.innerWidth, strips: false };
+    const box = scroller.getBoundingClientRect();
+    return {
+      top: box.top + scroller.clientTop,
+      left: box.left + scroller.clientLeft,
+      height: scroller.clientHeight,
+      width: scroller.clientWidth,
+      strips: Boolean(scroller.querySelector(':scope > [data-clay-ui="sheet-overlays"]')),
+    };
+  }
+
+  function readPane() {
+    const p = port();
+    const count = frozenCount(table, colCount);
+    const colWidths = Array.from({ length: count }, (_, c) => geometry.colWidth(c));
+    const headHeights = [...(table.tHead?.rows ?? [])].map((tr) => (tr.hidden ? 0 : tr.offsetHeight || ROW_ESTIMATE));
+    const top = p.strips ? HEADER_H : 0;
+    const left = p.strips ? GUTTER_W : 0;
+    pane = { ...pinState({ headHeights, colWidths, viewHeight: p.height - top, viewWidth: p.width - left }), top, left, count, headHeights, colWidths };
+    return paneRules(scope, pane);
+  }
+
+  // Line positions inside the table's own box: the hidden groups above are a margin, so
+  // the first shown group starts right under the head.
+  function readLines(next) {
+    const colRights = [];
+    for (let c = 0; c < colCount; c++) if (geometry.colWidth(c) > 0) colRights.push(geometry.colLeft(c) + geometry.colWidth(c));
+    const rowBottoms = [];
+    let y = 0;
+    for (const height of pane.headHeights) {
+      y += height;
+      if (height > 0) rowBottoms.push(y);
+    }
+    if (next.last >= next.first) {
+      const start = geometry.groupRows(next.first - 1)[0];
+      const end = geometry.groupRows(next.last - 1)[1];
+      for (let i = start; i < end; i++) {
+        const height = geometry.rowHeight(i);
+        if (height > 0) rowBottoms.push(y + geometry.rowTop(i) - next.before + height);
+      }
+    }
+    return lineRules(scope, { colRights, rowBottoms });
+  }
+
+  // Reads the cells of every shown group not read since it last changed, and forgets the
+  // groups that left the window. A group with no layout is left for later. Returns whether
+  // any group's rules may have changed.
+  function readLooks() {
+    if (!current || current.last < current.first) return false;
+    let changed = false;
+    for (const g of [...looks.keys()]) {
+      if (g >= current.first - 1 && g <= current.last - 1) continue;
+      looks.delete(g);
+      looked.delete(g);
+      changed = true;
+    }
+    let widths = null;
+    let measure = null;
+    for (let g = current.first - 1; g <= current.last - 1; g++) {
+      if (looked.has(g) || geometry.group(g).offsetHeight === 0) continue;
+      looked.add(g);
+      widths ??= Array.from({ length: colCount }, (_, c) => geometry.colWidth(c));
+      measure ??= textMeasure(table.ownerDocument);
+      const [start, end] = geometry.groupRows(g);
+      let text = "";
+      for (let i = start; i < end; i++) {
+        const tr = geometry.row(i);
+        const id = tr.getAttribute("data-id");
+        if (id && !rowOutOfSight(tr)) text += rowLook(scope, id, readRow(tr, widths, measure), pane.count);
+      }
+      if ((looks.get(g) ?? "") !== text) changed = true;
+      looks.set(g, text);
+    }
+    return changed;
+  }
+
+  function paint(next, moved) {
+    const extra = readPane() + readLines(next) + [...looks.values()].join("");
+    if (!moved && extra === appliedExtra) return;
+    sheet.replaceSync(ruleText(next, scope, geometry.width, [...filteredRows(table)]) + extra);
+    appliedBefore = next.before;
+    appliedExtra = extra;
+  }
+
   function update(measure = true) {
     queued = false;
     if (disposed) return;
@@ -156,10 +252,9 @@ export function createRowWindow(table, {
     const moved = !current || next.first !== current.first || next.last !== current.last ||
       next.before !== current.before || next.after !== current.after;
     current = next;
-    if (moved) {
-      sheet.replaceSync(ruleText(next, scope, geometry.width, [...filteredRows(table)]));
-      appliedBefore = next.before;
-    }
+    paint(next, moved);
+    // The cells are read with the new window laid out; their rules go in a second write.
+    if (readLooks()) paint(next, false);
     // Measuring can change the window once; the second pass does not measure again.
     if (measure && measureShown(top)) update(false);
   }
@@ -174,7 +269,9 @@ export function createRowWindow(table, {
   // height measured so far.
   function refresh() {
     geometry = createGeometry(table, { measured });
+    colCount = table.querySelectorAll(":scope > colgroup > col").length;
     done.clear();
+    looked.clear();
     current = null;
     queue();
   }
@@ -194,6 +291,7 @@ export function createRowWindow(table, {
       if (i === -1) continue;
       measured.delete(id);
       done.delete(geometry.groupOfRow(i));
+      looked.delete(geometry.groupOfRow(i));
     }
     if (ids.size > 0) queue();
   }
@@ -209,6 +307,12 @@ export function createRowWindow(table, {
 
   adopt(sheet);
   update();
+  // Text measured before a web font arrived is measured again.
+  table.ownerDocument.fonts?.ready?.then(() => {
+    if (disposed) return;
+    looked.clear();
+    queue();
+  });
 
   return {
     table,
@@ -217,6 +321,12 @@ export function createRowWindow(table, {
     },
     get shown() {
       return current;
+    },
+    // Where the frozen cells are pinned on screen now, in client coordinates: the top of the
+    // first frozen row, the left of the first frozen column, and which axes are pinned.
+    pins() {
+      const p = port();
+      return { rows: pane.rows, cols: pane.cols, top: p.top + pane.top, left: p.left + pane.left, height: pane.height, width: pane.width, count: pane.count };
     },
     // Where cell (r, c) is on screen, in client coordinates, from the geometry: the rows the
     // window hides have no layout, so a box is never measured from the DOM. The table's top is

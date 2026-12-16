@@ -103,7 +103,7 @@ const BIG = { rows: 10000000, cols: 16384 };
 
 // The screen-only rule every placed figure gets: opaque, out of the flow, and deaf to presses
 // unless the editor is the one running (there a press on a chart is a press on the figure).
-const FIGURE_RULE = `[sheet-workbook] section[item]>figure[chart]{position:absolute;margin:0;z-index:7;overflow:hidden;pointer-events:none;background:var(--clay-ui-surface, Canvas)}`;
+const FIGURE_RULE = `[sheet-workbook] section[item]>figure[chart]{position:absolute;margin:0;z-index:1;overflow:hidden;pointer-events:none;background:var(--clay-ui-surface, Canvas)}`;
 const EDIT_RULE = `[sheet-workbook] section[item]>figure[chart]{pointer-events:auto}`;
 // A wide drawing fits the paper it is printed on.
 const PRINT_RULE = `@media print{[sheet-workbook] section[item]>figure[chart]>svg{max-width:100%;height:auto}}`;
@@ -360,7 +360,8 @@ export function createCharts(tools) {
         const box = boundRange(rule.range, BIG);
         if (!box) continue;
         const size = sizeOf(table, box);
-        const left = metrics.cellBox(box.r0, box.c0).left;
+        // A chart scrolls with the sheet, under the frozen rows and columns, never pinned with them.
+        const left = metrics.scrolledBox(box.r0, box.c0).left;
         const top = boxTop(metrics, table, box.r0, box.c0);
         // The figure's own box at its current shift gives where a shift of 0 puts it, whatever
         // the page's positioned ancestors and scrollers are.
