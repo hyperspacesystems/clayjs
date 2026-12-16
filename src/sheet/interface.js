@@ -364,6 +364,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   function withMine(fn) {
+    const was = mine;
     mine = true;
     try {
       if (!claimed) claimOnce();
@@ -374,7 +375,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         return out;
       });
     } finally {
-      mine = false;
+      mine = was;
     }
   }
 
@@ -1499,7 +1500,29 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (!grid || !ensureReadyForAction()) return;
     const next = steppedRegion(win.Sap?.grid?.vocabulary?.regions ?? [], grid.region().tag, delta);
     if (runTabStep(() => grid.setRegion(next))) syncUI();
+    focusGridAfterMenu();
   }
+
+  // The gear menu hands focus back to its own button when it closes; after a region step it comes
+  // back to the sheet instead, so ⌘Z undoes the step, as after the sheet's own toolbar buttons.
+  let menuWatch = null;
+  function focusGridAfterMenu() {
+    const button = win.clay?.menu?.button;
+    if (!button || menuWatch || typeof win.MutationObserver !== "function") return;
+    menuWatch = new win.MutationObserver(() => {
+      if (button.getAttribute("aria-expanded") === "true") return;
+      menuWatch.disconnect();
+      menuWatch = null;
+      if (disposed) return;
+      const here = button.getRootNode().activeElement;
+      if (here === button || doc.activeElement === doc.body) editor.focus();
+    });
+    menuWatch.observe(button, { attributes: true, attributeFilter: ["aria-expanded"] });
+  }
+  // The menu plugin can finish loading after the sheet's first redraw; the Region row is added then.
+  const onPluginReady = (event) => {
+    if (event.detail?.plugin === "menu") syncRegionItem();
+  };
 
   function cellsBox(tab, [anchorRow, anchorCol], [headRow, headCol]) {
     const table = tab === tabs.activeId ? tabTable(workbook, tab) : null;
@@ -2467,9 +2490,13 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         break;
       case "commit": {
         const before = sel;
-        const res = commitEdit();
+        // The row or column Enter or Tab adds at the edge is part of the same undo step as the entry.
+        const res = withMine(() => {
+          const done = editor.commit();
+          if (done.ok && !intent.arrow) growForMove(intent);
+          return done;
+        });
         if (res.ok) {
-          if (!intent.arrow) growForMove(intent);
           const view = viewOf(sel.tab);
           const inRun = tabRun && tabRun.tab === before.tab && tabRun.row === before.anchor.row && tabRun.col === before.anchor.col;
           const enter = !intent.arrow && intent.dr === 1 && intent.dc === 0;
@@ -3248,6 +3275,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   listen(win, "pointercancel", onPointerEnd);
   listen(scrollTarget, "scroll", onViewportMove, { passive: true });
   listen(win, "resize", onViewportMove);
+  listen(doc, "clay:plugin-ready", onPluginReady);
+  cleanups.push(() => menuWatch?.disconnect());
 
   // Print shows the shown tab only (F16); each tab's row window cuts its table at its last
   // value. An adopted sheet, so nothing is written into the file a save could keep.
