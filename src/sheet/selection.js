@@ -262,11 +262,33 @@ export function edgeSelection(view, sel, { dr = 0, dc = 0, extend = false } = {}
   return sel;
 }
 
+const holdsValue = (cell) => Boolean(cell) && !cell.covered && cell.text !== "";
+
+// The last column in row r that holds a value, or -1.
+function lastValueCol(view, r) {
+  for (let c = view.cols.length - 1; c >= 0; c--) if (holdsValue(view.cell(r, c))) return c;
+  return -1;
+}
+
+// The bottom row and right column of the cells that hold values, or 0 and 0 for an empty tab.
+function valueCorner(view) {
+  let bottom = 0;
+  let right = 0;
+  for (let r = 0; r < view.rows.length; r++) {
+    const c = lastValueCol(view, r);
+    if (c === -1) continue;
+    bottom = r;
+    right = Math.max(right, c);
+  }
+  return { r: bottom, c: right };
+}
+
 export function rowEdgeSelection(view, sel, { end = false, extend = false } = {}) {
   if (view.rows.length === 0 || view.cols.length === 0) return sel;
   const { ar, ac, fr } = coordsOf(view, sel);
   const ownA = ownerOf(view, ar, ac);
-  const c = end ? view.cols.length - 1 : 0;
+  const rowEnd = end && typeof view.cell === "function" ? lastValueCol(view, ownA.r) : -1;
+  const c = !end ? 0 : typeof view.cell !== "function" ? view.cols.length - 1 : rowEnd !== -1 ? rowEnd : valueCorner(view).c;
   const dc = end ? 1 : -1;
   return extend ? landExtend(view, sel, ownA, fr, c, 0, dc) : landSingle(view, sel.tab, ownA.r, c, 0, dc);
 }
@@ -275,8 +297,9 @@ export function sheetCornerSelection(view, sel, { end = false, extend = false } 
   if (view.rows.length === 0 || view.cols.length === 0) return sel;
   const { ar, ac } = coordsOf(view, sel);
   const ownA = ownerOf(view, ar, ac);
-  const r = end ? view.rows.length - 1 : 0;
-  const c = end ? view.cols.length - 1 : 0;
+  const corner = end && typeof view.cell === "function" ? valueCorner(view) : null;
+  const r = !end ? 0 : corner ? corner.r : view.rows.length - 1;
+  const c = !end ? 0 : corner ? corner.c : view.cols.length - 1;
   const dir = end ? 1 : -1;
   return extend ? landExtend(view, sel, ownA, r, c, dir, dir) : landSingle(view, sel.tab, r, c, dir, dir);
 }

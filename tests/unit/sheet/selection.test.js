@@ -52,7 +52,7 @@ function makeView(rowCount, colCount, { filled = new Set(), merges = [], hiddenR
 describe("sheet selection model", () => {
   // Bug: arrow movement wrapped around or went out of bounds into undefined row/col ids.
   test("arrows clip at the top, left, bottom and right edges, and Home/End/Ctrl+Home/Ctrl+End reach row and sheet corners", () => {
-    const view = makeView(4, 3);
+    const view = makeView(4, 3, { filled: new Set(["3,2"]) });
     let sel = createSelection(view, "s1");
     expect(sel).toEqual({ tab: "s1", anchor: { row: "r0", col: "c0" }, focus: { row: "r0", col: "c0" } });
 
@@ -73,6 +73,33 @@ describe("sheet selection model", () => {
     expect(sel.anchor).toEqual({ row: "r3", col: "c2" });
     sel = sheetCornerSelection(view, sel, { end: false });
     expect(sel.anchor).toEqual({ row: "r0", col: "c0" });
+  });
+
+  // Bug: End and Cmd+End jumped to the sheet's last column and row instead of the last cell that holds a value.
+  test("End and Cmd+End stop at the last cell that holds a value", () => {
+    const rows = Array.from({ length: 100 }, (_, i) => `r${i}`);
+    const cols = Array.from({ length: 26 }, (_, i) => `c${i}`);
+    const view = {
+      rows,
+      cols,
+      rowHidden: () => false,
+      colHidden: () => false,
+      cell: (r, c) =>
+        r >= 0 && r < 5 && c >= 0 && c < 3
+          ? { content: "x", text: "x", span: null, covered: false }
+          : { content: null, text: "", span: null, covered: false },
+    };
+    let sel = selectCell(view, createSelection(view, "s1"), 1, 1);
+    sel = rowEdgeSelection(view, sel, { end: true });
+    expect(sel.anchor).toEqual({ row: "r1", col: "c2" });
+
+    sel = selectCell(view, createSelection(view, "s1"), 8, 0);
+    sel = rowEdgeSelection(view, sel, { end: true });
+    expect(sel.anchor).toEqual({ row: "r8", col: "c2" });
+
+    sel = selectCell(view, createSelection(view, "s1"), 0, 0);
+    sel = sheetCornerSelection(view, sel, { end: true });
+    expect(sel.anchor).toEqual({ row: "r4", col: "c2" });
   });
 
   // Bug: Ctrl+arrow stopped on the immediate neighbor, jumped to the sheet edge across filled cells, or went out of bounds.
@@ -185,7 +212,7 @@ describe("sheet selection model", () => {
   // Bug: a move stepped onto a hidden row or column, so the person typed into a cell they could not see.
   test("moves, Home/End, Page, Ctrl+arrow and clipped ids never land on a hidden row or column", () => {
     const view = makeView(6, 5, {
-      filled: new Set(["0,0", "3,0"]),
+      filled: new Set(["0,0", "0,3", "3,0", "5,3"]),
       hiddenRows: [1],
       hiddenCols: [2, 4],
     });
