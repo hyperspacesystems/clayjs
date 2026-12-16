@@ -189,6 +189,24 @@ test("chartModel reads names, categories and numbers, and leaves out what is not
   expect(mixed.series).toEqual([{ name: "Sales", values: [null, null] }]);
 });
 
+// Bug: a pie or scatter of a table with a text column took that text column as the first series.
+test("chartModel charts the number columns of a table whose second column is text", () => {
+  const table = [["Name", "Category", "Planned", "Actual"], ["Rent", "Housing", 1000, 900], ["Food", "Food", 500, 450]];
+  const texts = table.map((row) => row.map(String));
+
+  const pie = chartModel({ type: "pie" }, table, texts);
+  expect(pie.series).toHaveLength(2);
+  expect(pie.series[0].name).toBe("Planned");
+
+  const scatter = chartModel({ type: "scatter" }, table, texts);
+  expect(scatter.xs).toEqual([1000, 500]);
+  expect(scatter.series).toEqual([{ name: "Actual", values: [900, 450] }]);
+
+  const noNumbers = [["Name", "Category"], ["Rent", "Housing"], ["Food", "Food"]];
+  const none = chartModel({ type: "pie" }, noNumbers, noNumbers.map((row) => row.map(String)));
+  expect(none.series).toEqual([{ name: "Category", values: [null, null] }]);
+});
+
 // Bug: the drawing was written on a timer, so the save an edit starts held the drawing before it.
 test("a chart rule gets one figure right after its table, and a change redraws it in the same turn", async () => {
   const { Sap } = await start();

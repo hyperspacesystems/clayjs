@@ -50,6 +50,14 @@ export function chartModel(rule, values, texts) {
     for (let r = r0; r < rows; r++) values.push(isNumber(at(r, c)) ? at(r, c) : null);
     model.series.push({ name: header ? textAt(0, c) : `Series ${c - first + 1}`, values });
   }
+  // A column with no numbers (a second text column, such as a category) is not a series.
+  const numeric = model.series.filter((series) => series.values.some((value) => value !== null));
+  if (numeric.length > 0) model.series = numeric;
+  // A scatter whose first column holds no numbers takes its x values from the first number column.
+  if (scatter && model.xs.every((x) => x === null) && model.series.length > 1) {
+    model.xs = model.series[0].values;
+    model.series = model.series.slice(1);
+  }
   return model;
 }
 
