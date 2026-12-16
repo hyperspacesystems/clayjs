@@ -140,6 +140,47 @@ describe("the row window", () => {
     win.dispose();
   });
 
+  // Bug: a hidden column kept drawing its cells at full width while the overlays placed every later
+  // column as if it were gone, so the selection sat one column off from its cells.
+  test("a hidden column's cells get display:none by place, and the rule goes when it is shown again", () => {
+    const table = workbook([50]);
+    const scope = scopeOf(table);
+    const second = table.querySelectorAll("col")[1];
+    second.hidden = true;
+    const sheet = fakeSheet();
+    const win = createRowWindow(table, { sheet, adopt: () => {}, drop: () => {}, schedule: sync });
+    expect(sheet.text).toContain(`${scope}>*>tr>:nth-child(2){display:none}`);
+    expect(sheet.text).toContain(`${scope}{width:180px}`);
+
+    second.hidden = false;
+    win.follow({ cols: { added: [], removed: [], changed: ["c2"] }, rows: { added: [], removed: [], changed: [] }, cells: [], structure: false });
+    expect(sheet.text).not.toContain(":nth-child(2){display:none}");
+    expect(sheet.text).toContain(`${scope}{width:280px}`);
+    win.dispose();
+  });
+
+  // Bug: a row hidden by hand kept its height in the window's geometry, so every row under it was
+  // drawn one row lower than its cells, and a row shown again stayed squeezed to nothing.
+  test("a row hidden or shown by hand reads the table again, and a row's other change does not", () => {
+    const table = workbook([50, 50]);
+    const win = createRowWindow(table, { sheet: fakeSheet(), adopt: () => {}, drop: () => {}, schedule: sync });
+    const changed = (id) => ({ rows: { added: [], removed: [], changed: [id] }, cells: [], structure: false });
+    const row = table.querySelector('tr[data-id="r3"]');
+
+    row.hidden = true;
+    win.follow(changed("r3"));
+    expect(win.geometry.rowHeight(3)).toBe(0);
+
+    row.hidden = false;
+    win.follow(changed("r3"));
+    expect(win.geometry.rowHeight(3)).toBeGreaterThan(0);
+
+    const now = win.geometry;
+    win.follow(changed("r4"));
+    expect(win.geometry).toBe(now);
+    win.dispose();
+  });
+
   test("after dispose, scrolling writes no rule and the sheet is dropped", () => {
     const table = workbook([50, 50]);
     const sheet = fakeSheet();

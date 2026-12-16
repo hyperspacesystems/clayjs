@@ -22,6 +22,44 @@ const fakeGrid = (listeners) => (table) => ({
 
 const tab = (id) => `<section item data-id="${id}" data-pos="V"><h2 bind="name">${id}</h2><table grid><colgroup><col></colgroup><tbody><tr data-id="${id}r1"></tr></tbody></table></section>`;
 
+const turns = async (n = 6) => {
+  for (let i = 0; i < n; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+// A tab of the numbers 1 to `rows` in column A, in groups of 50 rows as the sheet writes them, with
+// one custom formula rule `f` over the whole column.
+const ruleBook = (rows, f) => {
+  const tr = (r) => `<tr data-id="r${r}" data-pos="a${String(r).padStart(4, "0")}V"><td n v="${r}">${r}</td></tr>`;
+  const groups = [];
+  for (let r = 1; r <= rows; r += 50) groups.push(`<tbody>\n${Array.from({ length: Math.min(50, rows - r + 1) }, (_, i) => tr(r + i)).join("\n")}\n</tbody>`);
+  return `<main sap plugins="grid"><div items="sheets" sheet-workbook>
+<section item data-id="s1" data-pos="V"><h2 bind="name">Rows</h2><table grid><colgroup><col data-id="c1" data-pos="V"></colgroup>
+${groups.join("\n")}
+<template rules><rule data-id="k1" data-pos="V" kind="when" range="A1:A${rows}" test="formula" f="${f}" style="background-color:#fde2e1"></rule></template></table></section>
+<script type="application/json" sheet-commit>{"rev":1}</script>
+</div></main>`;
+};
+
+async function openRuleBook(rows, f) {
+  jest.resetModules();
+  delete window.sapPlugins;
+  jest.spyOn(console, "log").mockImplementation(() => {});
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  document.body.innerHTML = ruleBook(rows, f);
+  window.CSSStyleSheet = class { replaceSync(text) { this.text = text; } };
+  window.clay = { ready: Promise.resolve() };
+  window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
+  const derive = await import("../../../src/plugins/derive.js");
+  await derive.ready;
+  const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
+  const books = ownWorkbooks({});
+  await books.ready;
+  window.Sap.mount();
+  const table = document.querySelector("table[grid]");
+  const { startShell: freshShell } = await import("../../../src/sheet/shell.js");
+  return { table, grid: window.Sap.grid(table), freshShell };
+}
+
 describe("the sheet shell", () => {
   let adopted;
 
@@ -267,6 +305,70 @@ describe("the sheet shell", () => {
     expect(grid.revision).toBe(0);
     expect(book.revision).toBe(0);
 
+    shell.dispose();
+  });
+
+  // Bug: a custom formula rule ran at every cell of its range on every change, so a whole-column
+  // COUNTIF rule on a 4,000-row tab froze it for about 1.5 seconds per edit. Design F21: only the
+  // shown cells are evaluated.
+  test("a formula rule runs only on the rows the window shows, paints the rows a scroll brings in, and paints every row to print", async () => {
+    const { table, grid, freshShell } = await openRuleBook(300, "=$A1=ROW()");
+    const ruleMatches = grid.ruleMatches;
+    let asked = 0;
+    grid.ruleMatches = (...args) => {
+      const hits = ruleMatches(...args);
+      asked += hits.length;
+      return hits;
+    };
+    const painted = (r) => adopted.some((sheet) => String(sheet.text ?? "").includes(`tr[data-id="r${r}"]>td:nth-child(1)`));
+    const shell = freshShell({ windowOptions: windowOptions() });
+    await shell.followed;
+    await turns();
+    expect([painted(1), painted(100), painted(101), painted(300)]).toEqual([true, true, false, false]);
+
+    asked = 0;
+    grid.set("A2", 7);
+    await turns();
+    expect(asked).toBeGreaterThan(0);
+    expect(asked).toBeLessThanOrEqual(100);
+
+    table.getBoundingClientRect = () => ({ top: -280 * 26, left: 0, right: 0, bottom: 0, width: 0, height: 0 });
+    window.dispatchEvent(new Event("scroll"));
+    await turns();
+    expect([painted(1), painted(300)]).toEqual([false, true]);
+
+    window.dispatchEvent(new Event("beforeprint"));
+    await turns();
+    expect([painted(1), painted(150), painted(300)]).toEqual([true, true, true]);
+    window.dispatchEvent(new Event("afterprint"));
+    shell.dispose();
+  });
+
+  // Bug: a rule formula calling a function from the lazy pack (LARGE, RANK, STDEV and others) matched
+  // nothing at open and never painted when the pack arrived, since the engine re-runs only formula
+  // cells; a reader, who makes no edit, never saw it.
+  test("a formula rule that calls a function from the lazy pack paints once the pack loads, with no edit", async () => {
+    let idleFn = null;
+    window.requestIdleCallback = (cb) => {
+      idleFn = cb;
+      return 1;
+    };
+    const { freshShell } = await openRuleBook(4, "=$A1>=LARGE($A$1:$A$4,2)");
+    const painted = (r) => adopted.some((sheet) => String(sheet.text ?? "").includes(`tr[data-id="r${r}"]>td:nth-child(1)`));
+    jest.useFakeTimers();
+    const shell = freshShell({ windowOptions: windowOptions() });
+    await shell.followed;
+    jest.advanceTimersByTime(3000);
+    jest.useRealTimers();
+    await turns();
+    expect(window.Sap.plugins.has("grid-functions")).toBe(false);
+    expect([1, 2, 3, 4].map(painted)).toEqual([false, false, false, false]);
+
+    idleFn();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await turns();
+    expect(window.Sap.plugins.has("grid-functions")).toBe(true);
+    expect([1, 2, 3, 4].map(painted)).toEqual([false, false, true, true]);
     shell.dispose();
   });
 

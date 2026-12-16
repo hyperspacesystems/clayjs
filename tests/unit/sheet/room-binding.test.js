@@ -471,3 +471,24 @@ test("a region change inside a command's group is sent alone and undoes on the p
   expect(room.view().settings).toBeUndefined();
   expect(root.querySelector("script[sheet-settings]")).toBeNull();
 });
+
+// Bug: the room keeps no filled values, so every coworker change rewrote the cells an array fills
+// and the quiet check reported them as drift; and the room's save left them out of the file.
+test("the cells an array fills stay through a coworker's change and the quiet check, and the room's save writes them", async () => {
+  const { grid, room, binding } = await start();
+  await binding.start(room);
+  const drift = jest.fn();
+  document.addEventListener("sheet:view-drift", drift);
+
+  grid.set("C2", "=A1:A2");
+  expect([cellAt(1, 2).textContent, cellAt(2, 2).textContent, cellAt(2, 2).hasAttribute("spill")]).toEqual(["1", "4", true]);
+  room.peer({ v: 1, t: "set", sheet: "s1", cells: [["r3", "c2", 9]] });
+  expect([cellAt(2, 1).textContent, cellAt(2, 2).textContent]).toEqual(["9", "4"]);
+
+  expect(binding.quietCheck()).toBe(true);
+  expect(drift).not.toHaveBeenCalled();
+  const inner = binding.committedInner();
+  const saved = binding.page(inner, `<html><body><main sap plugins="grid"><div items="sheets" sheet-workbook>${inner}</div></main></body></html>`);
+  expect(saved).toMatch(/<td[^>]* spill[^>]*>4<\/td>/);
+  document.removeEventListener("sheet:view-drift", drift);
+});

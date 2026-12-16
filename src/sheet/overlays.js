@@ -1,6 +1,6 @@
 import { ROW_ESTIMATE, tableMetrics } from "./geometry.js";
 import { GUTTER_W, HEADER_H } from "./panes.js";
-import { colName } from "./commit.js";
+import { colName, spanLabel } from "./commit.js";
 import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { resolveTheme } from "../ui/theme.js";
 import { mountEditorUI } from "../ui/editor-ui.js";
@@ -222,6 +222,23 @@ const OVERLAY_CSS = `
   cursor: pointer;
   z-index: 7;
 }
+.sheet-unhide-btn {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--sheet-line-2);
+  border-radius: 2px;
+  background: var(--sheet-surface);
+  color: var(--sheet-muted);
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 7;
+}
+.sheet-unhide-btn:hover, .sheet-unhide-btn:focus-visible {
+  color: var(--sheet-sel);
+  border-color: var(--sheet-sel);
+}
 .sheet-filter-btn[data-active="true"] {
   background: var(--sheet-sel);
   color: var(--sheet-surface);
@@ -269,6 +286,7 @@ export function createOverlays(
     onTouchHandleDown,
     onFilterButton,
     onChartResizeDown,
+    onUnhide,
   } = {},
 ) {
   const doc = workbook.ownerDocument ?? document;
@@ -424,6 +442,21 @@ export function createOverlays(
   winObj.addEventListener("mousemove", onWinMouseMove);
   winObj.addEventListener("mouseup", onWinMouseUp);
 
+  const unhideLayer = doc.createElement("div");
+  unhideLayer.className = "sheet-unhide-layer";
+  unhideLayer.addEventListener("mousedown", (e) => {
+    if (!e.target?.closest?.("[data-unhide]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  unhideLayer.addEventListener("click", (e) => {
+    const btn = e.target?.closest?.("[data-unhide]");
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onUnhide?.(btn.getAttribute("data-unhide"), Number(btn.getAttribute("data-first")), Number(btn.getAttribute("data-last")));
+  });
+
   const refsLayer = doc.createElement("div");
   const conflictLayer = doc.createElement("div");
   conflictLayer.className = "sheet-conflict-layer";
@@ -522,7 +555,7 @@ export function createOverlays(
   live.setAttribute("aria-live", "polite");
   live.setAttribute("aria-atomic", "true");
 
-  root.append(corner, colsLayer, rowsLayer, conflictLayer, refsLayer, filterLayer, moreLayer, selFill, activeRing, fillPreview, cutMark, fillHandle, startHandle, endHandle, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
+  root.append(corner, colsLayer, rowsLayer, unhideLayer, conflictLayer, refsLayer, filterLayer, moreLayer, selFill, activeRing, fillPreview, cutMark, fillHandle, startHandle, endHandle, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
 
   const ui = mountEditorUI({
     name: "sheet-overlays",
@@ -545,6 +578,72 @@ export function createOverlays(
     }
     if (labelEl.textContent !== label) labelEl.textContent = label;
     gripEl.setAttribute(gripAttr, String(index));
+  }
+
+  // A run of indexes hidden by hand that holds `i`, walking out from it.
+  const runAround = (i, count, hidden) => {
+    let first = i;
+    let last = i;
+    while (first > 0 && hidden(first - 1)) first -= 1;
+    while (last + 1 < count && hidden(last + 1)) last += 1;
+    return { first, last };
+  };
+
+  const ARROWS = {
+    rows: '<svg viewBox="0 0 10 10" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4l3-3 3 3M2 6l3 3 3-3"/></svg>',
+    cols: '<svg viewBox="0 0 10 10" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2L1 5l3 3M6 2l3 3-3 3"/></svg>',
+  };
+
+  function drawUnhideArrows(table, metrics, visRows, headTop, gutterLeft, origin) {
+    const size = winObj.matchMedia?.("(pointer: coarse)")?.matches ? 24 : 14;
+    const marks = [];
+    const cols = table.querySelectorAll(":scope > colgroup > col");
+    const colHidden = (c) => Boolean(cols[c]?.hidden);
+    for (let c = 0; c < cols.length; c++) {
+      if (!colHidden(c)) continue;
+      const run = runAround(c, cols.length, colHidden);
+      c = run.last;
+      const after = run.last + 1 < cols.length;
+      if (!after && run.first === 0) continue;
+      const cb = metrics.cellBox(0, after ? run.last + 1 : run.first - 1);
+      if (cb.clip.left > 0) continue;
+      const x = after ? cb.left : cb.left + cb.width;
+      marks.push({ axis: "cols", run, box: { left: x - size / 2, top: headTop + (HEADER_H - size) / 2, width: size, height: size } });
+    }
+    const rows = table.rows;
+    const rowHidden = (r) => Boolean(rows[r]?.hidden);
+    const shown = new Set(visRows);
+    let past = -1;
+    for (const r of visRows) {
+      if (r <= past || !rowHidden(r)) continue;
+      const run = runAround(r, rows.length, rowHidden);
+      past = run.last;
+      const after = run.last + 1 < rows.length;
+      const line = after ? run.last + 1 : run.first - 1;
+      if (line < 0 || !shown.has(line)) continue;
+      const rb = metrics.cellBox(line, 0);
+      if (rb.clip.top > 0) continue;
+      const y = after ? rb.top : rb.top + rb.height;
+      marks.push({ axis: "rows", run, box: { left: gutterLeft + GUTTER_W - size - 2, top: y - size / 2, width: size, height: size } });
+    }
+    while (unhideLayer.children.length > marks.length) unhideLayer.lastElementChild.remove();
+    marks.forEach(({ axis, run, box }, idx) => {
+      let el = unhideLayer.children[idx];
+      if (!el) {
+        el = doc.createElement("button");
+        el.type = "button";
+        el.className = "sheet-unhide-btn";
+        unhideLayer.append(el);
+      }
+      if (el.getAttribute("data-unhide") !== axis) el.innerHTML = ARROWS[axis];
+      const label = `Unhide ${spanLabel(axis, run.first, run.last)}`;
+      el.setAttribute("data-unhide", axis);
+      el.setAttribute("data-first", String(run.first));
+      el.setAttribute("data-last", String(run.last));
+      el.setAttribute("aria-label", label);
+      el.title = label;
+      placeBox(el, origin, box);
+    });
   }
 
   function render({
@@ -570,6 +669,7 @@ export function createOverlays(
     if (!table || !view || view.rows.length === 0 || view.cols.length === 0) {
       colsLayer.textContent = "";
       rowsLayer.textContent = "";
+      unhideLayer.textContent = "";
       conflictLayer.textContent = "";
       refsLayer.textContent = "";
       filterLayer.textContent = "";
@@ -639,6 +739,8 @@ export function createOverlays(
       setHeaderContent(el, String(r + 1), "sheet-row-grip", "data-row-resize", r);
       placeBox(el, origin, { left: gutterLeft, top: rb.top, width: GUTTER_W, height: rb.height, clip: { left: 0, top: rb.clip?.top ?? 0 } });
     });
+
+    drawUnhideArrows(table, metrics, visRows, headTop, gutterLeft, origin);
 
     const visibleConflicts = conflicts.filter((item) => item.tab === shownTab);
     while (conflictLayer.children.length > visibleConflicts.length) conflictLayer.lastElementChild.remove();

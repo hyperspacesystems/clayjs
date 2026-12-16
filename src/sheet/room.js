@@ -709,7 +709,7 @@ export function createRoomBinding(
         : false;
     const kept = Sap.grid.drawingsIn(committedInner());
     const extras = { drawing: (sheet, id) => (quiet ? figureOf(sheet, id) : null) ?? kept(sheet, id) };
-    if (quiet) extras.result = (sheet, row, col) => resultOf(sheet, row, col);
+    if (quiet) extras.result = Object.assign((sheet, row, col) => resultOf(sheet, row, col), { filled: filledOf });
     const out = codec.write(doc, record, extras);
     if (typeof room?.committed !== "function") committed = out;
     const served = savedPage(base);
@@ -727,6 +727,19 @@ export function createRoomBinding(
     const cell = backing.cell(r, c);
     if (!cell) return undefined;
     return { text: cell.text ?? "", v: cell.v, n: cell.n, t: cell.t };
+  }
+
+  // The cells arrays fill in a live row, as `[colId, cell]` pairs the writer places whole.
+  function filledOf(sheet, rowId) {
+    const backing = book.sheets?.workbook.sheets().find((one) => one.id === sheet)?.backing;
+    const r = backing ? backing.rowIndex(rowId) : -1;
+    if (r < 0) return undefined;
+    const out = [];
+    backing.cols().forEach((col, c) => {
+      const cell = backing.cell(r, c);
+      if (cell?.spill === true) out.push([col.id, { ...cell }]);
+    });
+    return out;
   }
 
   // The figure's saved content for chart `id` on tab `sheet`, or null.
@@ -907,9 +920,14 @@ function tableOf(codec, tab) {
 
 const bindingFrozen = (rows) => rows.filter((row) => row.frozen).length;
 
+// A filled cell as the room keeps it: its format and style, its value being the engine's.
+const roomForm = (cell) => (cell?.spill !== true ? cell : cell.fmt === undefined && cell.style === undefined ? null : { text: "", fmt: cell.fmt, style: cell.style });
+
 // Whether a live cell and a room cell hold the same sheet: a formula by its text and its cell
-// fields (its result is the engine's), a plain content by everything the file keeps.
-function sameContent(here, there) {
+// fields (its result is the engine's), a filled cell by what the room keeps of it, a plain content
+// by everything the file keeps.
+function sameContent(live, there) {
+  const here = roomForm(live);
   if (here === null || there === null) {
     const blank = (cell) =>
       cell === null ||

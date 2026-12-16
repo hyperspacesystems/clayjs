@@ -44,7 +44,7 @@ function installAdoptedStyleSheets() {
   Object.defineProperty(document, "adoptedStyleSheets", { configurable: true, get: () => adopted, set: (next) => { adopted = next; } });
 }
 
-async function start({ meta = GRID_HOST } = {}) {
+async function start({ meta = GRID_HOST, clock } = {}) {
   jest.resetModules();
   window.sessionStorage.clear();
   if (window.__clayMutation?._observer) window.__clayMutation._observer.disconnect();
@@ -83,7 +83,7 @@ async function start({ meta = GRID_HOST } = {}) {
     published.push({ target, ok });
     return ok;
   };
-  const presence = await startGridPresence({ ui, first: () => root, store, meta });
+  const presence = await startGridPresence({ ui, first: () => root, store, meta, clock });
   await frame();
   return { root, ui, inst, store, published, presence, personColor };
 }
@@ -228,6 +228,117 @@ test("the sheet plugin starts presence on a host that announces grid awareness",
   } finally {
     delete global.fetch;
   }
+});
+
+// Bug: every coworker's name flag stayed up and covered the cells under it, or a flag never came
+// back when the person pointed at the cursor.
+test("a name flag shows for 2 seconds after a coworker moves and again while the pointer is over their cursor", async () => {
+  let now = 1000;
+  const { inst, store, presence } = await start({ clock: () => now });
+  const ann = (anchor) => ({ people: [{ id: "p-ann", name: "Ann", you: false, canEdit: true, sessions: [cursor("ann", "s1", anchor)] }], anonymous: 0 });
+  store.receive(ann(["r2", "c2"]));
+  expect(marks(inst)[0].getAttribute("data-named")).toBe("true");
+
+  now += 2500;
+  presence.sync();
+  expect(marks(inst)[0].getAttribute("data-named")).toBe("false");
+
+  const box = inst.cellsBox("s1", ["r2", "c2"], ["r2", "c2"]);
+  window.dispatchEvent(new MouseEvent("pointermove", { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }));
+  expect(marks(inst)[0].getAttribute("data-named")).toBe("true");
+  window.dispatchEvent(new MouseEvent("pointermove", { clientX: box.left + box.width * 3, clientY: box.top + box.height / 2 }));
+  expect(marks(inst)[0].getAttribute("data-named")).toBe("false");
+
+  store.receive(ann(["r3", "c2"]));
+  expect(marks(inst)[0].getAttribute("data-named")).toBe("true");
+  presence.dispose();
+});
+
+// Bug: in a crowded tab the eight marks drawn were the first eight to arrive, so the coworkers
+// moving now had no cursor on screen.
+test("with more than eight coworkers on a tab, the eight that moved last are drawn", async () => {
+  let now = 1000;
+  const { inst, store, presence } = await start({ clock: () => now });
+  const crowd = (moved) => ({
+    people: Array.from({ length: 10 }, (_, i) => ({
+      id: `p${i}`,
+      name: `P${i}`,
+      you: false,
+      canEdit: true,
+      sessions: [cursor(`s${i}`, "s1", moved.includes(i) ? ["r3", "c3"] : ["r1", "c1"])],
+    })),
+    anonymous: 0,
+  });
+  store.receive(crowd([]));
+  now += 100;
+  store.receive(crowd([8, 9]));
+
+  const names = marks(inst).map((el) => el.textContent);
+  expect(names).toHaveLength(8);
+  expect(names).toEqual(expect.arrayContaining(["P8", "P9"]));
+  presence.dispose();
+});
+
+// Bug: a coworker on another tab left no trace, so nobody knew where they were working.
+test("a tab where coworkers are shows a dot in each one's colour, up to three, and loses it when they leave", async () => {
+  const { inst, store, presence, personColor } = await start();
+  const tabButton = (id) => inst.chrome.tabStrip.querySelector(`[data-tab-id="${id}"]`);
+  const dots = (id) => [...(tabButton(id).querySelector("[data-presence-dots]")?.children ?? [])];
+  store.receive({
+    people: [
+      { id: "p-bo", name: "Bo", you: false, canEdit: true, sessions: [cursor("bo", "s2", ["r1", "c1"])] },
+      ...["p-1", "p-2", "p-3"].map((id) => ({ id, name: id, you: false, canEdit: true, sessions: [cursor(id, "s2", ["r1", "c2"])] })),
+    ],
+    anonymous: 0,
+  });
+
+  expect(dots("s2")).toHaveLength(3);
+  expect(dots("s2").every((dot) => dot.style.background !== "")).toBe(true);
+  expect(dots("s1")).toHaveLength(0);
+
+  store.receive({ people: [{ id: "p-bo", name: "Bo", you: false, canEdit: true, sessions: [cursor("bo", "s2", ["r1", "c1"])] }], anonymous: 0 });
+  expect(dots("s2")).toHaveLength(1);
+  const probe = document.createElement("i");
+  probe.style.background = personColor("p-bo");
+  expect(dots("s2")[0].style.background).toBe(probe.style.background);
+
+  store.receive({ people: [], anonymous: 0 });
+  expect(tabButton("s2").querySelector("[data-presence-dots]")).toBeNull();
+  presence.dispose();
+});
+
+// Bug: on a phone, name flags and the cursor's tint covered the few cells that fit on screen.
+test("at phone width a cursor is an outline only, and a tap on it shows the name", async () => {
+  let now = 1000;
+  const { inst, store, presence } = await start({ clock: () => now });
+  // jsdom draws nothing and keeps no rules for this style, so the tint is the background that the
+  // presence style's last rule matching the cursor gives it.
+  const tint = (mark) => {
+    let background = null;
+    const css = inst.overlays.shadow.querySelector("style[data-sheet-presence]").textContent;
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const value = body.match(/(?:^|;)\s*background\s*:\s*([^;]+)/)?.[1].trim();
+      if (value && mark.matches(selector.trim())) background = value;
+    }
+    return background;
+  };
+  inst.chrome.setLayout("phone");
+  store.receive({ people: [{ id: "p-ann", name: "Ann", you: false, canEdit: true, sessions: [cursor("ann", "s1", ["r2", "c2"])] }], anonymous: 0 });
+  expect(marks(inst)[0].getAttribute("data-named")).toBe("false");
+  expect(tint(marks(inst)[0])).toBe("none");
+  inst.chrome.setLayout("wide");
+  presence.sync();
+  expect(tint(marks(inst)[0])).toContain("--sheet-presence-color");
+  inst.chrome.setLayout("phone");
+  presence.sync();
+
+  const box = inst.cellsBox("s1", ["r2", "c2"], ["r2", "c2"]);
+  window.dispatchEvent(new MouseEvent("pointerdown", { clientX: box.left + 2, clientY: box.top + 2 }));
+  expect(marks(inst)[0].getAttribute("data-named")).toBe("true");
+  now += 2500;
+  presence.sync();
+  expect(marks(inst)[0].getAttribute("data-named")).toBe("false");
+  presence.dispose();
 });
 
 // Bug: closing the sheet left its last cursor on every coworker's screen until the TTL ran out.

@@ -3,7 +3,7 @@
  * @jest-environment-options {"url": "https://example.com/sheet.html"}
  */
 import { afterEach, expect, jest, test } from "@jest/globals";
-import { copyParts, fillBlock, fillFormula, pasteBlock, tileBlock } from "../../../src/sheet/clipboard.js";
+import { copyParts, fillBlock, fillFormula, googleFormula, pasteBlock, tileBlock } from "../../../src/sheet/clipboard.js";
 import { a1 } from "../../../src/sheet/commit.js";
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -64,6 +64,23 @@ test("a copy pasted elsewhere keeps contents and formats with formulas moved", a
   expect(res.block[0][0].fmt).toBeNull();
   expect(res.block[1][1].content).toEqual({ f: "=C3*2" });
   expect(res.block[1][1].fmt).toBe("0.00");
+});
+
+// Bug: a paste from Google Sheets kept only the shown values, so its formulas were lost.
+test("a Google Sheets table gives each cell's formula in A1 where it lands, text in quotes as written and a reference off the sheet as #REF!", () => {
+  const html = '<google-sheets-html-origin><table><tbody><tr><td>2</td><td data-sheets-formula="=R[0]C[-1]*2">4</td></tr><tr><td data-sheets-formula="=SUM(R[-1]C:R[-1]C[1])">6</td><td data-sheets-formula="=R1C1+&quot;R1C1&quot;&amp;R[-5]C">x</td></tr></tbody></table>';
+  expect(pasteBlock(html, { r: 2, c: 1 })).toEqual({ kind: "foreign", block: [["2", "4"], ["6", "x"]], styles: null, formulas: [[null, "=B3*2"], ["=SUM(B3:C3)", '=$A$1+"R1C1"&#REF!']] });
+  expect(pasteBlock(html, { r: 2, c: 1 }, { valuesOnly: true }).formulas).toBeUndefined();
+  expect(googleFormula("=ROUND(RC[-1],2)+COUNT(R[1]C:R[2]C)", 0, 1)).toBe("=ROUND(A1,2)+COUNT(B2:B3)");
+  // Bug: whole columns stayed in R1C1, so C[1]:C[1] showed #ERROR!, C2:C2 (Google's $B:$B) became
+  // the cells C2:C2, and Data!C1:C3 (Data!$A:$C) a range of three cells.
+  expect(googleFormula("=SUM(C[1]:C[1])", 2, 0)).toBe("=SUM(B:B)");
+  expect(googleFormula("=SUM(C2:C2)", 2, 0)).toBe("=SUM($B:$B)");
+  expect(googleFormula("=SUM(R[1]C[-2]:C[-2])", 0, 2)).toBe("=SUM(A2:A)");
+  expect(googleFormula("=VLOOKUP(RC[-1],Data!C1:C3,3,FALSE)+'C1 data'!R1C1", 1, 3)).toBe("=VLOOKUP(C2,Data!$A:$C,3,FALSE)+'C1 data'!$A$1");
+  expect([googleFormula("=SUM(R[-1]:R[-1])", 2, 0), googleFormula("=SUM(R[-1])+COUNT(C2)", 2, 0)]).toEqual(["=SUM(2:2)", "=SUM(2:2)+COUNT($B:$B)"]);
+  expect([googleFormula("=LET(R,2,R*3)", 0, 0), googleFormula("=SUM(R[1]C:R[2])", 0, 0)]).toEqual([null, null]);
+  expect(pasteBlock('<table><tr><td data-sheets-formula="=SUM(R[1]C:R[2])">5</td></tr></table>', { r: 0, c: 0 })).toEqual({ kind: "foreign", block: [["5"]], styles: null, unread: 1 });
 });
 
 // Bug: our data attributes were trusted on a foreign table.

@@ -114,8 +114,13 @@ test("carries the core, every plugin and every satellite", () => {
   // for Sheet's new file markup: tab looks, the region, chart options and filled cells
   // (2026-12-16, 9,671,277 measured locally), then to 9.70 MB for coworkers' cursors in Sheet
   // (2026-12-16, 9,692,781 measured locally), then to 9.72 MB for font size, fonts, rotation,
-  // tab colors, hidden tabs and chart options (2026-12-16, 9,712,996 measured locally).
-  expect(bundle.length).toBeLessThan(9_720_000);
+  // tab colors, hidden tabs and chart options (2026-12-16, 9,712,996 measured locally), then to
+  // 9.74 MB for hiding rows and columns and formula rules (2026-12-16, 9,733,533 measured locally).
+  // 9.75 MB for Sheet's formulas: arrays, the array and everyday functions, the error card and
+  // formulas pasted from Google Sheets (2026-12-16, 9,748,680 measured locally), then to 9.78 MB
+  // with the region setting on top (2026-12-16, 9,774,291 measured locally), then to 9.79 MB for the
+  // formula review fixes (2026-12-16, 9,780,379 measured locally).
+  expect(bundle.length).toBeLessThan(9_790_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

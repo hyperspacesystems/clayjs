@@ -3,12 +3,13 @@
  * @jest-environment-options {"url": "https://example.com/sheet.html"}
  */
 import { afterEach, expect, jest, test } from "@jest/globals";
-import { allowedInList, boundRange, inputRuleAt, isEmpty, listItems, matchKey, parseRuleStyle, readBox, readTexts } from "../../../src/sheet/geometry.js";
+import { allowedInList, boundRange, boxA1, inputRuleAt, isEmpty, listItems, matchKey, parseRuleStyle, readBox, readTexts } from "../../../src/sheet/geometry.js";
 import { canAdopt, scopeOf } from "../../../src/sheet/row-window.js";
 import { createRules } from "../../../src/sheet/rules.js";
 
 const { evaluate, holds, paintRules, parseStyle, ruleCss, scaleColor, scaleStats } = createRules({
   boundRange,
+  boxA1,
   isEmpty,
   listItems,
   matchKey,
@@ -199,6 +200,24 @@ test("listItems reads a source range on another tab by its name and allowedInLis
   grid.setRules({ set: [rule] });
   expect(inputRuleAt(grid, 1, 0)?.id).toBe("k2");
   expect(inputRuleAt(grid, 1, 1)).toBeNull();
+});
+
+// Bug: a custom formula rule was saved but painted nothing, or ran its formula as written at every
+// cell, so every row read row 1 and the whole range lit up or none of it did.
+test("a custom formula rule paints the cells whose shifted formula is true", async () => {
+  const { Sap } = await start();
+  const table = tableOf("s1");
+  const grid = Sap.grid(table);
+  grid.setRules({ set: [{ id: "k3", pos: "t", kind: "when", range: "A1:B4", test: "formula", f: "=$A1>2", style: "background-color:#fde2e1" }] });
+  const doc = fakeDocument();
+
+  paintRules(table, grid, doc);
+
+  const text = doc.adoptedStyleSheets[0].text;
+  for (const row of ["pr3", "pr4"]) for (const c of [1, 2]) expect(text).toContain(`tr[data-id="${row}"]>td:nth-child(${c})`);
+  expect(text).not.toContain('tr[data-id="pr1"]');
+  expect(text).not.toContain('tr[data-id="pr2"]');
+  expect(text).toContain("background-color:#fde2e1 !important");
 });
 
 // Bug: a source naming its tab in another case found no items, so the dropdown refused every value.

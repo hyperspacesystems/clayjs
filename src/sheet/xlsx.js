@@ -288,9 +288,11 @@ function savedValue(result, fmt, date1904) {
   return undefined;
 }
 
-// Excel's built-in date formats as ExcelJS names them, as the sheet's own date formats (Excel
-// shows format 14 in the reader's short date, which in the US is m/d/yyyy).
-const FMT_ALIASES = { "mm-dd-yy": "m/d/yyyy", "m/d/yy h:mm": "m/d/yyyy h:mm" };
+// Excel's built-in short date (format 14) and short date with a time (format 22) as ExcelJS names
+// them. Excel shows both in the reader's own short date, so they take the region's codes
+// (`grid.region().codes`), which in the US are m/d/yyyy and m/d/yyyy h:mm.
+const US_DATES = { date: "m/d/yyyy", datetime: "m/d/yyyy h:mm" };
+const shortDates = ({ date, datetime }) => ({ "mm-dd-yy": date, "m/d/yy h:mm": datetime });
 
 function cellItem(cell, env) {
   const { losses } = env;
@@ -327,7 +329,7 @@ function cellItem(cell, env) {
   }
   // The sheet keeps a format up to 255 characters on one line, as Excel does.
   const own = cell.numFmt && cell.numFmt !== "General" && cell.numFmt.length <= 255 && !/[\r\n\0]/.test(cell.numFmt) ? cell.numFmt : null;
-  const fmt = own ? FMT_ALIASES[own] ?? own : cell.type === T.Date ? "yyyy-mm-dd" : undefined;
+  const fmt = own ? env.shortDates[own] ?? own : cell.type === T.Date ? "yyyy-mm-dd" : undefined;
   if (cell.hyperlink && cell.type !== T.Hyperlink) losses.links += 1;
   const style = styleOf(cell, env.palette, losses, env.fonts);
   if (fmt === undefined && style === undefined) return content;
@@ -390,8 +392,9 @@ function widthsOf(ws, cols) {
 
 // Everything an import will write, read from the workbook before anything is written: the tabs
 // (name, size, a block of items per row, merges, freeze, sizes), what will not come across, and
-// the tabs refused for size. `existingTabs` are the workbook's tabs, so names never collide.
-export function planImport(workbook, bytes, { tokenize, existingTabs = [] }) {
+// the tabs refused for size. `existingTabs` are the workbook's tabs, so names never collide, and
+// `codes` the file's region codes for Excel's short dates.
+export function planImport(workbook, bytes, { tokenize, existingTabs = [], codes = US_DATES }) {
   const losses = newLosses();
   countParts(zipEntryNames(bytes), losses);
   const sheets = workbook.worksheets ?? [];
@@ -416,7 +419,7 @@ export function planImport(workbook, bytes, { tokenize, existingTabs = [] }) {
   const sheetNames = new Set(accepted.map(({ ws }) => ws.name.toLowerCase()));
   const date1904 = Boolean(workbook.properties?.date1904);
   const definedNames = new Set((workbook.definedNames?.model ?? []).map((entry) => String(entry.name ?? "").toLowerCase()));
-  const env = { losses, tokenize, sheetNames, definedNames, rename, date1904, palette: themePalette(workbook), fonts: new Map(), missing: new Set() };
+  const env = { losses, tokenize, sheetNames, definedNames, rename, date1904, shortDates: shortDates(codes), palette: themePalette(workbook), fonts: new Map(), missing: new Set() };
   const tabs = accepted.map(({ ws, name, rows, cols }) => readTab(ws, name, rows, cols, env));
   const fontCounts = [...env.fonts.values()];
   losses.fonts = fontCounts.length > 1 ? fontCounts.reduce((a, b) => a + b, 0) - Math.max(...fontCounts) : 0;
@@ -831,7 +834,7 @@ export async function importXlsxFile(ctx, { name, bytes }, { loadExcelJS = loadE
   try {
     const book = new ExcelJS.Workbook();
     await book.xlsx.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-    plan = planImport(book, bytes, { tokenize: win.Sap.grid.tokenize, existingTabs: tabs.list() });
+    plan = planImport(book, bytes, { tokenize: win.Sap.grid.tokenize, existingTabs: tabs.list(), codes: ctx.gridOf(tabs.list()[0]?.table)?.region().codes });
   } catch {
     chrome.showNotice("This file could not be read as an Excel workbook (.xlsx).");
     return null;

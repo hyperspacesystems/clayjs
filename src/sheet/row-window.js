@@ -49,14 +49,17 @@ export function windowFor({ scrollTop, viewport, heights, overscan = 1 }) {
   return { first: first + 1, last: last + 1, before, after };
 }
 
-export function ruleText({ first, last, before, after }, scope, width = 0, hiddenIds = []) {
+export function ruleText({ first, last, before, after }, scope, width = 0, hiddenIds = [], hiddenCols = []) {
   const size = width > 0 ? `${scope}{width:${width}px}` : "";
-  const hidden = hiddenIds.length > 0
-    ? `${hiddenIds.map((id) => `${scope}>tbody>tr[data-id="${String(id).replace(/["\\]/g, "\\$&")}"]`).join(",")}{display:none}`
-    : "";
+  const rows = hiddenIds.map((id) => `${scope}>tbody>tr[data-id="${String(id).replace(/["\\]/g, "\\$&")}"]`);
+  const cells = hiddenCols.map((c) => `${scope}>*>tr>:nth-child(${c + 1})`);
+  const hidden = rows.length + cells.length > 0 ? `${[...rows, ...cells].join(",")}{display:none}` : "";
   return `${size}@media screen{${scope}{margin-top:${before}px;margin-bottom:${after}px;overflow-anchor:none}` +
     `${scope}>tbody:nth-of-type(-n+${first - 1}),${scope}>tbody:nth-of-type(n+${last + 1}){display:none}}${hidden}`;
 }
+
+// The places of the columns a person hid (`<col hidden>`).
+const hiddenColsOf = (table) => [...table.querySelectorAll(":scope > colgroup > col")].flatMap((col, c) => (col.hidden ? [c] : []));
 
 // Print (F16): the last body row and the last column that hold a value, a formula or a format,
 // or -1 for none. Head rows count for columns only: they always print.
@@ -158,11 +161,21 @@ export function createRowWindow(table, {
   const looks = new Map();
   const looked = new Set();
   let colCount = table.querySelectorAll(":scope > colgroup > col").length;
+  let hiddenCols = hiddenColsOf(table);
   let pane = { rows: false, cols: false, height: 0, width: 0, top: 0, left: 0, count: 0, headHeights: [], colWidths: [] };
   let appliedExtra = "";
   let appliedText = "";
   // While the browser prints, the cut's rules ride after the screen rules.
   let printText = "";
+  let printing = false;
+  // The window a refresh forgot, until the next frame places it again.
+  let placed = null;
+  // Who hears that the window shows other rows: it moved by a group, read the table again, or the
+  // page started or stopped printing.
+  const watchers = new Set();
+  const tell = () => {
+    for (const fn of [...watchers]) fn();
+  };
 
   const view = () =>
     scroller
@@ -287,7 +300,7 @@ export function createRowWindow(table, {
   function paint(next, moved) {
     const extra = readPane() + readLines(next) + [...looks.values()].join("");
     if (!moved && extra === appliedExtra) return;
-    appliedText = ruleText(next, scope, geometry.width, [...filteredRows(table)]) + extra;
+    appliedText = ruleText(next, scope, geometry.width, [...filteredRows(table)], hiddenCols) + extra;
     sheet.replaceSync(appliedText + printText);
     appliedBefore = next.before;
     appliedExtra = extra;
@@ -301,12 +314,27 @@ export function createRowWindow(table, {
     const next = windowFor({ scrollTop: top, viewport: v.height, heights: geometry.groupHeights(), overscan });
     const moved = !current || next.first !== current.first || next.last !== current.last ||
       next.before !== current.before || next.after !== current.after;
+    const regrouped = !current || next.first !== current.first || next.last !== current.last;
     current = next;
     paint(next, moved);
     // The cells are read with the new window laid out; their rules go in a second write.
     if (readLooks()) paint(next, false);
     // Measuring can change the window once; the second pass does not measure again.
     if (measure && measureShown(top)) update(false);
+    if (regrouped) tell();
+  }
+
+  // The rows the window shows, head rows first as the Grid counts them, as [first, last] spans, or
+  // null while the page prints and every row shows. Between a refresh and the next frame it names
+  // the groups shown before.
+  function shownRows() {
+    if (printing) return null;
+    const head = table.tHead?.rows.length ?? 0;
+    const spans = head > 0 ? [[0, head - 1]] : [];
+    const at = current ?? placed;
+    const last = Math.min(at?.last ?? 0, geometry.groupCount);
+    if (at && at.first <= last) spans.push([head + geometry.groupRows(at.first - 1)[0], head + geometry.groupRows(last - 1)[1] - 1]);
+    return spans;
   }
 
   const queue = () => {
@@ -320,8 +348,10 @@ export function createRowWindow(table, {
   function refresh() {
     geometry = createGeometry(table, { measured });
     colCount = table.querySelectorAll(":scope > colgroup > col").length;
+    hiddenCols = hiddenColsOf(table);
     done.clear();
     looked.clear();
+    placed = current ?? placed;
     current = null;
     queue();
   }
@@ -339,6 +369,7 @@ export function createRowWindow(table, {
     for (const id of ids) {
       const i = geometry.indexOf(id);
       if (i === -1) continue;
+      if ((geometry.rowHeight(i) === 0) !== rowOutOfSight(geometry.row(i))) return refresh();
       measured.delete(id);
       done.delete(geometry.groupOfRow(i));
       looked.delete(geometry.groupOfRow(i));
@@ -348,12 +379,16 @@ export function createRowWindow(table, {
 
   const onScroll = () => queue();
   const onBeforePrint = () => {
+    printing = true;
     printText = printRules(scope, geometry, printCut(table));
     sheet.replaceSync(appliedText + printText);
+    tell();
   };
   const onAfterPrint = () => {
+    printing = false;
     printText = "";
     sheet.replaceSync(appliedText);
+    tell();
   };
   target.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("resize", onScroll);
@@ -409,8 +444,15 @@ export function createRowWindow(table, {
     },
     refresh,
     follow,
+    shownRows,
+    // Calls `fn` whenever the window shows other rows; returns what stops it.
+    onShown(fn) {
+      watchers.add(fn);
+      return () => watchers.delete(fn);
+    },
     dispose() {
       disposed = true;
+      watchers.clear();
       target.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
       window.removeEventListener("beforeprint", onBeforePrint);

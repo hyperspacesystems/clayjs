@@ -55,15 +55,16 @@ const commitIn = (el) => blockIn(el, "sheet-commit");
 const BLOCKS = { "sheet-settings": "region", "sheet-commit": "commit record" };
 
 // A table's content for a merge: its bytes after one trip through the HTML parser, so the
-// page's text and the writer's bytes compare in one form, with every formula's result left out.
-// A result is the engine's to compute from the merged inputs, so a peer's edit on one tab that
-// changes results on another is no edit of that other tab.
+// page's text and the writer's bytes compare in one form, with every formula's result and every
+// cell an array fills left out. A result is the engine's to compute from the merged inputs, so a
+// peer's edit on one tab that changes results on another is no edit of that other tab.
 function parsedTable(html) {
   const holder = document.createElement("template");
   holder.innerHTML = html;
   const table = holder.content.querySelector("table");
   if (!table) return "";
-  for (const cell of table.querySelectorAll("[f]")) {
+  for (const cell of table.querySelectorAll("[f], [spill]")) {
+    cell.removeAttribute("spill");
     cell.removeAttribute("v");
     cell.removeAttribute("t");
     cell.removeAttribute("n");

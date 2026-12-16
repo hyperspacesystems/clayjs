@@ -79,6 +79,10 @@ export function shortcutGroups(platform = "") {
       items: [
         { label: "Insert rows or columns", keys: `${mod}${alt}=` },
         { label: "Delete rows or columns", keys: `${mod}${alt}-` },
+        { label: "Hide rows", keys: `${mod}${alt}9` },
+        { label: "Unhide rows", keys: `${mod}${shift}9` },
+        { label: "Hide columns", keys: `${mod}${alt}0` },
+        { label: "Unhide columns", keys: `${mod}${shift}0` },
       ],
     },
     {

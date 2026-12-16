@@ -1,4 +1,4 @@
-import { a1, colIndex, colName, nowText, rowIndex, tabTable } from "./commit.js";
+import { a1, claimRegion, colIndex, colName, nowText, rowIndex, tabTable } from "./commit.js";
 import { createChrome } from "./chrome.js";
 import { copyParts, fillBlock, fillFormula, joinedParts, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
 import { createEditor } from "./editor.js";
@@ -38,6 +38,7 @@ import {
 import { createTabs, shownTabs } from "./tabs.js";
 
 const WORKBOOK = "[sheet-workbook]";
+const GROW_LIMIT = { rows: 10000, cols: 200 };
 const STATUS_CELL_CAP = 100_000;
 const CHANGED_MSG = "Can't undo: those cells changed after this step.";
 const REDONE_MSG = "Can't redo: those cells changed after this step.";
@@ -323,6 +324,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   const rulesTool = lazyModule(loaders.rules ?? (() => import("./rule-panels.js")), onLazyFail);
   const chartPanelTool = lazyModule(loaders.chartPanel ?? (() => import("./chart-panel.js")), onLazyFail);
   const linkTool = lazyModule(loaders.link ?? (() => import("./link-form.js")), onLazyFail);
+  const problemTool = lazyModule(loaders.problem ?? (() => import("./formula-problem.js")), null);
   // Loaded on a keystroke, so a failed load stays quiet instead of a notice per keystroke.
   const autocompleteTool = lazyModule(loaders.autocomplete ?? (() => import("./autocomplete.js")), null);
   let pendingLazy = null;
@@ -360,12 +362,49 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   let conflictTargets = [];
   const isMac = () => /mac|iphone|ipad|ipod/i.test(String(platform ?? win.navigator?.platform ?? ""));
 
+  // A new file takes its creator's region before the first person write (`claimRegion`), as its
+  // own undo step; a page that may not write is refused and keeps the file as it is.
+  let claimed = false;
+  function claimOnce() {
+    claimed = true;
+    const grid = gridOf(tabTable(workbook, sel?.tab ?? tabs.activeId));
+    try {
+      if (grid) claimRegion(workbook, grid, win.navigator?.language);
+    } catch (error) {
+      if (error?.name !== "GridRefused") throw error;
+    }
+  }
+
   function withMine(fn) {
     mine = true;
     try {
-      return fn();
+      if (!claimed) claimOnce();
+      return history.group(sel?.tab ?? "", () => {
+        const before = edgesNow();
+        const out = fn();
+        growArrays(before);
+        return out;
+      });
     } finally {
       mine = false;
+    }
+  }
+
+  const engineNow = () => sheetHooks.bookOf?.(workbook)?.sheets?.engine ?? null;
+  const edgesNow = () => new Map((engineNow()?.edges?.() ?? []).map((edge) => [edge.sheet, edge]));
+
+  // An array a write made or enlarged that needs more rows or columns than its tab has gets them at
+  // the tab's end, like its last row or column. Only what this write asked for, once per write, so
+  // an array that was already short or whose size follows the tab's size never grows a tab alone.
+  function growArrays(before) {
+    for (const [sheet, { rows, cols }] of edgesNow()) {
+      const was = before.get(sheet) ?? { rows: 0, cols: 0 };
+      if ((rows <= was.rows && cols <= was.cols) || rows > GROW_LIMIT.rows || cols > GROW_LIMIT.cols) continue;
+      const grid = gridOf(tabTable(workbook, sheet));
+      if (!grid) continue;
+      const size = grid.size;
+      if (rows > 0) grid.insertRows(size.rows + 1, rows, { like: size.rows });
+      if (cols > 0) grid.insertCols(colName(size.cols), cols, { like: colName(size.cols - 1) });
     }
   }
 
@@ -873,9 +912,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   // ⌘; and ⌘⇧; type today's date or the time now: into the editor while editing, or into
-  // the active cell, which the grid then reads as a date or a time with its format.
+  // the active cell, which the grid then reads as a date or a time with its format. A new file
+  // takes its creator's region first (`withMine`), so the text is in that region's order.
   function insertNow(time) {
-    const text = nowText(new Date(), time);
+    const grid = sel ? gridOf(tabTable(workbook, sel.tab)) : null;
+    if (!grid) return;
+    const text = withMine(() => nowText(new Date(), time, grid.region()));
     if (editor.editing) {
       editor.insertText(text);
       return;
@@ -1058,6 +1100,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     onFitCol: (c) => runLazy(cmdTool, (b) => ensureCommands(b).actions.handleFitCol(c)),
     onColMenu: (c, hdr, x, y) => runLazy(cmdTool, (b) => ensureCommands(b).actions.openColHeaderMenu(c, hdr, x, y)),
     onRowMenu: (r, hdr, x, y) => runLazy(cmdTool, (b) => ensureCommands(b).actions.openRowHeaderMenu(r, hdr, x, y)),
+    onUnhide: (axis, first, last) => runLazy(cmdTool, (b) => ensureCommands(b).actions.unhideSpan(axis, first, last)),
     onFillHandleDown(e) {
       if (editor.editing || !sel || sel.whole) return;
       const box = selectionBox(viewOf(sel.tab), sel);
@@ -1517,6 +1560,70 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     snapshotViews();
     refreshStatus();
     syncUI({ announce, enteredTab });
+    showProblem();
+  }
+
+  // The error card: a formula error under a one-cell selection says what went wrong and offers one
+  // fix in the notice bar, and leaves with the selection without hiding another notice.
+  let problemShown = false;
+  function showProblem() {
+    const result = sel ? engineNow()?.result(sel.tab, sel.focus.row, sel.focus.col) : null;
+    const single = sel && sel.anchor.row === sel.focus.row && sel.anchor.col === sel.focus.col;
+    if (!single || typeof result?.error !== "string") {
+      if (problemShown) chrome.hideNotice();
+      problemShown = false;
+      return;
+    }
+    const snap = sel;
+    const paint = (mod) => {
+      const blocked = result.reason === "spill-blocked";
+      const clear = blocked ? cellsInWay(snap).length : 0;
+      const filled = blocked && clear === 0 && engineNow()?.spillAt(snap.tab, result.at.row, result.at.col) != null;
+      const card = mod?.problemOf(result, { where: (point) => cellName(snap.tab, point), clear, filled });
+      if (!card || sel !== snap) return;
+      problemShown = true;
+      chrome.showNotice(card.text, card.action ? { label: card.action.label, onAction: () => fixProblem(snap, card.action) } : null);
+    };
+    const ready = problemTool.peek();
+    if (ready) paint(ready);
+    else problemTool.load().then((mod) => alive() && paint(mod));
+  }
+
+  function cellName(tab, point) {
+    const table = tabTable(workbook, tab);
+    const r = point ? rowIndex(table, point.row) : -1;
+    const c = point ? colIndex(table, point.col) : -1;
+    return r < 0 || c < 0 ? "" : a1(r, c);
+  }
+
+  function fixProblem(snap, action) {
+    const grid = gridOf(tabTable(workbook, snap.tab));
+    if (!grid) return;
+    const { rows, cols } = grid.size;
+    if (action.kind === "rows") writeGrid(() => grid.insertRows(rows + 1, action.count, { like: rows }));
+    else if (action.kind === "cols") writeGrid(() => grid.insertCols(colName(cols), action.count, { like: colName(cols - 1) }));
+    else {
+      const inWay = cellsInWay(snap);
+      if (inWay.length > 0) writeGrid(() => inWay.forEach((ref) => grid.clear(ref)));
+    }
+    showProblem();
+  }
+
+  // The cells holding something in the area of the array whose home `snap` selects: what the card's
+  // fix clears.
+  function cellsInWay(snap) {
+    const table = tabTable(workbook, snap.tab);
+    const grid = gridOf(table);
+    const held = engineNow()?.spillAt(snap.tab, snap.focus.row, snap.focus.col);
+    if (!grid || !held) return [];
+    const { rows, cols } = grid.size;
+    const top = rowIndex(table, held.home.row);
+    const left = colIndex(table, held.home.col);
+    const inWay = [];
+    for (let r = top; r < Math.min(rows, top + held.height); r++) {
+      for (let c = left; c < Math.min(cols, left + held.width); c++) if ((r !== top || c !== left) && grid.cell(a1(r, c)).content !== null) inWay.push(a1(r, c));
+    }
+    return inWay;
   }
 
   // The tab being worked on was hidden (here, by a coworker or by a merge): go to the next shown
@@ -1788,7 +1895,18 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const ticket = stamp
       ? { tab: sel.tab, rows: view.rows.filter((_, r) => r >= box.top && r <= box.bottom && !skipRows.has(r)), cols: view.cols.slice(box.left, box.right + 1), stamp }
       : null;
-    return { grid, box, skipRows, ticket, parts: copyParts(grid, box, a1, { cut: stamp ?? cut, skipRows }) };
+    return { grid, box, skipRows, ticket, parts: copyParts(grid, box, a1, { cut: stamp ?? cut, skipRows, homeOf: arrayHome(sel.tab, view) }) };
+  }
+
+  // The row and column of the array formula whose results fill the cell at (r, c) of the tab, or
+  // null: a copy that holds that formula leaves the cell for the array to fill again.
+  function arrayHome(tab, view) {
+    const engine = engineNow();
+    const table = tabTable(workbook, tab);
+    return (r, c) => {
+      const held = engine?.spillAt(tab, view.rows[r], view.cols[c]);
+      return held ? [rowIndex(table, held.home.row), colIndex(table, held.home.col)] : null;
+    };
   }
 
   // After the clipboard holds the cut, its cells wait, marked, for the paste that moves them.
@@ -1850,7 +1968,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const rows = (joined.axis === "rows" ? joined.boxes.flatMap((b) => span(b.top, b.bottom)) : span(first.top, first.bottom))
       .filter((r) => !filtered.has(view.rows[r]));
     const cols = joined.axis === "cols" ? joined.boxes.flatMap((b) => span(b.left, b.right)) : span(first.left, first.right);
-    return { grid, box: null, skipRows: new Set(), parts: joinedParts(grid, rows, cols, a1) };
+    return { grid, box: null, skipRows: new Set(), parts: joinedParts(grid, rows, cols, a1, arrayHome(sel.tab, view)) };
   }
 
   async function runClipboard(kind, { touch = false } = {}) {
@@ -1961,6 +2079,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
 
     let rows = 0;
     let cols = 0;
+    const googleFormulas = !valuesOnly && !transpose && parsed?.kind === "foreign" ? parsed.formulas ?? null : null;
 
     if (formatOnly) {
       if (parsed?.kind !== "ours") {
@@ -2046,12 +2165,14 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       const options = { grow: true, formulas: !valuesOnly };
       let wrote;
       if (one) {
-        wrote = writeGrid(() => grid.setRange(at, uncovered(filled), options));
+        const formula = selRows === 1 && selCols === 1 ? googleFormulas?.[0]?.[0] : null;
+        wrote = writeGrid(() => grid.setRange(at, uncovered(formula ? [[formula]] : filled), options));
       } else if (!transpose) {
         const styles = !valuesOnly && parsed?.kind === "foreign" ? parsed.styles : null;
         wrote = writeGrid(() =>
           history.group(sel.tab, () => {
             grid.importDelimited(text, at, { delimiter: "\t", formulas: !valuesOnly });
+            if (googleFormulas) grid.setRange(at, googleFormulas.map((line) => line.map((f) => f ?? undefined)), { formulas: true });
             if (!styles) return;
             // The styles another app wrote come with its values, in the same undo step.
             styles.forEach((line, i) =>
@@ -2084,6 +2205,13 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       anchor: { row: nextView.rows[box.top], col: nextView.cols[box.left] },
       focus: { row: nextView.rows[bottom], col: nextView.cols[right] },
     });
+    const unknown = (googleFormulas ?? []).flatMap((line, i) => line.filter((f, j) => f !== null && grid.cell(a1(box.top + i, box.left + j)).value === "#NAME?")).length;
+    const unread = !valuesOnly && !transpose && parsed?.kind === "foreign" ? parsed.unread ?? 0 : 0;
+    const notices = [
+      unknown === 0 ? "" : unknown === 1 ? "1 pasted formula uses a function Sheet does not have, so it shows #NAME?." : `${unknown} pasted formulas use functions Sheet does not have, so they show #NAME?.`,
+      unread === 0 ? "" : unread === 1 ? "1 pasted formula could not be read, so its value was pasted instead." : `${unread} pasted formulas could not be read, so their values were pasted instead.`,
+    ].filter(Boolean);
+    if (notices.length > 0) chrome.showNotice(notices.join(" "));
     return true;
   }
 
@@ -2295,6 +2423,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         break;
       case "deleteAxis":
         runLazy(cmdTool, (b) => ensureCommands(b).actions.handleDeleteAxisShortcut());
+        break;
+      case "hide":
+        runLazy(cmdTool, (b) => ensureCommands(b).actions.hide(intent.axis));
+        break;
+      case "unhide":
+        runLazy(cmdTool, (b) => ensureCommands(b).actions.unhide(intent.axis));
         break;
       case "contextMenu": {
         const curChart = activeChart() ?? chartUnderActiveCell();

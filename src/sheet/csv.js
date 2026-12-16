@@ -72,7 +72,7 @@ export function countDelimitedCells(text, delimiter = ",", limit = MAX_IMPORT_CE
   return Math.max(total, rows * maxCols);
 }
 
-export function inspectDelimitedText(text, { byteLength = null, delimiter = undefined, csv } = {}) {
+export function inspectDelimitedText(text, { byteLength = null, delimiter = undefined, csv, decimalComma = false } = {}) {
   const str = String(text ?? "");
   const bytes = typeof byteLength === "number" ? Math.max(byteLength, utf8ByteLength(str)) : utf8ByteLength(str);
   if (bytes > MAX_IMPORT_BYTES) {
@@ -82,7 +82,7 @@ export function inspectDelimitedText(text, { byteLength = null, delimiter = unde
       message: "This file is over 5 MB and cannot be imported.",
     };
   }
-  const detected = delimiter ?? csv.detectDelimiter(str);
+  const detected = delimiter ?? csv.detectDelimiter(str, { decimalComma });
   const cells = countDelimitedCells(str, detected, MAX_IMPORT_CELLS);
   if (cells > MAX_IMPORT_CELLS) {
     return {
@@ -578,7 +578,8 @@ export function openCsvMenu(ctx, menu) {
   function handlePicked({ name, size, text }) {
     const csvApi = win.Sap?.grid?.csv;
     if (!csvApi) return;
-    const inspected = inspectDelimitedText(text, { byteLength: size, csv: csvApi });
+    const decimalComma = ctx.gridOf(tabs.list()[0]?.table)?.region().point === ",";
+    const inspected = inspectDelimitedText(text, { byteLength: size, csv: csvApi, decimalComma });
     if (!inspected.ok) {
       chrome.showNotice(inspected.message);
       return;

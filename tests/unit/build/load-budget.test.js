@@ -455,6 +455,7 @@ test("sheet edit: the blank sheet's exact module list", async () => {
     "src/sheet/filter.js",
     "src/sheet/find.js",
     "src/sheet/format-commands.js",
+    "src/sheet/formula-problem.js",
     "src/sheet/function-help.js",
     "src/sheet/link-form.js",
     "src/sheet/paste-special.js",

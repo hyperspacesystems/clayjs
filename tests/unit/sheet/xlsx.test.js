@@ -438,6 +438,21 @@ test("a tab is sized by its filled cells, a freeze that cuts a merge is dropped,
   expect(gridOfTab("Log").cell("A1").content).toBe("Title");
 });
 
+// Bug: Excel's short date, which Excel shows in the reader's own date order, came into a British
+// file month first, so 4 March showed as 3/4/2026.
+test("Excel's short date and short date with a time take the file's region codes", async () => {
+  const { ctx, gridOfTab } = await mountBook();
+  gridOfTab("Budget").setRegion("en-GB");
+  const book = new ExcelJS.Workbook();
+  const ws = book.addWorksheet("Dates");
+  ws.getCell("A1").value = 46085;
+  ws.getCell("A1").numFmt = "mm-dd-yy";
+  ws.getCell("A2").value = 46085.5;
+  ws.getCell("A2").numFmt = "m/d/yy h:mm";
+  const plan = await importXlsxFile(ctx, { name: "dates.xlsx", bytes: await bytesOf(book) }, { loadExcelJS: async () => ExcelJS });
+  expect(plan.tabs[0].block.map((line) => line[0])).toEqual([{ content: 46085, fmt: "d/m/yyyy" }, { content: 46085.5, fmt: "d/m/yyyy h:mm" }]);
+});
+
 // Bug: an import had no cell limit, so a wide export froze the page while it wrote every cell.
 test("tabs past the 200,000 cell limit for one import are refused", async () => {
   const { tabs } = await mountBook();

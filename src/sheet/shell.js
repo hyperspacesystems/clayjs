@@ -1,4 +1,4 @@
-import { boundRange, COL_DEFAULT, isEmpty, listItems, matchKey, parseRuleStyle, readBox, readTexts, ROW_ESTIMATE, rowOutOfSight, tableMetrics, tableParts, tableNamed } from "./geometry.js";
+import { boundRange, boxA1, COL_DEFAULT, isEmpty, listItems, matchKey, parseRuleStyle, readBox, readTexts, ROW_ESTIMATE, rowOutOfSight, tableMetrics, tableParts, tableNamed } from "./geometry.js";
 import { canAdopt, createRowWindow, EARLY, scopeOf } from "./row-window.js";
 
 // sapjs's two grid extensions, carried by this release but addressed only on sheet pages, so a
@@ -31,11 +31,26 @@ function paintRulesSoon(table, grid) {
   if (rulesPending.has(table)) return;
   rulesPending.add(table);
   rulesModule ??= import("./rules.js").then((module) =>
-    module.createRules({ boundRange, isEmpty, listItems, matchKey, parseStyle: parseRuleStyle, readBox, readTexts, canAdopt, scopeOf }));
+    module.createRules({ boundRange, boxA1, isEmpty, listItems, matchKey, parseStyle: parseRuleStyle, readBox, readTexts, canAdopt, scopeOf, shownRows }));
   rulesModule.then((rules) => {
     rulesPending.delete(table);
     rules.paintRules(table, grid);
   });
+}
+
+// The rows a table's row window shows, or null for a table with no window (it shows every row).
+const shownRows = (table) => watchedTables.get(table)?.windowOf?.()?.shownRows?.() ?? null;
+
+// A custom formula rule runs only on the rows its table shows, so its table repaints when other
+// rows come into view; a table without one has nothing new to paint.
+function paintFormulasSoon(table, grid) {
+  if (grid?.rules?.().some((rule) => rule.test === "formula")) paintRulesSoon(table, grid);
+}
+
+// A rule formula that calls a function from the lazy pack matched nothing until the pack came, and
+// the engine re-runs only formula cells, so every table with a formula rule paints again.
+function repaintFormulaRules() {
+  for (const [table, entry] of watchedTables) if (table.isConnected) paintFormulasSoon(table, entry.grid);
 }
 
 // Charts draw through the lazy charts.js, loaded only once some tab's rules hold a chart (or the
@@ -196,7 +211,7 @@ export function startShell({ root = document, windowOptions = {} } = {}) {
     if (disposed || win.Sap !== sapRef || win.Sap?.plugins?.has?.("grid-functions")) return;
     const load = win.Sap?.plugins?.load;
     if (typeof load !== "function") return;
-    Promise.resolve(load.call(win.Sap.plugins, "grid-functions")).catch((error) => {
+    Promise.resolve(load.call(win.Sap.plugins, "grid-functions")).then(repaintFormulaRules, (error) => {
       console.error("clayjs: the sheet could not load extended functions", error);
     });
   }
@@ -259,7 +274,9 @@ const GRID_TABLES = "[sheet-workbook] table[grid], [sap] table[grid]";
       watchRules(table, gridOf(table), () => windows.get(table) ?? null);
     }
     for (const [table, winRow] of windows) {
-      unsubscribe.push(gridOf(table).on("change", winRow.follow));
+      const grid = gridOf(table);
+      unsubscribe.push(grid.on("change", winRow.follow));
+      unsubscribe.push(winRow.onShown(() => paintFormulasSoon(table, grid)));
       winRow.follow({ rescanned: true });
     }
   }

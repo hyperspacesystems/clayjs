@@ -43,13 +43,39 @@ export function colName(c) {
 
 export const a1 = (r, c) => `${colName(c)}${r + 1}`;
 
-// Today's date or the time now as a person types it, en-US until the file has a region:
-// "12/15/2026" or "3:07:45 PM". The grid reads it as a date or a time, as it reads typing.
-export function nowText(date, time = false) {
-  if (!time) return `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`;
+// "row 4", "rows 4 to 9", "column C", "columns C to E".
+export function spanLabel(axis, first, last) {
+  const [one, many, name] = axis === "rows" ? ["row", "rows", (i) => String(i + 1)] : ["column", "columns", colName];
+  return first === last ? `${one} ${name(first)}` : `${many} ${name(first)} to ${name(last)}`;
+}
+
+// Today's date or the time now as a person in the file's region types it (`grid.region()`):
+// "12/15/2026" or "3:07:45 PM" in the United States, "15.12.2026" or "15:07:45" in Germany. The
+// grid reads it as a date or a time, as it reads typing.
+export function nowText(date, time, { dateOrder, dateSep, clock }) {
   const pad = (n) => String(n).padStart(2, "0");
+  if (!time) {
+    const [d, m, y] = [date.getDate(), date.getMonth() + 1, date.getFullYear()];
+    return dateOrder === "mdy" ? `${m}${dateSep}${d}${dateSep}${y}` : `${d}${dateSep}${m}${dateSep}${y}`;
+  }
   const h = date.getHours();
-  return `${h % 12 || 12}:${pad(date.getMinutes())}:${pad(date.getSeconds())} ${h < 12 ? "AM" : "PM"}`;
+  const rest = `:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return clock === 12 ? `${h % 12 || 12}${rest} ${h < 12 ? "AM" : "PM"}` : `${h}${rest}`;
+}
+
+const FILLED = ":scope > section[item] > table[grid] td:not(:empty), :scope > section[item] > table[grid] td[f]";
+
+// A new file takes the region its creator's browser names (design 3.12), before the first person
+// write: a file with no region, no commit and no cell content yet. A browser whose language names
+// no launch region, or the United States, writes nothing. The region is its own step, so one undo
+// takes it back. Returns whether it set one.
+export function claimRegion(root, grid, language) {
+  const tag = window.Sap.grid.regionFor(language);
+  if (tag === null || tag === "en-US" || grid.region().tag !== "en-US") return false;
+  if (/"(?:commit|parent)"/.test(root.querySelector(":scope > script[sheet-commit]")?.textContent ?? "")) return false;
+  if (root.querySelector(FILLED) !== null) return false;
+  grid.setRegion(tag);
+  return true;
 }
 
 // Writes `text` into the cell { tab, row, col } as typed text (one `grid.set`, one action).

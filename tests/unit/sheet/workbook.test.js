@@ -298,6 +298,28 @@ test("a peer's edit that only changes our tab's formula results is no clash", as
   expect(bytes).toContain(">8<");
 });
 
+// Bug: a merge compared the cells an array fills as edits, so a peer's change to the array's source
+// on another tab clashed with any unsaved edit on the array's tab and the merge failed.
+test("a peer's edit that only changes the cells an array fills on our tab is no clash", async () => {
+  const body = BOOK().replace(
+    '<tr data-id="r1" data-pos="V"><td n f="=Sheet1!A1*2" v="0">0</td><td n></td></tr>',
+    '<tr data-id="r1" data-pos="V"><td n f="=Sheet1!A1:A2" v="3">3</td><td n></td></tr>\n<tr data-id="r2" data-pos="l"><td n v="4" spill>4</td><td n></td></tr>',
+  );
+  const { Sap, book } = await start(body);
+  const saved = book.serialize({ purpose: "save" });
+  Sap.grid(tableOf("s2")).set("B1", "note");
+  const peer = withCell(saved, "s1", "r2", 1, "5");
+  peer.querySelector('section[data-id="s1"] tr[data-id="r2"] td').setAttribute("v", "5");
+  const filled = peer.querySelector('section[data-id="s2"] td[spill]');
+  filled.setAttribute("v", "5");
+  filled.textContent = "5";
+
+  expect(book.merge({ document: peer, base: docOf(saved) })()).toBe(true);
+  const bytes = book.serialize({});
+  expect(bytes).toContain(">note<");
+  expect(bytes).toMatch(/<td[^>]* spill[^>]*>5<\/td>/);
+});
+
 test("a tab a step added gets a listener, so its edits move the revision", async () => {
   const { Sap, book } = await start();
   const html = '<table grid><colgroup><col data-id="c1" data-pos="V"></colgroup>\n<tbody>\n<tr data-id="r1" data-pos="V"><td n v="7">7</td></tr>\n</tbody></table>';

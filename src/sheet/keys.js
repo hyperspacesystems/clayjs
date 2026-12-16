@@ -122,6 +122,11 @@ export function keyIntent(event, { platform = "", editing = false, picking = fal
   if (isSemicolon(event) && mod && !alt) return { type: "insertNow", time: shift };
   if ((key === "k" || key === "K") && mod && !alt && !shift) return { type: "insertLink" };
 
+  // ⌘⌥9 and ⌘⌥0 hide rows and columns, ⌘⇧9 and ⌘⇧0 show them again. The digit is read by its
+  // key's place: ⌥9 types "ª" on a Mac.
+  const hideAxis = event.code === "Digit9" ? "rows" : event.code === "Digit0" ? "cols" : null;
+  if (hideAxis && mod && !altGr && alt !== shift) return { type: alt ? "hide" : "unhide", axis: hideAxis };
+
   if (modOrMacCtrl && alt && !altGr && ((key === "=" && !shift) || (key === "+" && shift))) {
     return { type: "insertAxis" };
   }

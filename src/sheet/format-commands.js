@@ -12,6 +12,7 @@ import {
   selectRowsAt,
 } from "./selection.js";
 import { buildRangeSortAction, buildSheetSortAction, rangeAnchorCutAtRight } from "./sort.js";
+import { createHiding } from "./hiding.js";
 import { bevelBox, bevelInput, bevelText } from "../ui/bevel-controls.js";
 import { bevelDialog } from "../ui/bevel-dialog.js";
 import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
@@ -669,8 +670,15 @@ export function applyFillColor(grid, view, sel, hexOrNull) {
   grid.format(commandArea(view, sel), { style: { "background-color": hexOrNull } });
 }
 
-export function applyNumberFormat(grid, view, sel, fmt) {
-  grid.format(commandArea(view, sel), { fmt });
+// The United States codes the keys (⌘⇧2, ⌘⇧3, ⌘⇧4), the toolbar and the Number format menu name,
+// by the preset each one is (`grid.region().codes`).
+const PRESETS = { "$#,##0.00": "currency", "m/d/yyyy": "date", "m/d/yyyy h:mm": "datetime", "h:mm AM/PM": "time" };
+
+// A preset in the file's region: Currency is euros and Date is d.m.yyyy in a German file. A code a
+// person wrote (`preset: false`) is applied as written.
+export function applyNumberFormat(grid, view, sel, fmt, { preset = true } = {}) {
+  const code = preset && PRESETS[fmt] !== undefined ? grid.region().codes[PRESETS[fmt]] : fmt;
+  grid.format(commandArea(view, sel), { fmt: code });
 }
 
 export function applyBorder(grid, view, sel, preset, line = BORDER_LINE) {
@@ -1155,6 +1163,7 @@ export function createCommandActions({
 
   const deleteRowsAt = (top, bottom) => runFormat((grid) => grid.deleteRows(`${top + 1}:${bottom + 1}`));
   const deleteColsAt = (left, right) => runFormat((grid) => grid.deleteCols(`${colName(left)}:${colName(right)}`));
+  const hiding = createHiding({ workbook, getSel, viewOf, runFormat, applySelection, ensureReadyForAction, chrome });
 
   function sortSheetByCol(tabId, col, direction) {
     if (editor.editing && editor.canPick()) return editor.focus();
@@ -1264,6 +1273,7 @@ export function createCommandActions({
         { id: "insert-above", label: `Insert ${count} above`, onSelect: () => insertRowsAt(span.first, count, span.first + 1, true) },
         { id: "insert-below", label: `Insert ${count} below`, onSelect: () => insertRowsAt(span.last + 1, count, span.last + 1, true) },
         { id: "delete-rows", label: "Delete rows", onSelect: () => deleteRowsAt(span.first, span.last) },
+        ...hiding.menuItems("rows", span),
         { type: "separator" },
         { id: "freeze-rows", label: `Freeze up to row ${r + 1}`, onSelect: () => runFormat((g) => g.freeze({ rows: r + 1, cols: frozen.cols })) },
         { id: "unfreeze-rows", label: "Unfreeze rows", disabled: frozen.rows === 0, onSelect: () => runFormat((g) => g.freeze({ rows: 0, cols: frozen.cols })) },
@@ -1298,6 +1308,7 @@ export function createCommandActions({
         { id: "insert-left", label: `Insert ${count} left`, onSelect: () => insertColsAt(span.first, count, colName(span.first), true) },
         { id: "insert-right", label: `Insert ${count} right`, onSelect: () => insertColsAt(span.last + 1, count, colName(span.last), true) },
         { id: "delete-cols", label: "Delete columns", onSelect: () => deleteColsAt(span.first, span.last) },
+        ...hiding.menuItems("cols", span),
         { type: "separator" },
         { id: "sort-sheet-asc", label: "Sort sheet A to Z", disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "asc") },
         { id: "sort-sheet-desc", label: "Sort sheet Z to A", disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "desc") },
@@ -1577,7 +1588,7 @@ export function createCommandActions({
         getReturnFocus: () => editor.textarea,
         onConfirm: (fmt) => {
           clearDialog();
-          runArea((g, v, range) => applyNumberFormat(g, v, range, fmt));
+          runArea((g, v, range) => applyNumberFormat(g, v, range, fmt, { preset: false }));
         },
         onCancel: () => {
           clearDialog();
@@ -2055,5 +2066,8 @@ export function createCommandActions({
     handleInsertAxisShortcut,
     handleDeleteAxisShortcut,
     handleContextMenuShortcut,
+    hide: hiding.hide,
+    unhide: hiding.unhide,
+    unhideSpan: hiding.unhideSpan,
   };
 }

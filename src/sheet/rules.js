@@ -8,7 +8,7 @@
 // them: a lazy chunk that imports a start-up module splits that module into a chunk of its
 // own in the built release, one more request on every sheet page.
 
-export function createRules({ boundRange, isEmpty, listItems, matchKey, parseStyle, readBox, readTexts, canAdopt, scopeOf }) {
+export function createRules({ boundRange, boxA1, isEmpty, listItems, matchKey, parseStyle, readBox, readTexts, canAdopt, scopeOf, shownRows = () => null }) {
   const number = (value) => {
     if (typeof value === "number") return value;
     if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value);
@@ -61,7 +61,8 @@ export function createRules({ boundRange, isEmpty, listItems, matchKey, parseSty
         return rule.test === "eq" ? o === 0 : rule.test === "gt" ? o > 0 : rule.test === "ge" ? o >= 0 : rule.test === "lt" ? o < 0 : o <= 0;
       }
       default:
-        // `formula` waits for a sapjs evaluator for a formula at a given cell.
+        // A custom formula runs through the tab's Grid in `evaluate`; a test this painter does not
+        // know matches nothing.
         return false;
     }
   }
@@ -93,8 +94,9 @@ export function createRules({ boundRange, isEmpty, listItems, matchKey, parseSty
 
   // What every touched cell shows, keyed "row,col" (0-based): `style` (property to value),
   // `check` (a checkbox, checked or not) and `list` ("ok", or "bad" for a value its
-  // dropdown does not hold).
-  function evaluate(rules, size, read, itemsOf, readText = () => []) {
+  // dropdown does not hold). `formulaHits(rule, box)` gives a custom formula's matches, one row of
+  // booleans per row of the box.
+  function evaluate(rules, size, read, itemsOf, readText = () => [], formulaHits = () => null) {
     const cells = new Map();
     const at = (r, c) => {
       const key = `${r},${c}`;
@@ -138,8 +140,9 @@ export function createRules({ boundRange, isEmpty, listItems, matchKey, parseSty
             if (!isEmpty(value)) counts.set(matchKey(value), (counts.get(matchKey(value)) ?? 0) + 1);
           });
         }
+        const hits = rule.test === "formula" ? formulaHits(rule, box) : null;
         each((r, c, value) => {
-          if (!holds(rule, value, counts)) return;
+          if (hits ? hits[r - box.r0]?.[c - box.c0] !== true : !holds(rule, value, counts)) return;
           const cell = at(r, c);
           for (const [prop, val] of props) if (!cell.style.has(prop)) cell.style.set(prop, val);
         });
@@ -212,6 +215,24 @@ export function createRules({ boundRange, isEmpty, listItems, matchKey, parseSty
     return { get: () => byScope.get(scope), set: (sheet) => byScope.set(scope, sheet) };
   };
 
+  // A custom formula's matches over a rule's box, run only on the rows the table shows (`rows`:
+  // [first, last] spans, or null for every row), since a formula such as a whole-column COUNTIF
+  // costs a pass over the column for each cell. Each span runs from the box's top-left cell, the
+  // one the formula is written for.
+  function formulaHits(grid, rule, box, rows) {
+    const from = boxA1({ ...box, r1: box.r0, c1: box.c0 });
+    const hits = [];
+    for (const [first, last] of rows ?? [[box.r0, box.r1]]) {
+      const r0 = Math.max(first, box.r0);
+      const r1 = Math.min(last, box.r1);
+      if (r0 > r1) continue;
+      grid.ruleMatches(rule.f, boxA1({ ...box, r0, r1 }), { from }).forEach((line, i) => {
+        hits[r0 - box.r0 + i] = line;
+      });
+    }
+    return hits;
+  }
+
   // Paints `table`'s rules, or clears them when it has none left. A table that never had
   // rules gets no stylesheet.
   function paintRules(table, grid, doc = table.ownerDocument) {
@@ -230,12 +251,14 @@ export function createRules({ boundRange, isEmpty, listItems, matchKey, parseSty
       sheet.replaceSync("");
       return;
     }
+    const rows = shownRows(table);
     const cells = evaluate(
       rules,
       grid.size,
       (box) => readBox(grid, box),
       (rule) => listItems(table, rule),
       (box) => readTexts(grid, box),
+      (rule, box) => formulaHits(grid, rule, box, rows),
     );
     sheet.replaceSync(ruleCss(cells, scope, rowIdsOf(table)));
   }

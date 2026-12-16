@@ -314,6 +314,20 @@ describe("sheet keyboard map", () => {
 
   // Bug: ⌥↑ and ⌥↓ (Alt+Up and Alt+Down off a Mac) or Ctrl+Shift+Page Down did nothing, or ⌥← and
   // ⌥→ changed tabs, or the keys changed tabs while editing.
+  // Bug: Ctrl+Alt+9 off a Mac, or ⌘⌥9 read by its "ª" key, did nothing, and AltGr+0 (a character on
+  // many keyboards) hid a column.
+  test("maps hide and unhide for rows and columns by key place, on a Mac and off it, and leaves AltGr alone", () => {
+    const mac = { platform: "MacIntel" };
+    const win = { platform: "Win32" };
+    expect(keyIntent({ key: "ª", code: "Digit9", metaKey: true, altKey: true }, mac)).toEqual({ type: "hide", axis: "rows" });
+    expect(keyIntent({ key: "(", code: "Digit9", metaKey: true, shiftKey: true }, mac)).toEqual({ type: "unhide", axis: "rows" });
+    expect(keyIntent({ key: "0", code: "Digit0", ctrlKey: true, altKey: true }, win)).toEqual({ type: "hide", axis: "cols" });
+    expect(keyIntent({ key: ")", code: "Digit0", ctrlKey: true, shiftKey: true }, win)).toEqual({ type: "unhide", axis: "cols" });
+    expect(keyIntent({ key: "}", code: "Digit0", ctrlKey: true, altKey: true, getModifierState: (k) => k === "AltGraph" }, win)).toBeNull();
+    expect(keyIntent({ key: "9", code: "Digit9", metaKey: true }, mac)).toBeNull();
+    expect(keyIntent({ key: "ª", code: "Digit9", metaKey: true, altKey: true }, { ...mac, editing: true })).toBeNull();
+  });
+
   test("maps ⌥↑ and ⌥↓ to the previous and next tab everywhere, and Ctrl+Shift+Page Up and Down off a Mac", () => {
     for (const platform of ["MacIntel", "Win32"]) {
       expect(keyIntent({ key: "ArrowDown", altKey: true }, { platform })).toEqual({ type: "tab", delta: 1 });

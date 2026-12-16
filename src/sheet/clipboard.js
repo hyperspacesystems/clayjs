@@ -1,3 +1,4 @@
+import { colName } from "./commit.js";
 import { shiftFormula, transposeFormula } from "./refs.js";
 
 const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -44,10 +45,12 @@ export function clipboardStyleMap(css) {
 
 // The two clipboard parts for an area of a Grid: tab-separated shown values, and a table whose
 // cells carry their content, value, format and inline style, from which a paste rebuilds them
-// (formulas moved by the distance to where they land).
-function cellHtml(cell, extra = "") {
+// (formulas moved by the distance to where they land). A cell an array fills has no content: it
+// copies its value, or nothing when the copy holds the array's formula (`refill`), so the array
+// fills it again where it lands.
+function cellHtml(cell, extra = "", refill = false) {
   const attrs = [
-    `data-content="${escapeHtml(JSON.stringify(cell.content ?? null))}"`,
+    `data-content="${escapeHtml(JSON.stringify(cell.content ?? (refill ? null : cell.value) ?? null))}"`,
     `data-value="${escapeHtml(JSON.stringify(cell.value ?? null))}"`,
   ];
   if (cell.effectiveFmt !== null && cell.effectiveFmt !== undefined) {
@@ -59,14 +62,19 @@ function cellHtml(cell, extra = "") {
   return `<td ${attrs.join(" ")}${extra}>${escapeHtml(cell.text)}</td>`;
 }
 
-export function copyParts(grid, { top, left, bottom, right }, a1, { cut = false, skipRows = null } = {}) {
+// `homeOf(r, c)` gives the row and column of the array formula whose results fill the cell, or null.
+export function copyParts(grid, { top, left, bottom, right }, a1, { cut = false, skipRows = null, homeOf = null } = {}) {
   const rows = [];
   const kept = [];
+  const refill = (r, c) => {
+    const home = homeOf?.(r, c);
+    return home != null && home[0] >= top && home[0] <= bottom && home[1] >= left && home[1] <= right && !skipRows?.has(home[0]);
+  };
   for (let r = top; r <= bottom; r++) {
     if (skipRows?.has(r)) continue;
     kept.push(r);
     const cells = [];
-    for (let c = left; c <= right; c++) cells.push(cellHtml(grid.cell(a1(r, c))));
+    for (let c = left; c <= right; c++) cells.push(cellHtml(grid.cell(a1(r, c)), "", refill(r, c)));
     rows.push(`<tr data-sheet-row="${r - (kept[0] ?? top)}">${cells.join("")}</tr>`);
   }
   const mark = typeof cut === "string" ? ` data-sheet-cut="${escapeHtml(cut)}"` : cut ? " data-sheet-cut" : "";
@@ -82,11 +90,16 @@ export function copyParts(grid, { top, left, bottom, right }, a1, { cut = false,
 // Several ranges copied as one block. `rows` and `cols` list the source rows and columns in
 // order; each row and cell carries its offset from the first, so a paste shifts every formula
 // by how far its own cell moved.
-export function joinedParts(grid, rows, cols, a1) {
+export function joinedParts(grid, rows, cols, a1, homeOf = null) {
   const lines = [];
+  const [rowSet, colSet] = [new Set(rows), new Set(cols)];
+  const refill = (r, c) => {
+    const home = homeOf?.(r, c);
+    return home != null && rowSet.has(home[0]) && colSet.has(home[1]);
+  };
   const html = rows.map((r) => {
     lines.push(cols.map((c) => grid.toDelimited(`${a1(r, c)}:${a1(r, c)}`, { delimiter: "\t", values: "shown" }).replace(/^""$/, "")).join("\t"));
-    const cells = cols.map((c) => cellHtml(grid.cell(a1(r, c)), ` data-sheet-col="${c - cols[0]}"`));
+    const cells = cols.map((c) => cellHtml(grid.cell(a1(r, c)), ` data-sheet-col="${c - cols[0]}"`, refill(r, c)));
     return `<tr data-sheet-row="${r - rows[0]}">${cells.join("")}</tr>`;
   });
   return {
@@ -117,11 +130,56 @@ export function transposeMatrix(matrix, emptyValue = "") {
   );
 }
 
+// A formula Google Sheets wrote on its clipboard (`data-sheets-formula`, relative R1C1) as A1 at the
+// 0-based cell (r, c) it lands on: R[-1]C[2] is one row up and two columns right, R3C2 is $B$3, a
+// bare R or C is the landing row or column, C[1]:C[1] and C[1] are the next column whole (B:B from
+// A), R2:R2 and R2 are $2:$2, R2C1:C1 is $A$2:$A, and a reference off the sheet becomes #REF!. Text
+// in quotes and quoted tab names are left as written. A reference A1 cannot write (a bare R or C
+// alone, which may be a LET name, or a cell to a row) gives null for the whole formula.
+const SIDE = String.raw`(?:\[-?\d+\]|\d+)?`;
+const PART = `R${SIDE}C${SIDE}|R${SIDE}|C${SIDE}`;
+const R1C1 = new RegExp(String.raw`("(?:[^"]|"")*"|'(?:[^']|'')*')|(^|[^A-Za-z0-9_.$])(${PART})(?::(${PART}))?(?![A-Za-z0-9_(])`, "g");
+const R1C1_PART = /^(?:R(\[-?\d+\]|\d+)?)?(?:(C)(\[-?\d+\]|\d+)?)?$/;
+export function googleFormula(f, r, c) {
+  const side = (raw, here) => {
+    if (raw === undefined) return { at: here, abs: false };
+    if (raw.startsWith("[")) return { at: here + Number(raw.slice(1, -1)), abs: false };
+    return { at: Number(raw) - 1, abs: true };
+  };
+  const read = (text) => {
+    const [, rowRaw, hasCol, colRaw] = R1C1_PART.exec(text);
+    return { row: text.startsWith("R") ? side(rowRaw, r) : null, col: hasCol ? side(colRaw, c) : null };
+  };
+  const colText = (col) => `${col.abs ? "$" : ""}${colName(col.at)}`;
+  const rowText = (row) => `${row.abs ? "$" : ""}${row.at + 1}`;
+  const one = (part) => `${part.col ? colText(part.col) : ""}${part.row ? rowText(part.row) : ""}`;
+  let unread = false;
+  const converted = f.replace(R1C1, (match, quoted, before, first, second) => {
+    if (quoted !== undefined) return quoted;
+    const from = read(first);
+    const cell = Boolean(from.row && from.col);
+    const to = second !== undefined ? read(second) : cell || first.length === 1 ? null : from;
+    const sides = [from.row, from.col, to?.row, to?.col].filter(Boolean);
+    if (sides.some((s) => s.at < 0)) return `${before}#REF!`;
+    const fits = to === null ? cell : cell ? to.col : from.col ? to.col && !to.row : !to.col;
+    if (!fits) {
+      unread = true;
+      return match;
+    }
+    return `${before}${one(from)}${to === null ? "" : `:${one(to)}`}`;
+  });
+  return unread ? null : converted;
+}
+
 // The block a paste writes at (r, c), or null when the HTML holds no single table. Our own table
 // gives { kind: "ours", block, origin }: items { content, fmt, style } (or { fmt, style } when
 // `formatOnly`), with formulas moved by the distance from the source, or plain values when
-// `valuesOnly`. `transpose` swaps rows and columns and moves each formula by the distance from its
-// source cell to its transposed target cell. A cut gives `cut: true` and its `stamp` (or null for a
+// `valuesOnly`. A foreign table gives { kind: "foreign", block, styles } of its shown texts, plus
+// `formulas` when Google Sheets wrote any: each cell's formula in A1 at the cell it lands on, or
+// null (none with `valuesOnly` or `transpose`), and `unread`, how many formulas it could not read
+// and left as their shown values, when there are any. `transpose` swaps rows and columns and moves each
+// formula by the distance from its source cell to its transposed target cell. A cut gives `cut:
+// true` and its `stamp` (or null for a
 // cut that emptied its cells already); `asCopy` reads a cut as a copy.
 export function pasteBlock(html, at, { valuesOnly = false, transpose = false, formatOnly = false, asCopy = false } = {}) {
   if (!html) return null;
@@ -143,7 +201,15 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
     // alignment there), kept to the properties Sheet's own cells carry.
     const styled = rows.map((cells) => cells.map((td) => clipboardStyleMap(td.getAttribute("style"))));
     const styles = styled.some((line) => line.some((map) => Object.values(map).some((value) => value !== null))) ? styled : null;
-    return { kind: "foreign", block: transpose ? transposeMatrix(foreign, "") : foreign, styles: transpose ? null : styles };
+    let unread = 0;
+    const formulas = valuesOnly || transpose ? null : rows.map((cells, i) => cells.map((td, j) => {
+      const f = td.getAttribute("data-sheets-formula");
+      const moved = f && f.startsWith("=") ? googleFormula(f, at.r + i, at.c + j) : null;
+      if (f && f.startsWith("=") && moved === null) unread += 1;
+      return moved;
+    }));
+    const kept = { ...(formulas?.some((line) => line.some((f) => f !== null)) ? { formulas } : {}), ...(unread > 0 ? { unread } : {}) };
+    return { kind: "foreign", block: transpose ? transposeMatrix(foreign, "") : foreign, styles: transpose ? null : styles, ...kept };
   }
   const [or, oc] = rawOrigin.split(",").map(Number);
   const cut = table.hasAttribute("data-sheet-cut") && !asCopy;
