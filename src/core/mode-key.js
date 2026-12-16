@@ -115,7 +115,7 @@ function switchTo(next) {
 
 function onKey(e) {
   if (!(canEdit || mode === "edit")) return;
-  if (!(mac ? e.metaKey : e.ctrlKey) || !e.shiftKey || e.altKey || e.code !== "KeyE" || e.isComposing) return;
+  if (e.defaultPrevented || !(mac ? e.metaKey : e.ctrlKey) || !e.shiftKey || e.altKey || e.code !== "KeyE" || e.isComposing) return;
   e.preventDefault();
   switchTo(mode === "edit" ? "view" : "edit");
 }

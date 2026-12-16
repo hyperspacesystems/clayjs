@@ -120,6 +120,38 @@ test("without permission the shortcut does nothing", async () => {
   });
 });
 
+test("a page that already handled Mod+Shift+E keeps it", async () => {
+  await prepare({ cookie: true });
+
+  await withFakeLocation(async (fake) => {
+    await load();
+    const handle = (event) => event.preventDefault();
+    window.addEventListener("keydown", handle, true);
+    try {
+      press();
+      await tick();
+    } finally {
+      window.removeEventListener("keydown", handle, true);
+    }
+
+    expect(fake.reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(RECEIPT_KEY())).toBeNull();
+  });
+});
+
+test("without a page listener Mod+Shift+E still switches", async () => {
+  await prepare({ cookie: true });
+
+  await withFakeLocation(async (fake) => {
+    await load();
+    const event = press();
+    await tick();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(fake.reload).toHaveBeenCalledTimes(1);
+  });
+});
+
 test("during composition the shortcut does nothing", async () => {
   await prepare({ cookie: true });
 
