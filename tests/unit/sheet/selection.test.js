@@ -3,8 +3,10 @@
  */
 import { describe, expect, test } from "@jest/globals";
 import {
+  addRange,
   clipSelection,
   createSelection,
+  joinedBoxes,
   edgeSelection,
   moveSelection,
   pageSelection,
@@ -16,6 +18,7 @@ import {
   selectionArea,
   selectionBox,
   selectRows,
+  selectionRanges,
   sheetCornerSelection,
   writeSelection,
 } from "../../../src/sheet/selection.js";
@@ -267,5 +270,45 @@ describe("sheet selection model", () => {
 
     map.set("clay:sheet:selection:/bad.html", "{not-json");
     expect(readSelection(storage, "/bad.html")).toBeNull();
+  });
+
+  // Bug: ⌘-drag or Shift+arrow after a ⌘-click dropped the earlier ranges, or a save of any
+  // cell (which clips the selection to the new view) dropped them.
+  test("⌘-click keeps the earlier ranges through extend and clip, and a plain move drops them", () => {
+    const view = makeView(10, 6);
+    let sel = selectCell(view, createSelection(view, "s1"), 0, 0);
+    sel = selectCell(view, sel, 2, 1, { extend: true });
+    sel = addRange(view, sel, 5, 3);
+    sel = selectCell(view, sel, 6, 4, { extend: true });
+    sel = moveSelection(view, sel, { dr: 1, extend: true });
+    sel = clipSelection(view, sel, view);
+
+    const areas = selectionRanges(sel).map((range) => selectionArea(view, range));
+    expect(areas).toEqual(["A1:B3", "D6:E8"]);
+    expect(selectionArea(view, sel)).toBe("D6:E8");
+
+    expect(selectionRanges(moveSelection(view, sel, { dr: 1 })).length).toBe(1);
+    expect(selectionRanges(selectCell(view, sel, 0, 0)).length).toBe(1);
+  });
+
+  // Bug: a copy of two ranges that share their rows was refused, or two ranges that share
+  // nothing were joined into a block with cells from neither.
+  test("ranges join for a copy only when they share the same rows or the same columns", () => {
+    const view = makeView(10, 6);
+    const pick = (a, b) => {
+      let sel = selectCell(view, createSelection(view, "s1"), a[0], a[1]);
+      sel = selectCell(view, sel, a[2], a[3], { extend: true });
+      sel = addRange(view, sel, b[0], b[1]);
+      return selectCell(view, sel, b[2], b[3], { extend: true });
+    };
+    const side = joinedBoxes(view, pick([0, 3, 4, 3], [0, 0, 4, 1]));
+    expect(side.axis).toBe("cols");
+    expect(side.boxes.map((b) => [b.left, b.right])).toEqual([[0, 1], [3, 3]]);
+
+    const stacked = joinedBoxes(view, pick([6, 0, 7, 2], [1, 0, 1, 2]));
+    expect(stacked.axis).toBe("rows");
+    expect(stacked.boxes.map((b) => [b.top, b.bottom])).toEqual([[1, 1], [6, 7]]);
+
+    expect(joinedBoxes(view, pick([0, 0, 1, 1], [3, 3, 4, 4]))).toBeNull();
   });
 });

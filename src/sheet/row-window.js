@@ -58,6 +58,52 @@ export function ruleText({ first, last, before, after }, scope, width = 0, hidde
     `${scope}>tbody:nth-of-type(-n+${first - 1}),${scope}>tbody:nth-of-type(n+${last + 1}){display:none}}${hidden}`;
 }
 
+// Print (F16): the last body row and the last column that hold a value, a formula or a format,
+// or -1 for none. Head rows count for columns only: they always print.
+export function printCut(table) {
+  const owns = (td) => !td.hidden && (td.textContent !== "" || td.hasAttribute("f") || td.hasAttribute("fmt") || td.hasAttribute("style"));
+  let row = -1;
+  let col = -1;
+  const scan = (tr) => {
+    let last = -1;
+    [...tr.cells].forEach((td, c) => {
+      if (owns(td)) last = Math.max(last, c + Math.max(1, td.colSpan || 1) - 1);
+    });
+    col = Math.max(col, last);
+    return last !== -1;
+  };
+  for (const tr of table.tHead?.rows ?? []) scan(tr);
+  let i = 0;
+  for (const body of table.tBodies) {
+    for (const tr of body.rows) {
+      if (scan(tr)) row = i;
+      i += 1;
+    }
+  }
+  return { row, col };
+}
+
+// The print rules for a cut: every group up to the last row shows (the window's own hiding is
+// screen only), the rows and columns past the cut are hidden, and the table is as wide as the
+// columns it keeps.
+export function printRules(scope, geometry, { row, col }) {
+  const parts = [];
+  if (row === -1) {
+    parts.push(`${scope}>tbody{display:none}`);
+  } else {
+    const g = geometry.groupOfRow(row);
+    const [start] = geometry.groupRows(g);
+    parts.push(`${scope}>tbody:nth-of-type(n+${g + 2}){display:none}`);
+    parts.push(`${scope}>tbody:nth-of-type(${g + 1})>tr:nth-child(n+${row - start + 2}){display:none}`);
+  }
+  const keep = col + 1;
+  let width = 0;
+  for (let c = 0; c < keep; c++) width += geometry.colWidth(c);
+  parts.push(`${scope}>colgroup>col:nth-child(n+${keep + 1}),${scope}>*>tr>:nth-child(n+${keep + 1}){display:none}`);
+  parts.push(`${scope}{width:${width}px}`);
+  return `@media print{${parts.join("")}}`;
+}
+
 // A tab's table is named by its section's id (sapjs counts a table as a tab only when its
 // parent is the section); a bare table is named alone, so it must be the page's only one.
 export function scopeOf(table) {
@@ -114,6 +160,9 @@ export function createRowWindow(table, {
   let colCount = table.querySelectorAll(":scope > colgroup > col").length;
   let pane = { rows: false, cols: false, height: 0, width: 0, top: 0, left: 0, count: 0, headHeights: [], colWidths: [] };
   let appliedExtra = "";
+  let appliedText = "";
+  // While the browser prints, the cut's rules ride after the screen rules.
+  let printText = "";
 
   const view = () =>
     scroller
@@ -238,7 +287,8 @@ export function createRowWindow(table, {
   function paint(next, moved) {
     const extra = readPane() + readLines(next) + [...looks.values()].join("");
     if (!moved && extra === appliedExtra) return;
-    sheet.replaceSync(ruleText(next, scope, geometry.width, [...filteredRows(table)]) + extra);
+    appliedText = ruleText(next, scope, geometry.width, [...filteredRows(table)]) + extra;
+    sheet.replaceSync(appliedText + printText);
     appliedBefore = next.before;
     appliedExtra = extra;
   }
@@ -297,8 +347,18 @@ export function createRowWindow(table, {
   }
 
   const onScroll = () => queue();
+  const onBeforePrint = () => {
+    printText = printRules(scope, geometry, printCut(table));
+    sheet.replaceSync(appliedText + printText);
+  };
+  const onAfterPrint = () => {
+    printText = "";
+    sheet.replaceSync(appliedText);
+  };
   target.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("resize", onScroll);
+  window.addEventListener("beforeprint", onBeforePrint);
+  window.addEventListener("afterprint", onAfterPrint);
   // The table's own box changes when its tab is shown: a hidden tab could not place or
   // measure its groups, and showing it fires no scroll.
   const resized = typeof ResizeObserver === "function" ? new ResizeObserver(onScroll) : null;
@@ -353,6 +413,8 @@ export function createRowWindow(table, {
       disposed = true;
       target.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
+      window.removeEventListener("beforeprint", onBeforePrint);
+      window.removeEventListener("afterprint", onAfterPrint);
       resized?.disconnect();
       drop(sheet);
     },

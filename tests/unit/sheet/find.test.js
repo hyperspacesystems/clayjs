@@ -218,6 +218,8 @@ describe("sheet find and go-to", () => {
     });
     s1.on("change", () => bar.refresh());
     bar.open({ replace: true });
+    bar.tabCheck.checked = true;
+    bar.tabCheck.dispatchEvent(new Event("change", { bubbles: true }));
     bar.input.value = "rent";
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(bar.replaceAllBtn.textContent).toBe("Replace all (3)");
@@ -279,7 +281,7 @@ describe("sheet find and go-to", () => {
     bar.input.value = "rent";
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(bar.countText.textContent).toBe("1 of 4");
-    expect(bar.replaceAllBtn.textContent).toBe("Replace all (3)");
+    expect(bar.replaceAllBtn.textContent).toBe("Replace all (4)");
 
     // Single Replace on A1 ("Rent" -> "10") writes typed input so "10" becomes number 10 and moves to next match C1.
     bar.replaceInput.value = "10";
@@ -287,7 +289,7 @@ describe("sheet find and go-to", () => {
     expect(s1.get("A1")).toBe(10);
     expect(typeof s1.get("A1")).toBe("number");
     expect(selected.at(-1)).toBe("s1:C1");
-    expect(bar.replaceAllBtn.textContent).toBe("Replace all (2)");
+    expect(bar.replaceAllBtn.textContent).toBe("Replace all (3)");
 
     // Replacing inside a formatted/plain number keeps it a number ("40" -> "90").
     activePos = { tab: "s1", r: 0, c: 0 };
@@ -301,6 +303,8 @@ describe("sheet find and go-to", () => {
     // Replace all on s1 for "rent" -> "lease" replaces C1 and A2 on s1 in ONE undo step and leaves s2!B1 ("Parent") untouched.
     activeTab = "s1";
     activePos = { tab: "s1", r: 0, c: 0 };
+    bar.tabCheck.checked = true;
+    bar.tabCheck.dispatchEvent(new Event("change", { bubbles: true }));
     bar.input.value = "rent";
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(bar.replaceAllBtn.textContent).toBe("Replace all (2)");
@@ -320,6 +324,8 @@ describe("sheet find and go-to", () => {
 
     // The person clicks back to s1 while the current match is on s2: Replace shows s2 before
     // writing, so Ctrl+Z (the shown tab's undo) undoes this replace.
+    bar.tabCheck.checked = false;
+    bar.tabCheck.dispatchEvent(new Event("change", { bubbles: true }));
     bar.input.value = "parent";
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
     activeTab = "s1";
@@ -359,6 +365,9 @@ describe("sheet find and go-to", () => {
 
     // With Search formulas unchecked, "80" matches C2's shown text ("80"), NOT A1's formula, and Replace all skips formula cell C2.
     bar.open({ replace: true });
+    bar.tabCheck.checked = true;
+    bar.tabCheck.dispatchEvent(new Event("change", { bubbles: true }));
+
     bar.input.value = "80";
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(bar.matches.map((m) => m.ref)).toEqual(["C2"]);
@@ -399,6 +408,72 @@ describe("sheet find and go-to", () => {
     expect(s1.input("C2")).toBe("=20*2");
     expect(s1.get("C2")).toBe(40);
 
+    bar.dispose();
+  });
+
+  // Bug: Match case or Match entire cell narrowed the count but Replace all still replaced
+  // every loose match, This tab only still searched every tab, or Replace all over every tab
+  // wrote each tab in its own group, so a room made one undo step per tab.
+  test("Match case, Match entire cell and This tab only narrow both the matches and Replace all, which covers every tab in one group", async () => {
+    const { Sap, root, tabs } = await mountFindBook();
+    const s1 = Sap.grid(tabTable(root, "s1"));
+    const s2 = Sap.grid(tabTable(root, "s2"));
+    s2.set("B1", "Rent");
+    // A room's group: a nested group joins the open one, so everything inside is one batch.
+    const batches = [];
+    let open = null;
+    const history = {
+      group(tab, fn) {
+        if (open) return fn();
+        open = { tab, writes: 0 };
+        try {
+          return fn();
+        } finally {
+          batches.push(open);
+          open = null;
+        }
+      },
+    };
+    for (const grid of [s1, s2]) grid.on("change", () => open && (open.writes += 1));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const bar = createFindBar({
+      theme: resolveTheme(),
+      container,
+      getTabs: tabs,
+      getActiveTab: () => "s1",
+      getActivePos: () => ({ tab: "s1", r: 0, c: 0 }),
+      history,
+      getTokenize: () => Sap.grid.tokenize,
+      onSelectMatch: () => {},
+      onNotice: () => {},
+      onClose: () => {},
+    });
+    const tick = (box, on) => {
+      box.checked = on;
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    bar.open({ replace: true });
+    bar.input.value = "Rent";
+    bar.input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(bar.matches.map((m) => `${m.tab}:${m.ref}`)).toEqual(["s1:A1", "s1:C1", "s1:A2", "s2:B1"]);
+
+    tick(bar.caseCheck, true);
+    expect(bar.matches.map((m) => `${m.tab}:${m.ref}`)).toEqual(["s1:A1", "s2:B1"]);
+    tick(bar.caseCheck, false);
+    tick(bar.wholeCheck, true);
+    expect(bar.matches.map((m) => `${m.tab}:${m.ref}`)).toEqual(["s1:A1", "s2:B1"]);
+    tick(bar.tabCheck, true);
+    expect(bar.matches.map((m) => `${m.tab}:${m.ref}`)).toEqual(["s1:A1"]);
+    tick(bar.tabCheck, false);
+
+    bar.replaceInput.value = "Lease";
+    bar.replaceAllBtn.click();
+    expect(s1.get("A1")).toBe("Lease");
+    expect(s2.get("B1")).toBe("Lease");
+    expect(s1.get("C1")).toBe("rent due");
+    expect(s1.get("A2")).toBe("RENTAL");
+    expect(batches).toEqual([{ tab: "s1", writes: 2 }]);
     bar.dispose();
   });
 });

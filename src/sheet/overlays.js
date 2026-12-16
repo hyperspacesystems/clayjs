@@ -432,6 +432,8 @@ export function createOverlays(
   const selFill = doc.createElement("div");
   selFill.className = "sheet-sel-fill";
   selFill.hidden = true;
+  const moreLayer = doc.createElement("div");
+  moreLayer.className = "sheet-more-layer";
 
   const activeRing = doc.createElement("div");
   activeRing.className = "sheet-active-ring";
@@ -520,7 +522,7 @@ export function createOverlays(
   live.setAttribute("aria-live", "polite");
   live.setAttribute("aria-atomic", "true");
 
-  root.append(corner, colsLayer, rowsLayer, conflictLayer, refsLayer, filterLayer, selFill, activeRing, fillPreview, cutMark, fillHandle, startHandle, endHandle, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
+  root.append(corner, colsLayer, rowsLayer, conflictLayer, refsLayer, filterLayer, moreLayer, selFill, activeRing, fillPreview, cutMark, fillHandle, startHandle, endHandle, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
 
   const ui = mountEditorUI({
     name: "sheet-overlays",
@@ -562,6 +564,7 @@ export function createOverlays(
     filterButtons = [],
     chartBox = null,
     pin = null,
+    more = [],
   }) {
     lastState = { table, win, view };
     if (!table || !view || view.rows.length === 0 || view.cols.length === 0) {
@@ -570,6 +573,7 @@ export function createOverlays(
       conflictLayer.textContent = "";
       refsLayer.textContent = "";
       filterLayer.textContent = "";
+      moreLayer.textContent = "";
       selFill.hidden = true;
       activeRing.hidden = true;
       fillHandle.hidden = true;
@@ -587,6 +591,7 @@ export function createOverlays(
     const origin = root.getBoundingClientRect();
     const metrics = tableMetrics(table, win);
     const firstCell = metrics.cellBox(0, 0);
+    const selBoxes = box ? [box, ...more] : [];
     // Column letters stay at the top of the scroll area and row numbers at its left, as in Sheets.
     const pinBox = pin ? pin.getBoundingClientRect() : null;
     const headTop = pinBox ? Math.max(firstCell.top - HEADER_H, pinBox.top + (pin.clientTop || 0)) : firstCell.top - HEADER_H;
@@ -611,7 +616,7 @@ export function createOverlays(
       const cb = metrics.cellBox(0, c);
       el.hidden = cb.width === 0;
       el.setAttribute("data-col", String(c));
-      el.setAttribute("data-active", box && c >= box.left && c <= box.right ? "true" : "false");
+      el.setAttribute("data-active", selBoxes.some((b) => c >= b.left && c <= b.right) ? "true" : "false");
       setHeaderContent(el, colName(c), "sheet-col-grip", "data-col-resize", c);
       placeBox(el, origin, { left: cb.left, top: headTop, width: cb.width, height: HEADER_H, clip: { left: cb.clip?.left ?? 0, top: 0 } });
     }
@@ -628,9 +633,9 @@ export function createOverlays(
       const rb = metrics.cellBox(r, 0);
       el.hidden = rb.height === 0;
       el.setAttribute("data-row", String(r));
-      const active = Boolean(box && r >= box.top && r <= box.bottom);
-      el.setAttribute("data-active", active ? "true" : "false");
-      el.setAttribute("data-active-next", active && r < box.bottom ? "true" : "false");
+      const rowBox = selBoxes.find((b) => r >= b.top && r <= b.bottom);
+      el.setAttribute("data-active", rowBox ? "true" : "false");
+      el.setAttribute("data-active-next", rowBox && r < rowBox.bottom ? "true" : "false");
       setHeaderContent(el, String(r + 1), "sheet-row-grip", "data-row-resize", r);
       placeBox(el, origin, { left: gutterLeft, top: rb.top, width: GUTTER_W, height: rb.height, clip: { left: 0, top: rb.clip?.top ?? 0 } });
     });
@@ -724,6 +729,19 @@ export function createOverlays(
     cutMark.hidden = !cutBox;
     if (cutBox) placeBox(cutMark, origin, cutBox);
 
+    // The earlier ranges of a ⌘-click selection: a fill each, with no active cell.
+    const shownMore = box ? more : [];
+    while (moreLayer.children.length > shownMore.length) moreLayer.lastElementChild.remove();
+    shownMore.forEach((item, idx) => {
+      let el = moreLayer.children[idx];
+      if (!el) {
+        el = doc.createElement("div");
+        el.className = "sheet-sel-fill";
+        moreLayer.append(el);
+      }
+      placeBox(el, origin, metrics.spanBox(item.top, item.left, item.bottom, item.right));
+    });
+
     if (!box) {
       selFill.hidden = true;
       activeRing.hidden = true;
@@ -765,8 +783,8 @@ export function createOverlays(
       return;
     }
 
-    selFill.hidden = !multi;
-    if (multi) placeBox(selFill, origin, wholeBox);
+    selFill.hidden = !multi && shownMore.length === 0;
+    if (!selFill.hidden) placeBox(selFill, origin, wholeBox);
 
     activeRing.hidden = false;
     activeRing.setAttribute("data-editing", editing ? "true" : "false");
@@ -775,7 +793,7 @@ export function createOverlays(
     // The fill handle sits on the selection's last cell: hidden with it under the frozen cells.
     const lastBox = metrics.cellBox(box.bottom, box.right);
     const lastHidden = lastBox.clip.left >= lastBox.width || lastBox.clip.top >= lastBox.height;
-    const showHandle = !editing && whole !== "rows" && whole !== "cols" && wholeBox.width > 0 && wholeBox.height > 0 && !lastHidden;
+    const showHandle = !editing && shownMore.length === 0 && whole !== "rows" && whole !== "cols" && wholeBox.width > 0 && wholeBox.height > 0 && !lastHidden;
     fillHandle.hidden = !showHandle || touch;
     startHandle.hidden = !showHandle || !touch;
     endHandle.hidden = !showHandle || !touch;

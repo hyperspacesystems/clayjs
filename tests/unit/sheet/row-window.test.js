@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "@jest/globals";
-import { createRowWindow, ruleText, scopeOf, windowFor } from "../../../src/sheet/row-window.js";
+import { createRowWindow, printCut, ruleText, scopeOf, windowFor } from "../../../src/sheet/row-window.js";
 import { tableMetrics } from "../../../src/sheet/geometry.js";
 
 const fakeSheet = () => ({ text: "", writes: 0, replaceSync(text) { this.text = text; this.writes++; } });
@@ -110,6 +110,34 @@ describe("the row window", () => {
     } finally {
       delete globalThis.ResizeObserver;
     }
+  });
+
+  // Bug: a long tab printed one screen of rows, printed every empty row and column after the
+  // data, missed a formatted empty cell at the end, or kept the cut on screen after printing.
+  test("beforeprint cuts the table after its last value or format, and afterprint takes the cut away", () => {
+    const table = workbook([50, 50, 50]);
+    const rows = [...table.querySelectorAll("tbody tr")];
+    rows.forEach((tr, i) => {
+      if (i > 60) tr.cells[0].textContent = "";
+    });
+    rows[72].insertAdjacentHTML("beforeend", '<td fmt="0.00"></td>');
+    const sheet = fakeSheet();
+    const win = createRowWindow(table, { sheet, adopt: () => {}, drop: () => {}, schedule: sync });
+    const screen = sheet.text;
+    expect(printCut(table)).toEqual({ row: 72, col: 1 });
+
+    window.dispatchEvent(new Event("beforeprint"));
+    const scope = 'section[data-id="s1"]>table[grid]';
+    expect(sheet.text).toBe(
+      `${screen}@media print{${scope}>tbody:nth-of-type(n+3){display:none}` +
+      `${scope}>tbody:nth-of-type(2)>tr:nth-child(n+24){display:none}` +
+      `${scope}>colgroup>col:nth-child(n+3),${scope}>*>tr>:nth-child(n+3){display:none}${scope}{width:280px}}`,
+    );
+    window.dispatchEvent(new Event("afterprint"));
+    expect(sheet.text).toBe(screen);
+    win.refresh();
+    expect(sheet.text).not.toContain("@media print");
+    win.dispose();
   });
 
   test("after dispose, scrolling writes no rule and the sheet is dropped", () => {

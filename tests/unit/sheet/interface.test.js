@@ -2786,8 +2786,9 @@ test("c11a find-replace and shortcuts: Ctrl+H / Cmd+Shift+H / toolbar Find show 
   expect(findBar.hidden).toBe(false);
   expect(findBar.querySelector("[data-find-replace-row]").hidden).toBe(false);
 
+  findBar.querySelector("[data-find-tab]").click();
   typeInto(findBar.querySelector("[data-find-input]"), "apple");
-  expect(findBar.querySelector("[data-find-count]").textContent).toBe("1 of 3");
+  expect(findBar.querySelector("[data-find-count]").textContent).toBe("1 of 2");
   expect(findBar.querySelector("[data-find-replace-all]").textContent).toBe("Replace all (2)");
 
   typeInto(findBar.querySelector("[data-replace-input]"), "pear");
@@ -5540,5 +5541,301 @@ test("typing in a column of text adds the one value that continues it, selected 
   textarea.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" }));
   expect(textarea.value).toBe("fo");
 
+  ui.dispose();
+});
+
+// Several ranges (F22). A ⌘-click on a cell, as a Mac sends it.
+function modClickCell(cell) {
+  cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 1, metaKey: true }));
+  cell.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0, detail: 1, metaKey: true }));
+}
+const cellOf = (tab, r, c) => tableOf(tab).querySelectorAll("tbody tr")[r].children[c];
+
+// Bug: a format over two ⌘-click ranges wrote only the active one, or made one undo step per
+// range, so ⌘Z left the first range bold.
+test("⌘-click adds a range; bold and Delete reach every range in one undo step each", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+
+  modClickCell(cellOf("s1", 2, 2));
+  await frame();
+  expect(inst.chrome.nameBox.textContent).toBe("C3");
+  expect(inst.overlays.shadow.querySelectorAll(".sheet-more-layer .sheet-sel-fill").length).toBe(1);
+
+  press(textarea, "b", { metaKey: true });
+  await turn();
+  expect(grid.cell("A1").style).toContain("font-weight:bold");
+  expect(grid.cell("C3").style).toContain("font-weight:bold");
+  expect(grid.cell("B3").style ?? "").not.toContain("font-weight:bold");
+
+  press(textarea, "z", { metaKey: true });
+  expect(grid.cell("A1").style ?? "").not.toContain("font-weight:bold");
+  expect(grid.cell("C3").style ?? "").not.toContain("font-weight:bold");
+
+  // An undo selects the box around the cells it changed, so select the two ranges again.
+  clickCell(cellOf("s1", 0, 0), "mouse");
+  modClickCell(cellOf("s1", 2, 2));
+  press(textarea, "Delete");
+  expect(grid.cell("A1").content).toBeNull();
+  expect(grid.cell("C3").content).toBeNull();
+  expect(grid.get("B3")).toBe(5);
+  press(textarea, "z", { metaKey: true });
+  expect(grid.get("A1")).toBe(1);
+  expect(grid.input("C3")).toBe("=B3*2");
+
+  press(textarea, "ArrowDown");
+  await frame();
+  expect(inst.overlays.shadow.querySelectorAll(".sheet-more-layer .sheet-sel-fill").length).toBe(0);
+  ui.dispose();
+});
+
+// Bug: a cut, fill or paste over two ranges acted on the active range only, so the other
+// range was silently left out.
+test("cut, fill down and paste refuse several ranges with one plain message", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  const notices = jest.spyOn(inst.chrome, "showNotice");
+
+  modClickCell(cellOf("s1", 1, 1));
+  const cut = clipEvent("cut");
+  textarea.dispatchEvent(cut);
+  expect(grid.get("A1")).toBe(1);
+  expect(grid.get("B2")).toBe(3);
+
+  press(textarea, "d", { metaKey: true });
+  await turn();
+  const paste = clipEvent("paste", { "text/plain": "9" });
+  textarea.dispatchEvent(paste);
+  await turn();
+  expect(grid.get("B2")).toBe(3);
+  expect(notices.mock.calls.map((call) => call[0])).toEqual([
+    "Select one range to do that.",
+    "Select one range to do that.",
+    "Select one range to do that.",
+  ]);
+  ui.dispose();
+});
+
+// Bug: a copy of two ranges in the same rows copied only the active range, or two ranges that
+// share neither rows nor columns were joined into a block nobody selected.
+test("copy joins ranges that share their rows and refuses ranges that share nothing", async () => {
+  const { ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+
+  press(textarea, "ArrowDown", { shiftKey: true });
+  modClickCell(cellOf("s1", 0, 2));
+  press(textarea, "ArrowDown", { shiftKey: true });
+  const copy = clipEvent("copy");
+  textarea.dispatchEvent(copy);
+  expect(copy.defaultPrevented).toBe(true);
+  expect(copy.clipboardData.getData("text/plain")).toBe("1\t\r\n\t4");
+  expect(copy.clipboardData.getData("text/html")).toContain('data-sheet-col="2"');
+
+  modClickCell(cellOf("s1", 4, 4));
+  const notices = jest.spyOn(inst.chrome, "showNotice");
+  const refused = clipEvent("copy");
+  textarea.dispatchEvent(refused);
+  expect(refused.clipboardData.getData("text/plain")).toBe("");
+  expect(notices).toHaveBeenCalledWith("Select one range to do that.");
+  ui.dispose();
+});
+
+// Bug: ⌘; wrote the date as text the grid could not sort or format, ⌘⇧; wrote nothing, or
+// ⌘; while editing replaced the cell instead of typing at the caret.
+test("⌘; and ⌘⇧; write today's date and the time as real values, and ⌘; types at the caret while editing", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  const now = new Date();
+
+  press(textarea, "ArrowDown");
+  press(textarea, "ArrowDown");
+  press(textarea, "ArrowDown");
+  press(textarea, ";", { metaKey: true });
+  expect(grid.input("A4")).toBe(`${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`);
+  expect(typeof grid.get("A4")).toBe("number");
+  expect(grid.cell("A4").effectiveFmt).toBe("m/d/yyyy");
+
+  press(textarea, "ArrowDown");
+  press(textarea, ":", { metaKey: true, shiftKey: true, code: "Semicolon" });
+  expect(typeof grid.get("A5")).toBe("number");
+  expect(grid.cell("A5").text).toMatch(/^\d{1,2}:\d{2}:\d{2} [AP]M$/);
+
+  press(textarea, "ArrowDown");
+  typeInto(textarea, "Due ");
+  press(textarea, ";", { metaKey: true });
+  press(textarea, "Enter");
+  expect(grid.input("A6")).toBe(`Due ${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`);
+  ui.dispose();
+});
+
+// Bug: ⌘K's form stored the typed address as plain text, so the cell had no link, or it let a
+// javascript: address through.
+test("⌘K stores =HYPERLINK with the typed address and text, and refuses an address that cannot open", async () => {
+  const { Sap, ui, inst } = await start(BOOK());
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+
+  press(textarea, "ArrowDown");
+  press(textarea, "ArrowDown");
+  press(textarea, "k", { metaKey: true });
+  await turn();
+  await turn();
+  const root = inst.chrome.topShadow;
+  const text = root.querySelector("[data-link-text]");
+  const url = root.querySelector("[data-link-url]");
+  expect(text.value).toBe("Note");
+  url.value = "javascript:alert(1)";
+  const form = text.closest("form");
+  form.requestSubmit();
+  expect(root.querySelector("[data-link-message]").textContent).toBe("Type a web address or an email link.");
+  expect(grid.input("A3")).toBe("Note");
+
+  url.value = "example.com/a?b=\"c\"";
+  form.requestSubmit();
+  expect(grid.input("A3")).toBe('=HYPERLINK("https://example.com/a?b=""c""","Note")');
+  expect(grid.cell("A3").text).toBe("Note");
+  ui.dispose();
+});
+
+// Bug: print put every tab on paper, or the rule that hides the other tabs stayed after
+// printing and hid them on screen in a later print preview.
+test("print shows the shown tab only, and afterprint takes the rule away", async () => {
+  const { ui, inst, getAdopted } = await start(BOOK());
+  inst.chrome.bottomShadow.querySelectorAll('[role="tab"]')[1].click();
+  await frame();
+  const before = getAdopted().length;
+
+  window.dispatchEvent(new Event("beforeprint"));
+  const added = getAdopted().slice(before);
+  expect(added.map((sheet) => sheet.text)).toContain('@media print{[sheet-workbook]>section[item]:not([data-id="s2"]){display:none!important}}');
+
+  window.dispatchEvent(new Event("afterprint"));
+  expect(getAdopted().some((sheet) => sheet.text.startsWith("@media print{[sheet-workbook]"))).toBe(false);
+  ui.dispose();
+});
+
+
+const B2_APPLE_BOOK = () => `<main sap plugins="grid"><div id="scroller" style="position:relative;overflow:auto"><div items="sheets" sheet-workbook>
+<section item data-id="s1" data-pos="V"><h2 bind="name">One</h2><table grid><colgroup><col data-id="c1" data-pos="V"><col data-id="c2" data-pos="l"></colgroup>
+<tbody>
+<tr data-id="r1" data-pos="V"><td>apple</td><td>kiwi</td></tr>
+<tr data-id="r2" data-pos="l"><td>kiwi</td><td></td></tr>
+</tbody></table></section>
+<section item data-id="s2" data-pos="l"><h2 bind="name">Two</h2><table grid><colgroup><col data-id="c1" data-pos="V"><col data-id="c2" data-pos="l"></colgroup>
+<tbody>
+<tr data-id="r1" data-pos="V"><td>kiwi</td><td>apple</td></tr>
+<tr data-id="r2" data-pos="l"><td>apple</td><td></td></tr>
+</tbody></table></section>
+<script type="application/json" sheet-commit>{"rev":1}</script>
+</div></div></main>`;
+const isBold = (grid, ref) => /font-weight:\s*bold/.test(grid.cell(ref).style ?? "");
+
+// Bug: with ranges that overlap, each range read the active cell's style again after an earlier
+// range had already flipped it, so ⌘B left the shared cells unbolded.
+test("⌘B over overlapping ranges bolds every cell, the shared ones included", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const ta = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  press(ta, "ArrowRight", { shiftKey: true });
+  press(ta, "ArrowRight", { shiftKey: true });
+  press(ta, "ArrowDown", { shiftKey: true });
+  press(ta, "ArrowDown", { shiftKey: true });
+  modClickCell(cellOf("s1", 1, 1));
+  await frame();
+  press(ta, "b", { metaKey: true });
+  await turn();
+  expect([isBold(grid, "A1"), isBold(grid, "B2"), isBold(grid, "C3")]).toEqual([true, true, true]);
+  ui.dispose();
+});
+
+// Bug: with "This tab only" ticked, a tab switch kept the old tab's count and matches, and Enter
+// jumped back to the old tab.
+test("This tab only searches the newly shown tab after a tab switch", async () => {
+  const { ui, inst } = await start(B2_APPLE_BOOK());
+  press(inst.editor.textarea, "h", { metaKey: true, shiftKey: true });
+  await turn();
+  await turn();
+  const root = inst.chrome.topShadow;
+  root.querySelector("[data-find-tab]").click();
+  typeInto(root.querySelector("[data-find-input]"), "apple");
+  expect(root.querySelector("[data-find-replace-all]").textContent).toContain("(1)");
+  inst.chrome.bottomShadow.querySelector('[data-tab-id="s2"]').click();
+  await frame();
+  expect(root.querySelector("[data-find-replace-all]").textContent).toContain("(2)");
+  press(root.querySelector("[data-find-input]"), "Enter");
+  await frame();
+  expect(inst.chrome.bottomShadow.querySelector('[aria-selected="true"]')?.getAttribute("data-tab-id")).toBe("s2");
+  ui.dispose();
+});
+
+// Replace all now covers every tab by default, so one ⌘Z has to put back every tab it changed.
+test("Replace all over several tabs names the tabs and one undo puts every tab back", async () => {
+  const { Sap, ui, inst } = await start(B2_APPLE_BOOK());
+  const g1 = Sap.grid(tableOf("s1"));
+  const g2 = Sap.grid(tableOf("s2"));
+  press(inst.editor.textarea, "h", { metaKey: true, shiftKey: true });
+  await turn();
+  await turn();
+  const root = inst.chrome.topShadow;
+  typeInto(root.querySelector("[data-find-input]"), "apple");
+  typeInto(root.querySelector("[data-replace-input]"), "pear");
+  root.querySelector("[data-find-replace-all]").click();
+  expect(inst.chrome.noticeBar.hidden).toBe(false);
+  expect(inst.chrome.noticeBar.textContent).toContain("Replaced 3 cells on 2 tabs.");
+  expect([g1.input("A1"), g2.input("B1"), g2.input("A2")]).toEqual(["pear", "pear", "pear"]);
+  inst.editor.textarea.focus();
+  press(inst.editor.textarea, "z", { metaKey: true });
+  expect([g1.input("A1"), g2.input("B1"), g2.input("A2")]).toEqual(["apple", "apple", "apple"]);
+  ui.dispose();
+});
+
+// Bug: ⌘K on a number cell left the Text box empty, so Apply replaced the number with the address.
+test("⌘K on a number cell keeps the number as the link's text", async () => {
+  const { Sap, ui, inst } = await start(BOOK());
+  const grid = Sap.grid(tableOf("s1"));
+  press(inst.editor.textarea, "k", { metaKey: true });
+  await turn();
+  await turn();
+  const root = inst.chrome.topShadow;
+  expect(root.querySelector("[data-link-text]").value).toBe("3");
+  root.querySelector("[data-link-url]").value = "example.com/inv/3";
+  root.querySelector("[data-link-text]").closest("form").requestSubmit();
+  expect(grid.input("A1")).toBe('=HYPERLINK("https://example.com/inv/3","3")');
+  ui.dispose();
+});
+
+// Bug: ⌘K on a Plain text cell stored the HYPERLINK formula as text.
+test("⌘K on a Plain text cell explains why and writes nothing", async () => {
+  const { Sap, ui, inst } = await start(BOOK());
+  const ta = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  grid.format("A3", { fmt: "@" });
+  press(ta, "ArrowDown");
+  press(ta, "ArrowDown");
+  press(ta, "k", { metaKey: true });
+  await turn();
+  await turn();
+  expect(inst.chrome.topShadow.querySelector("[data-link-url]")).toBeNull();
+  expect(inst.chrome.noticeBar.textContent).toContain("formatted as Plain text");
+  expect(grid.input("A3")).toBe("Note");
+  ui.dispose();
+});
+
+// Bug: with ranges that overlap, More decimals added two places to the shared cells.
+test("More decimals over overlapping ranges adds one place to the shared cells", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const ta = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  press(ta, "ArrowRight", { shiftKey: true });
+  press(ta, "ArrowDown", { shiftKey: true });
+  modClickCell(cellOf("s1", 1, 1));
+  await frame();
+  inst.chrome.topShadow.querySelector('[data-command="decimals-more"]').click();
+  await turn();
+  await turn();
+  expect([grid.cell("A1").text, grid.cell("B2").text]).toEqual(["1.0", "3.0"]);
   ui.dispose();
 });

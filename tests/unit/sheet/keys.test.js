@@ -296,4 +296,19 @@ describe("sheet keyboard map", () => {
     expect(keyIntent({ key: "/", ctrlKey: true }, { platform: "Win32", editing: true })).toBeNull();
     expect(keyIntent({ key: "/", metaKey: true }, { platform: "MacIntel", editing: true })).toBeNull();
   });
+
+  // Bug: ⌘⇧; arrived as ":" and fell through to the browser, ⌃⇧3 (the Mac key that macOS's own
+  // ⌘⇧3 screenshot leaves free) did not set the date format, or ⌘K ran while editing.
+  test("maps ⌘; and ⌘⇧; in both modes, ⌘⇧3 and ⌘⇧2 formats and ⌘K in ready mode", () => {
+    const mac = { platform: "MacIntel" };
+    expect(keyIntent({ key: ";", metaKey: true }, mac)).toEqual({ type: "insertNow", time: false });
+    expect(keyIntent({ key: ":", metaKey: true, shiftKey: true, code: "Semicolon" }, mac)).toEqual({ type: "insertNow", time: true });
+    expect(keyIntent({ key: ";", ctrlKey: true }, { platform: "Win32", editing: true })).toEqual({ type: "insertNow", time: false });
+    expect(keyIntent({ key: ";", ctrlKey: true }, mac)).toBeNull();
+    expect(keyIntent({ key: "#", ctrlKey: true, shiftKey: true, code: "Digit3" }, mac)).toEqual({ type: "numberFormat", fmt: "m/d/yyyy" });
+    expect(keyIntent({ key: "@", metaKey: true, shiftKey: true, code: "Digit2" }, mac)).toEqual({ type: "numberFormat", fmt: "h:mm AM/PM" });
+    expect(keyIntent({ key: "k", metaKey: true }, mac)).toEqual({ type: "insertLink" });
+    expect(keyIntent({ key: "k", metaKey: true }, { ...mac, editing: true })).toBeNull();
+    expect(keyIntent({ key: "k", metaKey: true, altKey: true }, mac)).toBeNull();
+  });
 });

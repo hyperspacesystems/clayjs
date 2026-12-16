@@ -23,12 +23,23 @@ const POSTFIX = 7;
 const isFormulaCell = (cell) =>
   Boolean(cell && cell.content !== null && typeof cell.content === "object" && typeof cell.content.f === "string");
 
-export function replaceOccurrences(source, query, replacement) {
+// A test of one cell's text under the find options: Match case, and Match entire cell.
+export function textMatcher(query, { matchCase = false, wholeCell = false } = {}) {
   const q = String(query ?? "");
-  if (!q) return String(source ?? "");
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!q) return () => false;
+  const norm = matchCase ? (text) => String(text ?? "") : (text) => String(text ?? "").toLowerCase();
+  const needle = norm(q);
+  return wholeCell ? (text) => norm(text) === needle : (text) => norm(text).includes(needle);
+}
+
+// A whole-cell match holds the query once, so replacing every occurrence covers it too.
+export function replaceOccurrences(source, query, replacement, { matchCase = false } = {}) {
+  const q = String(query ?? "");
+  const src = String(source ?? "");
+  if (!q) return src;
   const repl = String(replacement ?? "");
-  return String(source ?? "").replace(new RegExp(escaped, "gi"), () => repl);
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return src.replace(new RegExp(escaped, matchCase ? "g" : "gi"), () => repl);
 }
 
 export function isValidFormula(text, tokenize) {
@@ -117,23 +128,25 @@ export function isValidFormula(text, tokenize) {
   return parseExpr(0) && index === tokens.length;
 }
 
-export function replaceNoticeText(replaced, refused = 0) {
-  const head = `Replaced ${replaced} ${replaced === 1 ? "cell" : "cells"}.`;
+export function replaceNoticeText(replaced, refused = 0, tabs = 1) {
+  const cells = `Replaced ${replaced} ${replaced === 1 ? "cell" : "cells"}`;
+  const head = tabs > 1 ? `${cells} on ${tabs} tabs.` : `${cells}.`;
   if (refused <= 0) return head;
   return `${head} ${refused} ${refused === 1 ? "formula" : "formulas"} would not be valid and ${refused === 1 ? "was" : "were"} left alone.`;
 }
 
-function applyCellReplacement(grid, ref, { query, replacement, searchFormulas, tokenize }) {
+function applyCellReplacement(grid, ref, { query, replacement, searchFormulas, tokenize, matchCase = false, wholeCell = false }) {
   const cell = grid?.cell?.(ref);
   if (!cell || cell.covered) return "skipped";
-  const needle = String(query ?? "").toLowerCase();
-  if (!needle) return "skipped";
+  if (!query) return "skipped";
+  const options = { matchCase, wholeCell };
+  const hit = textMatcher(query, options);
 
   if (isFormulaCell(cell)) {
     if (!searchFormulas) return "skipped";
     const cur = grid.input(ref);
-    if (!cur.toLowerCase().includes(needle)) return "skipped";
-    const next = replaceOccurrences(cur, query, replacement);
+    if (!hit(cur)) return "skipped";
+    const next = replaceOccurrences(cur, query, replacement, options);
     if (!isValidFormula(next, tokenize)) return "refused";
     try {
       grid.set(ref, next);
@@ -145,8 +158,8 @@ function applyCellReplacement(grid, ref, { query, replacement, searchFormulas, t
   }
 
   const cur = grid.input(ref);
-  if (!cur.toLowerCase().includes(needle)) return "skipped";
-  const next = replaceOccurrences(cur, query, replacement);
+  if (!hit(cur)) return "skipped";
+  const next = replaceOccurrences(cur, query, replacement, options);
   if (cell.effectiveFmt !== "@" && next.startsWith("=") && next.length > 1 && !isValidFormula(next, tokenize)) {
     return "refused";
   }
@@ -159,15 +172,15 @@ function applyCellReplacement(grid, ref, { query, replacement, searchFormulas, t
   return "replaced";
 }
 
-export function replaceAllOnTab(tab, { query, replacement, searchFormulas = false, history = null, runWrite = (fn) => fn(), tokenize } = {}) {
+export function replaceAllOnTab(tab, { query, replacement, searchFormulas = false, matchCase = false, wholeCell = false, history = null, runWrite = (fn) => fn(), tokenize } = {}) {
   const grid = tab?.grid;
   if (!grid || !query) return { replaced: 0, refused: 0 };
-  const matches = findMatches([tab], { query, searchFormulas });
+  const matches = findMatches([tab], { query, searchFormulas, matchCase, wholeCell });
   let replaced = 0;
   let refused = 0;
   const exec = () => {
     for (const match of matches) {
-      const outcome = applyCellReplacement(grid, match.ref, { query, replacement, searchFormulas, tokenize });
+      const outcome = applyCellReplacement(grid, match.ref, { query, replacement, searchFormulas, matchCase, wholeCell, tokenize });
       if (outcome === "replaced") replaced += 1;
       else if (outcome === "refused") refused += 1;
     }
@@ -179,10 +192,28 @@ export function replaceAllOnTab(tab, { query, replacement, searchFormulas = fals
   return { replaced, refused };
 }
 
-export function findMatches(tabs, { query, searchFormulas = false } = {}) {
+// Replace all over several tabs: one outer group makes it one undo entry.
+export function replaceAllOnTabs(tabs, activeTab, options = {}) {
+  let replaced = 0;
+  let refused = 0;
+  let tabsChanged = 0;
+  const all = () => {
+    for (const tab of tabs) {
+      const result = replaceAllOnTab(tab, options);
+      replaced += result.replaced;
+      refused += result.refused;
+      if (result.replaced > 0) tabsChanged += 1;
+    }
+  };
+  if (options.history?.group) options.history.group(activeTab, all);
+  else all();
+  return { replaced, refused, tabs: tabsChanged };
+}
+
+export function findMatches(tabs, { query, searchFormulas = false, matchCase = false, wholeCell = false } = {}) {
   const raw = String(query ?? "");
   if (!raw) return [];
-  const needle = raw.toLowerCase();
+  const hit = textMatcher(raw, { matchCase, wholeCell });
   const matches = [];
 
   for (const tab of tabs) {
@@ -197,7 +228,7 @@ export function findMatches(tabs, { query, searchFormulas = false } = {}) {
         if (!cell || cell.covered) continue;
         const hasFormula = isFormulaCell(cell);
         const haystack = searchFormulas && hasFormula ? cell.content.f : (cell.text ?? "");
-        if (haystack && haystack.toLowerCase().includes(needle)) {
+        if (haystack && hit(haystack)) {
           matches.push({ tab: tab.id, tabName: tab.name ?? "", r, c, ref, formula: hasFormula });
         }
       }
@@ -323,7 +354,21 @@ export function createFindBar({
   let matches = [];
   let currentIndex = -1;
   let lastBuiltKey = "";
-  const stateKey = () => `${input.value}\u0000${formulaCheck.checked}`;
+  const stateKey = () =>
+    `${input.value}\u0000${formulaCheck.checked}\u0000${caseCheck.checked}\u0000${wholeCheck.checked}\u0000${tabCheck.checked ? activeTabOf() : ""}`;
+  const findOptions = () => ({
+    query: input.value,
+    searchFormulas: formulaCheck.checked,
+    matchCase: caseCheck.checked,
+    wholeCell: wholeCheck.checked,
+  });
+  // The tabs a search covers: every tab, or the shown one with This tab only.
+  const scopeTabs = () => {
+    const tabs = getTabs();
+    if (!tabCheck.checked) return tabs;
+    const active = activeTabOf();
+    return tabs.filter((t) => t.id === active);
+  };
   const activeTabOf = () => (typeof getActiveTab === "function" ? getActiveTab() : (getActivePos()?.tab ?? getTabs()[0]?.id ?? ""));
 
   const bar = bevelBox("div", [
@@ -361,21 +406,32 @@ export function createFindBar({
   input.setAttribute("aria-label", "Find");
   input.setAttribute("data-find-input", "");
 
-  const formulaLabel = bevelBox("label", [
-    "display:inline-flex",
-    "align-items:center",
-    "gap:5px",
-    "cursor:pointer",
-    "user-select:none",
-    `font:500 12px/1.2 ${FONT_SANS}`,
-    `color:${TOKENS["ink-2"]}`,
-  ], { theme });
-  const formulaCheck = doc.createElement("input");
-  formulaCheck.type = "checkbox";
-  formulaCheck.setAttribute("data-find-formulas", "");
-  formulaCheck.style.cssText = `margin:0;width:13px;height:13px;accent-color:${TOKENS.brass};cursor:pointer`;
-  const formulaText = bevelText("span", ["font:inherit", "color:inherit"], "Search formulas", { theme, role: null });
-  formulaLabel.append(formulaCheck, formulaText);
+  // One checkbox option: a label holding a box and its plain name.
+  const option = (text, attr) => {
+    const label = bevelBox("label", [
+      "display:inline-flex",
+      "align-items:center",
+      "gap:5px",
+      "min-height:24px",
+      "cursor:pointer",
+      "user-select:none",
+      `font:500 12px/1.2 ${FONT_SANS}`,
+      `color:${TOKENS["ink-2"]}`,
+    ], { theme });
+    const box = doc.createElement("input");
+    box.type = "checkbox";
+    box.setAttribute(attr, "");
+    box.style.cssText = `margin:0;width:13px;height:13px;accent-color:${TOKENS.brass};cursor:pointer`;
+    label.append(box, bevelText("span", ["font:inherit", "color:inherit"], text, { theme, role: null }));
+    return { label, box };
+  };
+  const { label: formulaLabel, box: formulaCheck } = option("Search formulas", "data-find-formulas");
+  const { label: caseLabel, box: caseCheck } = option("Match case", "data-find-case");
+  const { label: wholeLabel, box: wholeCheck } = option("Match entire cell", "data-find-whole");
+  const { label: tabLabel, box: tabCheck } = option("This tab only", "data-find-tab");
+  const optionsRow = bevelBox("div", ["display:flex", "align-items:center", "flex-wrap:wrap", "column-gap:14px", "row-gap:2px"], { theme });
+  optionsRow.setAttribute("data-find-options", "");
+  optionsRow.append(caseLabel, wholeLabel, formulaLabel, tabLabel);
 
   const countText = bevelText("span", [
     "min-width:56px",
@@ -397,7 +453,7 @@ export function createFindBar({
   closeBtn.setAttribute("data-find-close", "");
   closeBtn.addEventListener("mousedown", (e) => e.preventDefault());
   navGroup.append(prevBtn, nextBtn, closeBtn);
-  findRow.append(input, formulaLabel, countText, navGroup);
+  findRow.append(input, countText, navGroup);
 
   const replaceRow = bevelBox("div", ["display:none", "align-items:center", "flex-wrap:wrap", "gap:8px"], { theme });
   replaceRow.setAttribute("data-find-replace-row", "");
@@ -422,7 +478,7 @@ export function createFindBar({
 
   const replaceAllBtn = bevelButton("Replace all", {
     small: true,
-    onClick: () => replaceAllInActiveTab(),
+    onClick: () => replaceAllInScope(),
     theme,
     extra: ["height:24px", "padding:0 10px", "font-size:12px"],
   });
@@ -430,7 +486,7 @@ export function createFindBar({
   replaceAllBtn.addEventListener("mousedown", (e) => e.preventDefault());
 
   replaceRow.append(replaceInput, replaceBtn, replaceAllBtn);
-  bar.append(findRow, replaceRow);
+  bar.append(findRow, optionsRow, replaceRow);
   container.append(bar);
 
   function syncReplaceControls() {
@@ -441,11 +497,10 @@ export function createFindBar({
       return;
     }
     replaceBtn.setDisabled(false);
-    const activeTab = activeTabOf();
     // A formula's result matches the search, but only the formula text can be replaced.
-    const tabCount = matches.filter((m) => m.tab === activeTab && (formulaCheck.checked || !m.formula)).length;
-    replaceAllBtn.setLabel(tabCount > 0 ? `Replace all (${tabCount})` : "Replace all");
-    replaceAllBtn.setDisabled(tabCount === 0);
+    const count = matches.filter((m) => formulaCheck.checked || !m.formula).length;
+    replaceAllBtn.setLabel(count > 0 ? `Replace all (${count})` : "Replace all");
+    replaceAllBtn.setDisabled(count === 0);
   }
 
   function syncControls() {
@@ -477,10 +532,10 @@ export function createFindBar({
       syncControls();
       return;
     }
-    const tabs = getTabs();
+    const tabs = scopeTabs();
     const tabOrder = new Map(tabs.map((t, i) => [t.id, i]));
     const prev = !jump && currentIndex >= 0 ? matches[currentIndex] : null;
-    matches = findMatches(tabs, { query: input.value, searchFormulas: formulaCheck.checked });
+    matches = findMatches(tabs, findOptions());
     if (matches.length === 0) {
       currentIndex = -1;
       syncControls();
@@ -530,9 +585,8 @@ export function createFindBar({
     let outcome = "skipped";
     runWrite(() => {
       outcome = applyCellReplacement(tabObj.grid, target.ref, {
-        query: input.value,
+        ...findOptions(),
         replacement: replaceInput.value,
-        searchFormulas: formulaCheck.checked,
         tokenize: getTokenize?.(),
       });
     });
@@ -544,10 +598,10 @@ export function createFindBar({
     }
     onAfterReplace?.();
 
-    const freshTabs = getTabs();
+    const freshTabs = scopeTabs();
     const tabOrder = new Map(freshTabs.map((t, i) => [t.id, i]));
     lastBuiltKey = stateKey();
-    matches = findMatches(freshTabs, { query: input.value, searchFormulas: formulaCheck.checked });
+    matches = findMatches(freshTabs, findOptions());
     if (matches.length === 0) {
       currentIndex = -1;
       syncControls();
@@ -561,20 +615,19 @@ export function createFindBar({
 
   let replacing = false;
 
-  function replaceAllInActiveTab() {
+  // Replace all covers the same tabs as the search: every tab, or the shown one with This tab only.
+  function replaceAllInScope() {
     if (!input.value || !onBeforeAction()) return;
-    const activeTab = activeTabOf();
-    const tabObj = getTabs().find((t) => t.id === activeTab);
-    if (!tabObj?.grid) return;
+    const tabs = scopeTabs().filter((t) => t.grid);
+    if (tabs.length === 0) return;
     // Each cell written announces a change; searching every tab again per cell made a large
     // Replace all freeze the tab, so it searches once at the end.
     replacing = true;
     let result;
     try {
-      result = replaceAllOnTab(tabObj, {
-        query: input.value,
+      result = replaceAllOnTabs(tabs, activeTabOf(), {
+        ...findOptions(),
         replacement: replaceInput.value,
-        searchFormulas: formulaCheck.checked,
         history,
         runWrite,
         tokenize: getTokenize?.(),
@@ -582,10 +635,10 @@ export function createFindBar({
     } finally {
       replacing = false;
     }
-    const { replaced, refused } = result;
+    const { replaced, refused, tabs: tabsChanged } = result;
     onAfterReplace?.();
     rebuild({ jump: false });
-    onNotice?.(replaceNoticeText(replaced, refused));
+    onNotice?.(replaceNoticeText(replaced, refused, tabsChanged));
   }
 
   function open({ replace = false } = {}) {
@@ -606,7 +659,7 @@ export function createFindBar({
   }
 
   input.addEventListener("input", () => rebuild({ jump: true }));
-  formulaCheck.addEventListener("change", () => rebuild({ jump: true }));
+  for (const box of [formulaCheck, caseCheck, wholeCheck, tabCheck]) box.addEventListener("change", () => rebuild({ jump: true }));
 
   bar.addEventListener("keydown", (event) => {
     // Inside the bar, Ctrl+H would open the browser's history and Ctrl+F the browser's find.
@@ -646,6 +699,9 @@ export function createFindBar({
     replaceBtn,
     replaceAllBtn,
     formulaCheck,
+    caseCheck,
+    wholeCheck,
+    tabCheck,
     countText,
     get isOpen() {
       return openState;
@@ -663,9 +719,11 @@ export function createFindBar({
     close,
     step,
     replaceCurrent,
-    replaceAll: replaceAllInActiveTab,
+    replaceAll: replaceAllInScope,
     syncTab() {
-      if (openState) syncReplaceControls();
+      if (!openState) return;
+      if (!replacing && stateKey() !== lastBuiltKey) rebuild({ jump: false });
+      else syncReplaceControls();
     },
     refresh() {
       if (openState && !replacing) rebuild({ jump: false });

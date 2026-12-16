@@ -43,6 +43,15 @@ export function colName(c) {
 
 export const a1 = (r, c) => `${colName(c)}${r + 1}`;
 
+// Today's date or the time now as a person types it, en-US until the file has a region:
+// "12/15/2026" or "3:07:45 PM". The grid reads it as a date or a time, as it reads typing.
+export function nowText(date, time = false) {
+  if (!time) return `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`;
+  const pad = (n) => String(n).padStart(2, "0");
+  const h = date.getHours();
+  return `${h % 12 || 12}:${pad(date.getMinutes())}:${pad(date.getSeconds())} ${h < 12 ? "AM" : "PM"}`;
+}
+
 // Writes `text` into the cell { tab, row, col } as typed text (one `grid.set`, one action).
 // Returns { ok: true, changed } or { ok: false, why } with why "gone" (the tab, row or column
 // is no longer in the workbook) or "refused" (the Grid refused it; `error` says why). Text equal

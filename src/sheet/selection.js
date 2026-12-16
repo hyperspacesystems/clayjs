@@ -87,7 +87,17 @@ export function createSelection(view, tab = "") {
   return { tab, anchor: point, focus: { ...point } };
 }
 
+// Clips the active range and every earlier range (`more`, from ⌘-click) to the view.
 export function clipSelection(view, sel, prevView = null) {
+  const out = clipRange(view, sel, prevView);
+  if (!sel?.more?.length || out.anchor.row === "") return out;
+  return { ...out, more: sel.more.map((range) => {
+    const { tab, ...kept } = clipRange(view, { ...range, tab: out.tab }, prevView);
+    return kept;
+  }) };
+}
+
+function clipRange(view, sel, prevView) {
   const tab = sel?.tab ?? "";
   if (view.rows.length === 0 || view.cols.length === 0) {
     return { tab, anchor: { row: "", col: "" }, focus: { row: "", col: "" } };
@@ -186,6 +196,7 @@ function landSingle(view, tab, r, c, dr = 0, dc = 0) {
   return { tab, anchor: point, focus: { ...point } };
 }
 
+// Extends the active range; the earlier ranges of a ⌘-click selection stay.
 function landExtend(view, sel, ownA, r, c, dr = 0, dc = 0) {
   const nr = visibleRow(view, r, dr);
   const nc = visibleCol(view, c, dc);
@@ -193,6 +204,7 @@ function landExtend(view, sel, ownA, r, c, dr = 0, dc = 0) {
     tab: sel.tab,
     anchor: { row: view.rows[ownA.r], col: view.cols[ownA.c] },
     focus: { row: view.rows[nr], col: view.cols[nc] },
+    ...(sel.more?.length ? { more: sel.more } : {}),
   };
 }
 
@@ -389,6 +401,42 @@ export function selectRows(view, sel) {
     focus: { row: view.rows[box.bottom], col: view.cols[view.cols.length - 1] },
     whole: "rows",
   };
+}
+
+// Several ranges. The selection's own anchor, focus and whole are the active range, the one
+// the active cell is in; `more` holds the ranges ⌘-click added before it, oldest first. Every
+// reader that needs one rectangle reads the active range, and a plain click or move drops `more`.
+
+// Every selected range as a selection of one range, oldest first and the active one last.
+export function selectionRanges(sel) {
+  if (!sel) return [];
+  const { more = [], ...active } = sel;
+  return [...more.map((range) => ({ tab: sel.tab, ...range })), active];
+}
+
+export const hasMoreRanges = (sel) => Boolean(sel?.more?.length);
+
+// ⌘-click: the ranges selected so far stay, and a new active range starts at (r, c).
+export function addRange(view, sel, r, c) {
+  if (view.rows.length === 0 || view.cols.length === 0) return sel;
+  const { more = [], tab, ...active } = sel;
+  return { ...landSingle(view, tab, r, c), more: [...more, active] };
+}
+
+// The boxes a copy of several ranges joins, in sheet order: ranges with the same rows sit side
+// by side ("cols") and ranges with the same columns stack ("rows"), as Google Sheets copies
+// them. Null when the ranges share neither.
+export function joinedBoxes(view, sel) {
+  const boxes = selectionRanges(sel).map((range) => selectionBox(view, range));
+  if (boxes.length === 0 || boxes.some((box) => !box)) return null;
+  const [first] = boxes;
+  if (boxes.every((b) => b.top === first.top && b.bottom === first.bottom)) {
+    return { axis: "cols", boxes: [...boxes].sort((a, b) => a.left - b.left) };
+  }
+  if (boxes.every((b) => b.left === first.left && b.right === first.right)) {
+    return { axis: "rows", boxes: [...boxes].sort((a, b) => a.top - b.top) };
+  }
+  return null;
 }
 
 export const selectionKey = (path = "/") => `clay:sheet:selection:${path}`;

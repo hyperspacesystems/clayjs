@@ -11,6 +11,8 @@ export function shortcutGroups(platform = "") {
   const mod = mac ? "⌘" : "Ctrl+";
   const shift = mac ? "⇧" : "Shift+";
   const alt = mac ? "⌥" : "Alt+";
+  // macOS keeps ⌘⇧3, ⌘⇧4 and ⌘⇧5 for screenshots, so on a Mac those formats use ⌃⇧.
+  const shot = mac ? "⌃⇧" : "Ctrl+Shift+";
 
   return [
     {
@@ -48,6 +50,9 @@ export function shortcutGroups(platform = "") {
         { label: "Paste values only", keys: `${mod}${shift}V` },
         { label: "Fill down", keys: `${mod}D` },
         { label: "Fill right", keys: `${mod}R` },
+        { label: "Insert today's date", keys: `${mod};` },
+        { label: "Insert the time", keys: `${mod}${shift};` },
+        { label: "Insert link", keys: `${mod}K` },
       ],
     },
     {
@@ -61,8 +66,10 @@ export function shortcutGroups(platform = "") {
         { label: "Align center", keys: `${mod}${shift}E` },
         { label: "Align right", keys: `${mod}${shift}R` },
         { label: "Number format", keys: `${mod}${shift}1` },
-        { label: "Currency format", keys: `${mod}${shift}4` },
-        { label: "Percent format", keys: `${mod}${shift}5` },
+        { label: "Time format", keys: `${mod}${shift}2` },
+        { label: "Date format", keys: `${shot}3` },
+        { label: "Currency format", keys: `${shot}4` },
+        { label: "Percent format", keys: `${shot}5` },
         { label: "Clear formatting", keys: `${mod}\\` },
       ],
     },

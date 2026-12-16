@@ -45,6 +45,20 @@ export function clipboardStyleMap(css) {
 // The two clipboard parts for an area of a Grid: tab-separated shown values, and a table whose
 // cells carry their content, value, format and inline style, from which a paste rebuilds them
 // (formulas moved by the distance to where they land).
+function cellHtml(cell, extra = "") {
+  const attrs = [
+    `data-content="${escapeHtml(JSON.stringify(cell.content ?? null))}"`,
+    `data-value="${escapeHtml(JSON.stringify(cell.value ?? null))}"`,
+  ];
+  if (cell.effectiveFmt !== null && cell.effectiveFmt !== undefined) {
+    attrs.push(`data-fmt="${escapeHtml(cell.effectiveFmt)}"`);
+  }
+  if (cell.style !== null && cell.style !== undefined && cell.style !== "") {
+    attrs.push(`data-style="${escapeHtml(cell.style)}"`, `style="${escapeHtml(cell.style)}"`);
+  }
+  return `<td ${attrs.join(" ")}${extra}>${escapeHtml(cell.text)}</td>`;
+}
+
 export function copyParts(grid, { top, left, bottom, right }, a1, { cut = false, skipRows = null } = {}) {
   const rows = [];
   const kept = [];
@@ -52,20 +66,7 @@ export function copyParts(grid, { top, left, bottom, right }, a1, { cut = false,
     if (skipRows?.has(r)) continue;
     kept.push(r);
     const cells = [];
-    for (let c = left; c <= right; c++) {
-      const cell = grid.cell(a1(r, c));
-      const attrs = [
-        `data-content="${escapeHtml(JSON.stringify(cell.content ?? null))}"`,
-        `data-value="${escapeHtml(JSON.stringify(cell.value ?? null))}"`,
-      ];
-      if (cell.effectiveFmt !== null && cell.effectiveFmt !== undefined) {
-        attrs.push(`data-fmt="${escapeHtml(cell.effectiveFmt)}"`);
-      }
-      if (cell.style !== null && cell.style !== undefined && cell.style !== "") {
-        attrs.push(`data-style="${escapeHtml(cell.style)}"`, `style="${escapeHtml(cell.style)}"`);
-      }
-      cells.push(`<td ${attrs.join(" ")}>${escapeHtml(cell.text)}</td>`);
-    }
+    for (let c = left; c <= right; c++) cells.push(cellHtml(grid.cell(a1(r, c))));
     rows.push(`<tr data-sheet-row="${r - (kept[0] ?? top)}">${cells.join("")}</tr>`);
   }
   const mark = typeof cut === "string" ? ` data-sheet-cut="${escapeHtml(cut)}"` : cut ? " data-sheet-cut" : "";
@@ -77,6 +78,27 @@ export function copyParts(grid, { top, left, bottom, right }, a1, { cut = false,
     : grid.toDelimited(`${a1(top, left)}:${a1(bottom, right)}`, { delimiter: "\t", values: "shown" }).replace(/(^|\r\n)""$/, "$1");
   return { html, text };
 }
+
+// Several ranges copied as one block. `rows` and `cols` list the source rows and columns in
+// order; each row and cell carries its offset from the first, so a paste shifts every formula
+// by how far its own cell moved.
+export function joinedParts(grid, rows, cols, a1) {
+  const lines = [];
+  const html = rows.map((r) => {
+    lines.push(cols.map((c) => grid.toDelimited(`${a1(r, c)}:${a1(r, c)}`, { delimiter: "\t", values: "shown" }).replace(/^""$/, "")).join("\t"));
+    const cells = cols.map((c) => cellHtml(grid.cell(a1(r, c)), ` data-sheet-col="${c - cols[0]}"`));
+    return `<tr data-sheet-row="${r - rows[0]}">${cells.join("")}</tr>`;
+  });
+  return {
+    html: `<table data-sheet-origin="${rows[0]},${cols[0]}"><tbody>${html.join("")}</tbody></table>`,
+    text: lines.join("\r\n"),
+  };
+}
+
+const colOffset = (td, j) => {
+  const n = Number.parseInt(td?.getAttribute("data-sheet-col") ?? "", 10);
+  return Number.isInteger(n) && n >= 0 ? n : j;
+};
 
 const parseJson = (raw) => {
   try {
@@ -151,12 +173,12 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
 
   let block;
   if (!transpose) {
-    block = rows.map((cells, i) => cells.map((td, j) => buildItem(td, or + offsets[i], oc + j, at.r + i, at.c + j)));
+    block = rows.map((cells, i) => cells.map((td, j) => buildItem(td, or + offsets[i], oc + colOffset(td, j), at.r + i, at.c + j)));
   } else {
     const rowCount = rows.length;
     const colCount = Math.max(0, ...rows.map((cells) => cells.length));
     block = Array.from({ length: colCount }, (_, j) =>
-      Array.from({ length: rowCount }, (_, i) => buildItem(rows[i]?.[j] ?? null, or + offsets[i], oc + j, at.r + j, at.c + i)),
+      Array.from({ length: rowCount }, (_, i) => buildItem(rows[i]?.[j] ?? null, or + offsets[i], oc + colOffset(rows[i]?.[j], j), at.r + j, at.c + i)),
     );
   }
   return { kind: "ours", block, origin: cut ? { r: at.r, c: at.c } : { r: or, c: oc }, cut, stamp };

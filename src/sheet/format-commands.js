@@ -385,10 +385,17 @@ function coalesceRectangles(points) {
   );
 }
 
-export function applyStyleToggle(grid, view, sel, history, kind) {
+// The style of the selection's active cell, which decides whether a toggle turns a style on or off.
+export function styleToggleState(grid, view, sel) {
   const box = selectionBox(view, sel);
-  if (!box) return;
-  const active = cellStyleState(grid.cell(a1(box.active.r, box.active.c)));
+  return box ? cellStyleState(grid.cell(a1(box.active.r, box.active.c))) : null;
+}
+
+// With several ranges, the caller reads `active` once before any range is written, so ranges
+// that overlap do not toggle the shared cells back.
+export function applyStyleToggle(grid, view, sel, history, kind, active = styleToggleState(grid, view, sel)) {
+  const box = selectionBox(view, sel);
+  if (!box || !active) return;
   const area = commandArea(view, sel);
 
   if (kind === "bold") {
@@ -464,7 +471,8 @@ export function applyClearFormatting(grid, view, sel, history) {
   });
 }
 
-export function applyDecimals(grid, view, sel, history, delta, adjustDecimals) {
+// `seen` holds the cells earlier ranges already changed, so overlapping ranges change them once.
+export function applyDecimals(grid, view, sel, history, delta, adjustDecimals, seen = null) {
   if (typeof adjustDecimals !== "function") return;
   const box = selectionBox(view, sel);
   if (!box) return;
@@ -476,6 +484,11 @@ export function applyDecimals(grid, view, sel, history, delta, adjustDecimals) {
       const cell = grid.cell(a1(r, c));
       if (!cell || cell.covered) continue;
       totalUncovered += 1;
+      if (seen) {
+        const key = a1(r, c);
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
       const cur = cell.effectiveFmt ?? null;
       const next = adjustDecimals(cur, delta, cell.value) ?? null;
       if (next === cur) continue;
@@ -774,6 +787,8 @@ export function createCommandActions({
   activeCellInfo,
   ensureReadyForAction,
   runFormat,
+  runArea,
+  oneRange,
   writeGrid,
   runTabStep,
   syncUI,
@@ -935,7 +950,7 @@ export function createCommandActions({
 
   function sortSelectedRange(tabId, direction) {
     if (editor.editing && editor.canPick()) return editor.focus();
-    if (!ensureReadyForAction()) return;
+    if (!ensureReadyForAction() || !oneRange()) return;
     const curSel = getSel();
     if (!curSel || curSel.tab !== tabId) return;
     const table = tabTable(workbook, tabId);
@@ -1286,7 +1301,7 @@ export function createCommandActions({
         getReturnFocus: () => editor.textarea,
         onConfirm: (fmt) => {
           clearDialog();
-          runFormat((g, v) => applyNumberFormat(g, v, getSel(), fmt));
+          runArea((g, v, range) => applyNumberFormat(g, v, range, fmt));
         },
         onCancel: () => {
           clearDialog();
@@ -1331,7 +1346,7 @@ export function createCommandActions({
         activeValue: info?.cell?.value ?? null,
         activeFmt: info?.effectiveFmt ?? null,
         formatValue: win.Sap?.grid?.formatValue,
-        onPick: (fmt) => runFormat((g, v) => applyNumberFormat(g, v, getSel(), fmt)),
+        onPick: (fmt) => runArea((g, v, range) => applyNumberFormat(g, v, range, fmt)),
         onCustom: openCustomNumberFormat,
       }),
     });
@@ -1346,7 +1361,7 @@ export function createCommandActions({
       label: isText ? "Text color" : "Fill color",
       items: colorMenuItems({
         current: isText ? st.color : st.fillColor,
-        onPick: (hex) => runFormat((g, v) => (isText ? applyTextColor(g, v, getSel(), hex) : applyFillColor(g, v, getSel(), hex))),
+        onPick: (hex) => runArea((g, v, range) => (isText ? applyTextColor(g, v, range, hex) : applyFillColor(g, v, range, hex))),
       }),
     });
   }
@@ -1356,7 +1371,7 @@ export function createCommandActions({
       anchor: chrome.getButton("borders"),
       label: "Borders",
       items: borderMenuItems({
-        onPick: (preset) => runFormat((g, v) => applyBorder(g, v, getSel(), preset)),
+        onPick: (preset) => runArea((g, v, range) => applyBorder(g, v, range, preset)),
       }),
     });
   }
@@ -1369,14 +1384,14 @@ export function createCommandActions({
       label: "Horizontal align",
       items: alignMenuItems({
         current: st.align,
-        onPick: (align) => runFormat((g, v) => applyAlign(g, v, getSel(), align)),
+        onPick: (align) => runArea((g, v, range) => applyAlign(g, v, range, align)),
       }),
     });
   }
 
   function triggerMerge() {
     const sel = getSel();
-    if (editor.editing || !sel) return;
+    if (editor.editing || !sel || !oneRange()) return;
     const table = tabTable(workbook, sel.tab);
     const grid = gridOf(table);
     if (!grid) return;
@@ -1419,7 +1434,7 @@ export function createCommandActions({
 
   function handleInsertAxisShortcut() {
     const sel = getSel();
-    if (!sel) return;
+    if (!sel || !oneRange()) return;
     const view = viewOf(sel.tab);
     const span = axisSpan(view, sel);
     if (span?.axis === "cols") {
@@ -1436,7 +1451,7 @@ export function createCommandActions({
 
   function handleDeleteAxisShortcut() {
     const sel = getSel();
-    if (!sel) return;
+    if (!sel || !oneRange()) return;
     const span = axisSpan(viewOf(sel.tab), sel);
     if (span?.axis === "rows") deleteRowsAt(span.first, span.last);
     else if (span?.axis === "cols") deleteColsAt(span.first, span.last);
@@ -1585,27 +1600,29 @@ export function createCommandActions({
 
   function runToolbarCommand(id) {
     const sel = getSel();
+    const seen = new Set();
+    let state;
     switch (id) {
       case "number-format":
         openNumberFormatMenu();
         break;
       case "currency":
-        runFormat((g, v) => applyNumberFormat(g, v, sel, "$#,##0.00"));
+        runArea((g, v, range) => applyNumberFormat(g, v, range, "$#,##0.00"));
         break;
       case "percent":
-        runFormat((g, v) => applyNumberFormat(g, v, sel, "0.00%"));
+        runArea((g, v, range) => applyNumberFormat(g, v, range, "0.00%"));
         break;
       case "decimals-less":
-        runFormat((g, v) => applyDecimals(g, v, sel, history, -1, win.Sap?.grid?.adjustDecimals));
+        runArea((g, v, range) => applyDecimals(g, v, range, history, -1, win.Sap?.grid?.adjustDecimals, seen));
         break;
       case "decimals-more":
-        runFormat((g, v) => applyDecimals(g, v, sel, history, 1, win.Sap?.grid?.adjustDecimals));
+        runArea((g, v, range) => applyDecimals(g, v, range, history, 1, win.Sap?.grid?.adjustDecimals, seen));
         break;
       case "bold":
       case "italic":
       case "strikethrough":
       case "wrap":
-        runFormat((g, v) => applyStyleToggle(g, v, sel, history, id));
+        runArea((g, v, range) => applyStyleToggle(g, v, range, history, id, (state ??= styleToggleState(g, v, sel))));
         break;
       case "text-color":
         openColorMenu("text");

@@ -7,6 +7,9 @@ const ARROWS = {
 
 const isMacPlatform = (platform) => /mac|iphone|ipad|ipod/i.test(String(platform ?? ""));
 
+// ⌘; and ⌘⇧; (Shift turns ; into : on a US keyboard).
+const isSemicolon = (event) => event.key === ";" || event.key === ":" || event.code === "Semicolon";
+
 export function keyIntent(event, { platform = "", editing = false, picking = false, composing = false, quick = false } = {}) {
   if (!event || composing || event.isComposing || event.keyCode === 229) return null;
 
@@ -33,6 +36,7 @@ export function keyIntent(event, { platform = "", editing = false, picking = fal
     const arrow = ARROWS[key];
     if (arrow && picking && plain) return { type: "pick", dr: arrow.dr, dc: arrow.dc, extend: shift };
     if (arrow && quick && plain && !shift) return { type: "commit", dr: arrow.dr, dc: arrow.dc, arrow: true };
+    if (isSemicolon(event) && mod && !alt) return { type: "insertNow", time: shift };
     return null;
   }
 
@@ -104,7 +108,15 @@ export function keyIntent(event, { platform = "", editing = false, picking = fal
   if ((key === "5" || key === "%" || event.code === "Digit5") && modOrMacCtrl && !alt && shift) {
     return { type: "numberFormat", fmt: "0.00%" };
   }
+  if ((key === "3" || key === "#" || event.code === "Digit3") && modOrMacCtrl && !alt && shift) {
+    return { type: "numberFormat", fmt: "m/d/yyyy" };
+  }
+  if ((key === "2" || key === "@" || event.code === "Digit2") && modOrMacCtrl && !alt && shift) {
+    return { type: "numberFormat", fmt: "h:mm AM/PM" };
+  }
   if (key === "\\" && mod && !alt && !shift) return { type: "clearFormat" };
+  if (isSemicolon(event) && mod && !alt) return { type: "insertNow", time: shift };
+  if ((key === "k" || key === "K") && mod && !alt && !shift) return { type: "insertLink" };
 
   if (modOrMacCtrl && alt && !altGr && ((key === "=" && !shift) || (key === "+" && shift))) {
     return { type: "insertAxis" };

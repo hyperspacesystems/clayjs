@@ -1,6 +1,6 @@
-import { a1, colIndex, colName, rowIndex, tabTable } from "./commit.js";
+import { a1, colIndex, colName, nowText, rowIndex, tabTable } from "./commit.js";
 import { createChrome } from "./chrome.js";
-import { copyParts, fillBlock, fillFormula, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
+import { copyParts, fillBlock, fillFormula, joinedParts, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
 import { createEditor } from "./editor.js";
 import { fitEditor } from "./editor-size.js";
 import { linkOf } from "./text-spill.js";
@@ -10,11 +10,14 @@ import { keyIntent } from "./keys.js";
 import { createOverlays } from "./overlays.js";
 import { loadCharts, peekCharts, sheetHooks } from "./shell.js";
 import {
+  addRange,
   axisSpan,
   clipSelection,
   commandArea,
   createSelection,
   edgeSelection,
+  hasMoreRanges,
+  joinedBoxes,
   moveSelection,
   ownerOf,
   pageSelection,
@@ -26,6 +29,7 @@ import {
   selectColsAt,
   selectionArea,
   selectionBox,
+  selectionRanges,
   selectRows,
   selectRowsAt,
   sheetCornerSelection,
@@ -304,6 +308,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   const filterTool = lazyModule(loaders.filter ?? (() => import("./filter.js")), onLazyFail);
   const rulesTool = lazyModule(loaders.rules ?? (() => import("./rule-panels.js")), onLazyFail);
   const chartPanelTool = lazyModule(loaders.chartPanel ?? (() => import("./chart-panel.js")), onLazyFail);
+  const linkTool = lazyModule(loaders.link ?? (() => import("./link-form.js")), onLazyFail);
   // Loaded on a keystroke, so a failed load stays quiet instead of a notice per keystroke.
   const autocompleteTool = lazyModule(loaders.autocomplete ?? (() => import("./autocomplete.js")), null);
   let pendingLazy = null;
@@ -335,8 +340,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       const live = room();
       if (live?.group) return live.group(tab, fn);
       return rawHistory.group(tab, fn);
-    },
-  };
+    },  };
   const canUndo = () => room()?.canUndo() ?? history.canUndo();
   const canRedo = () => room()?.canRedo() ?? history.canRedo();
   let conflictTargets = [];
@@ -483,7 +487,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   function openRulePanel(kind, anchor = null) {
-    if (!ensureReadyForAction()) return;
+    if (!ensureReadyForAction() || !oneRange()) return;
     closeTransient();
     runLazy(rulesTool, (mod) => {
       ruleSurface = kind === "dropdown" ? mod.openDropdownPanel(sharedCtx(), anchor) : mod.openConditionalPanel(sharedCtx(), anchor);
@@ -553,7 +557,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   function runInsertChart() {
-    if (!ensureReadyForAction() || !sel) return;
+    if (!ensureReadyForAction() || !sel || !oneRange()) return;
     const view = viewOf(sel.tab);
     if (!selectionBox(view, sel)) return;
     closeTransient();
@@ -825,6 +829,52 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     return true;
   }
 
+  // A command that takes an area runs once per selected range, all in one undo entry.
+  function runArea(fn) {
+    const ranges = selectionRanges(sel);
+    return runFormat((grid, view) => history.group(sel.tab, () => {
+      for (const range of ranges) fn(grid, view, range);
+    }));
+  }
+
+  // ⌘; and ⌘⇧; type today's date or the time now: into the editor while editing, or into
+  // the active cell, which the grid then reads as a date or a time with its format.
+  function insertNow(time) {
+    const text = nowText(new Date(), time);
+    if (editor.editing) {
+      editor.insertText(text);
+      return;
+    }
+    runFormat((grid, view) => {
+      const box = selectionBox(view, sel);
+      if (box) grid.set(a1(box.active.r, box.active.c), text);
+    });
+  }
+
+  const isFormulaCell = (cell) => typeof cell?.content?.f === "string";
+
+  // ⌘K opens "Insert link" filled from the active cell: its link, and its shown text when the
+  // cell holds text or a link.
+  function openLinkForm() {
+    if (!ensureReadyForAction() || !sel) return;
+    const info = activeCellInfo();
+    const url = info?.cell ? extractCellLink(info.cell, win.Sap?.grid?.tokenize) ?? "" : "";
+    const label = info?.cell && (url || !isFormulaCell(info.cell)) ? info.cell.text ?? "" : "";
+    closeTransient();
+    if (info?.cell?.effectiveFmt === "@") {
+      chrome.showNotice("This cell is formatted as Plain text, so a link would show as text. Set its format to Automatic first.");
+      return;
+    }
+    runLazy(linkTool, (m) => m.openInsertLinkDialog(sharedCtx(), { url, label }));
+  }
+
+  // A command that needs one rectangle refuses a selection of several ranges.
+  function oneRange() {
+    if (!hasMoreRanges(sel)) return true;
+    chrome.showNotice("Select one range to do that.");
+    return false;
+  }
+
   const sharedCtx = () => ({
     doc,
     win,
@@ -851,6 +901,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     activeCellInfo,
     ensureReadyForAction,
     runFormat,
+    runArea,
+    oneRange,
     writeGrid,
     withMine,
     commitEdit,
@@ -887,7 +939,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     measureText,
   });
 
-  const triggerFillShortcut = (axis) => runLazy(fillTool, (f) => f.runShortcutFill(sharedCtx(), axis), { guardSel: true });
+  const triggerFillShortcut = (axis) => oneRange() && runLazy(fillTool, (f) => f.runShortcutFill(sharedCtx(), axis), { guardSel: true });
 
   function ensureCommands(b) {
     liveMenu ??= b.createMenu({
@@ -1223,7 +1275,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         ? typeof extFilter === "function"
           ? extFilter
           : canEdit
-            ? () => ensureReadyForAction() && runLazy(filterTool, (f) => f.toggleFilter(sharedCtx()))
+            ? () => ensureReadyForAction() && oneRange() && runLazy(filterTool, (f) => f.toggleFilter(sharedCtx()))
             : null
         : null,
     );
@@ -1237,7 +1289,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         ? typeof extCheckbox === "function"
           ? extCheckbox
           : canEdit && hasSel
-            ? () => ensureReadyForAction() && runLazy(rulesTool, (r) => r.toggleCheckboxRule(sharedCtx()))
+            ? () => ensureReadyForAction() && oneRange() && runLazy(rulesTool, (r) => r.toggleCheckboxRule(sharedCtx()))
             : null
         : null,
     );
@@ -1348,6 +1400,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       filterButtons,
       chartBox: chartOverlayBox,
       pin: scrollerOf(workbook),
+      more: box && !chartOverlayBox ? (sel.more ?? []).map((range) => selectionBox(view, { tab: sel.tab, ...range })).filter(Boolean) : [],
     });
     findCtrl?.syncTab();
     syncFunctionHelp();
@@ -1522,19 +1575,28 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     return cells.length > 0 && writeCheckboxes(grid, cells);
   }
 
+  // Delete over several ranges clears each one, all in one undo entry.
+  function clearRanges() {
+    const ranges = selectionRanges(sel);
+    if (ranges.length === 1) return clearSelectedCells();
+    history.group(sel.tab, () => {
+      for (const range of ranges) clearSelectedCells(range);
+    });
+  }
+
   // Rows this viewer filtered out are out of sight, so a Delete or a cut leaves them alone.
-  function clearSelectedCells() {
-    const table = tabTable(workbook, sel.tab);
+  function clearSelectedCells(range = sel) {
+    const table = tabTable(workbook, range.tab);
     const grid = gridOf(table);
     if (!grid) return;
-    const view = viewOf(sel.tab);
+    const view = viewOf(range.tab);
     if (view.rows.length === 0 || view.cols.length === 0) return;
-    const box = selectionBox(view, sel);
+    const box = selectionBox(view, range);
     if (!box) return;
     const filtered = filteredRows(table);
     const rows = [];
     for (let r = box.top; r <= box.bottom; r++) if (!filtered.has(view.rows[r])) rows.push(r);
-    const wholeRows = sel.whole === "rows";
+    const wholeRows = range.whole === "rows";
     const cells = [];
     for (const r of rows) {
       const c0 = wholeRows ? 0 : box.left;
@@ -1544,9 +1606,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         if (cell && !cell.covered && cell.content !== null && cell.content !== undefined) cells.push([view.rows[r], view.cols[c], null]);
       }
     }
-    const area = commandArea(view, sel);
+    const area = commandArea(view, range);
     const unchanged = rows.length === box.bottom - box.top + 1;
-    if (!writeGrid(() => (unchanged ? grid.clear(area) : cells.length > 0 && grid.dispatch({ v: 1, t: "set", sheet: sel.tab, cells })))) return;
+    if (!writeGrid(() => (unchanged ? grid.clear(area) : cells.length > 0 && grid.dispatch({ v: 1, t: "set", sheet: range.tab, cells })))) return;
     refreshStatus();
     syncUI({ announce: true });
   }
@@ -1639,6 +1701,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (!grid) return null;
     const view = viewOf(sel.tab);
     if (view.rows.length === 0 || view.cols.length === 0) return null;
+    if (hasMoreRanges(sel)) return cut ? oneRange() && null : copyJoined(grid, view);
     const box = selectionBox(view, sel);
     if (!box) return null;
     if (cutTicket) {
@@ -1699,6 +1762,22 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     }
     applyMove({ tab, anchor: { row: to.rows[0], col: to.cols[0] }, focus: { row: to.rows.at(-1), col: to.cols.at(-1) } });
     return true;
+  }
+
+  // A copy of several ranges that share their rows or their columns, joined into one block.
+  function copyJoined(grid, view) {
+    const joined = joinedBoxes(view, sel);
+    if (!joined) {
+      chrome.showNotice("Select one range to do that.");
+      return null;
+    }
+    const filtered = filteredRows(tabTable(workbook, sel.tab));
+    const span = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    const [first] = joined.boxes;
+    const rows = (joined.axis === "rows" ? joined.boxes.flatMap((b) => span(b.top, b.bottom)) : span(first.top, first.bottom))
+      .filter((r) => !filtered.has(view.rows[r]));
+    const cols = joined.axis === "cols" ? joined.boxes.flatMap((b) => span(b.left, b.right)) : span(first.left, first.right);
+    return { grid, box: null, skipRows: new Set(), parts: joinedParts(grid, rows, cols, a1) };
   }
 
   async function runClipboard(kind, { touch = false } = {}) {
@@ -1783,7 +1862,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   function applyPasteData({ html = "", text = "", valuesOnly = false, transpose = false, formatOnly = false } = {}) {
-    if (disposed || editor.editing || !sel) return false;
+    if (disposed || editor.editing || !sel || !oneRange()) return false;
     const grid = gridOf(tabTable(workbook, sel.tab));
     if (!grid) return false;
     const view = viewOf(sel.tab);
@@ -2082,7 +2161,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         break;
       }
       case "clear":
-        clearSelectedCells();
+        clearRanges();
         break;
       case "undo":
         replayStep("undo");
@@ -2112,16 +2191,25 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       case "italic":
       case "underline":
       case "strikethrough":
-        runLazy(cmdTool, (b) => runFormat((g, v) => b.applyStyleToggle(g, v, sel, history, intent.type)), { guardSel: true });
+        runLazy(cmdTool, (b) => {
+          let state;
+          runArea((g, v, range) => b.applyStyleToggle(g, v, range, history, intent.type, (state ??= b.styleToggleState(g, v, sel))));
+        }, { guardSel: true });
         break;
       case "align":
-        runLazy(cmdTool, (b) => runFormat((g, v) => b.applyAlign(g, v, sel, intent.align)), { guardSel: true });
+        runLazy(cmdTool, (b) => runArea((g, v, range) => b.applyAlign(g, v, range, intent.align)), { guardSel: true });
         break;
       case "numberFormat":
-        runLazy(cmdTool, (b) => runFormat((g, v) => b.applyNumberFormat(g, v, sel, intent.fmt)), { guardSel: true });
+        runLazy(cmdTool, (b) => runArea((g, v, range) => b.applyNumberFormat(g, v, range, intent.fmt)), { guardSel: true });
         break;
       case "clearFormat":
-        runLazy(cmdTool, (b) => runFormat((g, v) => b.applyClearFormatting(g, v, sel, history)), { guardSel: true });
+        runLazy(cmdTool, (b) => runArea((g, v, range) => b.applyClearFormatting(g, v, range, history)), { guardSel: true });
+        break;
+      case "insertNow":
+        insertNow(intent.time);
+        break;
+      case "insertLink":
+        openLinkForm();
         break;
       case "insertAxis":
         runLazy(cmdTool, (b) => ensureCommands(b).actions.handleInsertAxisShortcut());
@@ -2217,7 +2305,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     return hit ? { tab: shownId, r: hit.r, c: hit.c } : null;
   }
 
-  function actOnCellPointer(hit, { extend = false } = {}) {
+  function actOnCellPointer(hit, { extend = false, add = false } = {}) {
     editor.settle();
     const tabInfo = tabs.list().find((t) => t.id === hit.tab);
     if (editor.editing) {
@@ -2228,6 +2316,11 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       if (!commitEdit().ok) return;
     }
     const view = viewOf(hit.tab);
+    if (add && hit.tab === sel.tab) {
+      applySelection(addRange(view, sel, hit.r, hit.c), { announce: true });
+      editor.focus();
+      return;
+    }
     const entered = hit.tab !== sel.tab;
     if (entered) tabs.show(hit.tab);
     const baseSel = entered ? createSelection(view, hit.tab) : sel;
@@ -2238,13 +2331,22 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     editor.focus();
   }
 
-  function openCellLinkIfMod(event, hit) {
-    if (editor.editing || event.shiftKey || event.altKey) return false;
-    const modClick = isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    if (!modClick) return false;
+  const isModClick = (event) =>
+    !event.shiftKey && !event.altKey && (isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+
+  function cellLinkOf(hit) {
     const view = viewOf(hit.tab);
     const own = ownerOf(view, hit.r, hit.c);
-    const link = extractCellLink(view.cell(own.r, own.c), win.Sap?.grid?.tokenize);
+    return extractCellLink(view.cell(own.r, own.c), win.Sap?.grid?.tokenize);
+  }
+
+  // ⌘-click adds a range, except on a cell with a link, where it opens the link as before.
+  const addsRange = (event, hit) =>
+    !editor.editing && !isTouch() && hit.tab === sel?.tab && isModClick(event) && !cellLinkOf(hit);
+
+  function openCellLinkIfMod(event, hit) {
+    if (editor.editing || !isModClick(event)) return false;
+    const link = cellLinkOf(hit);
     if (!link) return false;
     win.open?.(link, "_blank", "noopener,noreferrer");
     return true;
@@ -2512,8 +2614,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const tapOnSelected =
       touch && !editor.editing && !event.shiftKey && isOnlySelectedCell(hit) && touchTapCell === cellKey(hit);
     const wasPicking = editor.editing && editor.canPick();
-    actOnCellPointer(hit, { extend: event.shiftKey });
-    if (!wasPicking && openCellLinkIfMod(event, hit)) {
+    const add = !wasPicking && addsRange(event, hit);
+    actOnCellPointer(hit, { extend: event.shiftKey, add });
+    if (!wasPicking && !add && openCellLinkIfMod(event, hit)) {
       dragging = false;
       pendingTick = null;
       return;
@@ -2910,6 +3013,19 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   listen(win, "pointercancel", onPointerEnd);
   listen(scrollTarget, "scroll", onViewportMove, { passive: true });
   listen(win, "resize", onViewportMove);
+
+  // Print shows the shown tab only (F16); each tab's row window cuts its table at its last
+  // value. An adopted sheet, so nothing is written into the file a save could keep.
+  const printSheet = typeof win.CSSStyleSheet === "function" && "adoptedStyleSheets" in doc ? new win.CSSStyleSheet() : null;
+  listen(win, "beforeprint", () => {
+    if (!printSheet || !tabs.activeId) return;
+    const id = tabs.activeId.replace(/["\\]/g, "\\$&");
+    printSheet.replaceSync(`@media print{[sheet-workbook]>section[item]:not([data-id="${id}"]){display:none!important}}`);
+    doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, printSheet];
+  });
+  listen(win, "afterprint", () => {
+    if (printSheet) doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((one) => one !== printSheet);
+  });
 
   initSelection();
   subscribeGrids();
