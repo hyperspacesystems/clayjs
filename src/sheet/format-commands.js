@@ -912,7 +912,10 @@ function readDomCol(colEl) {
   return col;
 }
 
-export function emptyTableHtml(tabId, sapGrid, { colsCount = 26, rowsCount = 100 } = {}) {
+// The size a new tab starts at: room to type around its data, as in Google Sheets.
+export const NEW_TAB = { rows: 120, cols: 26 };
+
+export function emptyTableHtml(tabId, sapGrid, { colsCount = NEW_TAB.cols, rowsCount = NEW_TAB.rows } = {}) {
   const taken = new Set();
   const mint = (prefix) => {
     for (let i = 0; i < 100; i++) {
@@ -972,7 +975,7 @@ export function frozenOf(table) {
   return { rows, cols };
 }
 
-export function appendBlankTab({ tabs, sapGrid, gridOf, runTabStep, customName = null, rowsCount = 100, colsCount = 26 }) {
+export function appendBlankTab({ tabs, sapGrid, gridOf, runTabStep, customName = null, rowsCount = NEW_TAB.rows, colsCount = NEW_TAB.cols }) {
   const list = tabs.list();
   const grid = gridOf(list[0]?.table);
   if (!grid || typeof sapGrid?.createSheetWriter !== "function") return null;

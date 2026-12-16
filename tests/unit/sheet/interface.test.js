@@ -277,6 +277,18 @@ test("buttons for commands that cannot act or land in later milestones are drawn
   ui.dispose();
 });
 
+test("the + button makes a tab of 120 rows by 26 columns, room to type around", async () => {
+  const { ui, inst } = await start();
+  const before = new Set([...document.querySelectorAll("[sheet-workbook] > section")].map((s) => s.getAttribute("data-id")));
+  inst.chrome.bottomShadow.querySelector('[data-command="add-tab"]').click();
+  await turn();
+  const made = [...document.querySelectorAll("[sheet-workbook] > section")].find((s) => !before.has(s.getAttribute("data-id")));
+  expect(made).toBeTruthy();
+  const table = made.querySelector("table[grid]");
+  expect([table.querySelectorAll("tr").length, table.querySelectorAll("col").length]).toEqual([120, 26]);
+  ui.dispose();
+});
+
 // Bug: restart() after a merge replaced the shown tab's table reset selection to A1 or stayed subscribed only to the dead Grid.
 test("restart() after a merge that replaced the shown tab's table keeps the selection by id and subscribes to the new Grid", async () => {
   const { Sap, book, ui, inst } = await start();

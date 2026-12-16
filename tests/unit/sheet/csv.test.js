@@ -271,7 +271,7 @@ describe("sheet CSV and TSV import and export", () => {
 
     expect(created).toHaveLength(1);
     expect(created[0].cols).toBe(1100);
-    expect(created[0].rows).toBe(100);
+    expect(created[0].rows).toBe(120);
     expect(writes).toHaveLength(1);
   });
 

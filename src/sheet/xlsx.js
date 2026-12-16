@@ -1,5 +1,5 @@
 import { a1, colName, tabTable } from "./commit.js";
-import { appendBlankTab, BORDER_LINE, frozenOf } from "./format-commands.js";
+import { appendBlankTab, BORDER_LINE, frozenOf, NEW_TAB } from "./format-commands.js";
 import { FUNCTION_BY_NAME } from "./function-help-data.js";
 import { mountSheetDialog } from "./menu.js";
 import { colIndexFromLetters, quoteSheetName, shiftFormula } from "./refs.js";
@@ -554,8 +554,8 @@ export function applyImport(ctx, plan) {
           return true;
         },
         customName: tab.name,
-        rowsCount: Math.max(100, tab.rows, (tab.freeze?.rows ?? 0) + 1),
-        colsCount: Math.max(26, tab.cols, (tab.freeze?.cols ?? 0) + 1),
+        rowsCount: Math.max(NEW_TAB.rows, tab.rows, (tab.freeze?.rows ?? 0) + 1),
+        colsCount: Math.max(NEW_TAB.cols, tab.cols, (tab.freeze?.cols ?? 0) + 1),
       });
       if (!made) throw new ImportStopped("A new tab could not be made.");
       added.push({ id: made.id, inverse: inserted?.inverse ?? null });

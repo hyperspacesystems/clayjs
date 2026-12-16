@@ -1,5 +1,5 @@
 import { a1, colName, tabTable } from "./commit.js";
-import { appendBlankTab } from "./format-commands.js";
+import { appendBlankTab, NEW_TAB } from "./format-commands.js";
 import { mountSheetDialog } from "./menu.js";
 import { createSelection, ownerOf, selectionBox } from "./selection.js";
 import { bevelBox, bevelButton, bevelText, setShown } from "../ui/bevel-controls.js";
@@ -527,8 +527,8 @@ export function openCsvMenu(ctx, menu) {
           gridOf: ctx.gridOf,
           runTabStep: ctx.runTabStep,
           customName: tabName,
-          rowsCount: Math.max(100, rowCount),
-          colsCount: Math.max(26, colCount),
+          rowsCount: Math.max(NEW_TAB.rows, rowCount),
+          colsCount: Math.max(NEW_TAB.cols, colCount),
         });
         if (!made) return null;
         ctx.subscribeGrids();
