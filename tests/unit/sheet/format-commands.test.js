@@ -456,7 +456,7 @@ test("Custom format... opens a Bevel dialog prefilled with the active code, load
   // Invalid format code even with grid-formats installed: disables Apply and shows exact unknown message.
   input.value = "[not-a-format";
   input.dispatchEvent(new Event("input", { bubbles: true }));
-  expect(sample.textContent).toBe("That code isn't a number format Sheets knows.");
+  expect(sample.textContent).toBe("That code isn't a number format the sheet knows.");
   expect(dlg.confirmBtn.getAttribute("aria-disabled")).toBe("true");
 
   // Restore valid custom code and Apply: formats A1:B1 in one undo step.

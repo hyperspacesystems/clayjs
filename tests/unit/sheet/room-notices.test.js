@@ -573,3 +573,101 @@ test("codec-mismatch room error leaves the room and shows a Reload banner (with 
   await runCase({ unsaved: false });
   await runCase({ unsaved: true });
 });
+
+function pressKey(field, key, init = {}) {
+  field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...init }));
+}
+
+function typeInto(field, text) {
+  field.focus();
+  field.value = text;
+  field.setSelectionRange(text.length, text.length);
+  field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+}
+
+// Bug: a coworker's change that moved content between rows (a range sort) under the row being
+// edited let the first Enter write into a row that now holds another record.
+test("a peer's change across rows that rewrites the edited row stops the first Enter and commits on the next", async () => {
+  const { grid, room, inst } = await mountWithUI();
+  const textarea = inst.editor.textarea;
+  pressKey(textarea, "ArrowRight");
+  pressKey(textarea, "ArrowDown");
+  expect(inst.chrome.nameBox.value).toBe("B2");
+
+  typeInto(textarea, "777");
+  expect(inst.editor.editing).toBe(true);
+  room.peer({ v: 1, t: "set", sheet: "s1", cells: [["r1", "c1", 66], ["r2", "c1", 55]] });
+  await new Promise((r) => setTimeout(r, 25));
+
+  pressKey(textarea, "Enter");
+  expect(grid.get("B2")).toBe(4);
+  expect(inst.editor.editing).toBe(true);
+  expect(inst.chrome.noticeBar.textContent).toContain("Someone changed this row while you were typing.");
+  expect(inst.chrome.noticeBar.textContent).toContain("Check the row, then press Enter again.");
+
+  pressKey(textarea, "Enter");
+  expect(grid.get("B2")).toBe(777);
+  expect(inst.editor.editing).toBe(false);
+});
+
+// Bug: the row-changed guard stopped a commit when a coworker typed into another cell of the same row.
+test("a peer's single edit in the same row does not stop the commit", async () => {
+  const { grid, room, inst } = await mountWithUI();
+  const textarea = inst.editor.textarea;
+  pressKey(textarea, "ArrowRight");
+  pressKey(textarea, "ArrowDown");
+  expect(inst.chrome.nameBox.value).toBe("B2");
+
+  typeInto(textarea, "999");
+  room.peer({ v: 1, t: "set", sheet: "s1", cells: [["r2", "c1", 55]] });
+  await new Promise((r) => setTimeout(r, 25));
+
+  pressKey(textarea, "Enter");
+  expect(grid.get("B2")).toBe(999);
+  expect(inst.editor.editing).toBe(false);
+});
+
+// Bug: the row-changed guard stopped a commit even when the coworker changed a cell in another row.
+test("a peer's change to another row does not stop the commit", async () => {
+  const { grid, room, inst } = await mountWithUI();
+  const textarea = inst.editor.textarea;
+  pressKey(textarea, "ArrowRight");
+  pressKey(textarea, "ArrowDown");
+  expect(inst.chrome.nameBox.value).toBe("B2");
+
+  typeInto(textarea, "888");
+  room.peer({ v: 1, t: "set", sheet: "s1", cells: [["r1", "c1", 66]] });
+  await new Promise((r) => setTimeout(r, 25));
+
+  pressKey(textarea, "Enter");
+  expect(grid.get("B2")).toBe(888);
+  expect(inst.editor.editing).toBe(false);
+});
+
+// Bug: a coworker deleting the tab you were on moved you off it with no word.
+test("a peer's tab delete shows a notice naming the tab", async () => {
+  const { room, inst } = await mountWithUI();
+  room.peer({ v: 1, t: "deleteSheet", sheet: "s2" });
+  await new Promise((r) => setTimeout(r, 25));
+
+  expect(inst.tabs.list().map((t) => t.id)).toEqual(["s1"]);
+  expect(inst.chrome.noticeBar.hidden).toBe(false);
+  expect(inst.chrome.noticeBar.textContent).toContain('Someone else deleted the tab "Second".');
+});
+
+// Bug: the peer-delete notice also fired for the person who deleted the tab.
+test("deleting a tab yourself shows no peer-delete notice", async () => {
+  const { inst } = await mountWithUI();
+  inst.chrome.hideNotice();
+  const tabBtns = () => [...inst.chrome.bottomShadow.querySelectorAll('[role="tab"]')];
+  tabBtns()[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 400 }));
+  await turn();
+  inst.chrome.topShadow.querySelector('[data-menu-item="delete-tab"]').click();
+  await turn();
+  inst.chrome.topShadow.querySelector('[role="dialog"]').querySelector('button[type="submit"]').click();
+  await turn();
+  await turn();
+
+  expect(inst.tabs.list().map((t) => t.id)).toEqual(["s1"]);
+  expect(inst.chrome.noticeBar.textContent ?? "").not.toContain("Someone else deleted");
+});

@@ -66,7 +66,7 @@ export function formatLabelOf(fmt) {
   return found ? found.label : "Custom";
 }
 
-export const UNKNOWN_FORMAT_MESSAGE = "That code isn't a number format Sheets knows.";
+export const UNKNOWN_FORMAT_MESSAGE = "That code isn't a number format the sheet knows.";
 export const FORMATS_FAILED_MESSAGE = "Number formats couldn't load. Check your connection and try again.";
 export const LOADING_FORMATS_MESSAGE = "Loading formats...";
 
@@ -807,16 +807,37 @@ export function createCommandActions({
     const cs = win.getComputedStyle(table);
     const font = cs.font || `${cs.fontWeight || "400"} ${cs.fontSize || "13px"} ${cs.fontFamily || "sans-serif"}`.trim();
     const visRows = overlays.visibleRows(table, rw, view.rows.length);
-    let maxText = 0;
+    const trs = [...(table.tHead ? [...table.tHead.rows] : []), ...[...table.tBodies].flatMap((group) => [...group.rows])];
+    const cellAt = (r, col) => {
+      const tr = trs[r];
+      if (!tr) return null;
+      let at = 0;
+      for (const td of tr.children) {
+        if (td.localName !== "td" && td.localName !== "th") continue;
+        const span = parseCount(td.getAttribute("colspan"), 2) ?? 1;
+        if (col >= at && col < at + span) return td;
+        at += span;
+      }
+      return null;
+    };
+    let maxNeed = 0;
     let found = false;
     for (const r of visRows) {
       if (view.rowHidden?.(r)) continue;
       const cell = view.cell(r, c);
       if (!cell || cell.covered || (cell.span?.cols ?? 1) > 1 || !cell.text) continue;
       found = true;
-      for (const line of cell.text.split("\n")) maxText = Math.max(maxText, measure(line, font) || 0);
+      const td = cellAt(r, c);
+      let cellFont = font;
+      let extra = 18;
+      if (td) {
+        const tcs = win.getComputedStyle(td);
+        cellFont = tcs.font || `${tcs.fontStyle || "normal"} ${tcs.fontWeight || "400"} ${tcs.fontSize || "13px"} ${tcs.fontFamily || "sans-serif"}`.trim();
+        extra = (parseFloat(tcs.paddingLeft) || 0) + (parseFloat(tcs.paddingRight) || 0) + (parseFloat(tcs.borderLeftWidth) || 0) + (parseFloat(tcs.borderRightWidth) || 0);
+      }
+      for (const line of cell.text.split("\n")) maxNeed = Math.max(maxNeed, (measure(line, cellFont) || 0) + extra);
     }
-    return found ? Math.min(600, Math.max(8, Math.ceil(maxText + 12))) : null;
+    return found ? Math.min(600, Math.max(8, Math.ceil(maxNeed + 2))) : null;
   }
   function insertRowsAt(insertIndex, count, likeRow, wholeRows) {
     const sel = getSel();
@@ -844,7 +865,8 @@ export function createCommandActions({
             focus: { row: nextView.rows[bottom], col: nextView.cols[Math.min(prevBox.right, nextView.cols.length - 1)] },
           };
         })();
-    applyMove(nextSel);
+    if (wholeRows) applySelection(nextSel);
+    else applyMove(nextSel);
   }
 
   function insertColsAt(insertIndex, count, likeCol, wholeCols) {
@@ -873,7 +895,8 @@ export function createCommandActions({
             focus: { row: nextView.rows[Math.min(prevBox.bottom, nextView.rows.length - 1)], col: nextView.cols[right] },
           };
         })();
-    applyMove(nextSel);
+    if (wholeCols) applySelection(nextSel);
+    else applyMove(nextSel);
   }
 
   const deleteRowsAt = (top, bottom) => runFormat((grid) => grid.deleteRows(`${top + 1}:${bottom + 1}`));
@@ -1011,10 +1034,7 @@ export function createCommandActions({
     const count = span.last - span.first + 1;
     const frozen = frozenOf(tabTable(workbook, tabId));
     const letter = colName(c);
-    const isFullSheetCols = span.first === 0 && span.last === curView.cols.length - 1;
     const canSortSheet = curView.rows.length - frozen.rows >= 2;
-    const box = selectionBox(curView, curSel);
-    const canSortRange = Boolean(box && box.bottom - Math.max(box.top, frozen.rows) + 1 >= 2);
     menu.open({
       anchor: x === null ? anchor : null,
       x: x ?? 0,
@@ -1027,12 +1047,6 @@ export function createCommandActions({
         { type: "separator" },
         { id: "sort-sheet-asc", label: "Sort sheet A to Z", disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "asc") },
         { id: "sort-sheet-desc", label: "Sort sheet Z to A", disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "desc") },
-        ...(!isFullSheetCols
-          ? [
-              { id: "sort-range-asc", label: "Sort range A to Z", disabled: !canSortRange, onSelect: () => sortSelectedRange(tabId, "asc") },
-              { id: "sort-range-desc", label: "Sort range Z to A", disabled: !canSortRange, onSelect: () => sortSelectedRange(tabId, "desc") },
-            ]
-          : []),
         { type: "separator" },
         { id: "freeze-cols", label: `Freeze up to column ${letter}`, onSelect: () => runFormat((g) => g.freeze({ rows: frozen.rows, cols: c + 1 })) },
         { id: "unfreeze-cols", label: "Unfreeze columns", disabled: frozen.cols === 0, onSelect: () => runFormat((g) => g.freeze({ rows: frozen.rows, cols: 0 })) },
@@ -1067,14 +1081,10 @@ export function createCommandActions({
       y,
       label: "Cell options",
       items: [
-        ...(touch
-          ? [
-              { id: "cut", label: "Cut", onSelect: () => onClipboard?.("cut") },
-              { id: "copy", label: "Copy", onSelect: () => onClipboard?.("copy") },
-              { id: "paste", label: "Paste", onSelect: () => onClipboard?.("paste") },
-              { type: "separator" },
-            ]
-          : []),
+        { id: "cut", label: "Cut", ...(touch ? {} : { detail: mac ? "⌘X" : "Ctrl+X" }), onSelect: () => onClipboard?.("cut", { touch }) },
+        { id: "copy", label: "Copy", ...(touch ? {} : { detail: mac ? "⌘C" : "Ctrl+C" }), onSelect: () => onClipboard?.("copy", { touch }) },
+        { id: "paste", label: "Paste", ...(touch ? {} : { detail: mac ? "⌘V" : "Ctrl+V" }), onSelect: () => onClipboard?.("paste", { touch }) },
+        { type: "separator" },
         {
           id: "paste-special",
           label: "Paste special",
@@ -1273,6 +1283,33 @@ export function createCommandActions({
         },
       }),
     );
+  }
+
+  // The toolbar's Sort: the selected range (two rows or more), or the whole sheet by the active
+  // cell's column.
+  function openSortMenu() {
+    const sel = getSel();
+    if (!sel) return;
+    const tabId = sel.tab;
+    const view = viewOf(tabId);
+    const box = selectionBox(view, sel);
+    const c = view.cols.indexOf(sel.anchor.col);
+    if (!box || c === -1) return;
+    const letter = colName(c);
+    const frozen = frozenOf(tabTable(workbook, tabId));
+    const canSortSheet = view.rows.length - frozen.rows >= 2;
+    const canSortRange = box.bottom - box.top + 1 >= 2;
+    menu.open({
+      anchor: chrome.getButton("sort"),
+      label: "Sort",
+      items: [
+        { id: "sort-range-asc", label: "Sort range A to Z", disabled: !canSortRange, onSelect: () => sortSelectedRange(tabId, "asc") },
+        { id: "sort-range-desc", label: "Sort range Z to A", disabled: !canSortRange, onSelect: () => sortSelectedRange(tabId, "desc") },
+        { type: "separator" },
+        { id: "sort-sheet-asc", label: `Sort sheet by column ${letter}, A to Z`, disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "asc") },
+        { id: "sort-sheet-desc", label: `Sort sheet by column ${letter}, Z to A`, disabled: !canSortSheet, onSelect: () => sortSheetByCol(tabId, c, "desc") },
+      ],
+    });
   }
 
   function openNumberFormatMenu() {
@@ -1575,10 +1612,10 @@ export function createCommandActions({
       case "insert-row": {
         const view = viewOf(sel.tab);
         const span = axisSpan(view, sel);
-        if (span?.axis === "rows") insertRowsAt(span.first, span.last - span.first + 1, span.first + 1, true);
+        if (span?.axis === "rows") insertRowsAt(span.last + 1, span.last - span.first + 1, span.last + 1, true);
         else {
           const box = selectionBox(view, sel);
-          if (box) insertRowsAt(box.top, 1, box.top + 1, false);
+          if (box) insertRowsAt(box.bottom + 1, 1, box.bottom + 1, false);
         }
         break;
       }
@@ -1593,6 +1630,7 @@ export function createCommandActions({
     handleAddTab,
     openTabContextMenu,
     openNumberFormatMenu,
+    openSortMenu,
     openColorMenu,
     openBordersMenu,
     openAlignMenu,

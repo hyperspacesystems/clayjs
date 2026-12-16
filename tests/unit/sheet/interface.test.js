@@ -241,12 +241,12 @@ test("the tab strip lists the tabs in page order and switching tabs changes only
 test("buttons for commands that cannot act or land in later milestones are drawn and disabled with aria-disabled", async () => {
   const { ui, inst } = await start();
 
-  for (const id of ["undo", "redo", "merge", "sort"]) {
+  for (const id of ["undo", "redo", "merge"]) {
     const btn = inst.chrome.topShadow.querySelector(`[data-command="${id}"]`);
     expect(btn).not.toBeNull();
     expect(btn.getAttribute("aria-disabled")).toBe("true");
   }
-  for (const id of ["number-format", "currency", "bold", "borders", "find", "import", "filter", "checkbox", "chart"]) {
+  for (const id of ["number-format", "currency", "bold", "borders", "find", "import", "filter", "checkbox", "chart", "sort"]) {
     const btn = inst.chrome.topShadow.querySelector(`[data-command="${id}"]`);
     expect(btn).not.toBeNull();
     expect(btn.getAttribute("aria-disabled")).toBeNull();
@@ -704,6 +704,76 @@ test("a foreign table pastes the clipboard's plain text, so spans and line break
   ui.dispose();
 });
 
+// Bug: pasting a copied row into a larger selected block filled only its first row.
+test("a copied block pastes repeated down a larger selection with each copy's formulas moved", async () => {
+  const body = `<main sap plugins="grid"><div id="scroller" style="position:relative;overflow:auto"><div items="sheets" sheet-workbook>
+<section item data-id="s1" data-pos="V"><h2 bind="name">S</h2><table grid><colgroup><col data-id="c1" data-pos="V"><col data-id="c2" data-pos="l"></colgroup>
+<tbody>
+<tr data-id="r1" data-pos="V"><td n v="1">1</td><td n f="=A1*2" v="2">2</td></tr>
+<tr data-id="r2" data-pos="l"><td n></td><td n></td></tr>
+<tr data-id="r3" data-pos="l"><td n></td><td n></td></tr>
+<tr data-id="r4" data-pos="l"><td n></td><td n></td></tr>
+<tr data-id="r5" data-pos="l"><td n></td><td n></td></tr>
+</tbody></table></section>
+<script type="application/json" sheet-commit>{"rev":1}</script>
+</div></div></main>`;
+  const { Sap, ui, inst } = await start(body);
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  const nameBox = inst.chrome.nameBox;
+
+  nameBox.focus();
+  nameBox.value = "A1:B1";
+  press(nameBox, "Enter");
+  await turn();
+  const copy = clipEvent("copy");
+  textarea.dispatchEvent(copy);
+
+  nameBox.focus();
+  nameBox.value = "A3:B5";
+  press(nameBox, "Enter");
+  await turn();
+  const paste = clipEvent("paste", { "text/html": copy.clipboardData.getData("text/html"), "text/plain": copy.clipboardData.getData("text/plain") });
+  textarea.dispatchEvent(paste);
+
+  expect(grid.get("A3:A5")).toEqual([[1], [1], [1]]);
+  expect(grid.input("B3")).toBe("=A3*2");
+  expect(grid.input("B4")).toBe("=A4*2");
+  expect(grid.input("B5")).toBe("=A5*2");
+
+  ui.dispose();
+});
+
+// Bug: pasting cells copied from another app dropped their bold and colors, or undid them separately.
+test("pasting a styled foreign table keeps its bold and color and one undo removes both", async () => {
+  const body = `<main sap plugins="grid"><div id="scroller" style="position:relative;overflow:auto"><div items="sheets" sheet-workbook>
+<section item data-id="s1" data-pos="V"><h2 bind="name">S</h2><table grid><colgroup><col data-id="c1" data-pos="V"><col data-id="c2" data-pos="l"></colgroup>
+<tbody>
+<tr data-id="r1" data-pos="V"><td n></td><td n></td></tr>
+<tr data-id="r2" data-pos="l"><td n></td><td n></td></tr>
+</tbody></table></section>
+<script type="application/json" sheet-commit">{"rev":1}</script>
+</div></div></main>`;
+  const { Sap, ui, inst } = await start(body);
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  const html = '<table><tr><td style="font-weight:bold;color:#cc0000">Rent</td><td>5</td></tr></table>';
+  const paste = clipEvent("paste", { "text/html": html, "text/plain": "Rent\t5" });
+  textarea.dispatchEvent(paste);
+
+  expect(grid.get("A1")).toBe("Rent");
+  expect(grid.get("B1")).toBe(5);
+  expect(grid.cell("A1").style).toContain("font-weight:bold");
+  expect(grid.cell("A1").style).toContain("color:#cc0000");
+
+  press(textarea, "z", { metaKey: true });
+  expect(grid.cell("A1").content).toBeNull();
+  expect(grid.cell("A1").style).toBeNull();
+  expect(grid.cell("B1").content).toBeNull();
+
+  ui.dispose();
+});
+
 // Bug: a cut cell's formula moved by the distance to where it was pasted.
 test("cut then paste keeps the formula's references", async () => {
   const { Sap, ui, inst } = await start(SLICE_BOOK());
@@ -1000,6 +1070,11 @@ test("slice: format B2:C3 bold, currency, outer border and merge, insert row abo
   tabBtns()[0].click();
   expect(inst.tabs.activeId).toBe("s1");
 
+  // A tab change cannot be undone yet, so the first Ctrl+Z says so and leaves the sheet alone.
+  press(textarea, "z", { metaKey: true });
+  expect(inst.chrome.noticeBar.textContent).toContain("Tab changes can't be undone.");
+  expect(tableOf("s1").querySelector('col[data-id="c2"]').getAttribute("style")).toBe("width:160px");
+
   // 1) Undo column B width drag
   press(textarea, "z", { metaKey: true });
   expect(tableOf("s1").querySelector('col[data-id="c2"]').getAttribute("style")).toBeNull();
@@ -1090,8 +1165,8 @@ test("header menus, Shift+F10 and Ctrl+Alt+=/Ctrl+Alt+- insert with neighbour fo
   ui.dispose();
 });
 
-// Bug: dragging a selected column or row header resized only one track or ignored the 8px/12px floor, or double-clicking the grip ignored the injected measureText and 12px/600px bounds.
-test("header drag resizes all selected columns or rows with 8px/12px floors, and double-clicking a column grip fits to measured visible text plus 12px up to 600px", async () => {
+// Bug: dragging a selected column or row header resized only one track or ignored the 8px/12px floor, or double-clicking the grip ignored the injected measureText and 600px bound.
+test("header drag resizes all selected columns or rows with 8px/12px floors, and double-clicking a column grip fits to measured visible text plus its cell padding and border up to 600px", async () => {
   const { Sap, shell, ui, inst } = await start(SLICE_BOOK(), {
     measureText: (text) => text.length * 10,
   });
@@ -1102,7 +1177,7 @@ test("header drag resizes all selected columns or rows with 8px/12px floors, and
 
   inst.overlays.shadow.querySelector('[data-col-resize="1"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
   await turn();
-  expect(tableOf("s1").querySelector('col[data-id="c2"]').getAttribute("style")).toBe("width:112px");
+  expect(tableOf("s1").querySelector('col[data-id="c2"]').getAttribute("style")).toBe("width:102px");
 
   inst.overlays.shadow.querySelector('[data-col-resize="2"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
   expect(tableOf("s1").querySelector('col[data-id="c3"]').getAttribute("style")).toBe("width:600px");
@@ -1133,6 +1208,28 @@ test("header drag resizes all selected columns or rows with 8px/12px floors, and
 });
 
 // Bug: freezing rows reset frozen columns (or vice versa), or a freeze cutting a merge threw instead of showing sapjs's merge_cut notice.
+// Bug: double-clicking a column edge measured every value with the table's font and a fixed 12px, ignoring the cell's padding and border.
+test("fitting a column measures each cell with its own padding and border", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK(), {
+    measureText: (text) => text.length * 7,
+  });
+  const grid = Sap.grid(tableOf("s1"));
+  grid.set("B2", "Corner Market");
+  await frame();
+  const td = tableOf("s1").tBodies[0].rows[1].children[1];
+  td.style.paddingLeft = "8px";
+  td.style.paddingRight = "8px";
+  td.style.borderRight = "1px solid #000";
+
+  inst.overlays.shadow.querySelector('[data-col-resize="1"]').dispatchEvent(
+    new MouseEvent("dblclick", { bubbles: true, cancelable: true }),
+  );
+  await turn();
+  const width = Number.parseFloat(tableOf("s1").querySelector('col[data-id="c2"]').getAttribute("style").slice(6));
+  expect(width).toBeGreaterThanOrEqual(13 * 7 + 17);
+  ui.dispose();
+});
+
 test("freezing rows and columns preserves the other axis count, unfreezes cleanly, and shows sapjs's notice when a freeze cuts a merge", async () => {
   const { Sap, ui, inst } = await start(SLICE_BOOK());
   const table = tableOf("s1");
@@ -1376,6 +1473,25 @@ test("the merge dialog closes when the Grid changes outside the interface", asyn
   grid().set("A1", "peer");
   expect(inst.chrome.topShadow.querySelector('[role="dialog"]')).toBeNull();
 
+  ui.dispose();
+});
+
+// A double-click on a tab you are not on switches to it and opens its rename field, as in Google Sheets. Fails if the
+// tab strip rebuilt by the first click drops the rename the second click starts.
+test("double-clicking a tab that is not active switches to it and opens its rename field", async () => {
+  const { ui, inst } = await start();
+  const tabBtn = (id) => inst.chrome.bottomShadow.querySelector(`[data-tab-id="${id}"]`);
+  const other = inst.tabs.list().find((t) => t.id !== inst.tabs.activeId).id;
+  tabBtn(other).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  tabBtn(other).click();
+  tabBtn(other).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  tabBtn(other).click();
+  tabBtn(other).dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  await turn();
+  await turn();
+  expect(inst.tabs.activeId).toBe(other);
+  const input = inst.chrome.bottomShadow.querySelector("[data-tab-rename]");
+  expect(input).not.toBeNull();
   ui.dispose();
 });
 
@@ -1708,7 +1824,7 @@ test("c8b slice: drag fill B2:B3 to B6, double-click fill C2 formulas, find '4',
     ["Pears", "=1+1"],
   ]);
 
-  // Export that tab as CSV with formula-injection protection and Blob URL revocation.
+  // Export that tab as CSV, text written as it is (as Google Sheets writes it), and revoke the Blob URL.
   const prevCreateObj = window.URL.createObjectURL;
   const prevRevokeObj = window.URL.revokeObjectURL;
   let exportedBlob = null;
@@ -1739,9 +1855,7 @@ test("c8b slice: drag fill B2:B3 to B6, double-click fill C2 formulas, find '4',
     revoke.fn();
     expect(window.URL.revokeObjectURL).toHaveBeenCalledWith("blob:https://example.com/inventory");
     const exportedText = await readBlobText(exportedBlob);
-    expect(exportedText.split("\r\n").slice(0, 3)).toEqual(
-      ["Item,Qty", "Apples,12", "Pears,'=1+1"].map((row) => `${row}${",".repeat(24)}`),
-    );
+    expect(exportedText.split("\r\n").slice(0, 3)).toEqual(["Item,Qty", "Apples,12", "Pears,=1+1"]);
   } finally {
     clickSpy.mockRestore();
     window.URL.createObjectURL = prevCreateObj;
@@ -1863,6 +1977,27 @@ test("Ctrl+D, Ctrl+R, context-menu Fill and Ctrl+Enter each write shifted formul
   expect(inst.chrome.noticeBar.textContent).toContain(
     "Fill can't cover only part of a merged cell. Unmerge it, or fill a range that holds all of it.",
   );
+
+  ui.dispose();
+});
+
+// Bug: the status bar's Sum and Average used the active cell's format instead of the numbers' format.
+test("status bar formats Sum and Average with the first number cell's format", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+  const grid = Sap.grid(tableOf("s1"));
+  grid.set("A1", "Amount");
+  grid.set("A2", 5);
+  grid.set("A3", 7.5);
+  grid.format("A2", { fmt: "$#,##0.00" });
+  grid.format("A3", { fmt: "$#,##0.00" });
+  await frame();
+
+  press(textarea, "ArrowDown", { shiftKey: true });
+  press(textarea, "ArrowDown", { shiftKey: true });
+  await frame();
+  expect(inst.chrome.nameBox.value).toBe("A1:A3");
+  expect(inst.chrome.statusText.textContent).toBe("Sum $12.50 · Average $6.25 · Count 2");
 
   ui.dispose();
 });
@@ -2319,16 +2454,25 @@ test("column and cell menus disable Sort range on one row, offer Sort range on p
   );
   inst.menu.close();
 
-  // Single-column header menu on B (not full sheet): offers Sort range A to Z and sorts only column B.
+  // Single-column header menu on B: offers Sort sheet, not Sort range.
   inst.overlays.shadow
     .querySelector('[data-col="1"]')
     .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 140, clientY: 10 }));
   expect(inst.chrome.topShadow.querySelector('[data-menu-item="sort-sheet-asc"]')).not.toBeNull();
-  const colRangeAsc = inst.chrome.topShadow.querySelector('[data-menu-item="sort-range-asc"]');
-  expect(colRangeAsc).not.toBeNull();
-  expect(colRangeAsc.getAttribute("aria-disabled")).toBeNull();
-  colRangeAsc.click();
+  expect(inst.chrome.topShadow.querySelector('[data-menu-item="sort-range-asc"]')).toBeNull();
+  expect(inst.chrome.topShadow.querySelector('[data-menu-item="sort-range-desc"]')).toBeNull();
+  inst.menu.close();
 
+  // Cell menu range sort on B1:B3 sorts that column alone.
+  rows()[0].children[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  rows()[2].children[1].dispatchEvent(
+    new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, shiftKey: true }),
+  );
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  rows()[1].children[1].dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 40 }),
+  );
+  inst.chrome.topShadow.querySelector('[data-menu-item="sort-range-asc"]').click();
   expect(grid().get("A1:C3")).toEqual([
     ["k2", 5, "x"],
     ["k1", 15, "y"],
@@ -2424,9 +2568,14 @@ test("a refused sort over a merge or a frozen row shows sapjs's notice and leave
   inst.chrome.hideNotice();
   const snapHoriz = grid().get("A1:C5");
 
-  inst.overlays.shadow
-    .querySelector('[data-col="0"]')
-    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 10 }));
+  bodyRows()[0].children[0].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  bodyRows()[3].children[0].dispatchEvent(
+    new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, shiftKey: true }),
+  );
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  bodyRows()[1].children[0].dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }),
+  );
   inst.chrome.topShadow.querySelector('[data-menu-item="sort-range-desc"]').click();
 
   expect(inst.chrome.noticeBar.hidden).toBe(false);
@@ -2462,10 +2611,15 @@ test("a refused sort over a merge or a frozen row shows sapjs's notice and leave
 test("Sort range on a column selection leaves frozen rows in place, and a cell range over a frozen row is refused", async () => {
   const { Sap, ui, inst } = await start(C8C_SLICE_BOOK());
   const grid = () => Sap.grid(tableOf("s1"));
-  const header = () => inst.overlays.shadow.querySelector('[data-col="1"]');
-  header().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 140, clientY: 10 }));
+  const sliceRows = () => [...tableOf("s1").querySelectorAll("tbody tr")];
+  sliceRows()[0].children[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  sliceRows()[2].children[1].dispatchEvent(
+    new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, shiftKey: true }),
+  );
   window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  header().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 140, clientY: 10 }));
+  sliceRows()[1].children[1].dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 140, clientY: 50 }),
+  );
   await turn();
   inst.chrome.topShadow.querySelector('[data-menu-item="sort-range-asc"]').click();
   expect(grid().get("B1")).toBe("Val");
@@ -2812,17 +2966,17 @@ test("c11a function help loads lazily on the first = in the editor or formula ba
   expect(compList).not.toBeNull();
   expect(compList.hidden).toBe(false);
   expect([...compList.querySelectorAll("[data-completion-item]")].map((el) => el.getAttribute("data-completion-item"))).toEqual([
-    "SUBSTITUTE",
-    "SUBTOTAL",
     "SUM",
     "SUMIF",
     "SUMIFS",
+    "SUBSTITUTE",
+    "SUBTOTAL",
     "SUMPRODUCT",
   ]);
 
-  // Move to SUM and press Tab -> inserts SUM( and switches to argument hint.
+  // SUM is first; move down and back up, then Tab inserts SUM( and switches to argument hint.
   press(textarea, "ArrowDown");
-  press(textarea, "ArrowDown");
+  press(textarea, "ArrowUp");
   press(textarea, "Tab");
   expect(textarea.value).toBe("=SUM(");
   expect(compList.hidden).toBe(true);
@@ -2834,7 +2988,7 @@ test("c11a function help loads lazily on the first = in the editor or formula ba
   expect(compList.hidden).toBe(false);
   press(textarea, "Enter");
   expect(inst.editor.editing).toBe(true);
-  expect(textarea.value).toBe("=SUBSTITUTE(");
+  expect(textarea.value).toBe("=SUM(");
 
   // Escape while completions show closes only the list; second Escape cancels edit.
   typeInto(textarea, "=su");
@@ -2925,6 +3079,25 @@ test("a phone-width sheet shows Undo, Bold, $%, Filter, Row + and More in one ro
   ui.dispose();
 });
 
+// Bug: on a phone the status text took most of the bottom bar and left one clipped tab name.
+test("a phone-width sheet's status shows only the sum, with the full text as its title", async () => {
+  const { ui, inst } = await start();
+  const status = inst.chrome.statusText;
+  const text = "Sum 7 · Average 3.5 · Count 2";
+  press(inst.editor.textarea, "ArrowDown", { shiftKey: true });
+  expect(status.textContent).toBe(text);
+
+  inst.chrome.setLayout("phone");
+  expect(status.textContent).toBe("Sum 7");
+  expect(status.getAttribute("title")).toBe(text);
+
+  inst.chrome.setLayout("wide");
+  expect(status.textContent).toBe(text);
+  expect(status.hasAttribute("title")).toBe(false);
+
+  ui.dispose();
+});
+
 // Bug: the phone and compact layouts hid tools with no way to reach them.
 test("tools that do not fit are reachable from More", async () => {
   const { ui, inst } = await start();
@@ -2959,7 +3132,7 @@ test("tools that do not fit are reachable from More", async () => {
 });
 
 // Bug: a phone toolbar button with no command behind it.
-test("Row + inserts a row above the selection", async () => {
+test("Row + inserts a row below the selection", async () => {
   const { Sap, ui, inst } = await start();
   const textarea = inst.editor.textarea;
   inst.chrome.setLayout("phone");
@@ -2973,7 +3146,8 @@ test("Row + inserts a row above the selection", async () => {
   await turn();
 
   expect(tableOf("s1").querySelectorAll("tbody tr").length).toBe(4);
-  expect(Sap.grid(tableOf("s1")).get("B3")).toBe(8);
+  expect(Sap.grid(tableOf("s1")).get("B2")).toBe(8);
+  expect(inst.chrome.nameBox.value).toBe("B3");
 
   // With a whole column selected, Row + still adds a row, never a column.
   press(textarea, " ", { metaKey: true });
@@ -3152,6 +3326,22 @@ test("a long press opens the cell menu once, with Cut, Copy and Paste first", as
   expect(inst.chrome.topShadow.querySelectorAll('[role="menu"]').length).toBe(1);
   expect(cells().length).toBe(rowsBefore);
 
+  ui.dispose();
+});
+
+// Bug: the desktop cell menu only offered Cut, Copy and Paste on touch screens.
+test("a desktop right-click cell menu offers Cut, Copy and Paste with the Mac shortcuts", async () => {
+  const { ui, inst } = await start();
+  const cells = () => [...tableOf("s1").querySelectorAll("tbody tr")];
+  cells()[1].children[1].dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 40 }),
+  );
+  await turn();
+  const ids = [...inst.chrome.topShadow.querySelectorAll("[data-menu-item]")].map((el) => el.getAttribute("data-menu-item"));
+  expect(ids.slice(0, 3)).toEqual(["cut", "copy", "paste"]);
+  expect(
+    inst.chrome.topShadow.querySelector('[data-menu-item="copy"] [data-menu-detail]')?.textContent,
+  ).toBe("⌘C");
   ui.dispose();
 });
 
@@ -3783,6 +3973,24 @@ test("a closed dropdown refuses a typed value outside its items and an open one 
   expect(inst.chrome.noticeBar.hidden).toBe(true);
   expect(grid.get("C1")).toBe("Maybe");
 
+  ui.dispose();
+});
+
+// Bug: a closed dropdown accepted a typed value in another case and stored the typed spelling.
+test("a closed dropdown stores the matching item's spelling", async () => {
+  const { Sap, ui, inst } = await start();
+  const grid = Sap.grid(tableOf("s1"));
+  grid.setRules({ set: [{ id: "k1", pos: "V", kind: "list", range: "C1:C3", items: ["Food", "Drink"] }] });
+  const textarea = inst.editor.textarea;
+  press(textarea, "ArrowRight");
+  press(textarea, "ArrowRight");
+  expect(inst.chrome.nameBox.textContent).toBe("C1");
+
+  typeInto(textarea, "food");
+  press(textarea, "Enter");
+  expect(inst.chrome.noticeBar.hidden).toBe(true);
+  expect(inst.editor.editing).toBe(false);
+  expect(grid.get("C1")).toBe("Food");
   ui.dispose();
 });
 
@@ -4886,5 +5094,301 @@ test("onForeignChange closes an open filter panel on the affected tab", async ()
   Sap.grid(tableOf("s1")).insertCols("A", 1);
   await turn();
   expect(inst.chrome.topShadow.querySelector("[data-filter-panel]")).toBeNull();
+  ui.dispose();
+});
+
+// Bug: inserting a whole row from its row number menu selected it with the focus on the last
+// column, and the reveal scrolled the view to that column.
+test("inserting whole rows from the row number menu does not scroll the view", async () => {
+  const { ui, inst } = await start(SLICE_BOOK());
+  const scroller = document.getElementById("scroller");
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 260 });
+  const writes = [];
+  let top = 0;
+  let left = 0;
+  Object.defineProperty(scroller, "scrollTop", {
+    configurable: true,
+    get: () => top,
+    set: (v) => {
+      writes.push(["top", v]);
+      top = v;
+    },
+  });
+  Object.defineProperty(scroller, "scrollLeft", {
+    configurable: true,
+    get: () => left,
+    set: (v) => {
+      writes.push(["left", v]);
+      left = v;
+    },
+  });
+
+  inst.overlays.shadow.querySelector('[data-row="0"]').dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 30 }),
+  );
+  await turn();
+  inst.chrome.topShadow.querySelector('[data-menu-item="insert-above"]').click();
+  expect(inst.chrome.nameBox.textContent).toBe("A1:F1");
+  expect(writes).toEqual([]);
+
+  const rows = () => [...tableOf("s1").querySelectorAll("tbody tr")];
+  rows()[1].children[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  writes.length = 0;
+  rows()[1].children[1].dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 40 }),
+  );
+  await turn();
+  inst.chrome.topShadow.querySelector('[data-menu-item="insert-row-above"]').click();
+  expect(writes.some(([axis]) => axis === "left")).toBe(true);
+  ui.dispose();
+});
+
+// Bug: an entry started by typing kept an arrow key inside the text, so the next typing joined one cell.
+test("typing 120, pressing Right, typing 98 and pressing Right commits each entry into its own cell", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+
+  typeInto(textarea, "120");
+  press(textarea, "ArrowRight");
+  typeInto(textarea, "98");
+  press(textarea, "ArrowRight");
+
+  const grid = Sap.grid(tableOf("s1"));
+  expect(grid.get("A1")).toBe(120);
+  expect(grid.get("B1")).toBe(98);
+  expect(ui.selection.anchor).toEqual({ row: "r1", col: "c3" });
+  expect(inst.editor.editing).toBe(false);
+
+  ui.dispose();
+});
+
+// Bug: an edit opened with Enter or F2 let an arrow key commit and close it instead of moving the caret.
+test("an edit opened with F2 keeps the editor open when an arrow key is pressed", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  Sap.grid(tableOf("s1")).set("A1", "abc");
+  press(textarea, "ArrowRight");
+  press(textarea, "ArrowLeft");
+  expect(ui.selection.anchor).toEqual({ row: "r1", col: "c1" });
+
+  press(textarea, "F2");
+  expect(inst.editor.editing).toBe(true);
+  press(textarea, "ArrowLeft");
+  expect(inst.editor.editing).toBe(true);
+
+  press(textarea, "Escape");
+  ui.dispose();
+});
+
+// Bug: Enter on the last row had nowhere to go, so the next entry overwrote the last one.
+test("Enter on the last row adds a row so the next entry lands in the row below", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const rows = () => tableOf("s1").querySelectorAll("tbody tr").length;
+  press(textarea, "ArrowDown");
+  press(textarea, "ArrowDown");
+  expect(inst.chrome.nameBox.value).toBe("A3");
+
+  typeInto(textarea, "x");
+  press(textarea, "Enter");
+  expect(rows()).toBe(4);
+  expect(Sap.grid(tableOf("s1")).get("A3")).toBe("x");
+  expect(inst.chrome.nameBox.value).toBe("A4");
+
+  typeInto(textarea, "y");
+  press(textarea, "Enter");
+  expect(Sap.grid(tableOf("s1")).get("A3")).toBe("x");
+  expect(Sap.grid(tableOf("s1")).get("A4")).toBe("y");
+
+  ui.dispose();
+});
+
+// Bug: Tab on the last column had nowhere to go, so the next entry overwrote the last cell.
+test("Tab on the last column adds a column so the next entry lands in the column beside it", async () => {
+  const { ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const cols = () => tableOf("s2").querySelectorAll("colgroup col").length;
+  inst.chrome.bottomShadow.querySelector('[data-tab-id="s2"]').click();
+  press(textarea, "ArrowRight");
+  expect(inst.chrome.nameBox.value).toBe("B1");
+  expect(cols()).toBe(2);
+
+  typeInto(textarea, "x");
+  press(textarea, "Tab");
+  expect(cols()).toBe(3);
+  expect(inst.chrome.nameBox.value).toBe("C1");
+
+  ui.dispose();
+});
+
+// Bug: an arrow that commits a typed entry on the last row added a row, as Enter does.
+test("ArrowDown committing a typed entry on the last row does not add a row", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const rows = () => tableOf("s1").querySelectorAll("tbody tr").length;
+  press(textarea, "ArrowDown");
+  press(textarea, "ArrowDown");
+
+  typeInto(textarea, "x");
+  press(textarea, "ArrowDown");
+  expect(rows()).toBe(3);
+  expect(Sap.grid(tableOf("s1")).get("A3")).toBe("x");
+
+  ui.dispose();
+});
+
+// Bug: Row + inserted the new row above the selection, so adding the next item left a blank line above the last one.
+test("Row + with a cell selected inserts the new row below it and selects the new row", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const rows = () => tableOf("s1").querySelectorAll("tbody tr").length;
+  inst.chrome.setLayout("phone");
+  press(textarea, "ArrowDown");
+  expect(inst.chrome.nameBox.value).toBe("A2");
+
+  inst.chrome.topShadow.querySelector('[data-command="insert-row"]').click();
+  await turn();
+  await turn();
+
+  expect(rows()).toBe(4);
+  expect(Sap.grid(tableOf("s1")).get("A2")).toBe(4);
+  expect(Sap.grid(tableOf("s1")).get("A3")).toBeNull();
+  expect(Sap.grid(tableOf("s1")).get("A4")).toBe("Note");
+  expect(inst.chrome.nameBox.value).toBe("A3");
+
+  ui.dispose();
+});
+
+// Bug: Enter after a run of Tabs moved to the next row of the last column instead of the column where the run started.
+test("Enter after a run of Tabs returns to the column the run started in", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const grid = () => Sap.grid(tableOf("s1"));
+
+  typeInto(textarea, "a");
+  press(textarea, "Tab");
+  typeInto(textarea, "b");
+  press(textarea, "Tab");
+  typeInto(textarea, "c");
+  press(textarea, "Enter");
+
+  expect(grid().get("A1")).toBe("a");
+  expect(grid().get("B1")).toBe("b");
+  expect(grid().get("C1")).toBe("c");
+  expect(inst.chrome.nameBox.value).toBe("A2");
+
+  typeInto(textarea, "d");
+  press(textarea, "Enter");
+  expect(inst.chrome.nameBox.value).toBe("A3");
+
+  ui.dispose();
+});
+
+// Bug: a Tab run broken by moving to another cell still pulled Enter back to the column the run started in.
+test("a Tab run broken by selecting another cell does not pull Enter back to its start column", async () => {
+  const { ui, inst } = await start(SLICE_BOOK());
+  const textarea = inst.editor.textarea;
+
+  for (let i = 0; i < 4; i += 1) press(textarea, "ArrowDown");
+  press(textarea, "ArrowRight");
+  expect(inst.chrome.nameBox.value).toBe("B5");
+
+  typeInto(textarea, "x");
+  press(textarea, "Tab");
+  expect(inst.chrome.nameBox.value).toBe("C5");
+
+  press(textarea, "ArrowRight");
+  press(textarea, "ArrowRight");
+  expect(inst.chrome.nameBox.value).toBe("E5");
+
+  typeInto(textarea, "y");
+  press(textarea, "Enter");
+  expect(inst.chrome.nameBox.value).toBe("E6");
+
+  ui.dispose();
+});
+
+// Bug: the toolbar's Sort button was always disabled unless the page supplied its own sort command.
+test("the toolbar Sort button opens a sort menu whose range sort orders the selected rows by column A", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const grid = () => Sap.grid(tableOf("s1"));
+  grid().set("A1", "c");
+  grid().set("B1", 3);
+  grid().set("A2", "a");
+  grid().set("B2", 1);
+  grid().set("A3", "b");
+  grid().set("B3", 2);
+
+  press(textarea, "ArrowRight", { shiftKey: true });
+  press(textarea, "ArrowDown", { shiftKey: true });
+  press(textarea, "ArrowDown", { shiftKey: true });
+  expect(inst.chrome.nameBox.textContent).toBe("A1:B3");
+
+  const btn = inst.chrome.topShadow.querySelector('[data-command="sort"]');
+  expect(btn.getAttribute("aria-disabled")).toBeNull();
+  btn.click();
+  await turn();
+
+  const ids = [...inst.chrome.topShadow.querySelectorAll("[data-menu-item]")].map((el) => el.getAttribute("data-menu-item"));
+  expect(ids).toEqual(["sort-range-asc", "sort-range-desc", "sort-sheet-asc", "sort-sheet-desc"]);
+
+  inst.chrome.topShadow.querySelector('[data-menu-item="sort-range-asc"]').click();
+  expect(grid().get("A1:B3")).toEqual([
+    ["a", 1],
+    ["b", 2],
+    ["c", 3],
+  ]);
+
+  ui.dispose();
+});
+
+// Bug: a page's own sort command was ignored once the toolbar button had a built-in sort menu.
+test("a page sort command runs instead of the built-in sort menu", async () => {
+  let ran = 0;
+  const { ui, inst } = await start(BOOK(), { commands: { sort: () => (ran += 1) } });
+
+  const btn = inst.chrome.topShadow.querySelector('[data-command="sort"]');
+  expect(btn.getAttribute("aria-disabled")).toBeNull();
+  btn.click();
+  await turn();
+
+  expect(ran).toBe(1);
+  expect(inst.chrome.topShadow.querySelectorAll("[data-menu-item]").length).toBe(0);
+
+  ui.dispose();
+});
+
+// Bug: Cmd+Z right after a tab change silently undid an older cell edit on the tab.
+test("Cmd+Z right after a tab rename says tab changes cannot be undone, and the next Cmd+Z undoes the edit", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const grid = () => Sap.grid(tableOf("s1"));
+  typeInto(textarea, "x");
+  press(textarea, "Enter");
+  expect(grid().get("A1")).toBe("x");
+
+  const tabBtns = () => [...inst.chrome.bottomShadow.querySelectorAll('[role="tab"]')];
+  tabBtns()[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  await turn();
+  await turn();
+  const renameInput = inst.chrome.bottomShadow.querySelector("[data-tab-rename]");
+  renameInput.value = "Renamed";
+  press(renameInput, "Enter");
+  await turn();
+  await turn();
+  expect(inst.tabs.list()[1].name).toBe("Renamed");
+
+  press(textarea, "z", { metaKey: true });
+  expect(grid().get("A1")).toBe("x");
+  expect(inst.chrome.noticeBar.hidden).toBe(false);
+  expect(inst.chrome.noticeBar.textContent).toContain(
+    "Tab changes can't be undone. Undo again to undo your last edit on this tab.",
+  );
+
+  press(textarea, "z", { metaKey: true });
+  expect(grid().get("A1")).toBe(3);
+
   ui.dispose();
 });

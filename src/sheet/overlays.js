@@ -57,6 +57,10 @@ const OVERLAY_CSS = `
   cursor: pointer;
   border-right: 1px solid var(--sheet-line-2);
   border-bottom: 1px solid var(--sheet-line-2);
+  z-index: 6;
+}
+.sheet-corner {
+  z-index: 7;
 }
 .sheet-corner[hidden], .sheet-col-hdr[hidden], .sheet-row-hdr[hidden] {
   display: none;
@@ -94,7 +98,7 @@ const OVERLAY_CSS = `
 .sheet-sel-fill {
   position: absolute;
   pointer-events: none;
-  background: color-mix(in srgb, var(--sheet-sel-fill) 42%, transparent);
+  background: color-mix(in srgb, var(--sheet-sel-fill) 20%, transparent);
   border: 2px solid var(--sheet-sel);
   z-index: 2;
 }
@@ -547,6 +551,7 @@ export function createOverlays(
     touch = false,
     filterButtons = [],
     chartBox = null,
+    pin = null,
   }) {
     lastState = { table, win, view };
     if (!table || !view || view.rows.length === 0 || view.cols.length === 0) {
@@ -571,11 +576,15 @@ export function createOverlays(
     const origin = root.getBoundingClientRect();
     const metrics = tableMetrics(table, win);
     const firstCell = metrics.cellBox(0, 0);
+    // Column letters stay at the top of the scroll area and row numbers at its left, as in Sheets.
+    const pinBox = pin ? pin.getBoundingClientRect() : null;
+    const headTop = pinBox ? Math.max(firstCell.top - HEADER_H, pinBox.top + (pin.clientTop || 0)) : firstCell.top - HEADER_H;
+    const gutterLeft = pinBox ? Math.max(firstCell.left - GUTTER_W, pinBox.left + (pin.clientLeft || 0)) : firstCell.left - GUTTER_W;
 
     corner.hidden = false;
     placeBox(corner, origin, {
-      left: firstCell.left - GUTTER_W,
-      top: firstCell.top - HEADER_H,
+      left: gutterLeft,
+      top: headTop,
       width: GUTTER_W,
       height: HEADER_H,
     });
@@ -593,7 +602,7 @@ export function createOverlays(
       el.setAttribute("data-col", String(c));
       el.setAttribute("data-active", box && c >= box.left && c <= box.right ? "true" : "false");
       setHeaderContent(el, colName(c), "sheet-col-grip", "data-col-resize", c);
-      placeBox(el, origin, { left: cb.left, top: firstCell.top - HEADER_H, width: cb.width, height: HEADER_H });
+      placeBox(el, origin, { left: cb.left, top: headTop, width: cb.width, height: HEADER_H });
     }
 
     const visRows = metrics.visibleRows(view.rows.length);
@@ -612,7 +621,7 @@ export function createOverlays(
       el.setAttribute("data-active", active ? "true" : "false");
       el.setAttribute("data-active-next", active && r < box.bottom ? "true" : "false");
       setHeaderContent(el, String(r + 1), "sheet-row-grip", "data-row-resize", r);
-      placeBox(el, origin, { left: firstCell.left - GUTTER_W, top: rb.top, width: GUTTER_W, height: rb.height });
+      placeBox(el, origin, { left: gutterLeft, top: rb.top, width: GUTTER_W, height: rb.height });
     });
 
     const visibleConflicts = conflicts.filter((item) => item.tab === shownTab);

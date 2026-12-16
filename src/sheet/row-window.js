@@ -222,9 +222,13 @@ export function createRowWindow(table, {
     // window hides have no layout, so a box is never measured from the DOM. The table's top is
     // moved down by the margin the rule gives it, which stands for the hidden rows above.
     cellBox(r, c) {
-      const box = table.getBoundingClientRect();
-      const top = box.top - appliedBefore + (table.tHead?.offsetHeight ?? 0) + geometry.rowTop(r);
-      return { left: box.left + geometry.colLeft(c), top, width: geometry.colWidth(c), height: geometry.rowHeight(r) };
+      return this.frame()(r, c);
+    },
+    // cellBox for many cells in one pass: the table's box and head height are read once, so
+    // placing a box per row never forces a layout per row.
+    frame(box = table.getBoundingClientRect(), headHeight = table.tHead?.offsetHeight ?? 0) {
+      const bodyTop = box.top - appliedBefore + headHeight;
+      return (r, c) => ({ left: box.left + geometry.colLeft(c), top: bodyTop + geometry.rowTop(r), width: geometry.colWidth(c), height: geometry.rowHeight(r) });
     },
     // The row and column under a client point, or null outside the table's body.
     cellAt(x, y) {

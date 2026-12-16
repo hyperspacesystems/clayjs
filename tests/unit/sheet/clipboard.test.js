@@ -3,7 +3,7 @@
  * @jest-environment-options {"url": "https://example.com/sheet.html"}
  */
 import { afterEach, expect, jest, test } from "@jest/globals";
-import { copyParts, fillBlock, fillFormula, pasteBlock } from "../../../src/sheet/clipboard.js";
+import { copyParts, fillBlock, fillFormula, pasteBlock, tileBlock } from "../../../src/sheet/clipboard.js";
 import { a1 } from "../../../src/sheet/commit.js";
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -70,9 +70,9 @@ test("a copy pasted elsewhere keeps contents and formats with formulas moved", a
 test("a foreign table pastes its shown texts", () => {
   const res = pasteBlock("<meta><table><tr><td>1,234</td><td>x</td></tr></table>", { r: 0, c: 0 });
 
-  expect(res).toEqual({ kind: "foreign", block: [["1,234", "x"]] });
-  expect(pasteBlock('<table data-sheet-origin=","><tr><td>1</td></tr></table>', { r: 0, c: 0 })).toEqual({ kind: "foreign", block: [["1"]] });
-  expect(pasteBlock('<table data-sheet-origin="-1,0"><tr><td>1</td></tr></table>', { r: 0, c: 0 })).toEqual({ kind: "foreign", block: [["1"]] });
+  expect(res).toEqual({ kind: "foreign", block: [["1,234", "x"]], styles: null });
+  expect(pasteBlock('<table data-sheet-origin=","><tr><td>1</td></tr></table>', { r: 0, c: 0 })).toEqual({ kind: "foreign", block: [["1"]], styles: null });
+  expect(pasteBlock('<table data-sheet-origin="-1,0"><tr><td>1</td></tr></table>', { r: 0, c: 0 })).toEqual({ kind: "foreign", block: [["1"]], styles: null });
 });
 
 // Bug: a page's layout tables pasted.
@@ -100,7 +100,7 @@ test("markup in a cell's text lands as that text and nothing is added to the pag
   expect(res.block[0][0].content).toBe(markup);
   expect(document.querySelector("img")).toBeNull();
   expect(document.body.innerHTML).toBe(before);
-  expect(pasteBlock(`${markup}<table><tr><td>${markup}ok</td></tr></table>`, { r: 0, c: 0 })).toEqual({ kind: "foreign", block: [["ok"]] });
+  expect(pasteBlock(`${markup}<table><tr><td>${markup}ok</td></tr></table>`, { r: 0, c: 0 })).toEqual({ kind: "foreign", block: [["ok"]], styles: null });
   expect(document.querySelector("img")).toBeNull();
   expect(document.body.innerHTML).toBe(before);
 });
@@ -269,4 +269,45 @@ test("a column with its total pasted transposed keeps the total over the pasted 
   expect(transposed.block).toHaveLength(1);
   expect(transposed.block[0][2].content).toEqual({ f: "=SUM(C1:D1)" });
   expect(transposed.block[0][3].content).toEqual({ f: "=$A$1+D1" });
+});
+
+// Bug: a copied row pasted into a larger selection filled only its first row.
+test("tileBlock repeats a block over a selection that is a whole number of copies of it", async () => {
+  await start();
+  const block = [[{ content: { f: "=A1+1" } }, { content: 2 }, { content: 3 }]];
+  const tiled = tileBlock(block, 4, 3);
+  expect(tiled).toHaveLength(4);
+  expect(tiled[0][0].content).toEqual({ f: "=A1+1" });
+  expect(tiled[1][0].content).toEqual({ f: "=A2+1" });
+  expect(tiled[2][0].content).toEqual({ f: "=A3+1" });
+  expect(tiled[3][0].content).toEqual({ f: "=A4+1" });
+  expect(tiled[1][1].content).toBe(2);
+  expect(tileBlock(block, 3, 4)).toBe(block);
+  const square = [[{ content: 1 }, { content: 2 }], [{ content: 3 }, { content: 4 }]];
+  expect(tileBlock(square, 2, 2)).toBe(square);
+});
+
+// Bug: a foreign table's inline cell styles (bold, colors) were dropped on paste, and our copies wrote
+// styles only in data-style so other apps lost them.
+test("copyParts writes a cell's style as inline style too, and pasteBlock reads a foreign table's inline styles", () => {
+  const fake = {
+    cell: () => ({ content: "x", text: "x", value: "x", fmt: null, effectiveFmt: null, style: "font-weight:bold" }),
+    toDelimited: () => "x",
+  };
+  const { html } = copyParts(fake, { top: 0, left: 0, bottom: 0, right: 0 }, a1);
+  expect(html).toContain(' data-style="font-weight:bold"');
+  expect(html).toContain(' style="font-weight:bold"');
+
+  const res = pasteBlock(
+    '<table><tr><td style="font-weight:bold;color:#cc0000">Rent</td><td>5</td></tr></table>',
+    { r: 0, c: 0 },
+  );
+  expect(res.kind).toBe("foreign");
+  expect(res.styles[0][0]["font-weight"]).toBe("bold");
+  expect(res.styles[0][0].color).toBe("#cc0000");
+  expect(Object.values(res.styles[0][1]).every((value) => value === null)).toBe(true);
+
+  const plain = pasteBlock("<table><tr><td>Rent</td><td>5</td></tr></table>", { r: 0, c: 0 });
+  expect(plain.kind).toBe("foreign");
+  expect(plain.styles).toBeNull();
 });

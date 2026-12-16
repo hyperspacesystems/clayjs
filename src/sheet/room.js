@@ -1,6 +1,11 @@
 import { findRegion, spliceRegion } from "../live-room/region.js";
 import { savedPage } from "../live-room/browser.js";
 
+// A sort inside some columns moves contents between rows that stay put, so its undo writes each
+// cell back by position: it is undone whole or not at all, or a coworker's later edit would stay
+// on a row that now holds another record.
+const cellSort = (action) => (action?.t === "batch" ? action.actions.some(cellSort) : action?.t === "sort" && action.cols !== null);
+
 const UNDO_LIMIT = 200;
 const UNDO_MAX_BYTES = 64 * 1024 * 1024;
 const UNDO_CAP_NOTICE = "Undo history is full, so your oldest steps were cleared. Recent changes still undo.";
@@ -163,7 +168,7 @@ export function createRoomBinding(
     unsavedHandle?.changed();
     const targetTab = tabId ?? action.sheet ?? (action.t === "batch" ? action.actions[0]?.sheet : null);
     if (probe?.inverse && targetTab && !TAB_ACTIONS.has(action.t)) {
-      const stepItem = { revert: { ...probe.inverse, of: handle.id }, of: handle.id };
+      const stepItem = { revert: { ...probe.inverse, of: handle.id }, of: handle.id, ...(cellSort(action) ? { whole: true } : {}) };
       handle.admitted?.then?.(() => {
         if (handle.inverse) {
           stepItem.revert = { ...handle.inverse, of: handle.id };
@@ -372,6 +377,7 @@ export function createRoomBinding(
       const probeDoc = JSON.parse(JSON.stringify(view));
       const probe = codec.apply(probeDoc, revert);
       if (probe.skipped?.length) skippedAll.push(...probe.skipped);
+      if (part.whole && probe.skipped?.length) continue;
       const changedTab =
         probe.out === "applied" &&
         probe.inverse &&
@@ -387,7 +393,7 @@ export function createRoomBinding(
       unsavedHandle?.changed();
       const stepTargets = codec.targets?.(probe.inverse, probeDoc) ?? codec.targets?.(revert, view) ?? [];
       for (const t of stepTargets) if (!targets.includes(t)) targets.push(t);
-      const nextStep = { revert: { ...probe.inverse, of: handle.id }, of: handle.id };
+      const nextStep = { revert: { ...probe.inverse, of: handle.id }, of: handle.id, ...(part.whole ? { whole: true } : {}) };
       nextSteps.push(nextStep);
       handle.durable?.then?.((state) => {
         if (state === "refused" || state === "dropped") dropEntry(tab, handle.id);
@@ -440,12 +446,13 @@ export function createRoomBinding(
 
   // The DOM becomes `doc`, writing only what differs, as a peer's change: no revision, no history.
   // With `dry`, nothing is written and the count of differences is returned.
-  function reconcile(doc, { dry = false } = {}) {
+  function reconcile(doc, { dry = false, announce = false } = {}) {
     const made = book.sheets;
     if (!made || !doc) return 0;
     let differences = 0;
     const changed = { sheets: [], cells: [], rows: [], cols: [], table: [], sorted: [], structure: false };
     const tabChanges = [];
+    const gone = [];
     const touched = () => {
       differences += 1;
       return !dry;
@@ -462,6 +469,7 @@ export function createRoomBinding(
       const wanted = new Set(doc.tabs.map((tab) => tab.id));
       for (const id of live.keys()) {
         if (wanted.has(id) || !touched()) continue;
+        gone.push(live.get(id).name);
         workbook.deleteSheet(id);
         whole(id);
         tabChanges.push(id);
@@ -496,6 +504,9 @@ export function createRoomBinding(
       }
     } finally {
       peer = false;
+    }
+    if (announce && !dry && gone.length > 0) {
+      notice(gone.length === 1 ? `Someone else deleted the tab "${gone[0]}".` : `Someone else deleted the tabs ${gone.map((name) => `"${name}"`).join(", ")}.`);
     }
     return differences;
   }
@@ -730,7 +741,7 @@ export function createRoomBinding(
       }
       if (ready && event.type === "change") {
         committedInner();
-        const diff = reconcile(room.view());
+        const diff = reconcile(room.view(), { announce: true });
         if (diff > 0) scheduleQuietCheck();
       }
       unsavedHandle?.changed();

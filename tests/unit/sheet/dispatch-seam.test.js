@@ -244,9 +244,15 @@ test("a range sort ends in grid.dispatch", async () => {
   const seen = [];
   watch(Sap.grid(tableOf("s1")), seen);
 
-  inst.overlays.shadow
-    .querySelector('[data-col="1"]')
-    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 140, clientY: 10 }));
+  const rows = () => [...tableOf("s1").querySelectorAll("tbody tr")];
+  rows()[0].children[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  rows()[2].children[1].dispatchEvent(
+    new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, shiftKey: true }),
+  );
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  rows()[1].children[1].dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 40 }),
+  );
   await turn();
   const item = inst.chrome.topShadow.querySelector('[data-menu-item="sort-range-asc"]');
   expect(item).not.toBeNull();

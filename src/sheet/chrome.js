@@ -542,6 +542,9 @@ export function createChrome({
     `color:${TOKENS["ink-2"]}`,
   ], "", { theme, role: "mutedText" });
   statusText.setAttribute("data-sheet-status", "");
+  // A phone shows the short form the interface gives (the sum alone), so the tab names keep their room.
+  let statusFull = "";
+  let statusShort = "";
 
   const bottomRight = bevelBox("div", ["display:inline-flex", "align-items:center", "gap:8px", "flex:none"], { theme });
   bottomRight.append(roomChipSlot, statusText);
@@ -631,6 +634,7 @@ export function createChrome({
     paintMore();
     for (const id of Object.keys(PHONE_LABELS)) paintButtonText(id);
     paintFormulaBar();
+    paintStatus();
     if (notify) onLayoutChange?.(layout);
   }
 
@@ -676,8 +680,17 @@ export function createChrome({
     if ((!isNameBoxActive() || !nameBoxDirty) && nameBox.value !== area) nameBox.value = area;
   }
 
-  function setStatus(text) {
-    if (statusText.textContent !== text) statusText.textContent = text;
+  function paintStatus() {
+    const shown = layout === "phone" ? statusShort : statusFull;
+    if (statusText.textContent !== shown) statusText.textContent = shown;
+    if (shown !== statusFull) statusText.setAttribute("title", statusFull);
+    else statusText.removeAttribute("title");
+  }
+
+  function setStatus(text, short = text) {
+    statusFull = text;
+    statusShort = short;
+    paintStatus();
   }
 
   function focusNameBox() {

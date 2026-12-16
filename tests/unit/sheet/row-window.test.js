@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "@jest/globals";
 import { createRowWindow, ruleText, scopeOf, windowFor } from "../../../src/sheet/row-window.js";
+import { tableMetrics } from "../../../src/sheet/geometry.js";
 
 const fakeSheet = () => ({ text: "", writes: 0, replaceSync(text) { this.text = text; this.writes++; } });
 const sync = (fn) => fn();
@@ -122,6 +123,21 @@ describe("the row window", () => {
     win.refresh();
     expect(sheet.writes).toBe(writes);
     expect(dropped).toEqual([sheet]);
+  });
+
+  test("placing a box for many rows reads the table's box once", () => {
+    const table = workbook([50]);
+    const win = createRowWindow(table, { sheet: fakeSheet(), adopt: () => {}, drop: () => {}, schedule: sync });
+    let reads = 0;
+    const real = table.getBoundingClientRect.bind(table);
+    table.getBoundingClientRect = (...args) => {
+      reads++;
+      return real(...args);
+    };
+    const metrics = tableMetrics(table, win);
+    for (let r = 0; r < 50; r++) metrics.cellBox(r, 0);
+    expect(reads).toBe(1);
+    win.dispose();
   });
 
   test("cellBox and cellAt place cells from the geometry and the hidden margin above, never from DOM row layout", () => {

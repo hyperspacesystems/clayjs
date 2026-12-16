@@ -250,3 +250,53 @@ test("an edit before ready is in the DOM at once and is submitted when ready", a
   expect(cellAt(1, 1).textContent).toBe("7");
   expect(room.view().tabs[0].sheet.rows[1].cells[1].text).toBe("7");
 });
+
+// Bug: undoing a range sort skipped only the cell a coworker changed, moving the other cells of
+// another record's row under the coworker's value.
+test("undoing a range sort a coworker edited inside is all or nothing", async () => {
+  const { grid, room, binding, notice } = await start();
+  await binding.start(room);
+  grid.setRange("A1", [
+    [3, 30],
+    [1, 10],
+    [2, 20],
+  ]);
+  grid.dispatch({ v: 1, t: "sort", sheet: "s1", rows: ["r2", "r3", "r1"], cols: ["c1", "c2"] });
+  expect(grid.get("A1:B3")).toEqual([
+    [1, 10],
+    [2, 20],
+    [3, 30],
+  ]);
+  room.peer({ v: 1, t: "set", sheet: "s1", cells: [["r2", "c1", 7]] });
+
+  const result = binding.undo("s1");
+
+  expect(result).toEqual({ ok: false, why: "changed", skipped: ["s1/r2/c1"] });
+  expect(grid.get("A1:B3")).toEqual([
+    [1, 10],
+    [7, 20],
+    [3, 30],
+  ]);
+  expect(notice).toHaveBeenCalledWith(expect.stringContaining("Can't undo"));
+});
+
+// Bug: the all-or-nothing range sort undo also blocked the plain undo of a range sort nobody else changed.
+test("undoing a range sort nobody else touched puts every cell back", async () => {
+  const { grid, room, binding } = await start();
+  await binding.start(room);
+
+  grid.setRange("A1", [
+    [3, 30],
+    [1, 10],
+    [2, 20],
+  ]);
+  grid.dispatch({ v: 1, t: "sort", sheet: "s1", rows: ["r2", "r3", "r1"], cols: ["c1", "c2"] });
+
+  const result = binding.undo("s1");
+  expect(result.ok).toBe(true);
+  expect(grid.get("A1:B3")).toEqual([
+    [3, 30],
+    [1, 10],
+    [2, 20],
+  ]);
+});

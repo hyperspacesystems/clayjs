@@ -62,7 +62,7 @@ export function copyParts(grid, { top, left, bottom, right }, a1, { cut = false,
         attrs.push(`data-fmt="${escapeHtml(cell.effectiveFmt)}"`);
       }
       if (cell.style !== null && cell.style !== undefined && cell.style !== "") {
-        attrs.push(`data-style="${escapeHtml(cell.style)}"`);
+        attrs.push(`data-style="${escapeHtml(cell.style)}"`, `style="${escapeHtml(cell.style)}"`);
       }
       cells.push(`<td ${attrs.join(" ")}>${escapeHtml(cell.text)}</td>`);
     }
@@ -115,7 +115,11 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
   const rawOrigin = table.getAttribute("data-sheet-origin");
   if (!rawOrigin || !/^\d+,\d+$/.test(rawOrigin)) {
     const foreign = rows.map((cells) => cells.map((td) => td.textContent ?? ""));
-    return { kind: "foreign", block: transpose ? transposeMatrix(foreign, "") : foreign };
+    // Inline styles another app wrote on its cells (Google Sheets writes bold, colors and
+    // alignment there), kept to the properties Sheet's own cells carry.
+    const styled = rows.map((cells) => cells.map((td) => clipboardStyleMap(td.getAttribute("style"))));
+    const styles = styled.some((line) => line.some((map) => Object.values(map).some((value) => value !== null))) ? styled : null;
+    return { kind: "foreign", block: transpose ? transposeMatrix(foreign, "") : foreign, styles: transpose ? null : styles };
   }
   const [or, oc] = rawOrigin.split(",").map(Number);
   const cut = table.hasAttribute("data-sheet-cut");
@@ -152,13 +156,30 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
       Array.from({ length: rowCount }, (_, i) => buildItem(rows[i]?.[j] ?? null, or + offsets[i], oc + j, at.r + j, at.c + i)),
     );
   }
-  return { kind: "ours", block, origin: cut ? { r: at.r, c: at.c } : { r: or, c: oc } };
+  return { kind: "ours", block, origin: cut ? { r: at.r, c: at.c } : { r: or, c: oc }, cut };
 }
 
 // One cell's item repeated over a larger selection, as a one-cell paste fills it.
 export function fillBlock(block, rows, cols) {
   if (block.length !== 1 || block[0].length !== 1 || (rows === 1 && cols === 1)) return block;
   return Array.from({ length: rows }, () => Array.from({ length: cols }, () => block[0][0]));
+}
+
+// A block repeated over a selection that is a whole number of copies of it, as Sheets pastes a
+// copied row into ten selected rows. A formula in each copy moves by that copy's distance.
+export function tileBlock(block, rows, cols) {
+  const h = block.length;
+  const w = block[0]?.length ?? 0;
+  if (h === 0 || w === 0 || rows % h !== 0 || cols % w !== 0 || (rows === h && cols === w)) return block;
+  return Array.from({ length: rows }, (_, i) =>
+    Array.from({ length: cols }, (_, j) => {
+      const item = block[i % h][j % w];
+      const dr = i - (i % h);
+      const dc = j - (j % w);
+      const f = item?.content && typeof item.content === "object" && typeof item.content.f === "string" ? item.content.f : null;
+      return f === null || (dr === 0 && dc === 0) ? item : { ...item, content: { f: shiftFormula(f, dr, dc) } };
+    }),
+  );
 }
 
 // A one-cell formula repeated over a larger selection, moved from the source origin to each target.

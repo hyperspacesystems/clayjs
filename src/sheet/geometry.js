@@ -133,9 +133,10 @@ export function tableMetrics(table, win) {
   const geom = win ? win.geometry : createGeometry(table);
   const tBox = table.getBoundingClientRect();
   const headHeight = table.tHead?.offsetHeight ?? headRows * ROW_ESTIMATE;
+  const bodyBox = win ? win.frame(tBox, table.tHead?.offsetHeight ?? 0) : null;
 
   function cellBox(r, c) {
-    if (r >= headRows && win) return win.cellBox(r - headRows, c);
+    if (r >= headRows && bodyBox) return bodyBox(r - headRows, c);
     if (r < headRows) {
       const tr = table.tHead.rows[r];
       const trBox = tr.getBoundingClientRect();
@@ -355,4 +356,11 @@ export function allowedInList(table, rule, text) {
   if (rule.open || isEmpty(text) || String(text).startsWith("=")) return true;
   const key = String(text).toLowerCase();
   return listItems(table, rule).some((item) => item.toLowerCase() === key);
+}
+
+// The list item a typed value matches, ignoring case, so the cell keeps the item's spelling.
+export function listSpelling(table, rule, text) {
+  if (isEmpty(text) || String(text).startsWith("=")) return text;
+  const key = String(text).toLowerCase();
+  return listItems(table, rule).find((item) => item.toLowerCase() === key) ?? text;
 }

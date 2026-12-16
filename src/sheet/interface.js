@@ -1,8 +1,8 @@
-import { a1, colIndex, rowIndex, tabTable } from "./commit.js";
+import { a1, colIndex, colName, rowIndex, tabTable } from "./commit.js";
 import { createChrome } from "./chrome.js";
-import { copyParts, fillBlock, fillFormula, pasteBlock, transposeMatrix } from "./clipboard.js";
+import { copyParts, fillBlock, fillFormula, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
 import { createEditor } from "./editor.js";
-import { allowedInList, boundRange, COL_DEFAULT, createGeometry, filteredRows, inputRuleAt, listItems, parseRuleStyle, ROW_ESTIMATE, rowOutOfSight, setFilteredRows, tableMetrics } from "./geometry.js";
+import { allowedInList, boundRange, COL_DEFAULT, createGeometry, filteredRows, inputRuleAt, listItems, listSpelling, parseRuleStyle, ROW_ESTIMATE, rowOutOfSight, setFilteredRows, tableMetrics } from "./geometry.js";
 import { createHistory } from "./history.js";
 import { keyIntent } from "./keys.js";
 import { createOverlays } from "./overlays.js";
@@ -266,6 +266,14 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   let sel = null;
   let disposed = false;
   let mine = false;
+  // Enter after a run of Tab commits goes to the next row of the column the run started in, as in
+  // Sheets: { tab, row, col } is the cell the last Tab moved to, startCol where the run began.
+  let tabRun = null;
+  let tabChangeLast = false;
+  // The cell being edited when someone else's change rewrote other cells of its row and of other
+  // rows too (a range sort moves content between rows): the next commit there stops once so the
+  // person can check the row. One coworker typing into another cell of the row does not count.
+  let rowChangedUnder = null;
   let valuesNext = false;
   let activeDialog = null;
   let dialogTab = "";
@@ -360,9 +368,23 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     }
   }
 
+  // Enter on the last row, or Tab on the last column, adds one first, so the next entry has a cell
+  // to go to instead of landing on the last one again.
+  function growForMove({ dr, dc }) {
+    const table = tabTable(workbook, sel.tab);
+    const grid = gridOf(table);
+    if (!grid) return;
+    const view = viewOf(sel.tab);
+    const r = view.rows.indexOf(sel.focus.row);
+    const c = view.cols.indexOf(sel.focus.col);
+    if (dr === 1 && dc === 0 && r !== -1 && r === view.rows.length - 1) writeGrid(() => grid.insertRows(r + 2, 1, { like: r + 1 }));
+    else if (dc === 1 && dr === 0 && c !== -1 && c === view.cols.length - 1) writeGrid(() => grid.insertCols(colName(c + 1), 1, { like: colName(c) }));
+  }
+
   function runTabStep(fn) {
     try {
       fn();
+      tabChangeLast = true;
       chrome.hideNotice();
       return true;
     } catch (error) {
@@ -616,6 +638,11 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   function onForeignChange(tabId, event = null) {
+    const editing = editor.editing ? editor.target : null;
+    const cells = event?.cells ?? [];
+    if (editing && editing.tab === tabId && cells.some((cell) => cell.row === editing.row && cell.col !== editing.col) && cells.some((cell) => cell.row !== editing.row)) {
+      rowChangedUnder = { ...editing };
+    }
     if (room() && event) {
       const structural = Boolean(
         event.structure ||
@@ -703,6 +730,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     let filled = 0;
     let nums = 0;
     let sum = 0;
+    let numberFmt = null;
     for (let r = box.top; r <= box.bottom; r++) {
       if (filtered.has(view.rows[r])) continue;
       for (let c = box.left; c <= box.right; c++) {
@@ -711,6 +739,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         uncovered += 1;
         if (cell.content !== null && cell.content !== "") filled += 1;
         if (typeof cell.value === "number" && Number.isFinite(cell.value)) {
+          if (nums === 0) numberFmt = cell.effectiveFmt ?? null;
           nums += 1;
           sum += cell.value;
         }
@@ -718,7 +747,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     }
     if (uncovered < 2) return "";
     if (nums > 0) {
-      const activeFmt = grid.cell(a1(box.active.r, box.active.c))?.effectiveFmt ?? null;
+      const activeFmt = numberFmt;
       const sap = win.Sap?.grid;
       const kind = typeof sap?.fmtKind === "function" ? sap.fmtKind(activeFmt) : "auto";
       const numFmt = kind === "number" || kind === "currency" || kind === "percent" ? activeFmt : null;
@@ -838,6 +867,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       watchTabCharts(table, grid);
       refreshStatus();
       syncUI({ announce: true });
+      // The box goes beside the data, which can be past the right edge of the view.
+      const rect = peekCharts()?.chartRect(table, rule.id);
+      if (rect) revealBox(table, rect);
     },
     clearChartSelection(id) {
       if (!id || selectedChart?.id === id) selectedChart = null;
@@ -864,7 +896,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       menu: liveMenu,
       onFillShortcut: triggerFillShortcut,
       onPasteSpecial: (mode) => runLazy(pasteSpecialTool, (ps) => ps.runPasteSpecial(sharedCtx(), mode)),
-      onClipboard: (kind) => runClipboard(kind),
+      onClipboard: (kind, opts) => runClipboard(kind, opts),
       onShortcuts: () => runLazy(shortcutsTool, (s) => s.showShortcutsDialog(sharedCtx())),
       onDropdown: () => openRulePanel("dropdown"),
       onConditionalFormat: () => openRulePanel("conditional"),
@@ -1045,12 +1077,25 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     onCaretChange: () => fnHelp?.update(),
     onNotice: (msg) => chrome.showNotice(msg),
     refuseValue: ({ tab, row, col }, text) => {
+      const moved = rowChangedUnder;
+      rowChangedUnder = null;
+      if (moved && moved.tab === tab && moved.row === row && moved.col === col) {
+        return "Someone changed this row while you were typing. Check the row, then press Enter again.";
+      }
       const table = tabTable(workbook, tab);
       const r = table ? rowIndex(table, row) : -1;
       const c = table ? colIndex(table, col) : -1;
       if (r === -1 || c === -1) return null;
       const rule = inputRuleAt(window.Sap.grid(table), r, c);
       return rule?.kind === "list" && !allowedInList(table, rule, text) ? "Pick one of the dropdown's items." : null;
+    },
+    normalizeValue: ({ tab, row, col }, text) => {
+      const table = tabTable(workbook, tab);
+      const r = table ? rowIndex(table, row) : -1;
+      const c = table ? colIndex(table, col) : -1;
+      if (r === -1 || c === -1) return text;
+      const rule = inputRuleAt(window.Sap.grid(table), r, c);
+      return rule?.kind === "list" ? listSpelling(table, rule, text) : text;
     },
     onClearNotice: () => chrome.hideNotice(),
   });
@@ -1165,7 +1210,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         : null,
     );
     const extSort = externalCommands.sort;
-    chrome.registerCommand("sort", !editor.editing && typeof extSort === "function" ? extSort : null);
+    const builtInSort = () => runLazy(cmdTool, (b) => ensureCommands(b).actions.openSortMenu());
+    chrome.registerCommand("sort", editor.editing || !hasSel || !gridOf(tabTable(workbook, sel.tab)) ? null : typeof extSort === "function" ? extSort : builtInSort);
   }
 
   function syncUI({ announce = false, enteredTab = false } = {}) {
@@ -1179,7 +1225,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     chrome.setEditing(editor.editing);
     syncToolbar(selView);
     chrome.setCoord(selectionArea(selView, sel));
-    chrome.setStatus(chrome.docked() && !editor.editing ? readingStatus(selView) : statusCache);
+    if (chrome.docked() && !editor.editing) chrome.setStatus(readingStatus(selView));
+    // A phone shows only the first figure of Sum · Average · Count.
+    else chrome.setStatus(statusCache, statusCache.split(" · ")[0]);
     chrome.renderTabs(tabs.list(), shownId);
     if (!editor.editing) editor.refreshReady();
 
@@ -1232,6 +1280,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       touch: isTouch(),
       filterButtons,
       chartBox: chartOverlayBox,
+      pin: scrollerOf(workbook),
     });
     findCtrl?.syncTab();
     syncFunctionHelp();
@@ -1245,7 +1294,11 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const c = colIndex(table, sel.focus.col);
     if (r < (table.tHead?.rows.length ?? 0) || c < 0) return;
     const cb = overlays.cellBox(table, windowOf(table), r, c);
-    if (!cb) return;
+    if (cb) revealBox(table, cb);
+  }
+
+  // Scrolls the least distance that brings a box into view; a box larger than the view shows its top-left corner.
+  function revealBox(table, cb) {
     const scroller = scrollerOf(workbook);
     if (scroller && scroller.clientHeight <= 0) return;
     const sb = scroller
@@ -1256,9 +1309,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     let dy = 0;
     let dx = 0;
     if (cb.top < topEdge) dy = cb.top - topEdge;
-    else if (cb.top + cb.height > sb.bottom) dy = cb.top + cb.height - sb.bottom;
+    else if (cb.top + cb.height > sb.bottom) dy = Math.min(cb.top + cb.height - sb.bottom, cb.top - topEdge);
     if (cb.left < leftEdge) dx = cb.left - leftEdge;
-    else if (cb.left + cb.width > sb.right) dx = cb.left + cb.width - sb.right;
+    else if (cb.left + cb.width > sb.right) dx = Math.min(cb.left + cb.width - sb.right, cb.left - leftEdge);
     if (!dy && !dx) return;
     if (scroller) {
       scroller.scrollTop += dy;
@@ -1445,6 +1498,11 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   function replayStep(kind) {
+    if (kind === "undo" && tabChangeLast) {
+      tabChangeLast = false;
+      chrome.showNotice("Tab changes can't be undone. Undo again to undo your last edit on this tab.");
+      return;
+    }
     const live = room();
     if (live) {
       const res = kind === "undo" ? live.undo(sel.tab) : live.redo(sel.tab);
@@ -1507,12 +1565,14 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     return { grid, box, skipRows, parts: copyParts(grid, box, a1, { cut, skipRows }) };
   }
 
-  async function runClipboard(kind) {
+  async function runClipboard(kind, { touch = false } = {}) {
     const clip = win.navigator?.clipboard;
     const refuse = () =>
       chrome.showNotice(
         kind === "paste"
-          ? "This browser didn't let the sheet read the clipboard. Tap the cell twice and paste into the edit bar."
+          ? touch
+            ? "This browser didn't let the sheet read the clipboard. Tap the cell twice and paste into the edit bar."
+            : `This browser didn't let the sheet read the clipboard. Press ${isMac() ? "⌘V" : "Ctrl+V"} to paste.`
           : "This browser didn't let the sheet use the clipboard.",
       );
     if (!clip) return refuse();
@@ -1659,8 +1719,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         rows = selRows;
         cols = selCols;
       } else {
-        rows = block.length;
-        cols = block[0]?.length ?? 0;
+        if (kind === "ours" && !parsed.cut) write = uncovered(tileBlock(block, selRows, selCols));
+        rows = write.length;
+        cols = write[0]?.length ?? 0;
       }
       const options =
         kind === "ours"
@@ -1693,7 +1754,21 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       if (one) {
         wrote = writeGrid(() => grid.setRange(at, uncovered(filled), options));
       } else if (!transpose) {
-        wrote = writeGrid(() => grid.importDelimited(text, at, { delimiter: "\t", formulas: !valuesOnly }));
+        const styles = !valuesOnly && parsed?.kind === "foreign" ? parsed.styles : null;
+        wrote = writeGrid(() =>
+          history.group(sel.tab, () => {
+            grid.importDelimited(text, at, { delimiter: "\t", formulas: !valuesOnly });
+            if (!styles) return;
+            // The styles another app wrote come with its values, in the same undo step.
+            styles.forEach((line, i) =>
+              line.forEach((style, j) => {
+                if (Object.values(style).every((value) => value === null)) return;
+                if (box.top + i >= viewOf(sel.tab).rows.length || box.left + j >= viewOf(sel.tab).cols.length) return;
+                grid.format(a1(box.top + i, box.left + j), { style });
+              }),
+            );
+          }),
+        );
       } else if (typeof win.Sap?.grid?.csv?.writeDelimited === "function") {
         const transposedText = win.Sap.grid.csv.writeDelimited(matrix, { delimiter: "\t" });
         wrote = writeGrid(() => grid.importDelimited(transposedText, at, { delimiter: "\t", formulas: !valuesOnly }));
@@ -1779,6 +1854,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       editing: editor.editing,
       picking: editor.canPick({ keyboard: true }),
       composing: editor.composing,
+      quick: editor.quick,
     });
     if (intent?.type === "pasteValues") {
       valuesNext = true;
@@ -1934,9 +2010,21 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         runLazy(fillTool, (f) => f.runCommitAll(sharedCtx()), { guardSel: true });
         break;
       case "commit": {
+        const before = sel;
         const res = commitEdit();
         if (res.ok) {
-          applyMove(moveSelection(viewOf(sel.tab), sel, { dr: intent.dr, dc: intent.dc, extend: false }));
+          if (!intent.arrow) growForMove(intent);
+          const view = viewOf(sel.tab);
+          const inRun = tabRun && tabRun.tab === before.tab && tabRun.row === before.anchor.row && tabRun.col === before.anchor.col;
+          const enter = !intent.arrow && intent.dr === 1 && intent.dc === 0;
+          const startC = inRun && enter ? view.cols.indexOf(tabRun.startCol) : -1;
+          const fromR = view.rows.indexOf(before.anchor.row);
+          const next = startC !== -1 && fromR !== -1
+            ? moveSelection(view, selectCell(view, sel, fromR, startC), { dr: 1, dc: 0, extend: false })
+            : moveSelection(view, sel, { dr: intent.dr, dc: intent.dc, extend: false });
+          const tab = !intent.arrow && intent.dr === 0 && intent.dc === 1;
+          applyMove(next);
+          tabRun = tab ? { tab: sel.tab, row: sel.anchor.row, col: sel.anchor.col, startCol: inRun ? tabRun.startCol : before.anchor.col } : null;
           editor.focus();
         }
         break;
@@ -2529,6 +2617,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         grid.on("change", (event) => {
           if (disposed) return;
           if (mine) {
+            tabChangeLast = false;
             if (!room()) history.record(tab.id, event);
           } else if (event.source !== "derived") {
             onForeignChange(tab.id, event);
