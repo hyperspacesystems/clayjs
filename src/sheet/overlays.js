@@ -999,9 +999,12 @@ export function createOverlays(
       const shownUrl = linkUrl.length > 60 ? `${linkUrl.slice(0, 59)}…` : linkUrl;
       if (linkUrlText.textContent !== shownUrl) linkUrlText.textContent = shownUrl;
       if (linkOpen.getAttribute("href") !== linkUrl) linkOpen.setAttribute("href", linkUrl);
-      linkChip.style.left = `${activeBox.left - origin.left}px`;
-      linkChip.style.top = `${activeBox.top + activeBox.height + 4 - origin.top}px`;
       linkChip.hidden = false;
+      // The chip stays inside the scroll box, so its Open button is never past the window's edge.
+      const view = ui.host.parentElement?.getBoundingClientRect();
+      const left = view && view.width > 0 ? Math.max(view.left + 8, Math.min(activeBox.left, view.right - linkChip.offsetWidth - 8)) : activeBox.left;
+      linkChip.style.left = `${left - origin.left}px`;
+      linkChip.style.top = `${activeBox.top + activeBox.height + 4 - origin.top}px`;
     } else {
       linkChip.hidden = true;
     }

@@ -2525,9 +2525,20 @@ export function initSaveKeyboardShortcut() {
       event.preventDefault();
       // isTrusted, so a script calling dispatchEvent cannot manufacture human
       // provenance for a write the person never asked for.
-      if (event.isTrusted) markExplicitSave();
-      savePage();
+      saveExplicitly(event.isTrusted);
     }
+  });
+}
+
+// A save the person asks for first lets the page's open edits finish (a sheet cell still being
+// typed commits), waiting at most a moment, so the bytes it writes hold what the person sees.
+const EXPLICIT_FLUSH_MS = 1500;
+function saveExplicitly(trusted) {
+  const flushed = flushUnsaved({ deadline: Date.now() + EXPLICIT_FLUSH_MS, timeoutMs: EXPLICIT_FLUSH_MS }).catch(() => null);
+  const waited = new Promise((resolve) => setTimeout(resolve, EXPLICIT_FLUSH_MS));
+  return Promise.race([flushed, waited]).then(() => {
+    if (trusted) markExplicitSave();
+    return savePage();
   });
 }
 
@@ -2539,8 +2550,7 @@ export function initHyperclaySaveButton() {
   document.addEventListener("click", event => {
     if (event.target.closest("[trigger-save]")) {
       // el.click() is isTrusted:false, so this cannot be faked from script.
-      if (event.isTrusted) markExplicitSave();
-      savePage();
+      saveExplicitly(event.isTrusted);
     }
   });
 }

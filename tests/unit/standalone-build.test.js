@@ -124,7 +124,7 @@ test("carries the core, every plugin and every satellite", () => {
   // (2026-12-16, 9,790,298 measured locally with lane B's work), then to 10.05 MB for the RE2
   // matcher behind REGEXMATCH, REGEXEXTRACT and REGEXREPLACE, about 240 KB as this build prints
   // its minified code (2026-12-16, 10,041,254 measured locally against 9,791,974 before).
-  expect(bundle.length).toBeLessThan(10_070_016);
+  expect(bundle.length).toBeLessThan(10_071_040);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

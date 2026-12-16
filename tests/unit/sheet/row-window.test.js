@@ -373,3 +373,45 @@ describe("the row window against a laid out table", () => {
     win.dispose();
   });
 });
+
+// Bug: a reader saw about three screens of empty grid under each tab, once new tabs started at 120
+// rows: the reader's window counted every empty row. It now ends where a print does.
+describe("a reader's window", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  function sparse(filled, total = 150) {
+    const bodies = [];
+    for (let g = 0; g < total / 50; g++) {
+      let rows = "";
+      for (let i = g * 50; i < (g + 1) * 50; i++) rows += `<tr data-id="r${i}"><td>${i < filled ? i + 1 : ""}</td><td></td></tr>`;
+      bodies.push(`<tbody>${rows}</tbody>`);
+    }
+    document.body.innerHTML = `<main sap plugins="grid"><div items="sheets" sheet-workbook><section item data-id="s1" data-pos="V"><h2 bind="name">Budget</h2><table grid><colgroup><col style="width:180px"><col></colgroup>${bodies.join("")}</table></section></div></main>`;
+    return document.querySelector("table");
+  }
+
+  test("ends at the last row and column that hold something, with nothing below", () => {
+    const table = sparse(12);
+    const sheet = fakeSheet();
+    const win = createRowWindow(table, { sheet, adopt: () => {}, drop: () => {}, schedule: sync, trim: true });
+    expect(sheet.text).toContain('@media screen{section[data-id="s1"]>table[grid]>tbody:nth-of-type(n+2){display:none}section[data-id="s1"]>table[grid]>tbody:nth-of-type(1)>tr:nth-child(n+13){display:none}');
+    expect(sheet.text).toContain("margin-bottom:0px");
+    expect(sheet.text).toContain('section[data-id="s1"]>table[grid]>colgroup>col:nth-child(n+2)');
+
+    table.querySelector('tr[data-id="r79"] td').textContent = "late";
+    win.follow({ cells: [{ row: "r79", col: "c1" }], rows: { added: [], removed: [], changed: [] }, structure: false });
+    expect(sheet.text).toContain("tbody:nth-of-type(2)>tr:nth-child(n+31){display:none}");
+    win.dispose();
+  });
+
+  test("an editor's window keeps every row", () => {
+    const table = sparse(12);
+    const sheet = fakeSheet();
+    const win = createRowWindow(table, { sheet, adopt: () => {}, drop: () => {}, schedule: sync });
+    expect(sheet.text).not.toContain("tr:nth-child(n+13)");
+    expect(sheet.text).not.toContain("margin-bottom:0px");
+    win.dispose();
+  });
+});

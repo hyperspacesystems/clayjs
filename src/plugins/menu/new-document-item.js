@@ -163,6 +163,7 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
     if (typeof snapshot.workbook === "string") {
       const wb = document.querySelector("[sheet-workbook]");
       if (wb) wb.innerHTML = snapshot.workbook;
+      workbookReplaced();
     }
     if (snapshot.blockeditor) {
       const article = document.querySelector("article[data-blockeditor]");
@@ -186,6 +187,13 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
   // so the undo engine drops their buffered records too and the switch itself is no step.
   function forgetHistory() {
     try { window.clay?.undo?.clear?.(); } catch {}
+  }
+
+  // A sheet's workbook was written over from outside its engine, as another draft tab's write is:
+  // the sheet builds its tabs again from the new markup, so "+" and undo act on the tabs shown.
+  function workbookReplaced() {
+    if (!document.querySelector("[sheet-workbook]")) return;
+    document.dispatchEvent(new CustomEvent("clay:drafts-region-external", { detail: { selector: "[sheet-workbook]" } }));
   }
 
   // Keep the untouched starter example in memory on load so a reload with no edits leaves
@@ -235,8 +243,9 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
         applyData(document, blankData(rules, starting), rules);
       }
     }
-    forgetHistory();
     document.dispatchEvent(new CustomEvent("clay:newdocument", { detail: { document, live: true } }));
+    workbookReplaced();
+    forgetHistory();
     try { window.Sap?.refresh?.(); } catch {}
     try { window.clay?.visitorDrafts?.saveNow?.(); } catch {}
     syncPreviousItem();

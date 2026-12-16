@@ -89,7 +89,7 @@ export function printCut(table) {
 // The print rules for a cut: every group up to the last row shows (the window's own hiding is
 // screen only), the rows and columns past the cut are hidden, and the table is as wide as the
 // columns it keeps.
-export function printRules(scope, geometry, { row, col }) {
+export function printRules(scope, geometry, { row, col }, media = "print") {
   const parts = [];
   if (row === -1) {
     parts.push(`${scope}>tbody{display:none}`);
@@ -104,7 +104,7 @@ export function printRules(scope, geometry, { row, col }) {
   for (let c = 0; c < keep; c++) width += geometry.colWidth(c);
   parts.push(`${scope}>colgroup>col:nth-child(n+${keep + 1}),${scope}>*>tr>:nth-child(n+${keep + 1}){display:none}`);
   parts.push(`${scope}{width:${width}px}`);
-  return `@media print{${parts.join("")}}`;
+  return `@media ${media}{${parts.join("")}}`;
 }
 
 // A tab's table is named by its section's id (sapjs counts a table as a tab only when its
@@ -143,6 +143,7 @@ export function createRowWindow(table, {
   drop = dropSheet,
   schedule = (fn) => requestAnimationFrame(fn),
   overscan = 1,
+  trim = false,
 } = {}) {
   const scope = scopeOf(table);
   const scroller = scrollerOf(table);
@@ -167,6 +168,24 @@ export function createRowWindow(table, {
   let appliedText = "";
   // While the browser prints, the cut's rules ride after the screen rules.
   let printText = "";
+  // A reader's window (`trim`) ends where a print does, at the last row and column that hold
+  // something: the empty rows and columns a new tab starts with are room to type, not reading.
+  let cut = null;
+  const cutOf = () => (cut ??= printCut(table));
+  function groupHeights() {
+    const heights = geometry.groupHeights();
+    if (!trim) return heights;
+    const { row } = cutOf();
+    if (row === -1) return heights.map(() => 0);
+    const g = geometry.groupOfRow(row);
+    const [start] = geometry.groupRows(g);
+    return heights.map((height, i) => {
+      if (i !== g) return i < g ? height : 0;
+      let kept = 0;
+      for (let r = start; r <= row; r++) kept += geometry.rowHeight(r);
+      return kept;
+    });
+  }
   let printing = false;
   // The window a refresh forgot, until the next frame places it again.
   let placed = null;
@@ -300,7 +319,8 @@ export function createRowWindow(table, {
   function paint(next, moved) {
     const extra = readPane() + readLines(next) + [...looks.values()].join("");
     if (!moved && extra === appliedExtra) return;
-    appliedText = ruleText(next, scope, geometry.width, [...filteredRows(table)], hiddenCols) + rotatedRules(scope) + extra;
+    appliedText = ruleText(next, scope, geometry.width, [...filteredRows(table)], hiddenCols) + rotatedRules(scope) + extra +
+      (trim ? printRules(scope, geometry, cutOf(), "screen") : "");
     sheet.replaceSync(appliedText + printText);
     appliedBefore = next.before;
     appliedExtra = extra;
@@ -311,7 +331,7 @@ export function createRowWindow(table, {
     if (disposed) return;
     const v = view();
     const top = v.top - bodyTop(v);
-    const next = windowFor({ scrollTop: top, viewport: v.height, heights: geometry.groupHeights(), overscan });
+    const next = windowFor({ scrollTop: top, viewport: v.height, heights: groupHeights(), overscan });
     const moved = !current || next.first !== current.first || next.last !== current.last ||
       next.before !== current.before || next.after !== current.after;
     const regrouped = !current || next.first !== current.first || next.last !== current.last;
@@ -346,6 +366,7 @@ export function createRowWindow(table, {
   // Rows added, removed or moved, or new groups: read the table again, keeping every
   // height measured so far.
   function refresh() {
+    cut = null;
     geometry = createGeometry(table, { measured });
     colCount = table.querySelectorAll(":scope > colgroup > col").length;
     hiddenCols = hiddenColsOf(table);
@@ -374,7 +395,14 @@ export function createRowWindow(table, {
       done.delete(geometry.groupOfRow(i));
       looked.delete(geometry.groupOfRow(i));
     }
-    if (ids.size > 0) queue();
+    if (ids.size === 0) return;
+    // A cell that fills or empties can move a reader's cut, so the window is placed again.
+    if (trim) {
+      cut = null;
+      placed = current ?? placed;
+      current = null;
+    }
+    queue();
   }
 
   const onScroll = () => queue();

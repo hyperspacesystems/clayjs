@@ -289,6 +289,32 @@ test("the + button makes a tab of 120 rows by 26 columns, room to type around", 
   ui.dispose();
 });
 
+// Bug: after a visitor's "New spreadsheet", "+" failed with "insertSheet is not an action kind":
+// the reset wrote a new workbook and the sheet kept the tabs it had built before.
+test("after a visitor's New spreadsheet, the + button adds a tab to the new workbook", async () => {
+  const { ui } = await start();
+  document.head.insertAdjacentHTML("beforeend", '<script type="application/json" clay-new-document="spreadsheet">{}</script>');
+  document.addEventListener("clay:newdocument", (event) => {
+    event.detail.document.querySelector("[sheet-workbook]").innerHTML =
+      '<section item data-id="s1" data-pos="V"><h2 bind="name">Sheet 1</h2><table grid><colgroup><col data-id="c1" data-pos="V"></colgroup><tbody><tr data-id="r1" data-pos="V"></tr></tbody></table></section><script type="application/json" sheet-commit>{"rev":1}</script>';
+  }, { once: true });
+  const { addVisitorNewDocumentItem } = await import("../../../src/plugins/menu/new-document-item.js");
+  const items = new Map();
+  addVisitorNewDocumentItem({ addItem: (item) => items.set(item.id, item), removeItem: () => {}, note: () => {} });
+  items.get("clay.new").run();
+  await turn();
+  const errors = jest.spyOn(console, "error").mockImplementation(() => {});
+  const root = document.querySelector("[sheet-workbook]");
+  expect([...root.querySelectorAll(":scope > section")].map((s) => s.getAttribute("data-id"))).toEqual(["s1"]);
+  ui.of(root).chrome.bottomShadow.querySelector('[data-command="add-tab"]').click();
+  await turn();
+  expect(root.querySelectorAll(":scope > section").length).toBe(2);
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
+  window.localStorage.clear();
+  ui.dispose();
+});
+
 // Bug: restart() after a merge replaced the shown tab's table reset selection to A1 or stayed subscribed only to the dead Grid.
 test("restart() after a merge that replaced the shown tab's table keeps the selection by id and subscribes to the new Grid", async () => {
   const { Sap, book, ui, inst } = await start();
@@ -2811,6 +2837,23 @@ test("link chip opens only http, https and mailto URLs or HYPERLINK string liter
 
   ui.dispose();
 });
+
+// Bug: the chip sat at the active cell's left edge, so for a link cell near the right of the window
+// its Open button was past the edge of the screen.
+test("the link chip stays inside the scroll box for a link cell near its right edge", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const scroller = document.getElementById("scroller");
+  // The active cell starts near the scroll box's right edge: the box ends 100 px in, and the chip is 200 px wide.
+  scroller.getBoundingClientRect = () => ({ left: -500, top: 0, right: 100, bottom: 400, width: 600, height: 400 });
+  const chip = inst.overlays.shadow.querySelector("[data-sheet-link-chip]");
+  Object.defineProperty(chip, "offsetWidth", { configurable: true, get: () => 200 });
+  Sap.grid(tableOf("s1")).set("A1", "https://example.com/");
+  await frame();
+  expect(chip.hidden).toBe(false);
+  expect(parseFloat(chip.style.left) + 200).toBeLessThanOrEqual(100 - 8 - inst.overlays.root.getBoundingClientRect().left);
+  ui.dispose();
+});
+
 
 // Bug: one failed lazy import() left the cached promise rejected for the life of the page, so the tool stayed dead forever.
 test("lazyModule resets its cache on a failed load, reports the failure once, and succeeds on the next try", async () => {

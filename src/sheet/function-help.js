@@ -310,7 +310,8 @@ export function createFunctionHelp({
     const separator = `${getRegion()?.separator ?? ","} `;
     sigRow.textContent = "";
     sigRow.append(bevelText("span", ["font:inherit", `color:${TOKENS.ink}`, "font-weight:600"], `${name}(`, { theme, role: null }));
-    entry.args.forEach((arg, idx) => {
+    entry.args.forEach((rawArg, idx) => {
+      const arg = rawArg.replaceAll(", ", separator);
       if (idx > 0) {
         sigRow.append(bevelText("span", ["font:inherit", `color:${TOKENS.muted}`], separator, { theme, role: null }));
       }
