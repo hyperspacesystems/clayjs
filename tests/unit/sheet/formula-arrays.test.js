@@ -119,7 +119,7 @@ test("the error card says why an array is blocked, says how many cells its fix c
   await turn();
   await turn();
   const bar = notice()?.parentElement;
-  expect(bar?.textContent).toContain("The results need cells that already hold something, such as B1.");
+  expect(bar?.textContent).toContain("Cells the results need already hold something, such as B1.");
   expect(notice().textContent).toBe("Clear 2 cells");
 
   notice().click();
@@ -139,7 +139,7 @@ test("the error card offers no fix when only another array's results are in the 
   await turn();
   await turn();
   const action = inst.chrome.topShadow.querySelector("[data-sheet-notice-action]");
-  expect(action.parentElement.textContent).toContain("The results need cells another formula's results already fill, such as B2.");
+  expect(action.parentElement.textContent).toContain("Another formula already fills cells the results need, such as B2.");
   expect(action.style.display).toBe("none");
   ui.dispose();
 });
@@ -216,6 +216,6 @@ test("a paste from Google Sheets keeps its formulas, and one with an unknown fun
   const columns = '<google-sheets-html-origin><table><tbody><tr><td data-sheets-formula="=SUM(C[1]:C[1])">0</td><td data-sheets-formula="=SUM(R[1]C:R[2])">7</td></tr></tbody></table>';
   textarea.dispatchEvent(clipEvent("paste", { "text/html": columns, "text/plain": "0\t7" }));
   expect([grid.cell("A1").content?.f, grid.cell("B1").content]).toEqual(["=SUM(B:B)", 7]);
-  expect(inst.chrome.topShadow.querySelector("[data-sheet-notice]").textContent).toContain("1 pasted formula could not be read, so its value was pasted instead.");
+  expect(inst.chrome.topShadow.querySelector("[data-sheet-notice]").textContent).toContain("Sheet could not read 1 formula and pasted its value instead.");
   ui.dispose();
 });

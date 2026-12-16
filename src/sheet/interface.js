@@ -2209,7 +2209,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const unread = !valuesOnly && !transpose && parsed?.kind === "foreign" ? parsed.unread ?? 0 : 0;
     const notices = [
       unknown === 0 ? "" : unknown === 1 ? "1 pasted formula uses a function Sheet does not have, so it shows #NAME?." : `${unknown} pasted formulas use functions Sheet does not have, so they show #NAME?.`,
-      unread === 0 ? "" : unread === 1 ? "1 pasted formula could not be read, so its value was pasted instead." : `${unread} pasted formulas could not be read, so their values were pasted instead.`,
+      unread === 0 ? "" : unread === 1 ? "Sheet could not read 1 formula and pasted its value instead." : `Sheet could not read ${unread} formulas and pasted their values instead.`,
     ].filter(Boolean);
     if (notices.length > 0) chrome.showNotice(notices.join(" "));
     return true;
