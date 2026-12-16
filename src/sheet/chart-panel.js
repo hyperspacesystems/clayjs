@@ -1,5 +1,6 @@
 import { a1, colName, tabTable } from "./commit.js";
-import { isKey, keyBetween } from "./format-commands.js";
+import { colorMenuItems, createMenu, isKey, keyBetween, normalHex, openCustomColorDialog, recentColors, rememberColor } from "./format-commands.js";
+import { CHART_COLOURS } from "./charts.js";
 import { axisSpan, selectionArea, selectionBox } from "./selection.js";
 import { set } from "../lib/hostile-css.js";
 import {
@@ -22,6 +23,19 @@ export const CHART_TYPES = [
 ];
 
 const STACKABLE = new Set(["column", "bar", "area"]);
+const LEGEND_LABELS = { top: "Top", bottom: "Bottom", left: "Left", right: "Right", none: "None" };
+
+// A select with Bevel's chevron inset 10px from its right edge instead of the browser's arrow.
+const SELECT_RULES = [
+  "appearance:none",
+  "-webkit-appearance:none",
+  "padding-right:28px",
+  "cursor:pointer",
+  `background-image:linear-gradient(45deg, transparent 50%, ${TOKENS.muted} 50%), linear-gradient(135deg, ${TOKENS.muted} 50%, transparent 50%)`,
+  "background-position:calc(100% - 15px) 50%, calc(100% - 10px) 50%",
+  "background-size:5px 5px, 5px 5px",
+  "background-repeat:no-repeat",
+];
 const DATA_RANGE_NOTICE = "Enter a data range, like A1:C10.";
 const MAX_BOX_COL = 16383;
 const MAX_BOX_ROW = 9999998;
@@ -39,6 +53,15 @@ const PANEL_CSS = [
   "overscroll-behavior:contain",
   "z-index:2147483000",
 ];
+
+// A title as the rule keeps it: no carriage return or NUL, trimmed, at most 255 characters,
+// and no half of a surrogate pair left at the cut.
+const cleanText = (raw) =>
+  String(raw ?? "")
+    .replace(/[\r\0]/g, "")
+    .trim()
+    .slice(0, MAX_TITLE_LENGTH)
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
 
 function mintRuleId(rules, newId) {
   const taken = new Set(rules.map((r) => r.id));
@@ -128,6 +151,12 @@ function trapTab(panel, doc, event) {
   const idx = nodes.indexOf(active);
   const next = idx === -1 ? 0 : (idx + (event.shiftKey ? -1 : 1) + nodes.length) % nodes.length;
   nodes[next].focus();
+}
+
+function fieldOf(theme, labelText, control) {
+  const field = bevelBox("label", ["display:flex", "flex-direction:column", "gap:4px"], { theme });
+  field.append(bevelText("span", [`font:500 11.5px/1.3 ${FONT_SANS}`, `color:${TOKENS.muted}`], labelText, { theme, role: "mutedText" }), control);
+  return field;
 }
 
 function makeSwitchRow(doc, theme, labelText, attr, initial) {
@@ -234,7 +263,7 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
   typeField.append(
     bevelText("span", [`font:500 11.5px/1.3 ${FONT_SANS}`, `color:${TOKENS.muted}`], "Chart type", { theme, role: "mutedText" }),
   );
-  const typeSelect = bevelInput("select", { theme, rules: ["appearance:auto", "cursor:pointer"] });
+  const typeSelect = bevelInput("select", { theme, rules: SELECT_RULES });
   typeSelect.setAttribute("aria-label", "Chart type");
   typeSelect.setAttribute("data-chart-type", "");
   for (const entry of CHART_TYPES) {
@@ -272,11 +301,100 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
   const stacked = makeSwitchRow(doc, theme, "Stacked", "data-chart-stacked", Boolean(existing.stacked));
   const seriesRows = makeSwitchRow(doc, theme, "Series in rows", "data-chart-series-rows", existing.series === "rows");
 
+  // Chart options: axis titles (a pie has no axes), data labels, the legend's place and the
+  // series colors, each written only when it differs from the default.
+  const titleInputOf = (label, attr, value) => {
+    const input = bevelInput("input", { theme });
+    input.setAttribute("aria-label", label);
+    input.setAttribute(attr, "");
+    input.maxLength = MAX_TITLE_LENGTH;
+    input.value = value ?? "";
+    return input;
+  };
+  const xTitleInput = titleInputOf("Horizontal axis title", "data-chart-x-title", existing["x-title"]);
+  const yTitleInput = titleInputOf("Vertical axis title", "data-chart-y-title", existing["y-title"]);
+  const xTitleField = fieldOf(theme, "Horizontal axis title", xTitleInput);
+  const yTitleField = fieldOf(theme, "Vertical axis title", yTitleInput);
+  const labels = makeSwitchRow(doc, theme, "Data labels", "data-chart-labels", Boolean(existing.labels));
+  const vocab = win.Sap?.grid?.vocabulary ?? {};
+  const legendSelect = bevelInput("select", { theme, rules: SELECT_RULES });
+  legendSelect.setAttribute("aria-label", "Legend");
+  legendSelect.setAttribute("data-chart-legend", "");
+  for (const [value, label] of [["", "Automatic"], ...(vocab.legendPlaces ?? []).map((place) => [place, LEGEND_LABELS[place] ?? place])]) {
+    const opt = doc.createElement("option");
+    opt.value = value;
+    opt.textContent = label;
+    legendSelect.append(opt);
+  }
+  legendSelect.value = existing.legend ?? "";
+  const legendField = fieldOf(theme, "Legend", legendSelect);
+
+  const maxColors = vocab.maxSeriesColors ?? 12;
+  const colors = String(existing.colors ?? "").split(",").filter((hex) => normalHex(hex) === hex);
+  // A pie whose last slice would share the first slice's color draws it in the second's; the
+  // panel shows the same default.
+  let sliceCount = 0;
+  const colorAt = (i) => colors[i] ?? CHART_COLOURS[(sliceCount > 1 && i === sliceCount - 1 && !(i % 8) ? 1 : i) % CHART_COLOURS.length];
+  const colorsField = bevelBox("div", ["display:flex", "flex-direction:column", "gap:2px"], { theme });
+  colorsField.setAttribute("data-chart-colors", "");
+  const colorsList = bevelBox("div", ["display:flex", "flex-direction:column", "gap:2px"], { theme });
+  colorsField.append(bevelText("span", [`font:500 11.5px/1.3 ${FONT_SANS}`, `color:${TOKENS.muted}`], "Series colors", { theme, role: "mutedText" }), colorsList);
+  const colorMenu = createMenu({ container: panel, theme });
+  // A color set past the colors before it fills them with the palette's, so those keep their
+  // look; colors equal to the palette's at the end are left out.
+  function setColor(i, hex) {
+    while (colors.length <= i) colors.push(colorAt(colors.length));
+    colors[i] = hex ?? CHART_COLOURS[i % CHART_COLOURS.length];
+    while (colors.length > 0 && colors.at(-1) === CHART_COLOURS[(colors.length - 1) % CHART_COLOURS.length]) colors.pop();
+    renderColors();
+  }
+  function pickColor(i, btn) {
+    const pick = (hex) => {
+      if (hex) rememberColor(win, hex);
+      setColor(i, normalHex(hex));
+    };
+    colorMenu.open({
+      anchor: btn,
+      label: "Series color",
+      items: colorMenuItems({
+        current: colorAt(i),
+        recent: recentColors(win),
+        onPick: pick,
+        onCustom: () =>
+          openCustomColorDialog({ doc, theme, container: panel, title: "Custom series color", initial: colorAt(i), getReturnFocus: () => btn, onConfirm: pick, onCancel: () => {} }),
+      }),
+    });
+  }
+  // One row per series the chart draws (a pie's slices), at most the codec's twelve.
+  function renderColors() {
+    const kind = typeSelect.value;
+    const names = ctx.chartSeries?.(table, { ...existing, type: kind, source: sourceInput.value.trim(), series: seriesRows.input.checked ? "rows" : undefined }) ?? [];
+    const count = Math.min(maxColors, Math.max(names.length, colors.length, 1));
+    sliceCount = kind === "pie" ? names.length : 0;
+    colorsList.textContent = "";
+    for (let i = 0; i < count; i++) {
+      const btn = bevelButton("", { small: true, variant: "quiet", theme, extra: ["justify-content:flex-start", "gap:8px", "padding:0 6px"], onClick: () => pickColor(i, btn) });
+      const chip = bevelBox("span", ["display:inline-block", "width:14px", "height:14px", "flex:none", `background:${colorAt(i)}`, `border:1px solid ${TOKENS["line-3"]}`], { theme });
+      chip.setAttribute("data-chart-color", colorAt(i));
+      btn.firstChild.textContent = "";
+      const name = names[i] || `${kind === "pie" ? "Slice" : "Series"} ${i + 1}`;
+      btn.firstChild.append(chip, bevelText("span", ["font:inherit", "color:inherit"], name, { theme, role: null }));
+      btn.setAttribute("aria-label", `Color of ${name}`);
+      btn.setAttribute("aria-haspopup", "menu");
+      colorsList.append(btn);
+    }
+  }
+
   const syncType = () => {
     setShown(stacked.row, STACKABLE.has(typeSelect.value), "inline-flex");
+    const axes = typeSelect.value !== "pie";
+    setShown(xTitleField, axes, "flex");
+    setShown(yTitleField, axes, "flex");
+    renderColors();
   };
   typeSelect.addEventListener("change", syncType);
-  syncType();
+  sourceInput.addEventListener("change", renderColors);
+  seriesRows.input.addEventListener("change", renderColors);
 
   const footer = bevelBox("div", ["display:flex", "align-items:center", "justify-content:flex-end", "gap:6px", "flex-wrap:wrap"], {
     theme,
@@ -295,8 +413,9 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
   doneBtn.setAttribute("data-chart-done", "");
   footer.append(removeBtn, cancelBtn, doneBtn);
 
-  panel.append(heading, typeField, sourceField, titleField, stacked.row, seriesRows.row, footer);
+  panel.append(heading, typeField, sourceField, titleField, stacked.row, seriesRows.row, xTitleField, yTitleField, labels.row, legendField, colorsField, footer);
   ctx.chrome.topRoot.append(panel);
+  syncType();
 
   let closed = false;
 
@@ -306,6 +425,7 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
     doc.removeEventListener("mousedown", onOutside, true);
     doc.removeEventListener("pointerdown", onOutside, true);
     doc.removeEventListener("keydown", onKey, true);
+    colorMenu.close();
     panel.remove();
     if (restoreFocus) ctx.editor?.textarea?.focus?.();
   }
@@ -336,22 +456,22 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
     }
     const latest = g.rules().find((r) => r.kind === "chart" && r.id === id) ?? existing;
     const type = CHART_TYPES.some((t) => t.value === typeSelect.value) ? typeSelect.value : "column";
-    const cleanTitle = titleInput.value
-      .replace(/[\r\0]/g, "")
-      .trim()
-      .slice(0, MAX_TITLE_LENGTH)
-      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
-    const nextRule = {
-      id: latest.id,
-      pos: latest.pos,
-      kind: "chart",
-      range: latest.range,
-      source,
-      type,
+    const cleanTitle = cleanText(titleInput.value);
+    // The rule as it stands, so an attribute this panel does not show is kept; then each one it
+    // shows, set or left out.
+    const nextRule = { ...latest, kind: "chart", source, type };
+    const put = (key, value) => {
+      if (value) nextRule[key] = value;
+      else delete nextRule[key];
     };
-    if (cleanTitle) nextRule.title = cleanTitle;
-    if (STACKABLE.has(type) && stacked.input.checked) nextRule.stacked = true;
-    if (seriesRows.input.checked) nextRule.series = "rows";
+    put("title", cleanTitle);
+    put("stacked", STACKABLE.has(type) && stacked.input.checked);
+    put("series", seriesRows.input.checked && "rows");
+    put("x-title", type !== "pie" && cleanText(xTitleInput.value));
+    put("y-title", type !== "pie" && cleanText(yTitleInput.value));
+    put("labels", labels.input.checked);
+    put("legend", legendSelect.value);
+    put("colors", colors.join(","));
 
     if (!ctx.writeGrid(() => g.setRules({ set: [nextRule] }))) return;
     ctx.refreshStatus();

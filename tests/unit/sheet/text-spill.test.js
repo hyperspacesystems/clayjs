@@ -99,6 +99,11 @@ describe("reading a row from the DOM", () => {
     expect(cells[3].filled).toBe(true);
     expect(cells[4]).toMatchObject({ align: "right", over: 50 });
   });
+  // Fails if a rotated cell may spill: its text runs down the cell, and a spill would draw it sideways over its neighbors.
+  test("a rotated text cell never spills, whichever of the three presets it has", () => {
+    const cells = read(row('<td style="writing-mode:sideways-lr">up and away</td><td style="writing-mode:vertical-rl">down</td><td style="writing-mode:vertical-rl;text-orientation:upright">stacked</td><td style="font-size:14pt">plain</td>', { 0: 50, 1: 50, 2: 50, 3: 50 }), [100, 100, 100, 100, 100]);
+    expect(cells.map((c) => c.spills)).toEqual([false, false, false, true, false]);
+  });
   test("a web address and a HYPERLINK formula are links, and rowLook writes their rule", () => {
     const tr = row('<td>www.example.com</td><td f="=HYPERLINK(&quot;https://example.com&quot;,&quot;Docs&quot;)">Docs</td><td n>5</td>');
     const cells = readRow(tr[0], [100, 100, 100]);

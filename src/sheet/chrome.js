@@ -55,6 +55,10 @@ const GROUPS = [
     ["decimals-less", "Fewer decimal places", null, ".0", false, ["padding:0 8px", "font-size:11px"], true],
     ["decimals-more", "More decimal places", null, ".00", false, ["padding:0 8px", "font-size:11px"], true],
   ]],
+  ["font", false, [
+    ["font-family", "Font", null, "Default", true, ["justify-content:space-between"]],
+    ["font-size", "Font size", null, "10", true, ["justify-content:space-between"], true],
+  ]],
   ["text", false, [
     ["bold", "Bold", "bold"],
     ["italic", "Italic", "italic"],
@@ -63,8 +67,9 @@ const GROUPS = [
     ["fill-color", "Fill color", "fill"],
     ["borders", "Borders", "grid", null, true],
     ["merge", "Merge cells", null, "Merge"],
-    ["align", "Horizontal align", null, "Align", true],
+    ["align", "Align", null, "Align", true],
     ["wrap", "Text wrapping", "wrap", "Wrap"],
+    ["rotate", "Text rotation", null, "Rotate", true],
   ]],
   ["data", false, [
     ["filter", "Filter", "filter", "Filter"],
@@ -96,6 +101,8 @@ const MORE_ONLY = new Set(["dropdown", "conditional-format"]);
 const ALWAYS_IN_MORE = new Set(["chart"]);
 const COMPACT_MORE_GROUPS = new Set(["data"]);
 const PHONE_LABELS = { "number-format": "$%" };
+// A label that changes with the active cell keeps its button from jumping as the cell changes.
+const MIN_WIDTHS = { "number-format": "88px", "font-family": "96px", "font-size": "44px" };
 const QUICK_KEYS = ["=", "(", ")", ":", "+", "$"];
 const PHONE_ICON_ONLY = new Set(["filter"]);
 
@@ -165,6 +172,7 @@ export function createChrome({
   onSelectTab,
   onTabMenu,
   onMoveTab,
+  onHiddenTabs,
   onRenameTab,
   onRenameTabStart,
   onGoTo,
@@ -533,7 +541,19 @@ export function createChrome({
   buttons.set("add-tab", addTabBtn);
 
   const tabsHolder = bevelBox("div", ["position:relative", "display:inline-flex", "align-items:center", "gap:2px", "flex:0 0 auto"], { theme });
-  tabStrip.append(addTabBtn, tabsHolder);
+  // Shown only while some tab is hidden; it lists them, each with Show.
+  const hiddenTabsBtn = bevelButton("", {
+    small: true,
+    variant: "quiet",
+    onClick: () => onHiddenTabs?.(hiddenTabsBtn, currentHidden),
+    theme,
+    extra: ["flex:0 0 auto", "height:28px", "padding:0 8px", "font-size:12px", "white-space:nowrap"],
+  });
+  hiddenTabsBtn.setAttribute("aria-haspopup", "menu");
+  hiddenTabsBtn.setAttribute("data-hidden-tabs", "");
+  hiddenTabsBtn.addEventListener("mousedown", (e) => e.preventDefault());
+  setShown(hiddenTabsBtn, false, "inline-flex");
+  tabStrip.append(addTabBtn, tabsHolder, hiddenTabsBtn);
   const tabDropMark = bevelBox("div", ["position:absolute", "top:2px", "bottom:2px", "width:2px", "pointer-events:none", `background:${TOKENS.brass}`], { theme });
   tabDropMark.setAttribute("data-tab-drop", "");
   tabDropMark.setAttribute("aria-hidden", "true");
@@ -627,7 +647,7 @@ export function createChrome({
       setShown(meta.btn, shownIn(id), "inline-flex");
       const order = phone && PHONE_ORDER.includes(id) ? String(PHONE_ORDER.indexOf(id)) : "0";
       // A finger needs 44 px across as well as down; six tools fit 320 px with Filter as an icon.
-      const minWidth = phone ? "44px" : id === "number-format" ? "88px" : "0";
+      const minWidth = phone ? "44px" : (MIN_WIDTHS[id] ?? "0");
       pinStyle(meta.btn, { order, "min-width": minWidth });
       if (meta.textEl && PHONE_ICON_ONLY.has(id)) setShown(meta.textEl, !phone, "inline");
     }
@@ -639,6 +659,7 @@ export function createChrome({
     setShown(moreBtn, [...buttonMeta.keys()].some(inMore), "inline-flex");
     pinStyle(moreBtn, { order: phone ? "99" : "0", "min-width": phone ? "44px" : "0" });
     pinStyle(addTabBtn, { width: phone ? "44px" : "28px", "min-width": phone ? "44px" : "28px" });
+    pinStyle(hiddenTabsBtn, { "min-width": phone ? "44px" : "0" });
     paintMore();
     for (const id of Object.keys(PHONE_LABELS)) paintButtonText(id);
     paintFormulaBar();
@@ -736,6 +757,7 @@ export function createChrome({
 
   let lastTabsKey = "";
   let currentTabs = [];
+  let currentHidden = [];
   let currentActiveId = "";
   let renaming = null;
 
@@ -743,7 +765,7 @@ export function createChrome({
     if (!renaming) return;
     renaming = null;
     lastTabsKey = "";
-    renderTabs(currentTabs, currentActiveId);
+    renderTabs(currentTabs, currentActiveId, currentHidden);
   }
 
   function mountTabRename(tabId, buildInput) {
@@ -873,11 +895,16 @@ export function createChrome({
     if (!tabBtnOf(e)?.contains(e.relatedTarget)) clearLongPress();
   });
 
-  function renderTabs(tabs, activeId) {
+  // `tabs` are the tabs the strip shows; `hidden` the hidden ones the Hidden tabs menu lists.
+  function renderTabs(tabs, activeId, hidden = []) {
     currentTabs = tabs;
     currentActiveId = activeId;
-    const key = `${activeId}\u0000${tabs.map((t) => `${t.id}:${t.name}`).join("\u0000")}`;
+    currentHidden = hidden;
+    const key = `${activeId}\u0000${tabs.map((t) => `${t.id}:${t.name}:${t.color ?? ""}`).join("\u0000")}\u0001${hidden.map((t) => `${t.id}:${t.name}`).join("\u0000")}`;
     if (key === lastTabsKey) return;
+    hiddenTabsBtn.firstChild.textContent = `${hidden.length} hidden`;
+    hiddenTabsBtn.setAttribute("aria-label", hidden.length === 1 ? "1 hidden tab" : `${hidden.length} hidden tabs`);
+    setShown(hiddenTabsBtn, hidden.length > 0, "inline-flex");
     renaming = null;
     lastTabsKey = key;
     tabsHolder.textContent = "";
@@ -891,6 +918,7 @@ export function createChrome({
         theme,
         parts: ["sheet.tab"],
         extra: [
+          "position:relative",
           "height:28px",
           "padding:0 12px",
           "font-size:12px",
@@ -900,6 +928,13 @@ export function createChrome({
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", selected ? "true" : "false");
       btn.setAttribute("data-tab-id", tab.id);
+      // The tab's color is a bar along its bottom edge, as in Google Sheets.
+      if (tab.color) {
+        const bar = bevelBox("span", ["position:absolute", "left:6px", "right:6px", "bottom:2px", "height:3px", "pointer-events:none", `background:${tab.color}`], { theme });
+        bar.setAttribute("aria-hidden", "true");
+        bar.setAttribute("data-tab-color", tab.color);
+        btn.append(bar);
+      }
       tabsHolder.append(btn);
     }
   }

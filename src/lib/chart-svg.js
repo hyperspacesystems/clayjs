@@ -10,7 +10,6 @@ const stepK = (minPx, step) => Math.max(1, Math.ceil(minPx / Math.max(step, 1e-4
 const clean = (v) => String(v ?? "").replace(/[\r\0]/g, "").replace(LONE, "");
 const flat = (v) => clean(v).replace(/[\t\n]+/g, " ");
 const esc = (v) => clean(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\u00A0/g, "&nbsp;");
-const colOf = (i) => CHART_COLOURS[i % 8];
 const escAttr = (v) => {
   let s = flat(v).replace(/[<>\\]/g, "");
   while (/\/\*|url\s*\(/i.test(s)) s = s.replace(/\/\*/g, "").replace(/url\s*\(/gi, "url ");
@@ -55,17 +54,21 @@ function buildDesc(type, series, cats, xs) {
   return total ? { total, text: `${groups.join("; ")}${total > shown ? `, and ${total - shown} more` : ""}` } : { total: 0, text: "No numbers to chart" };
 }
 
-function legend(items, W, H, x, y, w, h) {
-  const rW = clamp(Math.round(W * 0.28), 96, 156), right = W >= 360 && W / H >= 1.35 && w - rW - 12 >= 120;
-  if (!items.length || W < 200 || h < (right ? 90 : 112)) return { area: { x, y, w, h }, nodes: "" };
+// `place` is the rule's legend: top, bottom, left, right or none; with none given, a wide chart
+// puts it on the right and any other below.
+function legend(items, W, H, x, y, w, h, place = null) {
+  const rW = clamp(Math.round(W * 0.28), 96, 156), right = place ? place === "left" || place === "right" : W >= 360 && W / H >= 1.35 && w - rW - 12 >= 120;
+  if (place === "none" || !items.length || W < 200 || h < (right ? 90 : 112)) return { area: { x, y, w, h }, nodes: "" };
+  const left = place === "left", top = place === "top";
   const legW = right ? rW : w, cols = right ? 1 : clamp(Math.floor(w / 92), 1, items.length), rows = right ? clamp(Math.floor(h / 18), 1, items.length) : Math.min(2, Math.ceil(items.length / cols));
-  const cap = items.length > cols * rows, n = cap ? Math.max(1, cols * rows - 1) : items.length, lx = right ? x + w - legW : x, ly = right ? y : y + h - rows * 18, cw = legW / cols, out = ["<g>"];
+  const cap = items.length > cols * rows, n = cap ? Math.max(1, cols * rows - 1) : items.length, lx = right && !left ? x + w - legW : x, ly = right || top ? y : y + h - rows * 18, cw = legW / cols, out = ["<g>"];
   for (let i = 0; i < n; i++) {
     const it = items[i], cx = lx + (i % cols) * cw, cy = ly + Math.floor(i / cols) * 18 + 9, lbl = cut(it.label, cw - 18 - (it.suffix ? (it.suffix.length + 3) * 6.4 : 0));
     out.push(rect(cx, cy - 5, 10, 10, it.color), txt(cx + 14, cy, it.suffix ? (lbl ? `${lbl} (${it.suffix})` : it.suffix) : lbl));
   }
   if (cap) out.push(txt(lx + (n % cols) * cw + (right ? 14 : 0), ly + Math.floor(n / cols) * 18 + 9, `+${items.length - n} more`, "start", 11, ' opacity="0.7"'));
-  return { area: right ? { x, y, w: w - legW - 12, h } : { x, y, w, h: h - rows * 18 - 4 }, nodes: `${out.join("")}</g>` };
+  const area = right ? { x: left ? x + legW + 12 : x, y, w: w - legW - 12, h } : { x, y: top ? y + rows * 18 + 4 : y, w, h: h - rows * 18 - 4 };
+  return { area, nodes: `${out.join("")}</g>` };
 }
 
 function thinPts(pts, thin) {
@@ -81,9 +84,19 @@ function thinPts(pts, thin) {
   return out;
 }
 
+const HEX = /^#[0-9a-f]{6}$/i;
+const PLACES = new Set(["top", "bottom", "left", "right", "none"]);
+
 export function chartSvg(model, size = {}) {
   const W = Math.max(120, Math.round(Number(size?.width) || 480)), H = Math.max(80, Math.round(Number(size?.height) || 300));
   const type = TYPES.has(model?.type) ? model.type : "column", stacked = Boolean(model?.stacked) && /column|bar|area/.test(type);
+  // The rule's options: series colors in order (the palette after them), the legend's place,
+  // axis titles (a pie has no axes) and a value beside each mark.
+  const own = Array.isArray(model?.colors) ? model.colors.filter((hex) => HEX.test(hex)) : [];
+  const colOf = (i) => own[i] ?? CHART_COLOURS[i % 8];
+  const place = PLACES.has(model?.legend) ? model.legend : null, labels = Boolean(model?.labels);
+  const xTitle = type === "pie" ? "" : flat(model?.xTitle ?? "").trim(), yTitle = type === "pie" ? "" : flat(model?.yTitle ?? "").trim();
+  const xt = xTitle ? 18 : 0, yt = yTitle ? 18 : 0;
   const cats = Array.isArray(model?.categories) ? model.categories : [], xs = Array.isArray(model?.xs) ? model.xs : null;
   const series = Array.isArray(model?.series) ? model.series : [];
   const title = flat(model?.title ?? "").trim(), fb = `Chart: ${type}`, desc = buildDesc(type, series, cats, xs);
@@ -91,15 +104,16 @@ export function chartSvg(model, size = {}) {
   const th = title ? 22 : 0, tCut = title ? cut(title, W - 20, 12) : "";
   if (tCut) parts.push(txt(10, 16, tCut, "start", 12, ' font-weight="600"'));
   if (!desc.total) return [...parts, txt(W / 2, 8 + th + (H - 16 - th) / 2, "No numbers to chart", "middle", 12, ' opacity="0.65"'), "</svg>"].join("");
-  const by = 8 + th, bw = W - 16, bh = Math.max(16, H - 16 - th);
+  const by = 8 + th, bw = W - 16, bh = Math.max(16, H - 16 - th - xt);
+  const mark = (x, y, v, anchor = "middle") => labels && desc.total <= 200 && parts.push(txt(x, y, num(v), anchor, 10));
 
   if (type === "pie") {
     const vals = series[0]?.values ?? [], ls = [];
     let sum = 0;
     for (let i = 0; i < vals.length; i++) if (isNum(vals[i]) && vals[i] > 0) { ls.push({ label: flat(cats[i] ?? ""), v: vals[i] }); sum += vals[i]; }
     if (ls.length > 64) ls.splice(63, ls.length, { label: "Other", v: ls.slice(63).reduce((a, b) => a + b.v, 0) });
-    const sl = ls.map((e, i) => ({ label: e.label, f: e.v / sum, suffix: `${num(Math.round((e.v / sum) * 1e3) / 10)}%`, color: colOf(ls.length > 1 && i === ls.length - 1 && !(i % 8) ? 1 : i) }));
-    const leg = legend(sl, W, H, 8, by, bw, bh), { x, y, w, h } = leg.area, cx = x + w / 2, cy = y + h / 2, r = Math.max(8, Math.min(w, h) / 2 - 4);
+    const sl = ls.map((e, i) => ({ label: e.label, f: e.v / sum, suffix: `${num(Math.round((e.v / sum) * 1e3) / 10)}%`, color: own[i] ?? CHART_COLOURS[(ls.length > 1 && i === ls.length - 1 && !(i % 8) ? 1 : i) % 8] }));
+    const leg = legend(sl, W, H, 8, by, bw, bh, place), { x, y, w, h } = leg.area, cx = x + w / 2, cy = y + h / 2, r = Math.max(8, Math.min(w, h) / 2 - 4);
     parts.push("<g>");
     const full = sl.find((slice) => slice.f >= 0.9999);
     if (sl.length === 1 || full) parts.push(dot(cx, cy, num(r), (full ?? sl[0]).color));
@@ -108,11 +122,17 @@ export function chartSvg(model, size = {}) {
       if (x1 !== x2 || y1 !== y2 || s.f > 0.5) parts.push(`<path d="M ${num(cx)} ${num(cy)} L ${x1} ${y1} A ${num(r)} ${num(r)} 0 ${s.f > 0.5 ? 1 : 0} 1 ${x2} ${y2} Z" fill="${s.color}" stroke="currentColor" stroke-opacity="0.18" stroke-width="1"></path>`);
       a = b;
     }
+    if (labels) for (let i = 0, a = -Math.PI / 2; i < sl.length; i++) {
+      const mid = a + sl[i].f * Math.PI, at = sl.length === 1 ? 0 : r * 0.62;
+      if (sl[i].f >= 0.04) parts.push(txt(cx + at * Math.cos(mid), cy + at * Math.sin(mid), sl[i].suffix, "middle", 10));
+      a += sl[i].f * Math.PI * 2;
+    }
     return [...parts, "</g>", leg.nodes, "</svg>"].join("");
   }
 
-  const leg = legend(series.length > 1 ? series.map((s, i) => ({ color: colOf(i), label: flat(s?.name ?? "").trim() || `Series ${i + 1}`, suffix: "" })) : [], W, H, 8, by, bw, bh);
-  const { area: ar } = leg, show = ar.w >= 136 && ar.h >= 70, n = Math.max(1, cats.length, ...series.map((s) => s?.values?.length ?? 0));
+  const leg = legend(series.length > 1 || (place && place !== "none") ? series.map((s, i) => ({ color: colOf(i), label: flat(s?.name ?? "").trim() || `Series ${i + 1}`, suffix: "" })) : [], W, H, 8, by, bw, bh, place);
+  // The vertical axis title sits between the legend and the axis.
+  const ar = { ...leg.area, x: leg.area.x + yt, w: leg.area.w - yt }, show = ar.w >= 136 && ar.h >= 70, n = Math.max(1, cats.length, ...series.map((s) => s?.values?.length ?? 0));
   const zeroed = /column|bar|area/.test(type), horiz = type === "bar";
   let vMin = zeroed ? 0 : Infinity, vMax = zeroed ? 0 : -Infinity, xMin = Infinity, xMax = -Infinity;
   for (let i = 0; i < n; i++) {
@@ -171,6 +191,8 @@ export function chartSvg(model, size = {}) {
         const [p0, p1] = stepStack(i, vs[i], base, valAt), a = Math.min(p0, p1), sp = Math.abs(p1 - p0);
         const cp = cs + (i + 0.5) * band - (stacked ? tk / 2 : grp / 2 - s * (tk + gap));
         parts.push(horiz ? rect(a, cp, sp, tk, col) : rect(cp, a, tk, sp, col));
+        if (horiz) mark(vs[i] < 0 ? a - 3 : a + sp + 3, cp + tk / 2, vs[i], vs[i] < 0 ? "end" : "start");
+        else mark(cp + tk / 2, vs[i] < 0 ? a + sp + 7 : a - 7, vs[i]);
       }
     }
   } else if (type === "line" || type === "area") {
@@ -196,15 +218,23 @@ export function chartSvg(model, size = {}) {
         if (!isNum(vs[i])) { flush(); continue; }
         const [y0, y] = stepStack(i, vs[i], base, yVal);
         run.push({ x: xIdx(i), y, y0 });
+        mark(xIdx(i), y - 9, vs[i]);
       }
       flush();
     }
   } else {
     for (let s = 0, st = Math.max(1, Math.ceil(desc.total / 5e3)); s < series.length; s++) {
       const col = colOf(s), vs = series[s]?.values ?? [];
-      for (let i = 0; i < vs.length; i += st) if (isNum(xs?.[i]) && isNum(vs[i])) parts.push(dot(xScat(xs[i]), yVal(vs[i]), 3, col, "0.85"));
+      for (let i = 0; i < vs.length; i += st) {
+        if (!isNum(xs?.[i]) || !isNum(vs[i])) continue;
+        parts.push(dot(xScat(xs[i]), yVal(vs[i]), 3, col, "0.85"));
+        mark(xScat(xs[i]), yVal(vs[i]) - 9, vs[i]);
+      }
     }
   }
-  parts.push("</g>", leg.nodes, "</svg>");
+  parts.push("</g>");
+  if (xTitle) parts.push(txt(px + pw / 2, H - 4 - xt / 2, cut(xTitle, pw), "middle", 11));
+  if (yTitle) { const tx = ar.x - yt / 2, ty = py + ph / 2; parts.push(txt(tx, ty, cut(yTitle, ph), "middle", 11, ` transform="rotate(-90 ${num(tx)} ${num(ty)})"`)); }
+  parts.push(leg.nodes, "</svg>");
   return parts.join("");
 }

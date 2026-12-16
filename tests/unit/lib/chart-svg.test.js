@@ -263,3 +263,62 @@ test("a pie with one dominant slice draws a full circle in that slice's colour",
   expect(circle.getAttribute("fill")).toBe(CHART_COLOURS[1]);
   expect(figure.querySelector("svg path")).toBeNull();
 });
+
+// Bug: a chart option was dropped or drawn outside the codec's drawing vocabulary: series colors ignored, axis titles missing or on a pie, the legend not where the rule puts it, or no value beside each mark.
+test("the rule's options draw: series colors, axis titles (none on a pie), the legend's place and a value beside each mark", () => {
+  const parse = (svg) => {
+    const holder = document.createElement("div");
+    holder.innerHTML = svg;
+    return holder.firstElementChild;
+  };
+  const legendKeys = (root) => root.querySelectorAll('rect[width="10"][height="10"]');
+  const options = { colors: ["#4a90e2", "#e94e77"], xTitle: "Region", yTitle: "Dollars", labels: true, legend: "left" };
+  for (const type of TYPES) {
+    const svg = chartSvg({ ...sampleModel(type), ...options }, { width: 520, height: 320 });
+    expect(drawingProblem(svg)).toBeNull();
+    const root = parse(svg);
+    const texts = [...root.querySelectorAll("text")].map((el) => el.textContent);
+    const fills = new Set([...root.querySelectorAll("rect, path, circle, polyline")].flatMap((el) => [el.getAttribute("fill"), el.getAttribute("stroke")]));
+    expect(fills.has("#4a90e2")).toBe(true);
+    if (type === "pie") {
+      expect(texts).not.toContain("Region");
+      expect(texts).toContain("44.4%");
+    } else {
+      expect(fills.has("#e94e77")).toBe(true);
+      expect(texts).toContain("Region");
+      const yTitle = [...root.querySelectorAll("text")].find((el) => el.textContent === "Dollars");
+      expect(yTitle.getAttribute("transform")).toMatch(/^rotate\(-90 /);
+      expect(texts).toContain("36");
+    }
+    expect(legendKeys(root).length).toBeGreaterThan(0);
+    for (const key of legendKeys(root)) expect(Number(key.getAttribute("x"))).toBeLessThan(30);
+  }
+  const plain = parse(chartSvg(sampleModel("column"), { width: 520, height: 320 }));
+  expect(legendKeys(plain).length).toBeGreaterThan(0);
+  expect([...plain.querySelectorAll("text")].map((el) => el.textContent)).not.toContain("36");
+  expect(legendKeys(parse(chartSvg({ ...sampleModel("column"), legend: "none" }, { width: 520, height: 320 })))).toHaveLength(0);
+  expect(chartSvg({ ...sampleModel("pie"), xTitle: "Region", yTitle: "Dollars" }, { width: 520, height: 320 })).toBe(chartSvg(sampleModel("pie"), { width: 520, height: 320 }));
+});
+
+
+// Bug: on a pie with exactly nine slices, the ninth slice took the second slice's color even when
+// the rule picked its own.
+test("a nine-slice pie draws a picked ninth color, and the second palette color by default", () => {
+  const model = (colors) => ({
+    type: "pie",
+    title: "",
+    stacked: false,
+    categories: ["a", "b", "c", "d", "e", "f", "g", "h", "i"],
+    xs: null,
+    series: [{ name: "Share", values: [1, 1, 1, 1, 1, 1, 1, 1, 1] }],
+    colors,
+  });
+  const picked = ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666", "#777777", "#888888", "#999999"];
+  const fills = (svg) => {
+    const figure = document.createElement("figure");
+    figure.innerHTML = svg;
+    return [...figure.querySelectorAll("svg g path")].map((p) => p.getAttribute("fill"));
+  };
+  expect(fills(chartSvg(model(picked), { width: 320, height: 220 })).slice(0, 9)).toEqual(picked);
+  expect(fills(chartSvg(model(undefined), { width: 320, height: 220 }))[8]).toBe(CHART_COLOURS[1]);
+});

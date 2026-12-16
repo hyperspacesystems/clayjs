@@ -1564,6 +1564,181 @@ test("tabs duplicate with preserved record ids right after the source tab, move 
   ui.dispose();
 });
 
+const THREE_TABS = (looks = {}) =>
+  BOOK()
+    .replace('<section item data-id="s1" data-pos="V">', `<section item data-id="s1" data-pos="V"${looks.s1 ?? ""}>`)
+    .replace('<section item data-id="s2" data-pos="l">', `<section item data-id="s2" data-pos="l"${looks.s2 ?? ""}>`)
+    .replace(
+      "<script type=\"application/json\" sheet-commit>",
+      `<section item data-id="s3" data-pos="t"${looks.s3 ?? ""}><h2 bind="name">Notes</h2><table grid><colgroup><col data-id="c1" data-pos="V"></colgroup>
+<tbody><tr data-id="r1" data-pos="V"><td>x</td></tr></tbody></table></section>
+<script type="application/json" sheet-commit>`,
+    );
+
+const tabMenu = (inst, idx) =>
+  [...inst.chrome.bottomShadow.querySelectorAll('[role="tab"]')][idx].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 400 }));
+const stripNames = (inst) => [...inst.chrome.bottomShadow.querySelectorAll('[role="tab"]')].map((b) => b.textContent);
+
+// Bug: the tab menu's color row wrote the palette's upper-case code (refused) or nothing, the strip drew no color bar, or Reset color left the color.
+test("the tab menu colors a tab, the strip shows the color as a bar, and Reset color clears it", async () => {
+  const { root, ui, inst } = await start();
+  const top = inst.chrome.topShadow;
+  tabMenu(inst, 1);
+  await turn();
+  const swatch = top.querySelector('[aria-label="Tab color"] [data-swatch]');
+  const hex = swatch.getAttribute("data-swatch").toLowerCase();
+  swatch.click();
+  expect(root.querySelector('section[data-id="s2"]').getAttribute("tab-color")).toBe(hex);
+  expect(inst.chrome.bottomShadow.querySelector('[data-tab-id="s2"] [data-tab-color]')?.getAttribute("data-tab-color")).toBe(hex);
+  expect(inst.chrome.bottomShadow.querySelector('[data-tab-id="s1"] [data-tab-color]')).toBeNull();
+
+  tabMenu(inst, 1);
+  top.querySelector('[data-menu-item="tab-color-reset"]').click();
+  expect(root.querySelector('section[data-id="s2"]').hasAttribute("tab-color")).toBe(false);
+  expect(inst.chrome.bottomShadow.querySelector("[data-tab-color]")).toBeNull();
+
+  ui.dispose();
+});
+
+// Bug: Hide left the tab in the strip or on screen, undo did not bring it back and show it, Hidden tabs did not list it or Show did not bring it back, Hide stayed on for the only shown tab, or last_visible showed the engine's words.
+test("Hide takes a tab off the strip and shows the next one, Hidden tabs shows it again, and the last shown tab stays", async () => {
+  const { root, ui, inst } = await start();
+  const top = inst.chrome.topShadow;
+  const hiddenBtn = inst.chrome.bottomShadow.querySelector("[data-hidden-tabs]");
+  expect(hiddenBtn.hidden).toBe(true);
+
+  tabMenu(inst, 0);
+  await turn();
+  top.querySelector('[data-menu-item="hide-tab"]').click();
+  expect(root.querySelector('section[data-id="s1"]').hasAttribute("tab-hidden")).toBe(true);
+  expect(stripNames(inst)).toEqual(["Totals"]);
+  expect(inst.tabs.activeId).toBe("s2");
+  expect(hiddenBtn.hidden).toBe(false);
+  expect(hiddenBtn.textContent).toBe("1 hidden");
+  press(inst.editor.textarea, "z", { metaKey: true });
+  expect(root.querySelector('section[data-id="s1"]').hasAttribute("tab-hidden")).toBe(false);
+  expect(stripNames(inst)).toEqual(["Budget", "Totals"]);
+  expect(inst.tabs.activeId).toBe("s1");
+  press(inst.editor.textarea, "z", { metaKey: true, shiftKey: true });
+  expect(stripNames(inst)).toEqual(["Totals"]);
+  expect(inst.tabs.activeId).toBe("s2");
+
+  tabMenu(inst, 0);
+  expect(top.querySelector('[data-menu-item="hide-tab"]').getAttribute("aria-disabled")).toBe("true");
+  top.querySelector('[data-menu-item="delete-tab"]').click();
+  top.querySelector('[role="dialog"] button[type="submit"]').click();
+  expect(inst.tabs.list().map((tab) => tab.id)).toEqual(["s1", "s2"]);
+  expect(inst.chrome.noticeBar.textContent).toContain("Show another tab first. One tab must stay visible.");
+
+  hiddenBtn.click();
+  await turn();
+  top.querySelector('[data-menu-item="show-hidden-tab"]').click();
+  expect(root.querySelector('section[data-id="s1"]').hasAttribute("tab-hidden")).toBe(false);
+  expect(stripNames(inst)).toEqual(["Budget", "Totals"]);
+  expect(inst.tabs.activeId).toBe("s1");
+  expect(hiddenBtn.hidden).toBe(true);
+
+  ui.dispose();
+});
+
+// Bug: ⌥↑ or Move right counted hidden tabs, so ⌥↑ stayed on its tab (the hidden one sends it back) or the move put the tab beside a hidden one where the strip shows no change.
+test("⌥↓, ⌥↑ and Move right skip a hidden tab", async () => {
+  const { root, ui, inst } = await start(THREE_TABS({ s2: ' tab-hidden=""' }));
+  expect(stripNames(inst)).toEqual(["Budget", "Notes"]);
+  press(inst.editor.textarea, "ArrowDown", { altKey: true });
+  expect(inst.tabs.activeId).toBe("s3");
+  press(inst.editor.textarea, "ArrowUp", { altKey: true });
+  expect(inst.tabs.activeId).toBe("s1");
+
+  tabMenu(inst, 0);
+  await turn();
+  inst.chrome.topShadow.querySelector('[data-menu-item="move-tab-right"]').click();
+  expect(stripNames(inst)).toEqual(["Notes", "Budget"]);
+  expect([...root.querySelectorAll("section[item]")].map((s) => s.getAttribute("data-id"))).toEqual(["s2", "s3", "s1"]);
+
+  ui.dispose();
+});
+
+// Bug: with every tab hidden (a merge of two hides), the strip was empty or the page showed a hidden tab other than the first.
+test("when every tab is hidden the strip and the page show the first tab, whose menu offers Show", async () => {
+  const { ui, inst } = await start(THREE_TABS({ s1: ' tab-hidden=""', s2: ' tab-hidden=""', s3: ' tab-hidden=""' }));
+  expect(stripNames(inst)).toEqual(["Budget"]);
+  expect(inst.tabs.activeId).toBe("s1");
+  expect(inst.chrome.bottomShadow.querySelector("[data-hidden-tabs]").textContent).toBe("2 hidden");
+  tabMenu(inst, 0);
+  await turn();
+  expect(inst.chrome.topShadow.querySelector('[data-menu-item="hide-tab"]')).toBeNull();
+  expect(inst.chrome.topShadow.querySelector('[data-menu-item="show-tab"]')).not.toBeNull();
+
+  ui.dispose();
+});
+
+// The toolbar's menus load format-commands.js on the first click.
+async function openToolMenu(inst, id) {
+  inst.chrome.topShadow.querySelector(`[data-command="${id}"]`).click();
+  for (let i = 0; i < 20 && !inst.chrome.topShadow.querySelector('[role="menu"]'); i++) await turn();
+  return inst.chrome.topShadow.querySelector('[role="menu"]');
+}
+
+// Bug: Font size or Font wrote nothing or a spelling the engine drops, the toolbar did not show the active cell's size and font, or a font was not listed in its own font.
+test("Font size and Font write the cell's size and font, each font is listed in its own font, and the toolbar shows them", async () => {
+  const { Sap, ui, inst } = await start();
+  const top = inst.chrome.topShadow;
+  const cmd = (id) => top.querySelector(`[data-command="${id}"]`);
+  const grid = () => Sap.grid(tableOf("s1"));
+  expect(cmd("font-size").textContent).toBe("10");
+  expect(cmd("font-family").textContent).toBe("Default");
+
+  const sizes = await openToolMenu(inst, "font-size");
+  expect(sizes.querySelector('[data-menu-item="font-size-10"]').getAttribute("aria-checked")).toBe("true");
+  top.querySelector('[data-menu-item="font-size-14"]').click();
+  expect(grid().cell("A1").style).toContain("font-size:14pt");
+  expect(cmd("font-size").textContent).toBe("14");
+
+  const fonts = await openToolMenu(inst, "font-family");
+  const georgia = fonts.querySelector('[data-menu-item="font-Georgia"]');
+  const label = [...georgia.querySelectorAll("span")].filter((span) => span.textContent === "Georgia").at(-1);
+  expect(label.style.getPropertyValue("font-family")).toBe("Georgia");
+  georgia.click();
+  expect(grid().cell("A1").style).toContain("font-family:Georgia");
+  expect(cmd("font-family").textContent).toBe("Georgia");
+
+  ui.dispose();
+});
+
+// Bug: the Align menu lost Top, Middle and Bottom, a rotation preset left the other preset's text-orientation behind, None kept the rotation, or Clear formatting kept the new looks.
+test("Align sets the vertical place, Text rotation writes each preset whole, and Clear formatting removes both", async () => {
+  const { Sap, ui, inst } = await start();
+  const top = inst.chrome.topShadow;
+  const grid = () => Sap.grid(tableOf("s1"));
+  const vocab = Sap.grid.vocabulary;
+
+  const align = await openToolMenu(inst, "align");
+  expect(align.querySelector('[data-menu-item="middle"]').getAttribute("aria-checked")).toBe("true");
+  top.querySelector('[data-menu-item="top"]').click();
+  expect(grid().cell("A1").style).toContain("vertical-align:top");
+
+  await openToolMenu(inst, "rotate");
+  top.querySelector('[data-menu-item="rotate-stacked"]').click();
+  expect(grid().cell("A1").style).toContain("writing-mode:vertical-rl");
+  expect(grid().cell("A1").style).toContain("text-orientation:upright");
+  const rotate = await openToolMenu(inst, "rotate");
+  expect(rotate.querySelector('[data-menu-item="rotate-stacked"]').getAttribute("aria-checked")).toBe("true");
+  top.querySelector('[data-menu-item="rotate-up"]').click();
+  expect(grid().cell("A1").style).toContain(`writing-mode:${vocab.rotations.up["writing-mode"]}`);
+  expect(grid().cell("A1").style).not.toContain("text-orientation");
+  await openToolMenu(inst, "rotate");
+  top.querySelector('[data-menu-item="rotate-none"]').click();
+  expect(grid().cell("A1").style).not.toContain("writing-mode");
+
+  await openToolMenu(inst, "rotate");
+  top.querySelector('[data-menu-item="rotate-down"]').click();
+  press(inst.editor.textarea, "\\", { metaKey: true });
+  expect(grid().cell("A1").style ?? "").not.toMatch(/writing-mode|vertical-align/);
+
+  ui.dispose();
+});
+
 // Bug: toolbar aria-pressed, number-format label or merge/unmerge label did not track the active cell, or commands stayed enabled while editing.
 test("toolbar tracks active-cell pressed states, format label and Merge/Unmerge state, disables all commands while editing, and Ctrl+\\ clears formatting", async () => {
   const { ui, inst } = await start();
@@ -5146,6 +5321,51 @@ test("the chart panel's Done writes type and title while keeping id, pos and ran
   ui.dispose();
 });
 
+// Bug: Done rebuilt the chart rule from the fields it knew and dropped the axis titles, data labels, legend and series colors, an option the panel shows was not written, or a pie got one color row per series instead of one per slice.
+test("the chart panel keeps a chart's options when only the title changes, and writes each option it shows", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const table = tableOf("s1");
+  const grid = Sap.grid(table);
+  const rule = { id: "k9", pos: "l", kind: "chart", range: "D1:I15", source: "A1:C3", type: "column", "x-title": "Month", "y-title": "Dollars", labels: true, legend: "top", colors: "#4a90e2,#e94e77" };
+  grid.setRules({ set: [rule] });
+  await turn();
+  await turn();
+  const openPanel = async () => {
+    table.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 350, clientY: 40 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0, clientX: 350, clientY: 40 }));
+    press(inst.editor.textarea, "Enter");
+    await turn();
+    await turn();
+    return inst.chrome.topShadow.querySelector("[data-chart-panel]");
+  };
+
+  let panel = await openPanel();
+  expect(panel.querySelector("[data-chart-x-title]").value).toBe("Month");
+  expect(panel.querySelector("[data-chart-legend]").value).toBe("top");
+  panel.querySelector("[data-chart-title]").value = "Sales";
+  panel.querySelector("[data-chart-done]").click();
+  expect(grid.rules()).toEqual([{ ...rule, title: "Sales" }]);
+
+  panel = await openPanel();
+  expect([...panel.querySelectorAll("[data-chart-color]")].map((chip) => chip.getAttribute("data-chart-color"))).toEqual(["#4a90e2", "#e94e77"]);
+  panel.querySelector("[data-chart-y-title]").value = "";
+  panel.querySelector("[data-chart-labels]").click();
+  panel.querySelector("[data-chart-legend]").value = "none";
+  panel.querySelectorAll("[data-chart-colors] button")[1].click();
+  panel.querySelector('[data-menu-item="reset"]').click();
+  panel.querySelector("[data-chart-done]").click();
+  expect(grid.rules()).toEqual([{ id: "k9", pos: "l", kind: "chart", range: "D1:I15", source: "A1:C3", type: "column", title: "Sales", "x-title": "Month", legend: "none", colors: "#4a90e2" }]);
+
+  // A pie colors its slices, so its color rows are the slices, not the two series.
+  panel = await openPanel();
+  const typeSelect = panel.querySelector("[data-chart-type]");
+  typeSelect.value = "pie";
+  typeSelect.dispatchEvent(new Event("change"));
+  expect([...panel.querySelectorAll("[data-chart-colors] button")].map((btn) => btn.textContent)).toEqual(["1", "Slice 2", "Slice 3"]);
+
+  ui.dispose();
+});
+
 // Bug: interface.js imported or loaded chart-panel.js before Insert chart or the chart panel ran.
 test("chart-panel.js is loaded only when Insert chart or the chart panel runs", async () => {
   let chartPanelLoads = 0;
@@ -6079,5 +6299,42 @@ test("the borders menu opens on its first preset, steps out of the color grid to
   expect(top.querySelector('[data-menu-item="border-default-color"]').getAttribute("aria-checked")).toBe("true");
   top.querySelector('[data-menu-item="outer"]').click();
   expect(Sap.grid(tableOf("s1")).cell("A1").style).toBe("border:1px solid #5F6368");
+  ui.dispose();
+});
+
+
+// Bug: Find, Replace and the name box went into a hidden tab, and the page then jumped to another
+// tab's A1; cancelling a tab rename hid the "N hidden" button.
+test("Find and the name box stay out of hidden tabs, and a cancelled rename keeps the hidden tabs button", async () => {
+  const { ui, inst } = await start();
+  const top = inst.chrome.topShadow;
+  tabMenu(inst, 1);
+  await turn();
+  top.querySelector('[data-menu-item="hide-tab"]').click();
+  expect(stripNames(inst)).toEqual(["Budget"]);
+  expect(inst.tabs.activeId).toBe("s1");
+
+  press(inst.editor.textarea, "f", { metaKey: true });
+  await turn();
+  await turn();
+  typeInto(top.querySelector("[data-find-input]"), "6");
+  press(top.querySelector("[data-find-input]"), "Enter");
+  await frame();
+  expect(inst.tabs.activeId).toBe("s1");
+  expect(top.querySelector("[data-find-count]").textContent).not.toContain("of 1");
+
+  const nameBox = inst.chrome.nameBox;
+  nameBox.focus();
+  nameBox.value = "Totals!A1";
+  press(nameBox, "Enter");
+  expect(inst.tabs.activeId).toBe("s1");
+  expect(inst.chrome.noticeBar.textContent).toContain('"Totals" is hidden');
+
+  const hiddenBtn = inst.chrome.bottomShadow.querySelector("[data-hidden-tabs]");
+  expect(hiddenBtn.hidden).toBe(false);
+  inst.chrome.bottomShadow.querySelector('[role="tab"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  press(inst.chrome.bottomShadow.querySelector("[data-tab-rename]"), "Escape");
+  expect(inst.chrome.bottomShadow.querySelector("[data-hidden-tabs]").hidden).toBe(false);
+  expect(inst.chrome.bottomShadow.querySelector("[data-hidden-tabs]").textContent).toBe("1 hidden");
   ui.dispose();
 });

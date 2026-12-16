@@ -177,7 +177,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
       span.textContent = "";
       const leftPart = bevelBox("span", ["display:inline-flex", "align-items:center", "gap:6px"], { theme });
       if (indentCheck) appendCheck(leftPart, Boolean(item.checked), theme);
-      const mainText = bevelText("span", ["font:inherit", "color:inherit"], item.label ?? "", { theme, role: null });
+      const mainText = bevelText("span", ["font:inherit", "color:inherit", ...(item.font ? [`font-family:${item.font}`] : [])], item.label ?? "", { theme, role: null });
       leftPart.append(mainText);
       span.append(leftPart);
       if (hasSub) {

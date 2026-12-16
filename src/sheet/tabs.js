@@ -10,6 +10,10 @@ const childOf = (el, test) => {
 
 const escapeAttr = (value) => String(value).replace(/["\\]/g, "\\$&");
 
+// The tab color the engine keeps: lower case `#rrggbb`. A hand-edited color in another form is
+// dropped on read, as sapjs drops it.
+const TAB_COLOR = /^#[0-9a-f]{6}$/;
+
 export function readTabs(workbook) {
   const list = [];
   for (let node = workbook?.firstElementChild ?? null; node !== null; node = node.nextElementSibling) {
@@ -18,9 +22,17 @@ export function readTabs(workbook) {
     const pos = node.getAttribute("data-pos") ?? "";
     const heading = childOf(node, (el) => el.localName === "h2" && el.getAttribute("bind") === "name");
     const table = childOf(node, (el) => el.localName === "table" && el.hasAttribute("grid"));
-    list.push({ id, name: heading?.textContent ?? "", pos, section: node, table });
+    const color = node.getAttribute("tab-color") ?? "";
+    list.push({ id, name: heading?.textContent ?? "", pos, color: TAB_COLOR.test(color) ? color : null, hidden: node.hasAttribute("tab-hidden"), section: node, table });
   }
   return list;
+}
+
+// The tabs the strip shows: every tab not hidden, or the first tab when a merge or a hand edit
+// hid them all (the actions refuse to hide the last one, but a merge of two hides cannot).
+export function shownTabs(list) {
+  const shown = list.filter((tab) => !tab.hidden);
+  return shown.length > 0 ? shown : list.slice(0, 1);
 }
 
 export function tabRuleText(id, scope = "[sheet-workbook]") {
@@ -61,7 +73,7 @@ export function createTabs(workbook, { sheet: customSheet = null, adopt: customA
     else if (fallbackStyle && fallbackStyle.textContent !== css) fallbackStyle.textContent = css;
   }
 
-  const initial = readTabs(workbook)[0]?.id ?? "";
+  const initial = shownTabs(readTabs(workbook))[0]?.id ?? "";
   applyRule(initial);
 
   return {
@@ -72,11 +84,12 @@ export function createTabs(workbook, { sheet: customSheet = null, adopt: customA
       return sheet;
     },
     list: () => readTabs(workbook),
+    shown: () => shownTabs(readTabs(workbook)),
     show(id) {
       if (id !== activeId) applyRule(id);
     },
     refresh() {
-      const tabs = readTabs(workbook);
+      const tabs = shownTabs(readTabs(workbook));
       if (tabs.some((tab) => tab.id === activeId)) return activeId;
       const next = tabs[0]?.id ?? "";
       applyRule(next);

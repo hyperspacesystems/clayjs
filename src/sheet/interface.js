@@ -35,7 +35,7 @@ import {
   sheetCornerSelection,
   writeSelection,
 } from "./selection.js";
-import { createTabs } from "./tabs.js";
+import { createTabs, shownTabs } from "./tabs.js";
 
 const WORKBOOK = "[sheet-workbook]";
 const STATUS_CELL_CAP = 100_000;
@@ -70,6 +70,9 @@ const LAZY_TOOLBAR_IDS = [
   "merge",
   "align",
   "wrap",
+  "font-size",
+  "font-family",
+  "rotate",
   "insert-row",
   "add-tab",
 ];
@@ -82,6 +85,7 @@ const queueImport = (loader) => {
 };
 
 const LAZY_FAIL_MESSAGE = "That tool could not load. Check your connection and try again.";
+const LAST_VISIBLE_MESSAGE = "Show another tab first. One tab must stay visible.";
 
 export function lazyModule(loader, onFail) {
   let promise = null;
@@ -164,6 +168,8 @@ function quickToolbarStyle(cell) {
   let fs = "";
   let td = "";
   let ws = "";
+  let size = "";
+  let family = "";
   if (css) {
     for (const part of css.split(";")) {
       const colon = part.indexOf(":");
@@ -174,6 +180,8 @@ function quickToolbarStyle(cell) {
       else if (k === "font-style") fs = v;
       else if (k === "text-decoration") td = v;
       else if (k === "white-space") ws = v;
+      else if (k === "font-size") size = v;
+      else if (k === "font-family") family = part.slice(colon + 1).trim();
     }
   }
   const rawFmt = cell?.effectiveFmt;
@@ -183,6 +191,9 @@ function quickToolbarStyle(cell) {
     italic: fs === "italic" || fs === "oblique",
     strikethrough: /\bline-through\b/.test(td),
     wrap: ws === "pre-wrap",
+    // A cell with no size shows 10, the size Google Sheets starts at.
+    fontSize: /^\d+pt$/.test(size) ? String(Number.parseInt(size, 10)) : "10",
+    fontFamily: family || "Default",
     formatLabel: FORMAT_LABELS.get(normFmt) ?? "Custom",
   };
 }
@@ -392,7 +403,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       return true;
     } catch (error) {
       if (error?.name !== "GridRefused") throw error;
-      chrome.showNotice(error.message || "That sheet action could not be applied.");
+      chrome.showNotice(error.code === "last_visible" ? LAST_VISIBLE_MESSAGE : error.message || "That sheet action could not be applied.");
       return false;
     }
   }
@@ -902,6 +913,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   const sharedCtx = () => ({
     doc,
     win,
+    hiddenTabName,
     workbook,
     chrome,
     overlays,
@@ -941,6 +953,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     clearDialog,
     applyPasteData,
     chartRect: (table, id) => peekCharts()?.chartRect(table, id) ?? null,
+    chartSeries: (table, rule) => peekCharts()?.seriesNames(table, rule) ?? [],
     onChartInserted(tabId, table, grid, rule) {
       selectedChart = { tab: tabId, id: rule.id };
       chartDrag = null;
@@ -1110,6 +1123,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     onSelectTab: handleTabClick,
     onTabMenu: (tabId, btn, x, y) => runLazy(cmdTool, (b) => ensureCommands(b).actions.openTabContextMenu(tabId, btn, x, y)),
     onMoveTab: (tabId, delta) => runLazy(cmdTool, (b) => ensureCommands(b).actions.handleMoveTab(tabId, delta)),
+    onHiddenTabs: (btn, hidden) => runLazy(cmdTool, (b) => ensureCommands(b).actions.openHiddenTabsMenu(btn, hidden)),
     onRenameTab(tabId, nextName) {
       const ready = cmdTool.peek();
       if (ready) return ensureCommands(ready).actions.handleRenameTab(tabId, nextName);
@@ -1255,6 +1269,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     chrome.setButtonPressed("strikethrough", st.strikethrough);
     chrome.setButtonPressed("wrap", st.wrap);
     chrome.setButtonText("number-format", st.formatLabel);
+    chrome.setButtonText("font-size", st.fontSize);
+    chrome.setButtonText("font-family", st.fontFamily);
 
     const mState = canEdit ? quickMergeState(selGrid, selView, sel) : { canAct: false, isSingleMerge: false };
     chrome.setButtonText(
@@ -1361,6 +1377,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
 
   function syncUI({ announce = false, enteredTab = false } = {}) {
     if (disposed || !sel) return;
+    if (!editor.editing && leaveHiddenTab()) return;
     const shownId = tabs.activeId;
     const table = tabTable(workbook, shownId);
     const view = viewOf(shownId);
@@ -1373,7 +1390,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (chrome.docked() && !editor.editing) chrome.setStatus(readingStatus(selView));
     // A phone shows only the first figure of Sum · Average · Count.
     else chrome.setStatus(statusCache, statusCache.split(" · ")[0]);
-    chrome.renderTabs(tabs.list(), shownId);
+    const allTabs = tabs.list();
+    const strip = shownTabs(allTabs);
+    chrome.renderTabs(strip, shownId, allTabs.filter((tab) => tab.hidden && !strip.includes(tab)));
     if (!editor.editing) editor.refreshReady();
 
     const speech = cellSpeech(enteredTab);
@@ -1500,8 +1519,23 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     syncUI({ announce, enteredTab });
   }
 
-  function initSelection() {
+  // The tab being worked on was hidden (here, by a coworker or by a merge): go to the next shown
+  // tab to its right, or else to its left, as Google Sheets does.
+  function leaveHiddenTab() {
     const list = tabs.list();
+    const strip = shownTabs(list);
+    if (strip.some((tab) => tab.id === sel.tab)) return false;
+    const at = list.findIndex((tab) => tab.id === sel.tab);
+    const next = list.slice(at + 1).find((tab) => strip.includes(tab)) ?? list.slice(0, Math.max(0, at)).reverse().find((tab) => strip.includes(tab)) ?? strip[0];
+    if (!next) return false;
+    closeTransient();
+    tabs.show(next.id);
+    applySelection(createSelection(viewOf(next.id), next.id), { announce: true, enteredTab: true });
+    return true;
+  }
+
+  function initSelection() {
+    const list = shownTabs(tabs.list());
     const firstId = list[0]?.id ?? "";
     const stored = readSelection(storage, path);
     const chosenTab = stored && list.some((t) => t.id === stored.tab) ? stored.tab : firstId;
@@ -2199,7 +2233,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         applySelection(selectRows(view, sel));
         break;
       case "tab": {
-        const list = tabs.list();
+        const list = shownTabs(tabs.list());
         if (list.length < 2) break;
         const idx = list.findIndex((t) => t.id === sel.tab);
         handleTabClick(list[(idx + intent.delta + list.length) % list.length].id);
@@ -2972,7 +3006,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     cancelLongPress();
     handleDrag = null;
     closeTransient();
-    const list = tabs.list();
+    const list = shownTabs(tabs.list());
     const firstId = list[0]?.id ?? "";
     const keepTab = list.some((t) => t.id === sel?.tab) ? sel.tab : firstId;
     const entered = keepTab !== sel?.tab;
@@ -3206,9 +3240,20 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     return out;
   }
 
+  // The name of a tab the strip does not show, or null for a shown tab.
+  function hiddenTabName(tabId) {
+    if (tabs.shown().some((t) => t.id === tabId)) return null;
+    return tabs.list().find((t) => t.id === tabId)?.name ?? null;
+  }
+
   function reveal(target) {
     const box = resolveTarget(target);
     if (!box) return false;
+    const hiddenName = hiddenTabName(box.tab);
+    if (hiddenName !== null) {
+      chrome.showNotice(`"${hiddenName}" is hidden. Show it from the hidden tabs list first.`);
+      return false;
+    }
     editor.settle();
     if (editor.editing && !commitEdit().ok) editor.cancel();
     const view = viewOf(box.tab);

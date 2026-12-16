@@ -742,7 +742,7 @@ export function createFindController(ctx) {
     bar ??= createFindBar({
       theme: ctx.chrome.theme,
       container: ctx.chrome.findSlot,
-      getTabs: () => ctx.tabs.list().map((t) => ({ id: t.id, name: t.name, grid: ctx.gridOf(t.table), rowHidden: ctx.viewOf(t.id).rowHidden })),
+      getTabs: () => ctx.tabs.shown().map((t) => ({ id: t.id, name: t.name, grid: ctx.gridOf(t.table), rowHidden: ctx.viewOf(t.id).rowHidden })),
       getActiveTab: () => ctx.tabs.activeId || ctx.getSel()?.tab || "",
       getActivePos: () => {
         const info = ctx.activeCellInfo();
@@ -782,6 +782,11 @@ export function createFindController(ctx) {
     const parsed = parseGoToRef(trimmed, ctx.tabs.list(), sel?.tab ?? ctx.tabs.activeId);
     if (!parsed) {
       ctx.chrome.showNotice(`Could not find "${trimmed}".`);
+      return;
+    }
+    const hiddenName = ctx.hiddenTabName(parsed.tab);
+    if (hiddenName !== null) {
+      ctx.chrome.showNotice(`"${hiddenName}" is hidden. Show it from the hidden tabs list first.`);
       return;
     }
     const view = ctx.viewOf(parsed.tab);

@@ -90,6 +90,25 @@ export const ALIGN_OPTIONS = [
   { id: "right", label: "Right", align: "right" },
 ];
 
+export const VERTICAL_OPTIONS = [
+  { id: "top", label: "Top", valign: "top" },
+  { id: "middle", label: "Middle", valign: "middle" },
+  { id: "bottom", label: "Bottom", valign: "bottom" },
+];
+
+// Google Sheets' font size list, kept inside the engine's 6 to 96 points.
+export const FONT_SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 18, 24, 36];
+// A cell with no size shows the size Google Sheets starts at.
+export const DEFAULT_FONT_SIZE = 10;
+
+// The three presets the engine keeps (`Sap.grid.vocabulary.rotations`), and None.
+export const ROTATION_OPTIONS = [
+  { id: "rotate-none", label: "None", key: null },
+  { id: "rotate-up", label: "Rotate up", key: "up" },
+  { id: "rotate-down", label: "Rotate down", key: "down" },
+  { id: "rotate-stacked", label: "Stack vertically", key: "stacked" },
+];
+
 export const CLEAR_STYLE = {
   "font-weight": null,
   "font-style": null,
@@ -99,6 +118,11 @@ export const CLEAR_STYLE = {
   "background-color": null,
   "text-align": null,
   "white-space": null,
+  "font-size": null,
+  "vertical-align": null,
+  "font-family": null,
+  "writing-mode": null,
+  "text-orientation": null,
 };
 
 export function formatLabelOf(fmt) {
@@ -422,13 +446,55 @@ export function openCustomColorDialog({
   return handle;
 }
 
-export function alignMenuItems({ current, onPick }) {
-  return ALIGN_OPTIONS.map((entry) => ({
-    id: entry.id,
-    label: entry.label,
-    checked: current === entry.align,
-    onSelect: () => onPick(entry.align),
+export function alignMenuItems({ current, vertical = null, onPick, onPickVertical }) {
+  return [
+    ...ALIGN_OPTIONS.map((entry) => ({
+      id: entry.id,
+      label: entry.label,
+      checked: current === entry.align,
+      onSelect: () => onPick(entry.align),
+    })),
+    { type: "separator" },
+    ...VERTICAL_OPTIONS.map((entry) => ({
+      id: entry.id,
+      label: entry.label,
+      checked: (vertical ?? "middle") === entry.valign,
+      onSelect: () => onPickVertical?.(entry.valign),
+    })),
+  ];
+}
+
+export function fontSizeMenuItems({ current, range = [6, 96], onPick }) {
+  return FONT_SIZES.filter((pt) => pt >= range[0] && pt <= range[1]).map((pt) => ({
+    id: `font-size-${pt}`,
+    label: String(pt),
+    checked: (current ?? DEFAULT_FONT_SIZE) === pt,
+    onSelect: () => onPick(pt),
   }));
+}
+
+// Each font's name is shown in that font.
+export function fontFamilyMenuItems({ current, fonts = [], onPick }) {
+  return [
+    { id: "font-default", label: "Default", checked: !current, onSelect: () => onPick(null) },
+    { type: "separator" },
+    ...fonts.map((name) => ({ id: `font-${name}`, label: name, font: name, checked: current === name, onSelect: () => onPick(name) })),
+  ];
+}
+
+export function rotationMenuItems({ current, onPick }) {
+  return ROTATION_OPTIONS.map((entry) => ({ id: entry.id, label: entry.label, checked: current === entry.key, onSelect: () => onPick(entry.key) }));
+}
+
+// Which rotation preset a cell's style is, or null.
+export function rotationOf(style, rotations = {}) {
+  const mode = style["writing-mode"]?.toLowerCase() ?? null;
+  const orient = style["text-orientation"]?.toLowerCase() ?? null;
+  if (!mode) return null;
+  for (const [key, preset] of Object.entries(rotations)) {
+    if (preset["writing-mode"] === mode && (preset["text-orientation"] ?? null) === orient) return key;
+  }
+  return null;
 }
 
 export function parseStyleMap(css) {
@@ -457,6 +523,10 @@ export function cellStyleState(cell) {
     strikethrough: /\bline-through\b/.test(td),
     wrap: ws === "pre-wrap",
     align: style["text-align"]?.toLowerCase() ?? null,
+    verticalAlign: style["vertical-align"]?.toLowerCase() ?? null,
+    fontSize: /^\d+pt$/i.test(style["font-size"] ?? "") ? Number.parseInt(style["font-size"], 10) : null,
+    fontFamily: style["font-family"] ?? null,
+    style,
     color: style.color?.toLowerCase() ?? null,
     fillColor: (style["background-color"] ?? style.background)?.toLowerCase() ?? null,
     effectiveFmt: cell?.effectiveFmt ?? null,
@@ -578,6 +648,17 @@ export function applyStyleToggle(grid, view, sel, history, kind, active = styleT
 
 export function applyAlign(grid, view, sel, align) {
   grid.format(commandArea(view, sel), { style: { "text-align": align } });
+}
+
+// Font size, vertical place, font and rotation: style keys the engine keeps (`null` removes one).
+export function applyCellStyle(grid, view, sel, style) {
+  grid.format(commandArea(view, sel), { style });
+}
+
+// A rotation preset's declarations, every key named so a change of preset leaves nothing behind.
+export function rotationStyle(key, rotations = {}) {
+  const preset = (key && rotations[key]) || {};
+  return { "writing-mode": preset["writing-mode"] ?? null, "text-orientation": preset["text-orientation"] ?? null };
 }
 
 export function applyTextColor(grid, view, sel, hexOrNull) {
@@ -1358,13 +1439,15 @@ export function createCommandActions({
     editor.focus();
   }
 
+  // `delta` counts shown tabs, as the strip and the menu show them: a move skips hidden tabs.
   function handleMoveTab(tabId, delta) {
     if (!ensureReadyForAction()) return;
     const list = tabs.list();
     const idx = list.findIndex((t) => t.id === tabId);
-    if (idx === -1) return;
-    const targetIdx = idx + delta;
-    if (targetIdx < 0 || targetIdx >= list.length) return;
+    const strip = tabs.shown();
+    const target = strip[strip.findIndex((t) => t.id === tabId) + delta];
+    if (idx === -1 || !strip.some((t) => t.id === tabId) || !target || target.id === tabId) return;
+    const targetIdx = list.findIndex((t) => t.id === target.id);
     const grid = gridOf(list[idx].table);
     if (!grid) return;
     const others = list.filter((_, i) => i !== idx);
@@ -1408,27 +1491,72 @@ export function createCommandActions({
     }));
   }
 
+  // A tab's color or hidden mark, one undo step; `{ color: null }` clears the color.
+  function handleTabLook(tabId, look) {
+    if (!ensureReadyForAction()) return;
+    const tab = tabs.list().find((t) => t.id === tabId);
+    const grid = gridOf(tab?.table);
+    if (!grid) return;
+    if (!runTabStep(() => grid.dispatch({ v: 1, t: "changeSheet", sheet: tabId, ...look }))) return;
+    if (look.hidden === false) {
+      tabs.show(tabId);
+      applySelection(createSelection(viewOf(tabId), tabId), { announce: true, enteredTab: true });
+    } else syncUI();
+    editor.focus();
+  }
+
+  function pickTabColor(tabId, raw) {
+    const hex = normalHex(raw);
+    if (!hex) return;
+    rememberColor(win, hex);
+    handleTabLook(tabId, { color: hex });
+  }
+
   function openTabContextMenu(tabId, btn, x, y) {
     if (!ensureReadyForAction()) return;
-    const list = tabs.list();
-    const idx = list.findIndex((t) => t.id === tabId);
-    if (idx === -1) return;
+    const tab = tabs.list().find((t) => t.id === tabId);
+    const strip = tabs.shown();
+    const idx = strip.findIndex((t) => t.id === tabId);
+    if (!tab) return;
     const rect = btn?.getBoundingClientRect?.();
     const menuX = x || rect?.left || 0;
     const menuY = y || (rect ? rect.top - 4 : 0);
     menu.open({
       x: menuX,
       y: menuY,
-      label: `Sheet ${list[idx].name} options`,
+      label: `Sheet ${tab.name} options`,
       items: [
         { id: "rename-tab", label: "Rename", onSelect: () => startTabRename(tabId) },
         { id: "duplicate-tab", label: "Duplicate", onSelect: () => handleDuplicateTab(tabId) },
         { type: "separator" },
         { id: "move-tab-left", label: "Move left", disabled: idx <= 0, onSelect: () => handleMoveTab(tabId, -1) },
-        { id: "move-tab-right", label: "Move right", disabled: idx >= list.length - 1, onSelect: () => handleMoveTab(tabId, 1) },
+        { id: "move-tab-right", label: "Move right", disabled: idx === -1 || idx >= strip.length - 1, onSelect: () => handleMoveTab(tabId, 1) },
         { type: "separator" },
+        ...colorRows({
+          current: tab.color,
+          recent: recentColors(win),
+          onPick: (hex) => pickTabColor(tabId, hex),
+          onCustom: () => openCustomColor("Custom tab color", tab.color, (hex) => pickTabColor(tabId, hex)),
+          label: "Tab color",
+          customId: "tab-custom-color",
+        }),
+        { id: "tab-color-reset", label: "Reset color", disabled: !tab.color, onSelect: () => handleTabLook(tabId, { color: null }) },
+        { type: "separator" },
+        tab.hidden
+          ? { id: "show-tab", label: "Show", onSelect: () => handleTabLook(tabId, { hidden: false }) }
+          : { id: "hide-tab", label: "Hide", disabled: strip.length <= 1, onSelect: () => handleTabLook(tabId, { hidden: true }) },
         { id: "delete-tab", label: "Delete", danger: true, onSelect: () => handleDeleteTab(tabId) },
       ],
+    });
+  }
+
+  // The tab strip's Hidden tabs button: each hidden tab, with Show.
+  function openHiddenTabsMenu(btn, hidden) {
+    if (!ensureReadyForAction() || hidden.length === 0) return;
+    menu.open({
+      anchor: btn,
+      label: "Hidden tabs",
+      items: hidden.map((tab) => ({ id: "show-hidden-tab", label: `Show ${tab.name}`, onSelect: () => handleTabLook(tab.id, { hidden: false }) })),
     });
   }
 
@@ -1577,10 +1705,53 @@ export function createCommandActions({
     const st = cellStyleState(info?.cell);
     menu.open({
       anchor: chrome.getButton("align"),
-      label: "Horizontal align",
+      label: "Align",
       items: alignMenuItems({
         current: st.align,
+        vertical: st.verticalAlign,
         onPick: (align) => runArea((g, v, range) => applyAlign(g, v, range, align)),
+        onPickVertical: (valign) => runArea((g, v, range) => applyCellStyle(g, v, range, { "vertical-align": valign })),
+      }),
+    });
+  }
+
+  const vocabulary = () => win.Sap?.grid?.vocabulary ?? {};
+
+  function openFontSizeMenu() {
+    const st = cellStyleState(activeCellInfo()?.cell);
+    menu.open({
+      anchor: chrome.getButton("font-size"),
+      label: "Font size",
+      items: fontSizeMenuItems({
+        current: st.fontSize,
+        range: vocabulary().fontPoints,
+        onPick: (pt) => runArea((g, v, range) => applyCellStyle(g, v, range, { "font-size": `${pt}pt` })),
+      }),
+    });
+  }
+
+  function openFontFamilyMenu() {
+    const st = cellStyleState(activeCellInfo()?.cell);
+    menu.open({
+      anchor: chrome.getButton("font-family"),
+      label: "Font",
+      items: fontFamilyMenuItems({
+        current: st.fontFamily,
+        fonts: vocabulary().fonts,
+        onPick: (name) => runArea((g, v, range) => applyCellStyle(g, v, range, { "font-family": name })),
+      }),
+    });
+  }
+
+  function openRotateMenu() {
+    const st = cellStyleState(activeCellInfo()?.cell);
+    const rotations = vocabulary().rotations;
+    menu.open({
+      anchor: chrome.getButton("rotate"),
+      label: "Text rotation",
+      items: rotationMenuItems({
+        current: rotationOf(st.style, rotations),
+        onPick: (key) => runArea((g, v, range) => applyCellStyle(g, v, range, rotationStyle(key, rotations))),
       }),
     });
   }
@@ -1835,6 +2006,15 @@ export function createCommandActions({
       case "align":
         openAlignMenu();
         break;
+      case "font-size":
+        openFontSizeMenu();
+        break;
+      case "font-family":
+        openFontFamilyMenu();
+        break;
+      case "rotate":
+        openRotateMenu();
+        break;
       case "add-tab":
         handleAddTab();
         break;
@@ -1859,6 +2039,7 @@ export function createCommandActions({
     handleAddTab,
     handleMoveTab,
     openTabContextMenu,
+    openHiddenTabsMenu,
     openNumberFormatMenu,
     openSortMenu,
     openColorMenu,

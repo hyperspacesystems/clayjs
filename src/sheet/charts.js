@@ -1,5 +1,8 @@
 import { chartSvg } from "../lib/chart-svg.js";
 
+// The chart panel reads the palette from here, so the drawing code stays in this module's chunk.
+export { CHART_COLOURS } from "../lib/chart-svg.js";
+
 // A tab's charts (sapjs S8d: a `kind="chart"` rule; GRAMMAR.md "Charts' drawings"). The rule is the
 // chart; the drawing is derived output, like a formula's result. Each chart rule has one
 // <figure chart="ID" sap-ignore=""> after the tab's table, in rules order, holding the last drawing,
@@ -23,6 +26,12 @@ export function chartModel(rule, values, texts) {
   const vals = byRows ? transpose(values) : values;
   const shown = byRows ? transpose(texts) : texts;
   const model = { type: rule.type, title: rule.title ?? "", stacked: Boolean(rule.stacked), categories: [], xs: null, series: [] };
+  // The rule's chart options, each only when set, so a chart without them keeps its model.
+  if (rule["x-title"]) model.xTitle = rule["x-title"];
+  if (rule["y-title"]) model.yTitle = rule["y-title"];
+  if (rule.labels) model.labels = true;
+  if (rule.legend) model.legend = rule.legend;
+  if (rule.colors) model.colors = String(rule.colors).split(",");
   const rows = vals.length;
   const cols = Math.max(0, ...vals.map((row) => row.length));
   if (rows === 0 || cols === 0) return model;
@@ -434,6 +443,16 @@ export function createCharts(tools) {
     refreshReaders(table);
   }
 
+  // What a chart colors, in order, for the chart panel's color rows: a pie's slices (each
+  // positive value of its first series, as the drawing takes them), or else its series.
+  function seriesNames(table, rule) {
+    const { values, texts } = sourceOf(table, rule);
+    const model = chartModel(rule, values, texts);
+    if (rule.type !== "pie") return model.series.map((series) => series.name);
+    const vals = model.series[0]?.values ?? [];
+    return vals.flatMap((v, i) => (Number.isFinite(v) && v > 0 ? [model.categories[i] ?? ""] : []));
+  }
+
   function chartRect(table, ruleId) {
     const state = tabs.get(table);
     if (!state || !table.isConnected) return null;
@@ -467,5 +486,5 @@ export function createCharts(tools) {
     return null;
   }
 
-  return { watch, refresh, place, chartAt, chartRect };
+  return { watch, refresh, place, chartAt, chartRect, seriesNames };
 }

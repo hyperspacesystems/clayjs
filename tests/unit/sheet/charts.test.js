@@ -190,6 +190,15 @@ test("chartModel reads names, categories and numbers, and leaves out what is not
 });
 
 // Bug: a pie or scatter of a table with a text column took that text column as the first series.
+// Bug: the model dropped the rule's chart options, so the drawing never showed them; or a chart without options got keys its saved drawing never had.
+test("chartModel carries the rule's axis titles, data labels, legend and series colors, and only when set", () => {
+  const values = [["Month", "Sales"], ["Jan", 5]];
+  const texts = [["Month", "Sales"], ["Jan", "5"]];
+  const model = chartModel({ type: "line", "x-title": "Month", "y-title": "Dollars", labels: true, legend: "left", colors: "#4a90e2,#e94e77" }, values, texts);
+  expect(model).toMatchObject({ xTitle: "Month", yTitle: "Dollars", labels: true, legend: "left", colors: ["#4a90e2", "#e94e77"] });
+  expect(Object.keys(chartModel({ type: "line" }, values, texts)).sort()).toEqual(["categories", "series", "stacked", "title", "type", "xs"]);
+});
+
 test("chartModel charts the number columns of a table whose second column is text", () => {
   const table = [["Name", "Category", "Planned", "Actual"], ["Rent", "Housing", 1000, 900], ["Food", "Food", 500, 450]];
   const texts = table.map((row) => row.map(String));
