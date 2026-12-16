@@ -14,6 +14,7 @@ import { resolveTheme } from "../ui/theme.js";
 import { mountEditorUI } from "../ui/editor-ui.js";
 
 const LONG_PRESS_MS = 420;
+const TAB_DRAG_SLOP = 6;
 
 const svgFill = (d) => `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 const svgStroke = (d, w = 1.75) =>
@@ -28,6 +29,7 @@ const ICONS = {
   fill: svgStroke("M10 12l8-8a2 2 0 0 1 3 3l-8 8ZM10 12c-3-1-5 1-5 4 0 2-2 4-2 4s5 1 8-1c2-1 3-3 2-4"),
   grid: svgStroke("M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z"),
   wrap: svgStroke("M19 3v12H5m5-5-5 5 5 5"),
+  paint: svgStroke("M5 4h12v5H5ZM17 6.5h3V12h-8v3M11 15h2v6h-2Z"),
   filter: svgStroke("M3 5h18l-7 8v6l-4 2v-8Z"),
   sort: svgStroke("M4 6h16M7 12h10M10 18h4"),
   checkCircle: svgStroke("M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12l3 3 5-6"),
@@ -44,6 +46,7 @@ const GROUPS = [
   ["history", false, [
     ["undo", "Undo", "undo"],
     ["redo", "Redo", "redo"],
+    ["paint-format", "Paint format", "paint"],
   ]],
   ["number", false, [
     ["number-format", "Number format", null, "Automatic", true, ["min-width:88px", "justify-content:space-between"]],
@@ -161,6 +164,7 @@ export function createChrome({
   commands = {},
   onSelectTab,
   onTabMenu,
+  onMoveTab,
   onRenameTab,
   onRenameTabStart,
   onGoTo,
@@ -528,8 +532,12 @@ export function createChrome({
   addTabBtn.addEventListener("mousedown", (e) => e.preventDefault());
   buttons.set("add-tab", addTabBtn);
 
-  const tabsHolder = bevelBox("div", ["display:inline-flex", "align-items:center", "gap:2px", "flex:0 0 auto"], { theme });
+  const tabsHolder = bevelBox("div", ["position:relative", "display:inline-flex", "align-items:center", "gap:2px", "flex:0 0 auto"], { theme });
   tabStrip.append(addTabBtn, tabsHolder);
+  const tabDropMark = bevelBox("div", ["position:absolute", "top:2px", "bottom:2px", "width:2px", "pointer-events:none", `background:${TOKENS.brass}`], { theme });
+  tabDropMark.setAttribute("data-tab-drop", "");
+  tabDropMark.setAttribute("aria-hidden", "true");
+  setShown(tabDropMark, false);
 
   const roomChipSlot = bevelBox("div", ["display:none", "align-items:center"], { theme });
   roomChipSlot.setAttribute("data-sheet-room-slot", "");
@@ -789,6 +797,24 @@ export function createChrome({
     e.stopPropagation();
     onTabMenu?.(btn.getAttribute("data-tab-id"), btn, e.clientX ?? 0, e.clientY ?? 0);
   });
+  // A mouse drags a tab to a new place. Touch and pen keep the long press, which opens the tab
+  // menu with Move left and Move right, so a finger scrolling the strip never moves a tab.
+  let tabDrag = null;
+  const tabBtns = () => [...tabsHolder.querySelectorAll("[data-tab-id]")];
+  // The gap the pointer is over: 0 is before the first tab, n after the last.
+  function tabSlotAt(x) {
+    let slot = 0;
+    for (const b of tabBtns()) {
+      const r = b.getBoundingClientRect();
+      if (x > r.left + r.width / 2) slot += 1;
+    }
+    return slot;
+  }
+  function endTabDrag() {
+    tabDrag = null;
+    setShown(tabDropMark, false);
+  }
+
   tabsHolder.addEventListener("pointerdown", (e) => {
     const btn = tabBtnOf(e);
     if (!btn || (e.button !== undefined && e.button !== 0)) return;
@@ -796,14 +822,53 @@ export function createChrome({
     const id = btn.getAttribute("data-tab-id");
     const x = e.clientX ?? 0;
     const y = e.clientY ?? 0;
+    tabDrag = e.pointerType === "mouse" ? { id, pointerId: e.pointerId, x0: x, moved: false, slot: -1 } : null;
+    // A mouse has right-click for the tab menu, so only touch and pen wait for a long press.
+    if (e.pointerType === "mouse") return;
     longPressTimer = setTimeout(() => {
       longPressTimer = null;
       onTabMenu?.(id, btn, x, y);
     }, LONG_PRESS_MS);
   });
-  for (const evt of ["pointerup", "pointercancel"]) {
-    tabsHolder.addEventListener(evt, clearLongPress);
+  tabsHolder.addEventListener("pointermove", (e) => {
+    if (!tabDrag || e.pointerId !== tabDrag.pointerId) return;
+    const x = e.clientX ?? 0;
+    if (!tabDrag.moved) {
+      if (Math.abs(x - tabDrag.x0) < TAB_DRAG_SLOP) return;
+      tabDrag.moved = true;
+      clearLongPress();
+      tabsHolder.setPointerCapture?.(e.pointerId);
+    }
+    tabDrag.slot = tabSlotAt(x);
+    const btns = tabBtns();
+    const at = btns[tabDrag.slot];
+    const last = btns[btns.length - 1];
+    const left = at ? at.offsetLeft - 2 : last ? last.offsetLeft + last.offsetWidth : 0;
+    if (!tabDropMark.isConnected) tabsHolder.append(tabDropMark);
+    set(tabDropMark, "left", `${left}px`);
+    setShown(tabDropMark, true);
+  });
+  tabsHolder.addEventListener("pointerup", (e) => {
+    clearLongPress();
+    const drag = tabDrag;
+    endTabDrag();
+    if (!drag?.moved || e.pointerId !== drag.pointerId) return;
+    const from = currentTabs.findIndex((t) => t.id === drag.id);
+    const to = drag.slot > from ? drag.slot - 1 : drag.slot;
+    if (from !== -1 && to !== from) onMoveTab?.(drag.id, to - from);
+  });
+  for (const evt of ["pointercancel", "lostpointercapture"]) {
+    tabsHolder.addEventListener(evt, () => {
+      clearLongPress();
+      endTabDrag();
+    });
   }
+  // Before a drag captures the pointer, a release off the strip never reaches it.
+  const endTabDragOffStrip = (e) => {
+    if (tabDrag && !e.composedPath?.().includes(tabsHolder)) endTabDrag();
+  };
+  win.addEventListener("pointerup", endTabDragOffStrip, true);
+  win.addEventListener("pointercancel", endTabDragOffStrip, true);
   tabsHolder.addEventListener("pointerout", (e) => {
     if (!tabBtnOf(e)?.contains(e.relatedTarget)) clearLongPress();
   });
@@ -816,6 +881,7 @@ export function createChrome({
     renaming = null;
     lastTabsKey = key;
     tabsHolder.textContent = "";
+    endTabDrag();
     for (const tab of tabs) {
       const selected = tab.id === activeId;
       const btn = bevelButton(tab.name, {
@@ -887,6 +953,8 @@ export function createChrome({
       clearLongPress();
       resizeWatch?.disconnect();
       win.removeEventListener("resize", measure);
+      win.removeEventListener("pointerup", endTabDragOffStrip, true);
+      win.removeEventListener("pointercancel", endTabDragOffStrip, true);
       viewport?.removeEventListener("resize", onViewport);
       viewport?.removeEventListener("scroll", onViewport);
       renaming = null;

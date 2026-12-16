@@ -42,6 +42,8 @@ export function keyIntent(event, { platform = "", editing = false, picking = fal
 
   const arrow = ARROWS[key];
   if (arrow) {
+    // ⌥↑ and ⌥↓ go to the previous and next tab, as in Google Sheets.
+    if (alt && !ctrl && !meta && !shift && arrow.dr !== 0) return { type: "tab", delta: arrow.dr };
     if (alt) return null;
     if (mod) return { type: "edge", dr: arrow.dr, dc: arrow.dc, extend: shift };
     if (plain) return { type: "move", dr: arrow.dr, dc: arrow.dc, extend: shift };
@@ -66,6 +68,8 @@ export function keyIntent(event, { platform = "", editing = false, picking = fal
   if ((key === "PageDown" || key === "PageUp") && !alt) {
     const dir = key === "PageDown" ? 1 : -1;
     if (mod && !shift) return { type: "tab", delta: dir };
+    // Chrome keeps Ctrl+Page Down for its own tabs, so Google Sheets also takes Ctrl+Shift+Page Down.
+    if (!mac && mod && shift) return { type: "tab", delta: dir };
     if (plain) return { type: "page", dir, extend: shift };
     return null;
   }

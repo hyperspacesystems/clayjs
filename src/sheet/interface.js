@@ -273,6 +273,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   let valuesNext = false;
   // A cut leaves its cells in place, marked, until a paste moves them in one step.
   let cutTicket = null;
+  // Paint format: the source cell's { style, fmt }, waiting for the next cell or range clicked.
+  // `down` is set once the press on the target has started.
+  let paintFmt = null;
 
   let activeDialog = null;
   let dialogTab = "";
@@ -837,6 +840,27 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     }));
   }
 
+  // The paint format button: the first press takes the active cell's style and number format, and
+  // a second press, or Escape, puts them down unused.
+  function togglePaintFormat() {
+    if (paintFmt || !sel) {
+      paintFmt = null;
+    } else {
+      const info = activeCellInfo();
+      paintFmt = { style: info?.cell?.style ?? "", fmt: info?.effectiveFmt ?? null, down: false };
+      cmdTool.load();
+    }
+    syncUI({ announce: false });
+    editor.focus();
+  }
+
+  function landPaintFormat() {
+    const painted = paintFmt;
+    paintFmt = null;
+    runLazy(cmdTool, (b) => runArea((g, v, range) => b.applyPaintFormat(g, v, range, painted)), { guardSel: true });
+    syncUI({ announce: false });
+  }
+
   // ⌘; and ⌘⇧; type today's date or the time now: into the editor while editing, or into
   // the active cell, which the grid then reads as a date or a time with its format.
   function insertNow(time) {
@@ -1085,6 +1109,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     commands: externalCommands,
     onSelectTab: handleTabClick,
     onTabMenu: (tabId, btn, x, y) => runLazy(cmdTool, (b) => ensureCommands(b).actions.openTabContextMenu(tabId, btn, x, y)),
+    onMoveTab: (tabId, delta) => runLazy(cmdTool, (b) => ensureCommands(b).actions.handleMoveTab(tabId, delta)),
     onRenameTab(tabId, nextName) {
       const ready = cmdTool.peek();
       if (ready) return ensureCommands(ready).actions.handleRenameTab(tabId, nextName);
@@ -1239,6 +1264,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     );
 
     chrome.registerCommand("undo", canEdit && canUndo() ? () => replayStep("undo") : null);
+    chrome.registerCommand("paint-format", canEdit ? togglePaintFormat : null);
+    chrome.setButtonPressed("paint-format", Boolean(paintFmt));
     chrome.registerCommand("redo", canEdit && canRedo() ? () => replayStep("redo") : null);
     for (const id of LAZY_TOOLBAR_IDS) {
       const ok = canEdit && (id !== "merge" || mState.canAct);
@@ -2045,6 +2072,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         syncUI({ announce: false });
         return;
       }
+      if (paintFmt && event.key === "Escape" && plainKey) {
+        event.preventDefault();
+        paintFmt = null;
+        syncUI({ announce: false });
+        return;
+      }
       if (chartDrag && event.key === "Escape" && plainKey) {
         event.preventDefault();
         chartDrag = null;
@@ -2614,6 +2647,16 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const tapOnSelected =
       touch && !editor.editing && !event.shiftKey && isOnlySelectedCell(hit) && touchTapCell === cellKey(hit);
     const wasPicking = editor.editing && editor.canPick();
+    if (paintFmt && !wasPicking) {
+      // The press picks the target and the release paints it, after a drag with a mouse. A tap
+      // sends its release right after its press.
+      actOnCellPointer(hit);
+      pendingTick = null;
+      touchTapCell = null;
+      paintFmt.down = true;
+      dragging = true;
+      return;
+    }
     const add = !wasPicking && addsRange(event, hit);
     actOnCellPointer(hit, { extend: event.shiftKey, add });
     if (!wasPicking && !add && openCellLinkIfMod(event, hit)) {
@@ -2742,6 +2785,11 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       } else {
         syncUI({ announce: false });
       }
+    }
+    if (paintFmt?.down) {
+      dragging = false;
+      landPaintFormat();
+      return;
     }
     dragging = false;
     if (!tick || suppressTap || !event) return;

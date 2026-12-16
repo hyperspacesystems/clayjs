@@ -1343,6 +1343,174 @@ test("freezing rows and columns preserves the other axis count, unfreezes cleanl
   ui.dispose();
 });
 
+// Bug: paint format copied only some properties, kept the target's own ones, took two undos, stayed
+// on after one paste, ignored Escape, or waited for a drag on touch.
+test("paint format puts the active cell's style and number format on the next range dragged or tapped, in one undo, then turns off", async () => {
+  const { Sap, ui, inst } = await start();
+  const grid = () => Sap.grid(tableOf("s1"));
+  const textarea = inst.editor.textarea;
+  const rows = () => [...tableOf("s1").querySelectorAll("tbody tr")];
+  const down = (el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+  grid().format("B1", { style: { "font-weight": "bold", "background-color": "#d9a445" }, border: { preset: "all", line: "2px solid #4a90e2" } });
+  grid().format("C2:C3", { style: { "font-style": "italic" } });
+  const source = grid().cell("B1").style;
+  expect(source).toBe("font-weight:bold;background-color:#d9a445;border:2px solid #4a90e2");
+
+  press(textarea, "ArrowRight");
+  await frame();
+  const paint = inst.chrome.topShadow.querySelector('[data-command="paint-format"]');
+  paint.click();
+  expect(paint.getAttribute("aria-pressed")).toBe("true");
+  down(rows()[1].children[2]);
+  rows()[2].children[2].dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  await turn();
+  expect(inst.chrome.nameBox.value).toBe("C2:C3");
+  expect([grid().cell("C2").style, grid().cell("C3").style]).toEqual([source, source]);
+  expect(grid().cell("C2").fmt).toBe('0.00 "kg"');
+  expect(paint.getAttribute("aria-pressed")).toBe("false");
+
+  press(textarea, "z", { metaKey: true });
+  expect([grid().cell("C2").style, grid().cell("C3").style]).toEqual(["font-style:italic", "font-style:italic"]);
+  expect(grid().cell("C2").fmt ?? null).toBeNull();
+
+  paint.click();
+  expect(paint.getAttribute("aria-pressed")).toBe("true");
+  press(textarea, "Escape");
+  expect(paint.getAttribute("aria-pressed")).toBe("false");
+  down(rows()[2].children[0]);
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  await turn();
+  expect(grid().cell("A3").style ?? "").toBe("");
+
+  down(rows()[0].children[1]);
+  window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  paint.click();
+  tapCell(rows()[2].children[0]);
+  await turn();
+  expect(grid().cell("A3").style).toBe(source);
+  expect(paint.getAttribute("aria-pressed")).toBe("false");
+
+  ui.dispose();
+});
+
+// Bug: Custom... wrote something other than the typed color as #rrggbb, Apply took a bad code, the
+// Recent row kept palette colors or lost a custom one, or a border preset ignored the chosen weight
+// and color.
+test("Custom... applies a typed color and keeps it in the Recent row, and border presets draw the chosen weight and color", async () => {
+  window.localStorage.clear();
+  const { Sap, book, ui, inst } = await start();
+  const grid = () => Sap.grid(tableOf("s1"));
+  const top = inst.chrome.topShadow;
+  const recent = () => JSON.parse(window.localStorage.getItem("clay-sheet-recent-colors") ?? "[]");
+  const swatchesIn = (label) => [...top.querySelectorAll(`[aria-label="${label}"] [data-swatch]`)].map((el) => el.getAttribute("data-swatch"));
+
+  top.querySelector('[data-command="text-color"]').click();
+  await turn();
+  expect(top.querySelector('[aria-label="Recent colors"]')).toBeNull();
+  top.querySelector('[data-menu-item="custom-color"]').click();
+  const hex = top.querySelector("[data-custom-color-hex]");
+  const apply = hex.closest('[role="dialog"]').querySelector('button[type="submit"]');
+  hex.value = "#12345";
+  hex.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(apply.getAttribute("aria-disabled")).toBe("true");
+  // Enter in the field submits the form without the button.
+  apply.closest("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  expect(hex.isConnected).toBe(true);
+  expect(grid().cell("A1").style ?? "").toBe("");
+  hex.value = "4A90E2";
+  hex.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(apply.getAttribute("aria-disabled")).toBeNull();
+  expect(top.querySelector("[data-custom-color-picker]").value).toBe("#4a90e2");
+  apply.click();
+  expect(grid().cell("A1").style).toBe("color:#4a90e2");
+  expect(recent()).toEqual(["#4a90e2"]);
+
+  top.querySelector('[data-command="fill-color"]').click();
+  expect(swatchesIn("Recent colors")).toEqual(["#4a90e2"]);
+  top.querySelector('[data-swatch="#D9A445"]').click();
+  expect(grid().cell("A1").style).toBe("color:#4a90e2;background-color:#d9a445");
+  expect(recent()).toEqual(["#4a90e2"]);
+
+  top.querySelector('[data-command="borders"]').click();
+  expect(top.querySelector('[data-menu-item="border-thin"]').getAttribute("aria-checked")).toBe("true");
+  top.querySelector('[data-menu-item="border-thick"]').click();
+  expect(top.querySelector('[data-menu-item="border-thick"]').getAttribute("aria-checked")).toBe("true");
+  top.querySelector('[aria-label="Recent colors"] [data-swatch="#4a90e2"]').click();
+  expect(top.querySelector('[aria-label="Border color"] [aria-checked="true"]')).toBeNull();
+  expect(top.querySelector('[aria-label="Recent colors"] [data-swatch="#4a90e2"]').getAttribute("aria-checked")).toBe("true");
+  top.querySelector('[data-menu-item="outer"]').click();
+  expect(grid().cell("A1").style).toBe("color:#4a90e2;background-color:#d9a445;border:3px solid #4a90e2");
+
+  top.querySelector('[data-command="borders"]').click();
+  top.querySelector('[data-menu-item="border-medium"]').click();
+  top.querySelector('[aria-label="Border color"] [data-swatch="#1D5B79"]').click();
+  top.querySelector('[data-menu-item="bottom"]').click();
+  expect(grid().cell("A1").style).toContain("border-bottom:2px solid #1D5B79");
+  expect(recent()).toEqual(["#4a90e2"]);
+
+  // The room codec's strict read takes the new lines as they are.
+  const codec = Sap.grid.roomCodec;
+  expect(codec.write(codec.read(book.serialize({ purpose: "recovery" })).doc)).toContain("border-bottom:2px solid #1D5B79");
+
+  ui.dispose();
+});
+
+// Bug: a mouse drag did not move a tab, moved it one place off, moved it when it was dropped where it
+// started, left the drop mark showing, or a touch drag moved a tab instead of leaving the strip to
+// its long press.
+test("dragging a tab with a mouse moves it to the gap it is dropped in, and touch never drags", async () => {
+  const { ui, inst } = await start();
+  const bottom = inst.chrome.bottomShadow;
+  bottom.querySelector('[data-command="add-tab"]').click();
+  await turn();
+  const names = () => [...bottom.querySelectorAll('[role="tab"]')].map((b) => b.textContent);
+  expect(names()).toEqual(["Budget", "Totals", "Sheet 1"]);
+  // Tabs 80px wide at 0, 100 and 200: the gaps are split at x = 40, 140 and 240.
+  const tab = (name) => {
+    const btns = [...bottom.querySelectorAll('[role="tab"]')];
+    btns.forEach((b, i) => {
+      b.getBoundingClientRect = () => ({ left: i * 100, right: i * 100 + 80, width: 80, top: 0, bottom: 28, height: 28 });
+    });
+    return btns.find((b) => b.textContent === name);
+  };
+  const mark = () => bottom.querySelector("[data-tab-drop]");
+  const drag = (btn, x0, x1, pointerType = "mouse") => {
+    btn.dispatchEvent(pointerEvent("pointerdown", { pointerType, pointerId: 7, button: 0, clientX: x0 }));
+    btn.dispatchEvent(pointerEvent("pointermove", { pointerType, pointerId: 7, clientX: x1 }));
+    const shown = mark() !== null && !mark().hidden;
+    btn.dispatchEvent(pointerEvent("pointerup", { pointerType, pointerId: 7, clientX: x1 }));
+    return shown;
+  };
+
+  expect(drag(tab("Budget"), 20, 250)).toBe(true);
+  await turn();
+  expect(names()).toEqual(["Totals", "Sheet 1", "Budget"]);
+  expect(mark()?.hidden ?? true).toBe(true);
+
+  expect(drag(tab("Budget"), 210, 120)).toBe(true);
+  await turn();
+  expect(names()).toEqual(["Totals", "Budget", "Sheet 1"]);
+
+  expect(drag(tab("Budget"), 110, 135)).toBe(true);
+  await turn();
+  expect(names()).toEqual(["Totals", "Budget", "Sheet 1"]);
+  expect(mark().hidden).toBe(true);
+  // The drop where it started added no step, so ⌘Z takes back the drag before it.
+  press(inst.editor.textarea, "z", { metaKey: true });
+  await turn();
+  expect(names()).toEqual(["Totals", "Sheet 1", "Budget"]);
+  press(inst.editor.textarea, "z", { metaKey: true, shiftKey: true });
+  await turn();
+  expect(names()).toEqual(["Totals", "Budget", "Sheet 1"]);
+
+  expect(drag(tab("Sheet 1"), 220, 10, "touch")).toBe(false);
+  await turn();
+  expect(names()).toEqual(["Totals", "Budget", "Sheet 1"]);
+
+  ui.dispose();
+});
+
 // Bug: duplicating a tab failed on matching record ids or placed it at the end, name_taken closed the rename input, or deleting tabs skipped confirmation or failed on last_sheet.
 test("tabs duplicate with preserved record ids right after the source tab, move left/right, keep rename open on name_taken, and confirm delete while showing last_sheet on the final tab", async () => {
   const { Sap, ui, inst } = await start();
@@ -4528,6 +4696,29 @@ test("the Conditional formatting panel lists a formula rule with no Edit and Del
   ui.dispose();
 });
 
+// Bug: ⌥↓ on a dropdown cell changed tabs instead of opening its list, or ⌥↓ and ⌥↑ on any other
+// cell did not change tabs.
+test("⌥↓ opens a dropdown cell's list, and on any other cell ⌥↓ and ⌥↑ go to the next and previous tab", async () => {
+  const { Sap, ui, inst } = await start();
+  Sap.grid(tableOf("s1")).setRules({ set: [{ id: "k1", pos: "V", kind: "list", range: "C1:C3", items: ["Low", "High"] }] });
+  const textarea = inst.editor.textarea;
+
+  press(textarea, "ArrowDown", { altKey: true });
+  expect(inst.tabs.activeId).toBe("s2");
+  press(textarea, "ArrowUp", { altKey: true });
+  expect(inst.tabs.activeId).toBe("s1");
+  expect(inst.chrome.nameBox.textContent).toBe("A1");
+
+  press(textarea, "ArrowRight");
+  press(textarea, "ArrowRight");
+  press(textarea, "ArrowDown", { altKey: true });
+  await turn();
+  expect(inst.chrome.topShadow.querySelector("[data-pick-list]")).not.toBeNull();
+  expect(inst.tabs.activeId).toBe("s1");
+
+  ui.dispose();
+});
+
 // Bug: Space in the pick list typed a space, and Tab walked into the options instead of closing.
 test("in the pick list Space writes the focused option and Tab closes it", async () => {
   const { Sap, ui, inst } = await start();
@@ -5837,5 +6028,56 @@ test("More decimals over overlapping ranges adds one place to the shared cells",
   await turn();
   await turn();
   expect([grid.cell("A1").text, grid.cell("B2").text]).toEqual(["1.0", "3.0"]);
+  ui.dispose();
+});
+
+
+// Bug: a mouse press on a tab released off the strip left the drag half started, so a later
+// release over the strip moved that tab; and a mouse hold opened the tab menu under the drag.
+test("a tab press released off the strip moves nothing later, and a mouse hold opens no tab menu", async () => {
+  const { ui, inst } = await start();
+  const bottom = inst.chrome.bottomShadow;
+  const names = () => [...bottom.querySelectorAll('[role="tab"]')].map((b) => b.textContent);
+  const btns = [...bottom.querySelectorAll('[role="tab"]')];
+  btns.forEach((b, i) => {
+    b.getBoundingClientRect = () => ({ left: i * 100, right: i * 100 + 80, width: 80, top: 0, bottom: 28, height: 28 });
+  });
+  const [budget, totals] = btns;
+  budget.dispatchEvent(pointerEvent("pointerdown", { pointerType: "mouse", pointerId: 3, button: 0, clientX: 20 }));
+  await new Promise((resolve) => setTimeout(resolve, 470));
+  expect(inst.chrome.topShadow.querySelector('[data-menu-item="duplicate-tab"]')).toBeNull();
+  document.body.dispatchEvent(pointerEvent("pointerup", { pointerType: "mouse", pointerId: 3, clientX: 20 }));
+  totals.dispatchEvent(pointerEvent("pointermove", { pointerType: "mouse", pointerId: 3, clientX: 190 }));
+  expect(bottom.querySelector("[data-tab-drop]")?.hidden ?? true).toBe(true);
+  totals.dispatchEvent(pointerEvent("pointerup", { pointerType: "mouse", pointerId: 3, clientX: 190 }));
+  await turn();
+  expect(names()).toEqual(["Budget", "Totals"]);
+  ui.dispose();
+});
+
+// Bug: the borders menu opened on "Thin line", so Enter picked a weight instead of drawing; ArrowUp
+// from the first border color jumped to a preset; and once another color was picked, nothing led
+// back to the default gray.
+test("the borders menu opens on its first preset, steps out of the color grid to the weights, and has a Default color", async () => {
+  const { Sap, ui, inst } = await start();
+  const top = inst.chrome.topShadow;
+  top.querySelector('[data-command="borders"]').click();
+  await turn();
+  const first = top.querySelector("[data-menu-item]");
+  expect(top.activeElement).toBe(first);
+  const grid = top.querySelector('[aria-label="Border color"]');
+  const firstSwatch = grid.querySelector("[data-swatch]");
+  const key = (k) => top.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, composed: true, cancelable: true }));
+  for (let i = 0; i < 30 && top.activeElement !== firstSwatch; i++) key("ArrowDown");
+  expect(top.activeElement).toBe(firstSwatch);
+  firstSwatch.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, composed: true, cancelable: true }));
+  expect(top.activeElement.getAttribute("data-menu-item")).toBe("border-thick");
+
+  top.querySelector('[aria-label="Border color"] [data-swatch="#1D5B79"]').click();
+  expect(top.querySelector('[data-menu-item="border-default-color"]').getAttribute("aria-checked")).toBe("false");
+  top.querySelector('[data-menu-item="border-default-color"]').click();
+  expect(top.querySelector('[data-menu-item="border-default-color"]').getAttribute("aria-checked")).toBe("true");
+  top.querySelector('[data-menu-item="outer"]').click();
+  expect(Sap.grid(tableOf("s1")).cell("A1").style).toBe("border:1px solid #5F6368");
   ui.dispose();
 });

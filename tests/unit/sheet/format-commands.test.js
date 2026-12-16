@@ -11,11 +11,13 @@ import {
   applyDecimals,
   applyFillColor,
   applyNumberFormat,
+  applyPaintFormat,
   applyStyleToggle,
   applyTextColor,
   cellStyleState,
   formatLabelOf,
   inspectMerge,
+  normalHex,
   numberFormatMenuItems,
   openCustomFormatDialog,
   runMergeCommand,
@@ -213,6 +215,31 @@ test("align, colors with Reset, borders, number formats on cells and whole colum
   expect(grid.cell("B1").text).toBe("25.00%");
   expect(history.undo("s1").ok).toBe(true);
   expect(table.querySelectorAll("col")[1].getAttribute("fmt")).toBeNull();
+});
+
+// Bug: a border line with a weight or a color other than 1px #5F6368 was refused or rewritten by
+// the engine, a custom color was saved in a form other than #rrggbb, or paint
+// format kept the target's own properties or dropped the source's border shorthand.
+test("a 2px colored border line is written to the cell, colors normalize to #rrggbb, and paint format replaces the whole style", async () => {
+  const { root, grid, history, view } = await setup();
+  const box = selectCell(view(), createSelection(view(), "s1"), 1, 1, { extend: true });
+  applyBorder(grid, view(), box, "all", "2px solid #4a90e2");
+  expect(grid.cell("A1").style).toBe("border:2px solid #4a90e2");
+  expect(grid.cell("B2").style).toBe("border:2px solid #4a90e2");
+  expect(root.querySelector('tr[data-id="r2"] td:nth-child(2)').getAttribute("style")).toBe("border:2px solid #4a90e2");
+
+  expect(["#ABC", "abc", "#4A90E2", " 4a90e2 "].map(normalHex)).toEqual(["#aabbcc", "#aabbcc", "#4a90e2", "#4a90e2"]);
+  expect(["#12345", "red", "rgb(1,2,3)", "", null].map(normalHex)).toEqual([null, null, null, null, null]);
+
+  applyTextColor(grid, view(), createSelection(view(), "s1"), "#d9a445");
+  const c3 = selectCell(view(), createSelection(view(), "s1"), 2, 2);
+  applyPaintFormat(grid, view(), c3, { style: grid.cell("A1").style, fmt: "0.00%" });
+  expect(grid.cell("C3").style).toBe("color:#d9a445;border:2px solid #4a90e2");
+  expect(grid.cell("C3").fmt).toBe("0.00%");
+  applyPaintFormat(grid, view(), selectCell(view(), c3, 1, 1), { style: "font-style:italic", fmt: null });
+  expect(grid.cell("B2").style).toBe("font-style:italic");
+  expect(history.undo("s1").ok).toBe(true);
+  expect(grid.cell("B2").style).toBe("border:2px solid #4a90e2");
 });
 
 // Bug: adjusting decimals applied one cell's format across the whole selection, turning a percent cell into currency, or recorded multiple undo steps.

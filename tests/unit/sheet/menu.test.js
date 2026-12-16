@@ -107,8 +107,9 @@ describe("sheet Bevel menu", () => {
     expect(document.activeElement).toBe(textarea);
   });
 
-  // Bug: ArrowUp from the top swatch row wrapped by the whole row length instead of reaching the last item.
-  test("ArrowUp from the top swatch row reaches Reset while ArrowUp inside the swatch grid steps one row", () => {
+  // Bug: ArrowUp from the top swatch row wrapped by the whole row length, or skipped the item just
+  // above the grid (the borders menu has weights there).
+  test("ArrowUp from the top swatch row reaches the item above the grid, or wraps to the last item when the grid is first, and steps one row inside the grid", () => {
     const { shadow, menu } = setupHost();
     const surface = menu.open({
       x: 10,
@@ -125,7 +126,7 @@ describe("sheet Bevel menu", () => {
     key("ArrowDown");
     expect(shadow.activeElement).toBe(swatches[0]);
     key("ArrowUp");
-    expect(shadow.activeElement.getAttribute("data-menu-item")).toBe("reset");
+    expect(shadow.activeElement.getAttribute("data-menu-item")).toBe("custom");
 
     key("Home");
     key("ArrowDown");
@@ -133,6 +134,18 @@ describe("sheet Bevel menu", () => {
     expect(shadow.activeElement).toBe(swatches[10]);
     key("ArrowUp");
     expect(shadow.activeElement).toBe(swatches[0]);
+    menu.close?.();
+
+    const first = menu.open({
+      x: 10,
+      y: 30,
+      items: [
+        { type: "swatches", label: "Text color", onSelect: () => {} },
+        { id: "reset", label: "Reset", onSelect: () => {} },
+      ],
+    });
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    expect(shadow.activeElement.getAttribute("data-menu-item")).toBe("reset");
 
     menu.dispose();
   });

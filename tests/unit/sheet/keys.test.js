@@ -311,4 +311,19 @@ describe("sheet keyboard map", () => {
     expect(keyIntent({ key: "k", metaKey: true }, { ...mac, editing: true })).toBeNull();
     expect(keyIntent({ key: "k", metaKey: true, altKey: true }, mac)).toBeNull();
   });
+
+  // Bug: ⌥↑ and ⌥↓ (Alt+Up and Alt+Down off a Mac) or Ctrl+Shift+Page Down did nothing, or ⌥← and
+  // ⌥→ changed tabs, or the keys changed tabs while editing.
+  test("maps ⌥↑ and ⌥↓ to the previous and next tab everywhere, and Ctrl+Shift+Page Up and Down off a Mac", () => {
+    for (const platform of ["MacIntel", "Win32"]) {
+      expect(keyIntent({ key: "ArrowDown", altKey: true }, { platform })).toEqual({ type: "tab", delta: 1 });
+      expect(keyIntent({ key: "ArrowUp", altKey: true }, { platform })).toEqual({ type: "tab", delta: -1 });
+      expect(keyIntent({ key: "ArrowRight", altKey: true }, { platform })).toBeNull();
+      expect(keyIntent({ key: "ArrowDown", altKey: true, shiftKey: true }, { platform })).toBeNull();
+      expect(keyIntent({ key: "ArrowDown", altKey: true }, { platform, editing: true })).toBeNull();
+    }
+    expect(keyIntent({ key: "PageDown", ctrlKey: true, shiftKey: true }, { platform: "Win32" })).toEqual({ type: "tab", delta: 1 });
+    expect(keyIntent({ key: "PageUp", ctrlKey: true, shiftKey: true }, { platform: "Win32" })).toEqual({ type: "tab", delta: -1 });
+    expect(keyIntent({ key: "PageDown", metaKey: true, shiftKey: true }, { platform: "MacIntel" })).toBeNull();
+  });
 });

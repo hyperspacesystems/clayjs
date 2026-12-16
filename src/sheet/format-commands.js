@@ -17,7 +17,48 @@ import { bevelDialog } from "../ui/bevel-dialog.js";
 import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { resolveTheme } from "../ui/theme.js";
 
-export const BORDER_LINE = "1px solid #5F6368";
+export const BORDER_COLOR = "#5F6368";
+export const borderLine = (px, color) => `${px}px solid ${color}`;
+export const BORDER_LINE = borderLine(1, BORDER_COLOR);
+
+export const BORDER_WEIGHTS = [
+  { id: "border-thin", label: "Thin line", px: 1 },
+  { id: "border-medium", label: "Medium line", px: 2 },
+  { id: "border-thick", label: "Thick line", px: 3 },
+];
+
+// Custom colors picked lately, newest first, kept in this browser and never in the file.
+const RECENT_KEY = "clay-sheet-recent-colors";
+const RECENT_MAX = 10;
+const PALETTE = new Set(SWATCHES.map((swatch) => swatch.hex.toLowerCase()));
+
+// "#abc", "abc", "#AABBCC" and "aabbcc" in, "#aabbcc" out; anything else is null.
+export function normalHex(raw) {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(raw ?? "").trim());
+  if (!m) return null;
+  const hex = m[1].toLowerCase();
+  return `#${hex.length === 3 ? [...hex].map((ch) => ch + ch).join("") : hex}`;
+}
+
+export function recentColors(win) {
+  try {
+    const list = JSON.parse(win.localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((hex) => normalHex(hex) === hex).slice(0, RECENT_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+// The palette is always one click away, so only a color outside it joins the Recent row.
+export function rememberColor(win, raw) {
+  const hex = normalHex(raw);
+  if (!hex || PALETTE.has(hex)) return;
+  try {
+    win.localStorage.setItem(RECENT_KEY, JSON.stringify([hex, ...recentColors(win).filter((old) => old !== hex)].slice(0, RECENT_MAX)));
+  } catch {
+    // Storage can be off (a private window, a sandboxed frame); the color still applies.
+  }
+}
 
 export const NUMBER_FORMATS = [
   { id: "auto", label: "Automatic", fmt: null, group: 0 },
@@ -273,20 +314,112 @@ export function openCustomFormatDialog({
   return handle;
 }
 
-export function colorMenuItems({ current, onPick }) {
+// The palette, then the Recent row when it has colors, then Custom.
+function colorRows({ current, recent = [], onPick, onCustom, label, customId }) {
+  const rows = [{ type: "swatches", label, colors: SWATCHES, current, onSelect: (hex) => onPick(hex) }];
+  if (recent.length > 0) {
+    rows.push({ type: "separator" }, { type: "swatches", label: "Recent colors", colors: recent.map((hex) => ({ hex, label: hex })), current, onSelect: (hex) => onPick(hex) });
+  }
+  rows.push({ type: "separator" }, { id: customId, label: "Custom...", onSelect: () => onCustom?.() });
+  return rows;
+}
+
+export function colorMenuItems({ current, recent = [], onPick, onCustom }) {
   return [
-    { type: "swatches", colors: SWATCHES, current, onSelect: (hex) => onPick(hex) },
-    { type: "separator" },
+    ...colorRows({ current, recent, onPick, onCustom, customId: "custom-color" }),
     { id: "reset", label: "Reset", onSelect: () => onPick(null) },
   ];
 }
 
-export function borderMenuItems({ onPick }) {
-  return BORDER_PRESETS.map((entry, idx) =>
+// The presets apply the line chosen below them: a weight, and a color from the same rows as the
+// text and fill menus.
+export function borderMenuItems({ onPick, weight = 1, color = BORDER_COLOR, recent = [], onWeight, onColor, onCustomColor }) {
+  const presets = BORDER_PRESETS.map((entry, idx) =>
     idx === BORDER_PRESETS.length - 1
       ? [{ type: "separator" }, { id: entry.id, label: entry.label, onSelect: () => onPick(entry.preset) }]
       : [{ id: entry.id, label: entry.label, onSelect: () => onPick(entry.preset) }],
   ).flat();
+  const weights = BORDER_WEIGHTS.map((entry) => ({ id: entry.id, label: entry.label, checked: weight === entry.px, onSelect: () => onWeight?.(entry.px) }));
+  return [
+    ...presets,
+    { type: "separator" },
+    ...weights,
+    { type: "separator" },
+    ...colorRows({ current: color, recent, onPick: (hex) => onColor?.(hex), onCustom: onCustomColor, label: "Border color", customId: "border-custom-color" }),
+    { id: "border-default-color", label: "Default color", checked: color === BORDER_COLOR, onSelect: () => onColor?.(BORDER_COLOR) },
+  ];
+}
+
+export function openCustomColorDialog({
+  doc = document,
+  theme = resolveTheme(),
+  container = null,
+  title = "Custom color",
+  initial = null,
+  getReturnFocus,
+  onConfirm,
+  onCancel,
+} = {}) {
+  const shell = bevelDialog({ zIndex: "2147483001", width: "320px", closable: true, titled: true, theme });
+  const row = bevelBox("div", ["display:flex", "align-items:center", "gap:10px"], { theme });
+  const start = normalHex(initial) ?? "#1d5b79";
+
+  const picker = bevelInput("input", { theme, rules: ["width:44px", "min-width:44px", "height:32px", "padding:2px", "cursor:pointer"] });
+  picker.type = "color";
+  picker.value = start;
+  picker.setAttribute("aria-label", "Pick a color");
+  picker.setAttribute("data-custom-color-picker", "");
+
+  const field = bevelInput("input", { theme, rules: [`font:400 13px/1.4 ${FONT_MONO}`, "flex:1 1 auto", "min-width:0"] });
+  field.value = start;
+  field.spellcheck = false;
+  field.setAttribute("autocomplete", "off");
+  field.setAttribute("aria-label", "Hex color");
+  field.setAttribute("data-custom-color-hex", "");
+  row.append(picker, field);
+
+  const hint = bevelText("p", ["margin:0", `font:500 12px/1.35 ${FONT_SANS}`, `color:${TOKENS.muted}`], "Type # and six digits, like #4a90e2.", { theme, role: "mutedText" });
+  hint.hidden = true;
+  const stack = bevelBox("div", ["display:flex", "flex-direction:column", "gap:8px"], { theme });
+  stack.append(row, hint);
+  shell.body.append(stack);
+
+  let handle = null;
+  const sync = () => {
+    const hex = normalHex(field.value);
+    hint.hidden = hex !== null;
+    handle?.confirmBtn.setDisabled(hex === null);
+    if (hex !== null && picker.value !== hex) picker.value = hex;
+  };
+  picker.addEventListener("input", () => {
+    field.value = picker.value;
+    sync();
+  });
+  field.addEventListener("input", sync);
+  shell.panel.addEventListener(
+    "submit",
+    (event) => {
+      if (normalHex(field.value) === null) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    },
+    true,
+  );
+
+  handle = mountSheetDialog(doc, shell, {
+    title,
+    confirmLabel: "Apply",
+    confirmVariant: "primary",
+    onConfirm: () => onConfirm?.(normalHex(field.value)),
+    onCancel: () => onCancel?.(),
+    getReturnFocus,
+    container,
+  });
+  sync();
+  field.focus();
+  field.select?.();
+  return handle;
 }
 
 export function alignMenuItems({ current, onPick }) {
@@ -459,9 +592,24 @@ export function applyNumberFormat(grid, view, sel, fmt) {
   grid.format(commandArea(view, sel), { fmt });
 }
 
-export function applyBorder(grid, view, sel, preset) {
-  const border = preset === "none" ? { preset: "none" } : { preset, line: BORDER_LINE };
+export function applyBorder(grid, view, sel, preset, line = BORDER_LINE) {
+  const border = preset === "none" ? { preset: "none" } : { preset, line };
   grid.format(commandArea(view, sel), { border });
+}
+
+// The style properties paint format writes: every one the engine keeps, with each border side on
+// its own, because an action names sides and never the border shorthand.
+const PAINT_PROPERTIES = [...Object.keys(CLEAR_STYLE), "border-top", "border-right", "border-bottom", "border-left"];
+
+// Paint format: the area takes the source cell's whole style and number format, so a property the
+// source lacks is removed.
+export function applyPaintFormat(grid, view, sel, { style, fmt }) {
+  const changes = Object.fromEntries(PAINT_PROPERTIES.map((property) => [property, null]));
+  for (const [property, value] of Object.entries(parseStyleMap(style))) {
+    if (property === "border") for (const side of PAINT_PROPERTIES.slice(-4)) changes[side] = value;
+    else if (property in changes) changes[property] = value;
+  }
+  grid.format(commandArea(view, sel), { fmt, style: changes });
 }
 
 export function applyClearFormatting(grid, view, sel, history) {
@@ -1352,26 +1500,74 @@ export function createCommandActions({
     });
   }
 
+  function openCustomColor(title, current, onPick) {
+    if (!ensureReadyForAction()) return;
+    const sel = getSel();
+    if (!sel) return;
+    showDialog(
+      sel.tab,
+      openCustomColorDialog({
+        doc,
+        theme: chrome.theme,
+        container: chrome.topRoot,
+        title,
+        initial: current,
+        getReturnFocus: () => editor.textarea,
+        onConfirm: (hex) => {
+          clearDialog();
+          onPick(hex);
+        },
+        onCancel: () => {
+          clearDialog();
+        },
+      }),
+    );
+  }
+
   function openColorMenu(kind) {
     const info = activeCellInfo();
     const st = cellStyleState(info?.cell);
     const isText = kind === "text";
+    const current = isText ? st.color : st.fillColor;
+    const pick = (hex) => {
+      rememberColor(win, hex);
+      runArea((g, v, range) => (isText ? applyTextColor(g, v, range, hex) : applyFillColor(g, v, range, hex)));
+    };
     menu.open({
       anchor: chrome.getButton(isText ? "text-color" : "fill-color"),
       label: isText ? "Text color" : "Fill color",
       items: colorMenuItems({
-        current: isText ? st.color : st.fillColor,
-        onPick: (hex) => runArea((g, v, range) => (isText ? applyTextColor(g, v, range, hex) : applyFillColor(g, v, range, hex))),
+        current,
+        recent: recentColors(win),
+        onPick: pick,
+        onCustom: () => openCustomColor(isText ? "Custom text color" : "Custom fill color", current, pick),
       }),
     });
+  }
+
+  // The border line this person picked last; it lasts until the page reloads, as in Google Sheets.
+  let borderPick = { px: 1, color: BORDER_COLOR };
+
+  // A weight or a color reopens the menu, so the next pick is the preset that uses them.
+  function pickBorderLine(next) {
+    borderPick = { ...borderPick, ...next };
+    if (next.color) rememberColor(win, next.color);
+    openBordersMenu();
   }
 
   function openBordersMenu() {
     menu.open({
       anchor: chrome.getButton("borders"),
       label: "Borders",
+      focusFirst: true,
       items: borderMenuItems({
-        onPick: (preset) => runArea((g, v, range) => applyBorder(g, v, range, preset)),
+        weight: borderPick.px,
+        color: borderPick.color,
+        recent: recentColors(win),
+        onPick: (preset) => runArea((g, v, range) => applyBorder(g, v, range, preset, borderLine(borderPick.px, borderPick.color))),
+        onWeight: (px) => pickBorderLine({ px }),
+        onColor: (color) => pickBorderLine({ color }),
+        onCustomColor: () => openCustomColor("Custom border color", borderPick.color, (color) => pickBorderLine({ color })),
       }),
     });
   }
@@ -1661,6 +1857,7 @@ export function createCommandActions({
     openCellContextMenu,
     openChartContextMenu,
     handleAddTab,
+    handleMoveTab,
     openTabContextMenu,
     openNumberFormatMenu,
     openSortMenu,

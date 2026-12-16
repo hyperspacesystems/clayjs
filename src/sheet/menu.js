@@ -93,7 +93,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
     set(surface, "max-height", `${maxH - 8 - nextTop}px`);
   }
 
-  function open({ items = [], anchor = null, x = 0, y = 0, label = "", onClose = null } = {}) {
+  function open({ items = [], anchor = null, x = 0, y = 0, label = "", onClose = null, focusFirst = false } = {}) {
     if (active && anchor && active.anchor === anchor) {
       close({ restoreFocus: true });
       return null;
@@ -400,7 +400,17 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
     }
 
     const enabled = entries.filter((e) => !e.disabled);
-    let focusIdx = Math.max(0, enabled.findIndex((e) => e.checked));
+    // A menu whose checked items are settings, not the current choice, opens on its first item.
+    let focusIdx = focusFirst ? 0 : Math.max(0, enabled.findIndex((e) => e.checked));
+
+    // The swatch grid around an entry: its first and last index in `enabled`. A menu can hold
+    // other entries and other grids before and after it.
+    function swatchGrid(idx) {
+      const start = idx - enabled[idx].swatchIdx;
+      let end = start;
+      while (enabled[end + 1]?.swatchCols && enabled[end + 1].swatchIdx === end + 1 - start) end += 1;
+      return { start, end };
+    }
 
     function setFocus(nextIdx) {
       if (enabled.length === 0) {
@@ -435,13 +445,8 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
         event.preventDefault();
         event.stopPropagation();
         if (cur?.swatchCols) {
-          const afterGrid = enabled.findIndex((e, i) => i > focusIdx && !e.swatchCols);
-          const next = focusIdx + cur.swatchCols < enabled.length
-            ? focusIdx + cur.swatchCols
-            : afterGrid !== -1
-              ? afterGrid
-              : (focusIdx + cur.swatchCols) % enabled.length;
-          setFocus(next);
+          const { start, end } = swatchGrid(focusIdx);
+          setFocus(focusIdx + cur.swatchCols <= end ? focusIdx + cur.swatchCols : end + 1);
         } else {
           setFocus(focusIdx + 1);
         }
@@ -450,7 +455,12 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
       if (key === "ArrowUp") {
         event.preventDefault();
         event.stopPropagation();
-        setFocus(cur?.swatchCols ? (focusIdx >= cur.swatchCols ? focusIdx - cur.swatchCols : enabled.length - 1) : focusIdx - 1);
+        if (cur?.swatchCols) {
+          const { start } = swatchGrid(focusIdx);
+          setFocus(focusIdx - cur.swatchCols >= start ? focusIdx - cur.swatchCols : start - 1);
+        } else {
+          setFocus(focusIdx - 1);
+        }
         return;
       }
       if (key === "ArrowRight" && cur?.subItems) {
