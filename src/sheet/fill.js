@@ -97,6 +97,36 @@ function parseTrailingWholeNumber(text) {
   return { prefix, digits, value };
 }
 
+// Short lists first, so "May" continues as a short month name.
+const NAME_LISTS = [
+  ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+  ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+  ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+  ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+];
+
+function caseLike(sample, word) {
+  if (sample.length > 1 && sample === sample.toUpperCase()) return word.toUpperCase();
+  if (sample === sample.toLowerCase()) return word.toLowerCase();
+  return word;
+}
+
+function nameSeries(texts) {
+  if (texts.length === 0 || !texts.every((t) => typeof t === "string" && t.trim() !== "")) return null;
+  for (const list of NAME_LISTS) {
+    const keys = list.map((w) => w.toLowerCase());
+    const idx = texts.map((t) => keys.indexOf(t.trim().toLowerCase()));
+    if (idx.some((i) => i === -1)) continue;
+    const n = list.length;
+    const mod = (v) => ((v % n) + n) % n;
+    const step = idx.length > 1 ? mod(idx[1] - idx[0]) : 1;
+    if (!idx.every((v, i) => i === 0 || mod(v - idx[i - 1]) === step)) return null;
+    const sample = texts[0].trim();
+    return (pos) => caseLike(sample, list[mod(idx[0] + pos * step)]);
+  }
+  return null;
+}
+
 function detectSeries(sourceCells, fmtKind) {
   const m = sourceCells.length;
   if (m === 0) return null;
@@ -149,7 +179,7 @@ function detectSeries(sourceCells, fmtKind) {
     }
   }
 
-  return null;
+  return nameSeries(sourceCells.map((c) => c?.content));
 }
 
 export function fillLine(

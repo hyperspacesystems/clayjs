@@ -156,6 +156,22 @@ describe("sheet fill series and merge rules", () => {
     expect(fillLine([{ content: "Q1" }, { content: "R2" }], 3, 1).map((x) => x.content)).toEqual(["Q1", "R2", "Q1"]);
   });
 
+  // Bug: day and month names repeated when filled instead of continuing the series.
+  test("day and month names fill as a series, wrapping and matching case, and other words repeat", () => {
+    expect(fillLine([{ content: "Mon" }], 3, 1).map((x) => x.content)).toEqual(["Tue", "Wed", "Thu"]);
+    expect(fillLine([{ content: "Jan" }], 2, 1).map((x) => x.content)).toEqual(["Feb", "Mar"]);
+    expect(fillLine([{ content: "JANUARY" }], 1, 1).map((x) => x.content)).toEqual(["FEBRUARY"]);
+    expect(fillLine([{ content: "Monday" }, { content: "Wednesday" }], 2, 1).map((x) => x.content)).toEqual([
+      "Friday",
+      "Sunday",
+    ]);
+    expect(fillLine([{ content: "Sat" }], 1, 1).map((x) => x.content)).toEqual(["Sun"]);
+    expect(fillLine([{ content: "Wed" }], 1, -1).map((x) => x.content)).toEqual(["Tue"]);
+    expect(fillLine([{ content: "May" }], 1, 1).map((x) => x.content)).toEqual(["Jun"]);
+    expect(fillLine([{ content: "apple" }], 2, 1).map((x) => x.content)).toEqual(["apple", "apple"]);
+    expect(fillLine([{ content: "Mon" }], 2, 1, { series: false }).map((x) => x.content)).toEqual(["Mon", "Mon"]);
+  });
+
   // Bug: formulas did not shift relative references by distance from their source cell, dropped formats/styles, or series:false still generated a series.
   test("formulas shift relative references forward, backward and horizontally while copying formats and styles, and series:false copies without stepping", async () => {
     const { Sap } = await mountGrid();
