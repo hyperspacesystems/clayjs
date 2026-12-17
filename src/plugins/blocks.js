@@ -82,11 +82,19 @@ function pointUnder(block, x, y) {
 }
 
 // Up and Down land in the next block at the caret's own horizontal spot, on its
-// last line going up and its first line going down.
+// last line going up and its first line going down. A browser finds a caret only
+// under a point in the window, so a block past its edge (the one after a picture, or
+// below the last visible line) comes into view first.
 function pointFrom(block, x, up) {
-  const box = block.getBoundingClientRect();
+  let box = block.getBoundingClientRect();
   if (!box.height) return null;
-  return pointUnder(block, Math.min(Math.max(x, box.left + 1), box.right - 1), up ? box.bottom - 2 : box.top + 2);
+  const view = block.ownerDocument.defaultView;
+  const line = () => (up ? box.bottom - 2 : box.top + 2);
+  if (line() < 0 || line() > view.innerHeight) {
+    block.scrollIntoView({ block: "nearest", behavior: "instant" });
+    box = block.getBoundingClientRect();
+  }
+  return pointUnder(block, Math.min(Math.max(x, box.left + 1), box.right - 1), line());
 }
 
 // The words of a freshly duplicated block, selected so typing replaces them.
