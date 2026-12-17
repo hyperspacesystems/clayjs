@@ -53,7 +53,7 @@ export async function store(file, aspect) {
     try {
       crop = await clay.quickcrop(file, { aspect, maxWidth: 2048, maxHeight: 2048 });
     } catch {
-      clay.toast?.("This image couldn't be opened for cropping.", "error");
+      clay.toast?.("This image couldn't be cropped. Try another file.", "error");
       return null;
     }
     if (!crop) return null;

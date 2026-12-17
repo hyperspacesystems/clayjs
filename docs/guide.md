@@ -336,11 +336,12 @@ Plugins add editing, sync, and UI features to `clay.js`. Most are off by default
 | `sync` | off | yes | live sync, `clay.conflicts`, `clay.morph`, presence and the editing marker |
 | `live` | off | yes | `clay.live(name)`: a `clay="live"` JSON tag as a live object |
 | `sortable` | off | no | the `sortable` attribute, `window.Sortable`, `clay:sorted` |
-| `undo` | off | no | `clay.undo` (whole-page undo over DOM mutations; leaves Cmd+Z to text fields) |
+| `undo` | off | no | `clay.undo` (whole-page undo over DOM mutations and `editable` fields; leaves Cmd+Z to form controls) |
+| `blocks` | off; loaded in edit on a page with an `editable="blocks"` container | no | editing a finished page block by block, [`editable="blocks"`](https://clayjs.com/docs/advanced/blocks/); implies `undo`, `sortable`, `upload` and `quickcrop`; left out when `richclay` is off |
 | `indicator` | off | no | the save status chip, drawn by a module fetched at the first input or save state |
 | `upload` | off | no | `clay.upload` |
 | `quickcrop` | off | yes | `clay.quickcrop` |
-| `cms` | off | yes | `clay.cms`; implies `quickcrop` and `upload` |
+| `cms` | off | yes | `clay.cms`; implies `quickcrop`, `upload` and `menu` |
 | `wire` | off | yes | `clay.wire`, the channel to a local agent process |
 | `message` | off | yes | `message-form`: a visitor's contact form to the owner, `clay.message` ([message: contact forms](https://clayjs.com/docs/guide/components/#message-contact-forms)) |
 | `like` | off | yes | `like`: a like button on any element, counted by the host, `clay.like` ([like](https://clayjs.com/docs/plugins/like/)) |
@@ -363,7 +364,7 @@ Plugins add editing, sync, and UI features to `clay.js`. Most are off by default
 - `exclude` wins over implications. `exclude=wire` also drops `ai-edit`.
 - Load order is fixed regardless of how you list them.
 - Use `exclude=richclay` when the HTML file has no rich text. `exclude=source` saves one request and about 48 KB, at the cost of saves reprinting the whole file instead of keeping hand formatting.
-- Nothing implies `undo`, on purpose: name it only when the file has discrete DOM commands that should undo as whole-page steps. It leaves Cmd+Z to text fields ([undo: whole-page undo](https://clayjs.com/docs/guide/components/#undo-whole-page-undo)), and it cannot load with `blockeditor`, which keeps its own Yjs undo history on `clay.blockeditor.history`. Naming both `blockeditor` and `undo` leaves `undo` out with a console warning.
+- Only `blocks` implies `undo`: on any other page, name `undo` when edits should share one whole-page history. With `undo` loaded, typing in an `editable` field goes onto that history, one sentence per Cmd+Z, and Cmd+Z inside any `editable` field uses it, while form controls (`input`, `textarea`, `select`) keep the browser's own undo ([undo: whole-page undo](https://clayjs.com/docs/guide/components/#undo-whole-page-undo)). It cannot load with `blockeditor`, which keeps its own Yjs undo history on `clay.blockeditor.history`. Naming both `blockeditor` and `undo` leaves `undo` out with a console warning.
 - In view mode, `blockeditor` loads only its reader half and nothing it implies. A page on `plugins=blockeditor` resolves to `blockeditor-view`, with no live data service, no generic `sync`, and no `upload`. Name `sync` as well (`plugins=blockeditor,sync`) when the reader should take its saved files from sync's lane instead of its own.
 - `derive` loads automatically when the page has a `[sap]` root at boot, and stays idle when full sapjs is on the page. `exclude=derive` opts out; `plugins=derive` loads it for a page that adds its `[sap]` root later.
 - `visitor-drafts` loads its draft store only in draft mode. A reader or an owner editing the original gets a small module that publishes an inert `clay.visitorDrafts` and, for the owner, the owner chip. On a page with no `visitor-drafts` slot, no `api` rules tag, or a rules tag this version cannot read (not `data-rules-version="1"`, or not JSON), it warns in the console and draws nothing. [Free HTML files for visitors](https://clayjs.com/docs/guide/free-documents/) covers the opt in.
@@ -375,7 +376,7 @@ Measure what each mode you ship downloads, and keep a byte budget and a test tha
 
 - **Owned HTML file:** `?plugins=sync,indicator,menu&exclude=richclay`. It gives a plain-text file live sync, a save status chip, and an Edit switch (`source` is on by default in edit mode, and `derive` turns on when `[sap]` is present). A file opens in view even for its owner, which is why `menu` is in the default; declare `<html opens-in="edit">` on an HTML file app that must edit as soon as it opens.
 - **Free HTML file:** `?plugins=visitor-drafts,visitor-menu,menu&exclude=richclay`. In draft mode, ClayJS drops `menu`, `sync`, `upload`, `people`, `source`, and the other host plugins while `visitor-drafts` and `visitor-menu` run; when the owner edits the original, `visitor-menu` is skipped and `menu` and `source` run; a reader in view mode on someone else's file gets no ClayJS menu at all (`visitor-menu` loads only in draft mode, and `menu` is for people who can edit).
-- **Add by task on either kind:** `sortable` for `[sortable]` lists, `upload` for attachments, `people` for collaborator names, `bind-text` for a bound `<textarea>`, `unsent` for `[unsent]` inputs, `indicator` when a free file has no `savestatus` UI of its own, `sync` when the owner of a free file co-edits across tabs, and `undo` only when the file runs discrete DOM commands (adding, removing, or moving records) that should undo as whole-page steps. Leave `undo` off when editing happens inside text inputs, textareas, or `contenteditable`, which already use the browser's native undo; otherwise `undo` also groups idle DOM mutations into page steps on Cmd+Z outside the field. For formatted rich text, drop `exclude=richclay` and use `editable`.
+- **Add by task on either kind:** `sortable` for `[sortable]` lists, `upload` for attachments, `people` for collaborator names, `bind-text` for a bound `<textarea>`, `unsent` for `[unsent]` inputs, `indicator` when a free file has no `savestatus` UI of its own, `sync` when the owner of a free file co-edits across tabs, and `undo` only when the file runs discrete DOM commands (adding, removing, or moving records) that should undo as whole-page steps. Leave `undo` off when editing happens only in form controls (`input`, `textarea`, `select`), which keep the browser's native undo; otherwise `undo` also groups idle DOM mutations into page steps on Cmd+Z outside the control. For formatted rich text, drop `exclude=richclay` and use `editable`.
 
 ### 2.3 Satellites
 
@@ -941,10 +942,39 @@ Legacy spellings still work: `save-remove` is `no-save no-undo`, `save-ignore` i
 Traps in this table:
 
 - **An edit inside `no-watch` or `no-dirty` is invisible to `clay.save()` and the close warning.** `save()` answers "No changes to save" and closing the tab loses it silently. It is saved only when another change triggers a save, or by `clay.save.force()`. Never put typed work there.
-- **`freeze` is rare, for authored contents under a tab's drawing.** Use sapjs paints or `ephemeral:children` for per-tab state, dates, people, and script drawings with no authored HTML inside ([Per-tab content: which tool](https://clayjs.com/docs/guide/architecture/#per-tab-content-which-tool)). With `freeze`, the element belongs to the HTML file: its attributes save, and it syncs, moves, and merges like any element. Its live contents belong to this tab: a runtime change inside is never saved, not even by `clay.save.force()`, and never reaches a peer. Every save writes the contents the file holds there: those the element had when it first appeared, until the file changes. When an agent, a code editor, or another tab's save rewrites them and live sync merges the new file into this tab, this tab's next save writes the new contents, and the tab keeps showing its own until it reloads.
+- **`freeze` is rare, for authored contents under a tab's drawing.** Check [Before you reach for `freeze`](#before-you-reach-for-freeze) first: most per-tab content has a better tool. With `freeze`, the element belongs to the HTML file: its attributes save, and it syncs, moves, and merges like any element. Its live contents belong to this tab: a runtime change inside is never saved, not even by `clay.save.force()`, and never reaches a peer. Every save writes the contents the file holds there: those the element had when it first appeared, until the file changes. When an agent, a code editor, or another tab's save rewrites them and live sync merges the new file into this tab, this tab's next save writes the new contents, and the tab keeps showing its own until it reloads.
 - **A `freeze` element from a peer arrives empty.** When a peer adds a record that contains a frozen element, it is inserted without contents. Draw into frozen elements from code that runs on every change, never once at boot.
 - **Draw into `freeze` after `clay.ready`, and insert new ones empty.** Authored contents are captured when the element first appears. Content written before boot, or present in a cloned element when inserted, becomes its saved contents. Empty any frozen element in a copied record before inserting it. `ephemeral:children` avoids all three traps because the file always holds it empty.
 - **Create `editor-ui` roots at runtime from an unmarked `<template>` on every load.** An `editor-ui` root disappears from the saved file, so it cannot be authored in the file. Do not mark the blueprint inside the `<template>` as `editor-ui`, or the first save empties the template and leaves no chrome to clone on the next load. Leave the blueprint unmarked and set `clay="editor-ui"` on each clone as you insert it.
+
+#### 4.2.1 Before you reach for `freeze`
+
+`freeze` solves one narrow problem: the HTML file keeps authored inner HTML while each tab draws over it. Most places that seem to need it want something else:
+
+| What you have | Use | What the saved file holds |
+|---|---|---|
+| Content nobody changes at runtime (a heading, a label, a note) | no marker | the content, and live sync updates it in open tabs |
+| A class or attribute that differs per tab (selected, open, dragging, `aria-expanded`) | `ephemeral="word"` or `ephemeral:NAME` ([Ephemeral state](https://clayjs.com/docs/guide/record/#ephemeral-state-per-tab-state-on-saved-elements)) | the element without that state |
+| A script's drawing with no authored contents (a chart, a diff viewer, an editor's DOM, a preview) | `ephemeral:children` on the host, drawn from `clay.start` | the host, empty |
+| Today's date, "3 minutes ago", the viewer, faces | sapjs `now()`, `me()` and `people()` with paints, or `ephemeral:children` without sapjs | the value at rest, or an empty host |
+| Menus, toolbars, save status, handles | `clay="editor-ui"` clones of an unmarked `<template>` ([Chrome](https://clayjs.com/docs/guide/architecture/#chrome)) | nothing |
+| Text derived from the records that every visitor sees (a count, a total) | a sapjs paint, or `clay="no-dirty"` with a guarded write | the current value |
+| Authored HTML a script redraws in each tab (a code sample a highlighter rewrites, a block editor's saved source) | `clay="freeze"` | the authored HTML |
+
+`freeze` also stops live sync from updating that content in an open tab. When an agent or a code editor rewrites the contents in the file, each open tab keeps showing its own copy until it reloads. So mark only the element a script redraws, never a whole header or section around it.
+
+A script that draws into `ephemeral:children` from `clay.start` follows code changes too. When the script changes, ClayJS stops the old version, runs its `app.cleanup` callbacks, and starts the new one, which draws again without a reload:
+
+```html
+<div id="chart" ephemeral:children></div>
+<script type="module">
+  clay.start("chart", (app) => {
+    const host = document.getElementById("chart");
+    host.replaceChildren(drawChart());
+    app.cleanup(() => host.replaceChildren());
+  });
+</script>
+```
 
 ### 4.3 Copy policy: `no-copy` and `no-copy-unless:paid-forms`
 
@@ -1804,7 +1834,7 @@ Traps:
 - **Nested `editable` regions are refused.** Only the outer region mounts. Siblings are fine.
 - **Custom elements** (tags with a hyphen) are skipped for bare `editable`. Use `clay-editable`.
 - **The floating toolbar mounts on `document.body`, not in the top layer.** Inside `dialog.showModal()` or a `popover`, it is unusable, though shortcuts still work. Do not put `editable` inside a modal dialog. The kanban shows the card itself as a fixed overlay instead ([Detail views: the record is the modal](https://clayjs.com/docs/guide/architecture/#detail-views-the-record-is-the-modal)).
-- **Two undo histories.** Inside an `editable`, Cmd+Z goes to Squire's stack. Outside, it goes to page undo, which never records rich text. Typing in a rich region, clicking elsewhere, and pressing Cmd+Z does not undo that typing.
+- **Field-only undo without the `undo` plugin.** Without `?plugins=undo`, Cmd+Z inside an `editable` goes to that field's own Squire stack, and pressing Cmd+Z outside the field undoes nothing. With `undo` loaded, `editable` typing goes onto the one page history, one sentence per Cmd+Z, and Cmd+Z inside any `editable` uses it.
 - **Squire's undo can roll back a peer's edit** in the same region because its history stores whole-region snapshots. Keep collaborative HTML files in many small regions (one `editable` per block) to limit the damage.
 - **Many editors are expensive.** Each multi-line editor installs document-level listeners and its own Squire instance. Do not put rich `editable` on every cell of a grid; use `editable="plain"`.
 - **Paste uses an allowlist.** Tables, `<hr>`, `<details>`, `<figure>`, iframes, and inline styles are reduced to text. A pasted remote image keeps its hotlinked `src`. A pasted `data:` image bloats every save.
@@ -1887,13 +1917,13 @@ Traps:
   ```
 
 - `commit` must be synchronous. For async work (an upload or fetch), `await` it first, then make every DOM write in one synchronous `commit`. Pausing undo across an `await` loses the mutations made before the `await`.
-- Not recorded: `editor-ui`, `no-undo`, `no-watch` regions, `richclay` regions, and every change a merge brings in.
+- Typing in a `richclay` region is recorded one sentence per step, unless marked `no-undo`. Not recorded: `editor-ui`, `no-undo`, and `no-watch` regions, and every change a merge brings in.
 - Every step is checked against the document as it stands before either stack moves, so a step applies whole or changes nothing. Undoing "Add card" checks that the card is still the node the step added and still holds what the step recorded; if a peer edited it, the undo is refused with `content-changed` and the card stays as the peer left it. A moved neighbour refuses with `structure-changed`, and a reused `data-id` with `duplicate-id`. A refused step stays on top and fires `clay:undo-refused`; replay it once the conflict is gone, or drop it with `clay.undo.discard(entryId)`. [undo](https://clayjs.com/docs/plugins/undo/) lists every code.
 - Also exposed: `clay.undo.on("undo" | "redo" | "commit" | "clear", fn)`, `canUndo`, `canRedo`, and `history`.
 
 Traps:
 
-- **It leaves Cmd+Z to text fields.** Inside an `input`, `textarea`, `select` or `contenteditable` subtree, the browser's own undo runs. A plain control's typed value is not content until `persist` or a command writes it, so page undo has nothing to replay for it.
+- **It leaves Cmd+Z to form controls.** Inside an `input`, `textarea`, or `select`, an embedded editor widget (CodeMirror, Monaco, Ace, Quill, Tiptap, ProseMirror), or a `contenteditable` in a `no-undo` region, the browser's or widget's own undo runs. Inside an `editable` region (rich or plain) or a recorded authored `contenteditable`, typing goes onto the page history at one sentence per press and Cmd+Z runs page undo. A plain control's typed value is not content until `persist` or a command writes it, so page undo has nothing to replay for it.
 - History is per tab, capped at 100, and not saved.
 - Undoing a delete re-inserts the original node even if a peer re-created an equivalent. Dedupe by `data-id` on `clay:sync-applied` if needed.
 
@@ -1968,7 +1998,7 @@ Prism, highlight.js, KaTeX, and Mermaid replace source text with generated marku
 - **The output is saved.** If the library runs after ClayJS reads the page, its spans or SVGs count as an edit, starting an autosave that writes them into the file.
 - **Sync wipes it.** An outside change brings in plain source, replacing the decorated markup. The library does not run again, so the decoration disappears until reload.
 
-For fixed content, such as code samples in a docs page, mark the block `clay="freeze"` so sync never touches its contents. For content people or agents edit, keep the plain source as the record and render the decorated version into a `clay="editor-ui"` mount. Redraw it on load and on `clay:sync-applied` ([Reconciling in app code](https://clayjs.com/docs/guide/live-sync/#reconciling-in-app-code)).
+Fixed content, such as a plain code sample, needs no marker. When a highlighter rewrites a code sample in each tab, mark the block `clay="freeze"` so the file keeps the plain source and sync never touches the tab's drawing ([Before you reach for `freeze`](https://clayjs.com/docs/guide/record/#before-you-reach-for-freeze)). For content people or agents edit, keep the plain source as the record and render the decorated version into a `clay="editor-ui"` mount. Redraw it on load and on `clay:sync-applied` ([Reconciling in app code](https://clayjs.com/docs/guide/live-sync/#reconciling-in-app-code)).
 
 ### 7.9 OverType: a markdown editor
 
