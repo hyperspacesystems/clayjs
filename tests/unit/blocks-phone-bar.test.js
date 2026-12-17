@@ -81,3 +81,42 @@ test("each button acts on the unit of the block being typed in as one step, and 
   expect(order()).toEqual(["one", "two", "three", "pic"]);
   expect(labels(clay)).toEqual(["Move", "Move", "Duplicate", "Delete"]);
 });
+
+test("the bar's Undo takes back a Delete, since a phone has no Cmd+Z, and Delete leaves the next unit selected so the bar stays", async () => {
+  restore = coarsePointer();
+  const clay = await boot(BODY);
+  await press(document.getElementById("two"));
+  expect(tap("Undo").getAttribute("aria-disabled")).toBe("true");
+  await click("Delete");
+  expect(order()).toEqual(["one", "three", "pic"]);
+  expect(bar().hidden).toBe(false);
+  expect(tap("Undo").hasAttribute("aria-disabled")).toBe(false);
+  await click("Undo");
+  expect(order()).toEqual(["one", "two", "three", "pic"]);
+  expect(labels(clay)).toEqual([]);
+  expect(tap("Undo").getAttribute("aria-disabled")).toBe("true");
+});
+
+test("a caret the bar would cover scrolls up past the bar", async () => {
+  restore = coarsePointer();
+  await boot(BODY);
+  const scrolls = [];
+  window.scrollBy = (x, y) => scrolls.push([x, y]);
+  const rects = Range.prototype.getClientRects;
+  let bottom = 0;
+  Range.prototype.getClientRects = () => [{ top: bottom - 20, bottom, left: 0, right: 10, width: 10, height: 20 }];
+  try {
+    const two = document.getElementById("two");
+    await press(two);
+    expect(bar().hidden).toBe(false);
+    const top = window.innerHeight - bar().offsetHeight;
+    bottom = top - 40;
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(scrolls).toEqual([]);
+    bottom = top + 10;
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(scrolls).toEqual([[0, 22]]);
+  } finally {
+    Range.prototype.getClientRects = rects;
+  }
+});

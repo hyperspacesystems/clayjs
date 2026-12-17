@@ -146,6 +146,12 @@ export function createOverlay(doc = document) {
       if (slots[name]) slots[name].hidden = !el;
       redraw();
     },
+    // The top of the phone bar in viewport pixels, or null while it is hidden.
+    barTop() {
+      if (bar.hidden) return null;
+      const seen = view();
+      return seen.top + seen.height - bar.offsetHeight;
+    },
     // The drop line: { left, top, width } in viewport pixels, or null to hide it.
     line(rect) {
       drop = rect;

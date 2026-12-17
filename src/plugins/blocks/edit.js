@@ -4,7 +4,7 @@
 // rewriting the block's text), or { select } for a neighbour to highlight, or
 // null when the key is not this layer's.
 import { host } from "./host.js";
-import { atTop, blankRow, blocksIn, canRepeat, clearWords, exampleAfter, family, firstRow, freshen, imageIn, imageParts, isLocked, kindOf, lastRow, lookOf, newRowAfter, proseAfter, rowOf, siblingRow, unitOf } from "./rules.js";
+import { atTop, blankRow, blocksIn, canRepeat, clearWords, exampleAfter, family, firstRow, freshen, imageIn, imageParts, isLocked, kindOf, lastRow, lookOf, newRowAfter, proseAfter, rowOf, siblingRow, soleElement, unitOf } from "./rules.js";
 
 const clean = (node) => host.RichClay.savedClone(node);
 const VISIBLE = /[^\s​﻿]/;
@@ -36,10 +36,16 @@ export function pointAt(block, offset) {
   return { node: lookOf(block).at(-1) ?? block, offset: 0 };
 }
 
-// Removes a row, and the list or quote it leaves empty.
+// Removes a row, the link or <picture> that held only it, and the list or quote it
+// leaves empty.
 function removeRow(row, container) {
-  const parent = row.parentElement;
+  let parent = row.parentElement;
   row.remove();
+  while (parent !== container && (parent.nodeName === "A" || parent.nodeName === "PICTURE") && !parent.firstElementChild && !parent.textContent.trim()) {
+    const emptied = parent;
+    parent = parent.parentElement;
+    emptied.remove();
+  }
   if (LEAVES.has(parent.nodeName) && !firstRow(parent) && parent !== container) rowOf(parent, container).remove();
 }
 
@@ -286,7 +292,8 @@ export function setSource(img, src) {
 // The link around an image: `href` set on the one it has, else a new link around its
 // frame. An empty `href` takes the link away and keeps what it held.
 export function setLink(img, href) {
-  const { frame, link } = imageParts(img);
+  const { frame, link, own } = imageParts(img);
+  if (link && !own) return;
   if (!href) return link?.replaceWith(...link.childNodes);
   if (link) return link.setAttribute("href", href);
   const wrap = img.ownerDocument.createElement("a");
@@ -295,13 +302,29 @@ export function setLink(img, href) {
   wrap.append(frame);
 }
 
-// A copied picture made new: it shows `src` with no description, and a figure's
-// caption is emptied.
+// A copied picture made new: it shows `src` with no description and links nowhere,
+// any other picture in the copy (a figure of two) goes, and a figure's caption is
+// emptied. Answers the copy's new root, which is the picture when the copy was its link.
 function blankImage(copy, src) {
   const img = imageIn(copy);
+  const frameOf = (at) => (at.parentElement?.nodeName === "PICTURE" ? at.parentElement : at);
+  const linkOf = (frame) => (frame.parentElement?.nodeName === "A" && soleElement(frame.parentElement) === frame && !frame.parentElement.textContent.trim() ? frame.parentElement : null);
+  for (const other of [...copy.querySelectorAll("img")]) {
+    if (other === img) continue;
+    const frame = frameOf(other);
+    (linkOf(frame) ?? frame).remove();
+  }
   setSource(img, src);
   img.setAttribute("alt", "");
   for (const caption of copy.querySelectorAll("figcaption")) clearWords(caption);
+  const frame = frameOf(img);
+  const link = linkOf(frame);
+  if (!link) return copy;
+  if (link === copy) {
+    frame.remove();
+    return frame;
+  }
+  link.replaceWith(frame);
   return copy;
 }
 

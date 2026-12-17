@@ -238,15 +238,21 @@ function onPointerDown(record, event) {
   if (!record.admitted || event.button !== 0 || inChrome(event)) return;
   const container = event.target.closest?.(BLOCKS);
   const hit = container && blockOf(event.target, container);
+  // A touch picks an image on the click that ends a tap, so a scroll that starts on a
+  // picture neither opens its popover nor closes the keyboard.
+  record.tapped = hit?.media && event.pointerType === "touch" ? event.target : null;
+  if (record.tapped) return;
   select(record, null);
   if (!hit) return unmount(record);
-  if (hit.media) {
-    unmount(record);
-    record.image = imageIn(hit.block, event.target);
-    return select(record, mediaUnit(event.target));
-  }
+  if (hit.media) return pickMedia(record, hit.block, event.target);
   // A touch mounts on the click that ends a tap, so a scroll never opens the keyboard.
   if (hit.block !== record.block && event.pointerType !== "touch") mount(record, hit.block, container);
+}
+
+function pickMedia(record, block, target) {
+  unmount(record);
+  record.image = imageIn(block, target);
+  select(record, mediaUnit(target));
 }
 
 // The grip follows the pointer from unit to unit, at most once a frame. Space between
@@ -270,7 +276,14 @@ function onClick(record, event) {
   const hit = container && blockOf(event.target, container);
   if (!hit) return;
   if (event.target.closest("a[href]") && !event.metaKey && !event.ctrlKey && !event.shiftKey) event.preventDefault();
-  if (hit.media) return;
+  if (hit.media) {
+    if (record.tapped === event.target) {
+      select(record, null);
+      pickMedia(record, hit.block, event.target);
+    }
+    record.tapped = null;
+    return;
+  }
   if (hit.block !== record.block) mount(record, hit.block, container);
   const selection = hit.block.ownerDocument.getSelection();
   if (!selection?.rangeCount || !hit.block.contains(selection.anchorNode)) place(hit.block, pointUnder(hit.block, event.clientX, event.clientY) ?? pointAt(hit.block, Infinity));
@@ -394,6 +407,18 @@ function deleteUnit(record, unit, label = "Delete") {
   step(label, () => removeUnit(unit, container));
 }
 
+// Delete from the phone bar or the image popover leaves the unit beside the deleted one
+// selected, so on a phone the bar, and its Undo, stay in reach.
+function removeCurrent(record) {
+  const unit = current(record);
+  if (!unit) return;
+  const units = siblingUnits(unit, containerOf(unit));
+  const at = units.indexOf(unit);
+  const near = units[at + 1] ?? units[at - 1] ?? null;
+  deleteUnit(record, unit);
+  if (!record.block && near?.isConnected) select(record, near);
+}
+
 // The copy goes right after the unit. Its first text block opens with every word
 // selected, so typing replaces them; a copy with no text (an image) is selected.
 function duplicateUnit(record, unit) {
@@ -469,11 +494,18 @@ function onPaste(record, event) {
   const data = event.clipboardData;
   const html = data.getData("text/html");
   const rows = rowsFrom(html);
-  const file = imageFile(data);
+  const file = !holdsWords(data, html) && imageFile(data);
   const done = (rows?.length && pasteRows(record, rows)) || (file && pasteImage(record, file)) || (record.block && !html && pasteText(record, data.getData("text/plain")));
   if (!done) return;
   event.preventDefault();
   event.stopPropagation();
+}
+
+// A spreadsheet's copy holds its cells as words and a picture of them, and the words
+// win. A copied image's HTML is a lone <img>, which holds none.
+function holdsWords(data, html) {
+  if (data.getData("text/plain").trim()) return true;
+  return Boolean(html) && Boolean(new DOMParser().parseFromString(html, "text/html").body.textContent.trim());
 }
 
 // Rows land only where they fit beside the current unit: rows among table rows,
@@ -525,7 +557,7 @@ function pasteText(record, text) {
 // Edit and its row is still there.
 async function addImage(record, { row, block, after, container }, file, label) {
   const example = imageNear(block, container);
-  const src = await store(file, example && aspectOf(imageIn(example.block)));
+  const src = await store(file, example && aspectOf(imageIn(example.block), false));
   if (!src || !record.admitted || !row.isConnected || !row.contains(block)) return;
   step(label, () => {
     const made = imageRow(row, block, example, src);
@@ -558,13 +590,29 @@ function dropTarget(event) {
   const container = event.target.closest?.(BLOCKS);
   if (!container) return null;
   for (let el = event.target; el !== container; el = el.parentElement) if (isLocked(el)) return null;
-  const hit = blockOf(event.target, container);
-  const img = hit?.media && imageIn(hit.block, event.target);
+  const own = blockOf(event.target, container);
+  const img = own?.media && imageIn(own.block, event.target);
   if (img) return { img };
+  const hit = own ?? blockNear(event.target, event.clientY);
   const row = hit && rowOf(hit.block, container);
   if (!row || !canRepeat(row)) return {};
   const box = row.getBoundingClientRect();
   return { row, block: hit.block, after: event.clientY >= box.top + box.height / 2, container };
+}
+
+// A margin or a cell's padding belongs to the element around the blocks, so a drop in
+// the gap between two blocks takes the block of the child row nearest the pointer.
+function blockNear(target, y) {
+  let best = null;
+  for (const child of target.children) {
+    if (isLocked(child)) continue;
+    const entry = atTop(child) ?? blocksIn(child)[0];
+    if (!entry) continue;
+    const box = child.getBoundingClientRect();
+    const distance = y < box.top ? box.top - y : y > box.bottom ? y - box.bottom : 0;
+    if (!best || distance < best.distance) best = { block: entry.block, distance };
+  }
+  return best;
 }
 
 // The outline on the image a drop replaces, or the drop line where a new row lands.
@@ -733,12 +781,16 @@ function move(record, event, block, container, key, rect) {
 
 // After an undo or redo, the caret goes back into the block it belongs to, mounting
 // that block, but only when the person was typing in a block when they asked. A
-// selected unit the replay took off the page is no longer selected, unless the image
-// whose popover is open is still there (an undone link): its unit is selected again.
+// selected unit the replay took off the page is no longer selected. While the image
+// whose popover is open is still there, its unit is selected again, since an undone
+// or redone link changes which element that unit is.
 // The popover reads the image first, so it never writes back what the replay undid.
 function onReplay(record, receipt) {
   record.panel?.refresh();
-  if (!record.selected?.isConnected) select(record, record.image?.isConnected ? mediaUnit(record.image) : null);
+  if (record.image?.isConnected) {
+    const unit = mediaUnit(record.image);
+    if (unit !== record.selected) select(record, unit);
+  } else if (!record.selected?.isConnected) select(record, null);
   if (!receipt?.ok || !record.typing) return;
   const own = record.steps.get(receipt.entryId);
   const hint = receipt.caret;
@@ -749,6 +801,18 @@ function onReplay(record, receipt) {
   const container = block?.isConnected && block.closest(BLOCKS);
   if (!container || !isBlockField(block)) return;
   mount(record, block, container, pointAt(block, target.offset));
+}
+
+// The browser keeps the caret inside the visual viewport, not above the phone bar
+// that covers its bottom, so a caret the bar hides scrolls up past it.
+function clearOfBar(record) {
+  const top = record.overlay?.barTop();
+  const selection = document.getSelection();
+  if (top == null || !record.block || !selection?.rangeCount || !record.block.contains(selection.focusNode)) return;
+  const range = selection.getRangeAt(0);
+  const at = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
+  const rect = [...range.getClientRects()].at(-1) ?? at.getBoundingClientRect();
+  if (rect.bottom > top - 4) window.scrollBy(0, rect.bottom - top + 12);
 }
 
 // A block that a structural step holds reads the same to undo whether its editor is
@@ -799,6 +863,9 @@ function listen(record) {
   on(doc, "richclay:edge", onEdge, false);
   on(doc, "clay:undo-session", follow, false);
   on(doc, "clay:ready", follow, false);
+  on(doc, "clay:undo-change", (record, event) => record.bar?.history(Boolean(event.detail?.canUndo)), false);
+  on(doc, "selectionchange", clearOfBar, false);
+  if (window.visualViewport) on(window.visualViewport, "resize", clearOfBar, false);
   on(record.overlay.grip, "pointerdown", onGripDown, false);
   on(record.overlay.grip, "click", onGripClick, false);
   on(record.overlay.grip, "keydown", onGripKey, false);
@@ -821,18 +888,20 @@ function blocksLease(record) {
         describe: (img, text) => step("Describe image", () => img.setAttribute("alt", text)),
         link: (img, href) => linkImage(record, img, href),
         duplicate: () => duplicateUnit(record, current(record)),
-        remove: () => deleteUnit(record, current(record)),
+        remove: () => removeCurrent(record),
         close: () => select(record, null),
       });
       record.bar = createPhoneBar(record.overlay, {
+        undo: () => window.clay?.undo?.undo(),
         move: (back) => moveUnit(record, current(record), back),
         duplicate: () => duplicateUnit(record, current(record)),
-        remove: () => deleteUnit(record, current(record)),
+        remove: () => removeCurrent(record),
         done: () => {
           unmount(record);
           select(record, null);
         },
       });
+      record.bar.history(Boolean(window.clay?.undo?.canUndo));
       record.releaseMoves = host.admitMoves(admitUnit);
       listen(record);
       follow(record);

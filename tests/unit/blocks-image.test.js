@@ -3,7 +3,7 @@
  */
 
 import { jest } from "@jest/globals";
-import { active, boot, caret, cleanup, key, labels, main, press, rest, ui } from "./helpers/blocks-page.js";
+import { active, boot, caret, cleanup, coarsePointer, key, labels, main, press, rest, ui } from "./helpers/blocks-page.js";
 
 /**
  * editable="blocks", images: a press on an image opens its popover (Replace,
@@ -199,4 +199,232 @@ test("a pasted image file lands after the block being typed in as a new image ro
   expect(made.querySelectorAll("source")).toHaveLength(0);
   expect([made.querySelector("img").getAttribute("src"), made.querySelector("img").getAttribute("alt")]).toEqual([NEW, ""]);
   expect(labels(clay)).toEqual(["Paste"]);
+});
+
+// A paste event as a browser sends it: each flavor named in `types`, files apart.
+async function paste(target, { html = "", text = "", files = [] }) {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  const data = { "text/html": html, "text/plain": text };
+  const types = [...Object.keys(data).filter((name) => data[name]), ...(files.length ? ["Files"] : [])];
+  Object.defineProperty(event, "clipboardData", { value: { types, files, getData: (name) => data[name] ?? "" } });
+  target.dispatchEvent(event);
+  await rest();
+  return event;
+}
+
+const FIGURE = `
+<main editable="blocks">
+  <p class="body" id="first">First words</p>
+  <figure class="shot"><img id="shot" src="shot.png" width="400" height="400" alt="Shot"></figure>
+  <p class="body" id="second">Second words</p>
+</main>
+`;
+
+const LINKED = `
+<main editable="blocks">
+  <p class="body" id="first">First words</p>
+  <a href="https://x.test/" id="lnk"><img id="pic" src="a.png" width="600" height="300" alt="A"></a>
+  <p class="body" id="second">Second words</p>
+</main>
+`;
+
+test("a spreadsheet's paste, words beside a picture of them, keeps the words; a copied picture alone still lands as an image", async () => {
+  const clay = await boot(FIGURE);
+  stubStore(clay);
+  const first = document.getElementById("first");
+  await press(first);
+  caret(first.firstChild, 5);
+  await paste(first, { html: '<meta charset="utf-8"><img src="https://elsewhere.test/a.png">', files: [new File(["png"], "copied.png", { type: "image/png" })] });
+  expect(clay.upload).toHaveBeenCalledTimes(1);
+  expect(labels(clay)).toEqual(["Paste"]);
+  await press(first);
+  caret(first.firstChild, 5);
+  await paste(first, { html: "<table><tr><td>Basic</td><td>$12</td></tr></table>", text: "Basic\t$12", files: [new File(["png"], "image.png", { type: "image/png" })] });
+  expect(clay.upload).toHaveBeenCalledTimes(1);
+  expect(main().textContent).toContain("Basic");
+});
+
+test("after an undo or redo puts a link back around the open image, its whole link unit is selected, so Backspace leaves no empty <a>", async () => {
+  const clay = await boot(LINKED);
+  stubStore(clay);
+  const pic = document.getElementById("pic");
+  await press(pic);
+  await type(field("Link"), "");
+  expect(main().querySelector("a")).toBe(null);
+  await clay.undo.undo();
+  expect(pic.parentElement.id).toBe("lnk");
+  await key(document.body, "Backspace");
+  expect(pic.isConnected).toBe(false);
+  expect(main().querySelector("a")).toBe(null);
+  await clay.undo.undo();
+  await press(pic);
+  await type(field("Link"), "https://lake.test/");
+  await clay.undo.undo();
+  await clay.undo.redo();
+  expect(pic.parentElement.nodeName).toBe("A");
+  await key(document.body, "Backspace");
+  expect(pic.isConnected).toBe(false);
+  expect(main().querySelector("a")).toBe(null);
+});
+
+test("words typed in Description while Replace uploads stay when the upload ends", async () => {
+  const clay = await boot(FIGURE);
+  stubStore(clay);
+  let finish = null;
+  clay.upload = jest.fn(() => new Promise((resolve) => { finish = resolve; }));
+  const shot = document.getElementById("shot");
+  await press(shot);
+  button("Replace").click();
+  const picker = pane().querySelector('input[type="file"]');
+  Object.defineProperty(picker, "files", { configurable: true, value: [photo()] });
+  picker.dispatchEvent(new Event("change"));
+  await rest();
+  expect(button("Uploading…")).toBeTruthy();
+  const description = field("Description");
+  description.focus();
+  description.value = "A calm lake at da";
+  finish({ ok: true, msg: "Uploaded", uploads: [{ url: NEW }] });
+  await rest();
+  expect(shot.getAttribute("src")).toBe(NEW);
+  expect(button("Replace")).toBeTruthy();
+  expect(description.value).toBe("A calm lake at da");
+});
+
+test("a pasted picture is cropped only to the width and height its new row copies; with none it keeps its own shape", async () => {
+  const clay = await boot(`
+<main editable="blocks">
+  <p class="body" id="one">One</p>
+  <p><img id="wide" src="banner.png" alt="Banner"></p>
+  <p class="body" id="two">Two</p>
+</main>
+`);
+  stubStore(clay);
+  const wide = document.getElementById("wide");
+  Object.defineProperty(wide, "naturalWidth", { configurable: true, value: 1200 });
+  Object.defineProperty(wide, "naturalHeight", { configurable: true, value: 400 });
+  const two = document.getElementById("two");
+  await press(two);
+  caret(two.firstChild, 3);
+  const file = new File(["png"], "phone-screenshot.png", { type: "image/png" });
+  await paste(two, { files: [file] });
+  expect(clay.quickcrop).not.toHaveBeenCalled();
+  expect(clay.upload).toHaveBeenCalledWith(file);
+  expect(next(two).outerHTML.replace(/ data-id="[^"]*"/, "")).toBe(`<p><img src="${NEW}" alt=""></p>`);
+});
+
+test("under a finger an image is picked by the tap's click, so a scroll that starts on it opens nothing", async () => {
+  const restore = coarsePointer();
+  try {
+    const clay = await boot(FIGURE);
+    stubStore(clay);
+    const shot = document.getElementById("shot");
+    await press(shot, "touch");
+    expect(pane().hidden).toBe(true);
+    shot.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await rest();
+    expect(pane().hidden).toBe(false);
+    await press(document.getElementById("first"), "touch");
+    document.getElementById("first").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await rest();
+    shot.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await rest();
+    expect(pane().hidden).toBe(true);
+  } finally {
+    restore();
+  }
+});
+
+test("a HEIC photo, which most browsers can't show, is refused with a toast and changes nothing", async () => {
+  const clay = await boot(FIGURE);
+  stubStore(clay);
+  const shot = document.getElementById("shot");
+  await drop(shot, [new File(["heic"], "IMG_0412.HEIC", { type: "image/heic" })]);
+  expect(clay.upload).not.toHaveBeenCalled();
+  expect(clay.toast).toHaveBeenCalledWith(expect.stringContaining("JPEG"), "error");
+  expect(shot.getAttribute("src")).toBe("shot.png");
+  expect(labels(clay)).toEqual([]);
+});
+
+test("a file dropped in the gap between blocks (the container, a cell's padding) lands beside the nearest row", async () => {
+  const clay = await boot(`
+<main editable="blocks">
+  <p class="body" id="one">One</p>
+  <img id="pic" src="a.png" width="600" height="300" alt="A">
+  <table><tbody><tr><td id="cell" style="padding:0 0 24px"><p id="tp">Row one</p></td></tr><tr><td><p>Row two</p></td></tr></tbody></table>
+</main>
+`);
+  stubStore(clay);
+  const onMain = await drop(main(), [photo()]);
+  expect(onMain.defaultPrevented).toBe(true);
+  expect(next(document.getElementById("one")).getAttribute("src")).toBe(NEW);
+  await drop(document.getElementById("cell"), [photo()]);
+  expect(labels(clay)).toEqual(["Add image", "Add image"]);
+  expect(main().querySelector("tbody").rows).toHaveLength(3);
+});
+
+test("the Link field of an image inside a card that is one link shows the card's link and cannot change it", async () => {
+  const clay = await boot(`
+<main editable="blocks">
+  <p class="body" id="one">One</p>
+  <a class="card" href="/post" id="card"><div class="shot"><img id="pic" src="a.png" width="600" height="300" alt=""></div><h3 class="t">Title</h3><p class="d">Words</p></a>
+</main>
+`);
+  stubStore(clay);
+  await press(document.getElementById("pic"));
+  expect(field("Link").value).toBe("/post");
+  expect(field("Link").disabled).toBe(true);
+  field("Link").value = "";
+  await key(field("Link"), "Enter");
+  expect(document.getElementById("card").getAttribute("href")).toBe("/post");
+  expect(document.getElementById("card").children).toHaveLength(3);
+});
+
+test("a file dropped beside a figure of two pictures makes a figure of the new picture alone", async () => {
+  const clay = await boot(`
+<main editable="blocks">
+  <p class="body" id="one">One</p>
+  <figure class="pair"><img id="a" src="a.png" width="300" height="200" alt="A"><a href="/b"><img id="b" src="b.png" width="300" height="200" alt="B"></a><figcaption>Two shots</figcaption></figure>
+  <p class="body" id="two">Two</p>
+</main>
+`);
+  stubStore(clay);
+  const two = document.getElementById("two");
+  await drop(two, [photo()]);
+  const made = next(two);
+  expect(made.nodeName).toBe("FIGURE");
+  expect([...made.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([NEW]);
+  expect(made.querySelector("a")).toBe(null);
+  expect(labels(clay)).toEqual(["Add image"]);
+});
+
+test("a site typed in Link gets https://, and a page name stays beside this page", async () => {
+  const clay = await boot(FIGURE);
+  stubStore(clay);
+  const shot = document.getElementById("shot");
+  await press(shot);
+  await type(field("Link"), "example.com/pricing");
+  expect(shot.closest("a").getAttribute("href")).toBe("https://example.com/pricing");
+  expect(field("Link").value).toBe("https://example.com/pricing");
+  await type(field("Link"), "about.html");
+  expect(shot.closest("a").getAttribute("href")).toBe("about.html");
+  expect(labels(clay)).toEqual(["Link image", "Link image"]);
+});
+
+test("a dropped picture copies the nearest image's row but not its link", async () => {
+  const clay = await boot(`
+<main editable="blocks">
+  <p class="body" id="first">First words</p>
+  <p class="art"><a href="https://x.test/" id="lnk"><img id="pic" src="a.png" width="600" height="300" alt="A"></a></p>
+  <p class="body" id="second">Second words</p>
+</main>
+`);
+  stubStore(clay);
+  const second = document.getElementById("second");
+  await drop(second, [photo()]);
+  const made = next(second);
+  expect(made.className).toBe("art");
+  expect(made.querySelector("img").getAttribute("src")).toBe(NEW);
+  expect(made.querySelector("img").getAttribute("width")).toBe("600");
+  expect(made.querySelector("a")).toBe(null);
+  expect(document.getElementById("lnk").getAttribute("href")).toBe("https://x.test/");
 });

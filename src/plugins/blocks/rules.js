@@ -47,7 +47,7 @@ const VISIBLE = /[^\s​‌‍﻿]/;
 const isElement = (node) => node?.nodeType === 1;
 const isBlank = (node) => node.nodeType === 8 || (node.nodeType === 3 && !VISIBLE.test(node.data)) || (isElement(node) && node.matches(CHROME));
 const content = (el) => [...el.childNodes].filter((node) => !isBlank(node));
-const soleElement = (el) => {
+export const soleElement = (el) => {
   const nodes = content(el);
   return nodes.length === 1 && isElement(nodes[0]) ? nodes[0] : null;
 };
@@ -92,6 +92,13 @@ function mediaRoot(el) {
   let at = el;
   while (["A", "PICTURE"].includes(at.parentElement?.nodeName) && soleElement(at.parentElement) === at) at = at.parentElement;
   return at;
+}
+
+// A media block's outermost element: the media itself, or the link that holds only it
+// (a linked image, a linked <picture>), which is not media on its own.
+function isMediaRoot(el) {
+  const inner = el.nodeName === "A" ? soleElement(el) : el;
+  return Boolean(inner) && isMedia(inner) && mediaRoot(inner) === el;
 }
 
 // The block under a click or a caret: { block, media } or null. Walks to the
@@ -204,7 +211,7 @@ export function blocksIn(container) {
     acceptNode(el) {
       if (isLocked(el) || hidden(el)) return 2;
       if (isTextBlock(el)) return 1;
-      if (isMedia(el) && mediaRoot(el) === el && !el.parentElement.closest("figure")) return 1;
+      if (isMediaRoot(el) && !el.parentElement.closest("figure")) return 1;
       return 3;
     },
   });
@@ -303,14 +310,14 @@ export function imageIn(block, target = null) {
 }
 
 // An image's frame (the <picture> around it, else the image) and the link around it
-// inside its blocks container, or null.
+// inside its blocks container, or null. `own` says whether that link holds the frame
+// alone; a link that holds more (a card that is one link) belongs to what it wraps.
 export function imageParts(img) {
   const container = img.parentElement?.closest(BLOCKS);
-  const link = img.closest("a");
-  return {
-    frame: img.parentElement?.nodeName === "PICTURE" ? img.parentElement : img,
-    link: link && link !== container && container?.contains(link) ? link : null,
-  };
+  const frame = img.parentElement?.nodeName === "PICTURE" ? img.parentElement : img;
+  const found = img.closest("a");
+  const link = found && found !== container && container?.contains(found) ? found : null;
+  return { frame, link, own: Boolean(link) && soleElement(link) === frame && !link.textContent.trim() };
 }
 
 // The example a new image row copies: the media block with an image nearest to

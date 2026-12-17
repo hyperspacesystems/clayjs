@@ -10,6 +10,9 @@ import { imageParts } from "./rules.js";
 // The types the cropper writes back as they came. Any other picture (an animated GIF,
 // an SVG) uploads as it is, because a crop would flatten it.
 const CROPS = new Set(["image/jpeg", "image/png", "image/webp"]);
+// The pictures every browser shows. A HEIC photo from an iPhone, a TIFF or a PSD shows
+// in Safari at most, so it never becomes an image's address.
+const SHOWN = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/svg+xml"];
 
 export const canStore = () => typeof window.clay?.upload === "function";
 
@@ -17,12 +20,22 @@ export const canStore = () => typeof window.clay?.upload === "function";
 export const imageFile = (data) => [...(data?.files ?? [])].find((file) => file.type.startsWith("image/")) ?? null;
 
 // The shape a new picture keeps: the width and height the page gives the image, else
-// the picture's own. Null when neither is known.
-export function aspectOf(img) {
+// the picture's own when `natural`. Null when neither is known. A new row copies only
+// the attributes, so with none its picture keeps its own shape.
+export function aspectOf(img, natural = true) {
   const width = Number(img.getAttribute("width"));
   const height = Number(img.getAttribute("height"));
   if (width > 0 && height > 0) return width / height;
-  return img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : null;
+  return natural && img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : null;
+}
+
+// A link typed as a site ("example.com/pricing") goes to that site, not to a page of
+// that name beside this one. A file name ("about.html") stays a page beside it.
+const SITE = /^(?:[a-z0-9-]+\.)+([a-z]{2,})(?::\d+)?(?:[/?#]|$)/i;
+const FILE = /^(?:html?|php|aspx?|pdf|png|jpe?g|gif|svg|webp|avif|txt|md|css|js|json|xml|zip)$/i;
+export function linkHref(value) {
+  const site = SITE.exec(value);
+  return site && !FILE.test(site[1]) ? `https://${value}` : value;
 }
 
 // Crops `file` to `aspect` when there is one, then uploads it. Answers the stored
@@ -30,6 +43,10 @@ export function aspectOf(img) {
 // a toast that says why.
 export async function store(file, aspect) {
   const clay = window.clay;
+  if (!SHOWN.includes(file.type)) {
+    clay.toast?.("Most browsers can't show this kind of image. Save it as a JPEG or PNG, then try again.", "error");
+    return null;
+  }
   let picked = file;
   if (aspect && CROPS.has(file.type) && typeof clay.quickcrop === "function") {
     let crop;
@@ -71,7 +88,7 @@ export function createImagePanel(overlay, actions) {
     bevelButton(label, { variant, small: true, theme, onClick, extra: [`block-size:${size}px`, `min-block-size:${size}px`, ...extra] });
   const picker = doc.createElement("input");
   picker.type = "file";
-  picker.accept = "image/*";
+  picker.accept = SHOWN.join(",");
   picker.hidden = true;
   const replace = button("Replace", "default", () => {
     picking = img;
@@ -96,7 +113,7 @@ export function createImagePanel(overlay, actions) {
   };
   const fields = [
     field("Description", (at) => at.getAttribute("alt") ?? "", (at, text) => actions.describe(at, text)),
-    field("Link", (at) => imageParts(at).link?.getAttribute("href") ?? "", (at, href) => actions.link(at, href)),
+    field("Link", (at) => imageParts(at).link?.getAttribute("href") ?? "", (at, href) => actions.link(at, linkHref(href))),
   ];
   fields[1].input.type = "url";
   fields[1].input.placeholder = "https://";
@@ -108,7 +125,9 @@ export function createImagePanel(overlay, actions) {
   // field and when the popover closes. Escape puts the image's own values back first.
   const commit = (entry, at = img) => {
     const value = entry.input.value.trim();
-    if (at?.isConnected && value !== entry.read(at).trim()) entry.write(at, value);
+    if (!at?.isConnected || value === entry.read(at).trim()) return;
+    entry.write(at, value);
+    if (at === img) entry.input.value = entry.read(at);
   };
   for (const entry of fields) {
     entry.input.addEventListener("keydown", (event) => {
@@ -121,7 +140,7 @@ export function createImagePanel(overlay, actions) {
   surface.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
-    refresh();
+    fill();
     actions.close();
   });
   picker.addEventListener("change", () => {
@@ -130,13 +149,28 @@ export function createImagePanel(overlay, actions) {
     if (file && picking?.isConnected) actions.replace(picking, file);
   });
 
-  // The fields read the image again: after an undo or redo, and when it changes.
-  function refresh() {
+  // The fields read the image: when the popover moves to it, and after an undo or
+  // redo. A link that holds more than the image (a card that is one link) is the
+  // card's, so the field shows it and cannot change it.
+  function fill() {
     if (!img) return;
     for (const entry of fields) entry.input.value = entry.read(img);
+    const { link, own } = imageParts(img);
+    fields[1].input.disabled = Boolean(link) && !own;
+  }
+
+  // Replace reads "Uploading…" while a new picture for the image is on its way. Only
+  // the button changes, so words typed in a field meanwhile stay.
+  function status() {
+    if (!img) return;
     const uploading = busy.has(img);
     replace.setLabel(uploading ? "Uploading…" : "Replace");
     replace.setDisabled(uploading || !canStore());
+  }
+
+  function refresh() {
+    fill();
+    status();
   }
 
   return {
@@ -153,11 +187,10 @@ export function createImagePanel(overlay, actions) {
       overlay.show("pane", img);
     },
     refresh,
-    // Replace reads "Uploading…" while a new picture for `at` is on its way.
     busy(at, on) {
       if (on) busy.add(at);
       else busy.delete(at);
-      if (at === img) refresh();
+      if (at === img) status();
     },
     focus: () => replace.focus(),
   };
