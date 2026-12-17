@@ -1,8 +1,9 @@
 // The blocks layer's chrome, drawn in one shadow root over the page so nothing is
 // written into the page's own markup (a <tr> stays a valid row): a faint outline on
 // the block being typed in, a strong one on the selected unit, the grip beside a
-// unit, and the drop line a drag shows between two units. The layer also holds the
-// grip's menu.
+// unit, the drop line a drag shows between two units and the outline on an image a
+// dragged file would replace. The layer also holds the grip's menu, the image
+// popover under an image and the phone bar on top of the keyboard.
 import { TOKENS } from "../../ui/bevel.js";
 import { mountEditorUI } from "../../ui/editor-ui.js";
 import { bevelButton, pageScheme, protectIcon } from "../../ui/bevel-controls.js";
@@ -19,11 +20,12 @@ const GRIP_SVG = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="tr
 const css = (accent, soft, scheme) => `
 .layer { position: fixed; inset: 0; pointer-events: none; z-index: 2147482000; color-scheme: ${scheme}; }
 .box { position: absolute; left: 0; top: 0; border-radius: 3px; box-sizing: border-box; }
-.box[hidden], .slot[hidden] { display: none; }
+.box[hidden], .slot[hidden], .pane[hidden], .bar[hidden] { display: none; }
 .focus { outline: 1px solid color-mix(in srgb, ${accent} 45%, transparent); outline-offset: 3px; }
 .selected { outline: 2px solid ${accent}; outline-offset: 3px; background: color-mix(in srgb, ${soft} 40%, transparent); }
+.target { outline: 2px solid ${accent}; outline-offset: 3px; }
 .line { height: 2px; border-radius: 1px; background: ${accent}; }
-.slot { position: absolute; left: 0; top: 0; pointer-events: auto; }
+.slot, .pane, .bar { position: absolute; left: 0; top: 0; pointer-events: auto; }
 @media print { .layer { display: none; } }
 `;
 
@@ -37,7 +39,7 @@ export function createOverlay(doc = document) {
   const layer = doc.createElement("div");
   layer.className = "layer";
   const boxes = {};
-  for (const name of ["focus", "selected", "line"]) {
+  for (const name of ["focus", "selected", "target", "line"]) {
     const box = doc.createElement("div");
     box.className = `box ${name}`;
     box.hidden = true;
@@ -59,15 +61,28 @@ export function createOverlay(doc = document) {
   slot.className = "slot";
   slot.hidden = true;
   slot.append(grip);
-  layer.append(slot);
+  const pane = doc.createElement("div");
+  pane.className = "pane";
+  const bar = doc.createElement("div");
+  bar.className = "bar";
+  layer.append(slot, pane, bar);
+  const slots = { grip: slot, pane, bar };
+  for (const el of [pane, bar]) el.hidden = true;
   const ui = mountEditorUI({ name: "blocks", content: layer, css: [css(accent, TOKENS["brass-soft"], pageScheme())] });
-  const shown = { focus: null, selected: null, grip: null };
+  const shown = { focus: null, selected: null, target: null, grip: null, pane: null, bar: null };
   let drop = null;
   let frame = 0;
 
+  // The part of the page a person sees: the visual viewport, which a phone's keyboard
+  // shortens, else the window.
+  const view = () => {
+    const seen = win.visualViewport;
+    return seen ? { left: seen.offsetLeft, top: seen.offsetTop, width: seen.width, height: seen.height } : { left: 0, top: 0, width: win.innerWidth, height: win.innerHeight };
+  };
+
   const draw = () => {
     frame = 0;
-    for (const name of ["focus", "selected"]) {
+    for (const name of ["focus", "selected", "target"]) {
       const el = shown[name];
       const box = boxes[name];
       box.hidden = !el?.isConnected;
@@ -81,6 +96,24 @@ export function createOverlay(doc = document) {
     if (drop) {
       boxes.line.style.transform = `translate(${drop.left}px, ${drop.top - 1}px)`;
       boxes.line.style.width = `${drop.width}px`;
+    }
+    const seen = view();
+    pane.hidden = !shown.pane?.isConnected;
+    if (!pane.hidden) {
+      // Under its image, else above it, else at the bottom of the view; never past
+      // the view's sides.
+      const rect = shown.pane.getBoundingClientRect();
+      const bottom = seen.top + seen.height;
+      const height = pane.offsetHeight;
+      const top = rect.bottom + 8 + height <= bottom ? rect.bottom + 8 : rect.top - 8 - height >= seen.top ? rect.top - 8 - height : bottom - height - 4;
+      const left = Math.max(seen.left + 4, Math.min(rect.left, seen.left + seen.width - pane.offsetWidth - 4));
+      pane.style.transform = `translate(${left}px, ${top}px)`;
+    }
+    bar.hidden = !shown.bar?.isConnected;
+    if (!bar.hidden) {
+      // Across the bottom of the view: on top of the keyboard while one is open.
+      bar.style.width = `${seen.width}px`;
+      bar.style.transform = `translate(${seen.left}px, ${seen.top + seen.height - bar.offsetHeight}px)`;
     }
     slot.hidden = !shown.grip?.isConnected;
     if (slot.hidden) return;
@@ -96,15 +129,21 @@ export function createOverlay(doc = document) {
   };
   win.addEventListener("scroll", redraw, { capture: true, passive: true });
   win.addEventListener("resize", redraw, { passive: true });
+  win.visualViewport?.addEventListener("resize", redraw);
+  win.visualViewport?.addEventListener("scroll", redraw);
   doc.addEventListener("input", redraw, true);
 
   return {
     grip,
     layer,
+    pane,
+    bar,
+    theme,
     show(name, el) {
       shown[name] = el;
-      // Shown at once, so a Tab can focus the grip before the next frame places it.
-      if (name === "grip") slot.hidden = !el;
+      // A slot shows at once, so focus can move into it (Tab to the grip, Enter to the
+      // image popover) before the next frame places it.
+      if (slots[name]) slots[name].hidden = !el;
       redraw();
     },
     // The drop line: { left, top, width } in viewport pixels, or null to hide it.
@@ -115,6 +154,8 @@ export function createOverlay(doc = document) {
     remove() {
       win.removeEventListener("scroll", redraw, { capture: true });
       win.removeEventListener("resize", redraw);
+      win.visualViewport?.removeEventListener("resize", redraw);
+      win.visualViewport?.removeEventListener("scroll", redraw);
       doc.removeEventListener("input", redraw, true);
       if (frame) win.cancelAnimationFrame(frame);
       ui.remove();

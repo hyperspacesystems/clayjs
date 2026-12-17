@@ -4,7 +4,7 @@
 // rewriting the block's text), or { select } for a neighbour to highlight, or
 // null when the key is not this layer's.
 import { host } from "./host.js";
-import { atTop, blankRow, blocksIn, canRepeat, clearWords, exampleAfter, firstRow, freshen, isLocked, kindOf, lastRow, lookOf, newRowAfter, proseAfter, rowOf, siblingRow, unitOf } from "./rules.js";
+import { atTop, blankRow, blocksIn, canRepeat, clearWords, exampleAfter, family, firstRow, freshen, imageIn, imageParts, isLocked, kindOf, lastRow, lookOf, newRowAfter, proseAfter, rowOf, siblingRow, unitOf } from "./rules.js";
 
 const clean = (node) => host.RichClay.savedClone(node);
 const VISIBLE = /[^\s​﻿]/;
@@ -271,4 +271,50 @@ export function pasteParagraphs(block, container, range, paragraphs) {
   }
   if (tail) return { block: tail, offset: paragraphs.at(-1).replaceAll("\n", "").length };
   return { block: last.block, offset: last.block.textContent.length };
+}
+
+// A new picture in an image's place: the new address, with every other size of the
+// old picture (srcset, sizes, a <picture>'s sources) gone. Width, height and the
+// description stay.
+export function setSource(img, src) {
+  img.setAttribute("src", src);
+  img.removeAttribute("srcset");
+  img.removeAttribute("sizes");
+  if (img.parentElement?.nodeName === "PICTURE") for (const source of img.parentElement.querySelectorAll("source")) source.remove();
+}
+
+// The link around an image: `href` set on the one it has, else a new link around its
+// frame. An empty `href` takes the link away and keeps what it held.
+export function setLink(img, href) {
+  const { frame, link } = imageParts(img);
+  if (!href) return link?.replaceWith(...link.childNodes);
+  if (link) return link.setAttribute("href", href);
+  const wrap = img.ownerDocument.createElement("a");
+  wrap.setAttribute("href", href);
+  frame.replaceWith(wrap);
+  wrap.append(frame);
+}
+
+// A copied picture made new: it shows `src` with no description, and a figure's
+// caption is emptied.
+function blankImage(copy, src) {
+  const img = imageIn(copy);
+  setSource(img, src);
+  img.setAttribute("alt", "");
+  for (const caption of copy.querySelectorAll("figcaption")) clearWords(caption);
+  return copy;
+}
+
+// A new image row to place beside `row`, showing `src`: a blank copy of the example's
+// row when its tag family fits there, else the example's picture inside a blank copy
+// of `row`'s wrappers. A bare <img> stands in when the page has no example.
+export function imageRow(row, block, example, src) {
+  if (example && family(example.row) === family(row)) return freshen(blankImage(clean(example.row), src));
+  const doc = row.ownerDocument;
+  const media = example ? freshen(blankImage(clean(example.block), src), false) : blankImage(doc.createElement("img"), src);
+  if (block === row && family(row) === "FLOW") return freshen(media);
+  const shell = blankRow(row, block, clean);
+  if (shell.block === shell.row) shell.row.replaceChildren(media);
+  else shell.block.replaceWith(media);
+  return shell.row;
 }

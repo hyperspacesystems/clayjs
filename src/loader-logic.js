@@ -223,8 +223,9 @@ const PLUGIN_ORDER = ["visitor-drafts", "visitor-menu", "richclay", "indicator",
 // A blocks page makes, splits and joins blocks, and Cmd+Z has to walk those steps
 // with the typing: the one case that brings undo, because the page asked for a
 // document editor. Its grip and its keys move blocks through clay.sortable.move, so
-// it brings sortable too.
-const IMPLIES = { blocks: ["undo", "sortable"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit"], sheet: ["sync", "live-room"] };
+// it brings sortable too, and its images crop through clay.quickcrop and store through
+// clay.upload, so it brings both.
+const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit"], sheet: ["sync", "live-room"] };
 
 // A Document's editor owns its article's rich text, so richclay (for [editable]) has
 // nothing to do there; plugins=blockeditor,richclay still loads it.

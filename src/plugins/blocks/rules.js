@@ -280,16 +280,44 @@ export function proseAfter(row, block, container) {
   return proseNear(block, container, blocks, followerKind(blocks, container));
 }
 
+// Every block, nearest to `block` first in reading order.
+function byDistance(blocks, block) {
+  const at = blocks.findIndex((entry) => entry.block === block || entry.block.contains(block) || block.contains(entry.block));
+  return blocks.map((entry, i) => ({ ...entry, distance: Math.abs(i - at) })).sort((a, b) => a.distance - b.distance);
+}
+
 // The prose block nearest to `block` in reading order, of the `wanted` kind when the
 // page has one.
 function proseNear(block, container, blocks = blocksIn(container), wanted = null) {
-  const at = blocks.findIndex((entry) => entry.block === block || entry.block.contains(block) || block.contains(entry.block));
-  const near = blocks
-    .map((entry, i) => ({ ...entry, distance: Math.abs(i - at) }))
-    .filter((entry) => !entry.media && isProse(entry.block, container))
-    .sort((a, b) => a.distance - b.distance);
+  const near = byDistance(blocks, block).filter((entry) => !entry.media && isProse(entry.block, container));
   const pick = (wanted && near.find((entry) => kindOf(entry.block) === wanted)) || near[0];
   return pick ? preferSecond(rowOf(pick.block, container), pick.block) : null;
+}
+
+// The image a press on a media block meant: the <img> pressed, else the block's
+// first. Null for a rule.
+export function imageIn(block, target = null) {
+  const pressed = target?.closest?.("img");
+  if (pressed && block.contains(pressed)) return pressed;
+  return block.nodeName === "IMG" ? block : block.querySelector("img");
+}
+
+// An image's frame (the <picture> around it, else the image) and the link around it
+// inside its blocks container, or null.
+export function imageParts(img) {
+  const container = img.parentElement?.closest(BLOCKS);
+  const link = img.closest("a");
+  return {
+    frame: img.parentElement?.nodeName === "PICTURE" ? img.parentElement : img,
+    link: link && link !== container && container?.contains(link) ? link : null,
+  };
+}
+
+// The example a new image row copies: the media block with an image nearest to
+// `block` in reading order, with its row. Null on a page that shows no image.
+export function imageNear(block, container) {
+  const pick = byDistance(blocksIn(container), block).find((entry) => entry.media && imageIn(entry.block));
+  return pick ? { row: rowOf(pick.block, container), block: pick.block } : null;
 }
 
 // A text block a structural undo step may hold, in the page or not: undo asks about

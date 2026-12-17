@@ -3,16 +3,21 @@
 // at a block's edge make, join and leave blocks, each one step of the page's undo
 // history. Escape selects the unit a block moves with (its card or its row), and the
 // keys, the clipboard, the grip and the grip's menu duplicate, copy, move and delete a
-// unit whole. Nothing scans or rewrites the page on open: blocks are found on demand,
-// walking up from a click or a caret (./blocks/rules.js).
+// unit whole. A press on an image opens its popover, and a file dropped or pasted on
+// the page replaces an image or lands as a new one (./blocks/image.js). Under a
+// finger, a bar on top of the keyboard holds the unit's actions (./blocks/phone-bar.js).
+// Nothing scans or rewrites the page on open: blocks are found on demand, walking up
+// from a click or a caret (./blocks/rules.js).
 import { startsAtImport } from "../core/is-edit-mode.js";
 import { createMenu } from "../ui/bevel-menu.js";
 import { startDrag } from "../ui/drag-gesture.js";
 import { borrow, host } from "./blocks/host.js";
-import { BLOCKS, CHROME, atTop, blockOf, blocksIn, canRepeat, clearWords, family, firstTextBlock, isBlockField, isUnit, lookOf, rowOf, siblingRow, siblingUnits, unitOf } from "./blocks/rules.js";
-import { duplicate, edge, enter, insertRows, join, pasteParagraphs, pointAt, removeUnit, textOffset } from "./blocks/edit.js";
+import { BLOCKS, CHROME, atTop, blockOf, blocksIn, canRepeat, clearWords, family, firstTextBlock, imageIn, imageNear, isBlockField, isLocked, isUnit, lookOf, rowOf, siblingRow, siblingUnits, unitOf } from "./blocks/rules.js";
+import { duplicate, edge, enter, imageRow, insertRows, join, pasteParagraphs, pointAt, removeUnit, setLink, setSource, textOffset } from "./blocks/edit.js";
 import { clipboardHTML, paragraphsOf, rowsFrom, unitText } from "./blocks/clipboard.js";
+import { aspectOf, canStore, createImagePanel, imageFile, store } from "./blocks/image.js";
 import { createOverlay } from "./blocks/overlay.js";
+import { createPhoneBar } from "./blocks/phone-bar.js";
 
 const TOOLBAR = ["bold", "italic", "code", "link"];
 const ARROWS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
@@ -99,7 +104,7 @@ function createSession(root) {
   return {
     root, admitted: false, block: null, container: null, leaving: null, selected: null, typing: false,
     hover: null, under: null, hovering: 0, gripUnit: null, drag: null, menu: null, releaseMoves: null,
-    overlay: null, steps: new Map(), off: [], undo: null, copying: null,
+    overlay: null, steps: new Map(), off: [], undo: null, copying: null, image: null, panel: null, bar: null,
   };
 }
 
@@ -132,6 +137,7 @@ function mount(record, block, container, point) {
   record.typing = true;
   record.hover = null;
   record.overlay?.show("focus", block);
+  showTools(record);
   showGrip(record);
 }
 
@@ -146,6 +152,7 @@ function gone(record, block) {
   record.leaving = null;
   record.block = null;
   record.overlay?.show("focus", null);
+  showTools(record);
   showGrip(record);
   if (asked) return;
   queueMicrotask(() => {
@@ -170,6 +177,7 @@ function select(record, unit) {
   record.selected = unit;
   record.hover = null;
   record.overlay?.show("selected", unit);
+  showTools(record);
   showGrip(record);
 }
 
@@ -192,6 +200,31 @@ function showGrip(record) {
   record.overlay.show("grip", record.gripUnit);
 }
 
+// The image popover shows while the unit of the image a press or Enter picked stays
+// selected. Under a finger, the phone bar shows while a block is typed in or a unit
+// is selected, except under the popover, which holds the image's own actions.
+function showTools(record) {
+  if (!record.overlay) return;
+  const img = record.image;
+  record.image = img?.isConnected && record.selected?.contains(img) ? img : null;
+  const unit = current(record);
+  record.panel.show(record.image, Boolean(unit));
+  const anchor = coarse() && !record.image ? record.block ?? record.selected : null;
+  const units = anchor && unit ? siblingUnits(unit, containerOf(unit)) : [];
+  const at = units.indexOf(unit);
+  record.bar.show(anchor && { anchor, unit, back: at > 0, on: at >= 0 && at < units.length - 1 });
+}
+
+// The unit a press on media selects: its unit when that can repeat, else the media
+// block itself (an image in a table cell).
+function mediaUnit(target) {
+  const container = target.closest(BLOCKS);
+  const hit = container && blockOf(target, container);
+  if (!hit?.media) return null;
+  const unit = unitOf(hit.block, container);
+  return canRepeat(unit) ? unit : hit.block;
+}
+
 // The unit holding `target`, when `target` is in a block of a blocks container.
 function unitUnder(target) {
   const container = target?.closest?.(BLOCKS);
@@ -209,8 +242,8 @@ function onPointerDown(record, event) {
   if (!hit) return unmount(record);
   if (hit.media) {
     unmount(record);
-    const unit = unitOf(hit.block, container);
-    return select(record, canRepeat(unit) ? unit : hit.block);
+    record.image = imageIn(hit.block, event.target);
+    return select(record, mediaUnit(event.target));
   }
   // A touch mounts on the click that ends a tap, so a scroll never opens the keyboard.
   if (hit.block !== record.block && event.pointerType !== "touch") mount(record, hit.block, container);
@@ -301,8 +334,9 @@ function typingKey(record, event) {
 
 // A selected unit: Escape clears it, Backspace and Delete remove it, the up and down
 // arrows select the unit above or below among its siblings, Cmd+Shift with them moves
-// it there, and Enter opens its first text block. Cmd+C, Cmd+X and Cmd+V keep it for
-// the clipboard event that follows. Any other key clears it.
+// it there, and Enter opens its first text block, or the popover of an image with
+// none. Cmd+C, Cmd+X and Cmd+V keep it for the clipboard event that follows. Any
+// other key clears it.
 function selectedKey(record, event) {
   const { key } = event;
   const unit = record.selected;
@@ -331,6 +365,13 @@ function selectedKey(record, event) {
     const container = containerOf(own);
     select(record, null);
     return mount(record, block, container, pointAt(block, Infinity));
+  }
+  const img = key === "Enter" && bare(event) && imageIn(unit);
+  if (img) {
+    event.preventDefault();
+    record.image = img;
+    showTools(record);
+    return record.panel.focus();
   }
   select(record, null);
 }
@@ -418,16 +459,18 @@ function onCopy(record, event) {
 }
 
 // A paste while typing or with a unit selected. Blocks copied from a blocks page land
-// after the current unit; plain text of several paragraphs, with no HTML beside it,
-// becomes one block per paragraph. Anything else is richclay's own paste, which keeps
-// the links and bold of HTML copied from another page.
+// after the current unit, and so does an image file, as a new image row; plain text
+// of several paragraphs, with no HTML beside it, becomes one block per paragraph.
+// Anything else is richclay's own paste, which keeps the links and bold of HTML
+// copied from another page.
 function onPaste(record, event) {
   if (!record.admitted || !event.clipboardData || typesElsewhere(record, event)) return;
   if (!record.block && !record.selected) return;
   const data = event.clipboardData;
   const html = data.getData("text/html");
   const rows = rowsFrom(html);
-  const done = (rows?.length && pasteRows(record, rows)) || (record.block && !html && pasteText(record, data.getData("text/plain")));
+  const file = imageFile(data);
+  const done = (rows?.length && pasteRows(record, rows)) || (file && pasteImage(record, file)) || (record.block && !html && pasteText(record, data.getData("text/plain")));
   if (!done) return;
   event.preventDefault();
   event.stopPropagation();
@@ -453,6 +496,16 @@ function pasteRows(record, rows) {
   return true;
 }
 
+// The new row goes after the current unit, in the wrappers of the block at its top.
+// A table row of several cells has no one cell to put it in: that paste is richclay's.
+function pasteImage(record, file) {
+  const unit = current(record);
+  const block = unit && (atTop(unit)?.block ?? unit);
+  if (!unit || !canStore() || (block === unit && family(unit) === "TR")) return false;
+  addImage(record, { row: unit, block, after: true, container: containerOf(unit) }, file, "Paste");
+  return true;
+}
+
 function pasteText(record, text) {
   const paragraphs = paragraphsOf(text);
   const { block, container } = record;
@@ -465,6 +518,91 @@ function pasteText(record, text) {
   mount(record, result.block, container, pointAt(result.block, result.offset));
   if (id) record.steps.set(id, { before, after: result });
   return true;
+}
+
+// A new image row beside `row`, copied from the nearest image on the page and cropped
+// to its shape. It lands after the upload, as one step, while the page is still in
+// Edit and its row is still there.
+async function addImage(record, { row, block, after, container }, file, label) {
+  const example = imageNear(block, container);
+  const src = await store(file, example && aspectOf(imageIn(example.block)));
+  if (!src || !record.admitted || !row.isConnected || !row.contains(block)) return;
+  step(label, () => {
+    const made = imageRow(row, block, example, src);
+    if (after) row.after(made);
+    else row.before(made);
+  });
+}
+
+// A new picture for an image, cropped to its shape, lands as one step, while the page
+// is still in Edit and the image is still there.
+async function replaceImage(record, img, file) {
+  record.panel?.busy(img, true);
+  const src = await store(file, aspectOf(img));
+  record.panel?.busy(img, false);
+  if (src && record.admitted && img.isConnected) step("Replace image", () => setSource(img, src));
+}
+
+// A link wraps or unwraps a lone image, which changes the unit it moves with, so the
+// selection follows it while its popover stays open.
+function linkImage(record, img, href) {
+  step("Link image", () => setLink(img, href));
+  if (record.image === img) select(record, mediaUnit(img));
+}
+
+// Where a dragged file lands: { img } replaces an image, { row, block, after,
+// container } adds a new image row above or below a row, and {} refuses it. Null
+// outside a blocks container and in a locked subtree, which keep the browser's own
+// drop (a form's file field, a page's own drop zone).
+function dropTarget(event) {
+  const container = event.target.closest?.(BLOCKS);
+  if (!container) return null;
+  for (let el = event.target; el !== container; el = el.parentElement) if (isLocked(el)) return null;
+  const hit = blockOf(event.target, container);
+  const img = hit?.media && imageIn(hit.block, event.target);
+  if (img) return { img };
+  const row = hit && rowOf(hit.block, container);
+  if (!row || !canRepeat(row)) return {};
+  const box = row.getBoundingClientRect();
+  return { row, block: hit.block, after: event.clientY >= box.top + box.height / 2, container };
+}
+
+// The outline on the image a drop replaces, or the drop line where a new row lands.
+function showDrop(record, at) {
+  record.overlay.show("target", at?.img ?? null);
+  const pair = at?.row && (at.after ? [at.row, siblingRow(at.row, false)] : [siblingRow(at.row, true), at.row]);
+  record.overlay.line(pair ? lineAt(pair, 1) : null);
+}
+
+// A file dragged over a blocks container shows where it would land. The browser never
+// opens it in place of the page: anywhere else in the container, the drop is refused.
+function onDragOver(record, event) {
+  if (!record.admitted || !event.dataTransfer?.types.includes("Files")) return;
+  const at = dropTarget(event);
+  const fits = Boolean(at && (at.img || at.row) && canStore());
+  showDrop(record, fits ? at : null);
+  if (!at) return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.dataTransfer.dropEffect = fits ? "copy" : "none";
+}
+
+// A drag that leaves the window or is cancelled leaves no outline or line behind.
+function onDragLeave(record, event) {
+  if (record.admitted && !event.relatedTarget) showDrop(record, null);
+}
+
+function onDrop(record, event) {
+  if (!record.admitted || !event.dataTransfer?.types.includes("Files")) return;
+  const at = dropTarget(event);
+  showDrop(record, null);
+  if (!at) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const file = imageFile(event.dataTransfer);
+  if (!file || !canStore()) return;
+  if (at.img) replaceImage(record, at.img, file);
+  else if (at.row) addImage(record, at, file, "Add image");
 }
 
 // A press on the grip drags its unit among its siblings; a press that never drags
@@ -595,9 +733,12 @@ function move(record, event, block, container, key, rect) {
 
 // After an undo or redo, the caret goes back into the block it belongs to, mounting
 // that block, but only when the person was typing in a block when they asked. A
-// selected unit the replay took off the page is no longer selected.
+// selected unit the replay took off the page is no longer selected, unless the image
+// whose popover is open is still there (an undone link): its unit is selected again.
+// The popover reads the image first, so it never writes back what the replay undid.
 function onReplay(record, receipt) {
-  if (!record.selected?.isConnected) select(record, null);
+  record.panel?.refresh();
+  if (!record.selected?.isConnected) select(record, record.image?.isConnected ? mediaUnit(record.image) : null);
   if (!receipt?.ok || !record.typing) return;
   const own = record.steps.get(receipt.entryId);
   const hint = receipt.caret;
@@ -652,6 +793,9 @@ function listen(record) {
   on(doc, "copy", onCopy, true);
   on(doc, "cut", onCopy, true);
   on(doc, "paste", onPaste, true);
+  on(doc, "dragover", onDragOver, true);
+  on(doc, "dragleave", onDragLeave, true);
+  on(doc, "drop", onDrop, true);
   on(doc, "richclay:edge", onEdge, false);
   on(doc, "clay:undo-session", follow, false);
   on(doc, "clay:ready", follow, false);
@@ -660,10 +804,11 @@ function listen(record) {
   on(record.overlay.grip, "keydown", onGripKey, false);
 }
 
-// One edit session. `enable` starts listening, draws the overlay and its menu, admits
-// unit moves and follows the page's undo; `quiesce` stops mounting; `resume` is the
-// refused exit; `dispose` ends a drag, closes the menu, unmounts the block, removes the
-// overlay and every listener, and forgets the steps.
+// One edit session. `enable` starts listening, draws the overlay with its menu, image
+// popover and phone bar, admits unit moves and follows the page's undo; `quiesce`
+// stops mounting; `resume` is the refused exit; `dispose` ends a drag, closes the
+// menu, unmounts the block, removes the overlay and every listener, and forgets the
+// steps.
 function blocksLease(record) {
   return {
     enable() {
@@ -671,6 +816,23 @@ function blocksLease(record) {
       record.admitted = true;
       record.overlay = createOverlay(record.root.ownerDocument || record.root);
       record.menu = createMenu({ container: record.overlay.layer, getReturnFocus: () => record.overlay?.grip });
+      record.panel = createImagePanel(record.overlay, {
+        replace: (img, file) => replaceImage(record, img, file),
+        describe: (img, text) => step("Describe image", () => img.setAttribute("alt", text)),
+        link: (img, href) => linkImage(record, img, href),
+        duplicate: () => duplicateUnit(record, current(record)),
+        remove: () => deleteUnit(record, current(record)),
+        close: () => select(record, null),
+      });
+      record.bar = createPhoneBar(record.overlay, {
+        move: (back) => moveUnit(record, current(record), back),
+        duplicate: () => duplicateUnit(record, current(record)),
+        remove: () => deleteUnit(record, current(record)),
+        done: () => {
+          unmount(record);
+          select(record, null);
+        },
+      });
       record.releaseMoves = host.admitMoves(admitUnit);
       listen(record);
       follow(record);
@@ -696,6 +858,9 @@ function blocksLease(record) {
       unfollow(record);
       record.overlay?.remove();
       record.overlay = null;
+      record.panel = null;
+      record.bar = null;
+      record.image = null;
       record.gripUnit = null;
       record.steps.clear();
       if (session === record) session = null;
