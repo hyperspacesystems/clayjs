@@ -309,11 +309,46 @@ export function isBlockField(node, parent = null) {
   return false;
 }
 
-// Every copy is a new node: no id anywhere, a fresh data-id on each copied element
-// that had one, and on the root when it is a row.
+const URL_REF = /url\(\s*(['"]?)#([^'")\s]+)\1\s*\)/g;
+const ID_LISTS = new Set(["for", "headers", "aria-controls", "aria-describedby", "aria-labelledby"]);
+
+// An attribute's value with each id it points at passed through `to`, which answers the
+// new id or undefined to leave it: url(#id) in any attribute or style, a "#id" link, and
+// the id lists of a label, a table cell and ARIA.
+function retarget({ name, value }, to) {
+  if (name === "href" || name === "xlink:href") return value.startsWith("#") && to(value.slice(1)) ? `#${to(value.slice(1))}` : value;
+  if (ID_LISTS.has(name)) {
+    const ids = value.trim().split(/\s+/);
+    return ids.some((id) => to(id)) ? ids.map((id) => to(id) ?? id).join(" ") : value;
+  }
+  return value.includes("#") ? value.replace(URL_REF, (match, quote, id) => (to(id) ? `url(${quote}#${to(id)}${quote})` : match)) : value;
+}
+
+// Every copy is a new node: a fresh data-id on each copied element that had one, and
+// on the root when it is a row. An id the copy points at itself (an SVG gradient, clip
+// path or mask, a label's field) gets a fresh value that its references follow, so the
+// copy never leans on the original; every other id goes.
 export function freshen(root, stamp = true) {
-  for (const el of [root, ...root.querySelectorAll("[id], [data-id]")]) {
-    el.removeAttribute("id");
+  const elements = [root, ...root.querySelectorAll("*")];
+  const owned = new Set(elements.map((el) => el.getAttribute("id")).filter(Boolean));
+  const renamed = new Map();
+  for (const el of elements) {
+    for (const attr of el.attributes) {
+      retarget(attr, (id) => {
+        if (owned.has(id) && !renamed.has(id)) renamed.set(id, `${id}-${host.newId()}`);
+      });
+    }
+  }
+  for (const el of elements) {
+    const id = el.getAttribute("id");
+    if (id && renamed.has(id)) el.setAttribute("id", renamed.get(id));
+    else if (id !== null) el.removeAttribute("id");
+    if (renamed.size) {
+      for (const attr of [...el.attributes]) {
+        const value = retarget(attr, (to) => renamed.get(to));
+        if (value !== attr.value) el.setAttributeNS(attr.namespaceURI, attr.name, value);
+      }
+    }
     if ((stamp && el === root) || el.hasAttribute("data-id")) el.setAttribute("data-id", host.newId());
   }
   return root;

@@ -133,7 +133,7 @@ async function key(el, name, init = {}) {
 async function clip(type, target, data = {}) {
   const store = { ...data };
   const event = new Event(type, { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "clipboardData", { value: { setData: (kind, value) => { store[kind] = value; }, getData: (kind) => store[kind] ?? "" } });
+  Object.defineProperty(event, "clipboardData", { value: { get types() { return Object.keys(store); }, setData: (kind, value) => { store[kind] = value; }, getData: (kind) => store[kind] ?? "" } });
   target.dispatchEvent(event);
   await rest();
   return { event, store };
@@ -342,4 +342,140 @@ test("a drag on the grip drops the unit in the gap under the pointer, in one Mov
   expect(next(document.getElementById("lead"))).toBe(first);
   expect(ui().querySelector(".line").hidden).toBe(true);
   expect(labels(clay)).toEqual(["Move"]);
+});
+
+test("two paragraphs copied from a web page go to richclay's paste, which keeps their link and bold", async () => {
+  await boot();
+  const first = document.getElementById("first");
+  await press(first);
+  caret(first.lastChild, first.lastChild.length);
+  const html = '<meta charset="utf-8"><p>Read <a href="https://example.com/guide">the guide</a> first.</p><p>Then <b>ship</b> it.</p>';
+  await clip("paste", first, { "text/html": html, "text/plain": "Read the guide first.\n\nThen ship it." });
+  expect(main().querySelectorAll('a[href="https://example.com/guide"]').length).toBe(1);
+  expect([...main().querySelectorAll("b")].some((b) => b.textContent === "ship")).toBe(true);
+});
+
+const SECTION = `
+<main editable="blocks">
+  <h2 class="title">Top</h2>
+  <section id="about"><h3 class="title">About us</h3><p class="body">We make things.</p></section>
+</main>
+`;
+
+test("deleting the last block of a section empties it and opens it for typing, so the section keeps a block", async () => {
+  const clay = await boot({ body: SECTION });
+  const refusals = watchRefusals();
+  const before = saved(clay);
+  const about = document.getElementById("about");
+  const [heading, words] = about.children;
+  await selectUnit(words);
+  await key(document.body, "Backspace");
+  expect(words.isConnected).toBe(false);
+  await selectUnit(heading);
+  await key(document.body, "Backspace");
+  expect(heading.parentElement).toBe(about);
+  expect(heading.textContent).toBe("");
+  expect(active()).toEqual([heading]);
+  expect(labels(clay)).toEqual(["Delete", "Delete"]);
+  await clay.undo.undo();
+  await rest();
+  await clay.undo.undo();
+  await rest();
+  expect(refusals).toEqual([]);
+  expect(saved(clay)).toBe(before);
+});
+
+const CARDS = `
+<main editable="blocks">
+  <div class="card" editable="block" id="card"><svg width="24" height="24" viewBox="0 0 24 24"><defs><linearGradient id="g1"><stop offset="0" stop-color="#8F6310"></stop></linearGradient><clipPath id="c1"><rect width="24" height="24"></rect></clipPath></defs><path id="shape" d="M0 0h24v24H0z" fill="url(#g1)" clip-path="url(#c1)" style="stroke: url('#g1')"></path><use href="#sprite-star"></use></svg><h3 class="card-title">Fast</h3><p class="body">Card words</p></div>
+  <p class="body" id="tail">Tail</p>
+</main>
+`;
+
+test("a duplicated card gets its own SVG gradient and clip ids, so deleting the original leaves the copy's icon whole", async () => {
+  const clay = await boot({ body: CARDS });
+  const card = document.getElementById("card");
+  await selectUnit(card.querySelector("h3"));
+  await key(document.body, "d", COMMAND);
+  const copy = next(card);
+  const gradient = copy.querySelector("linearGradient").id;
+  const clipId = copy.querySelector("clipPath").id;
+  expect(gradient).toMatch(/^g1-[a-z0-9]+$/);
+  expect(clipId).toMatch(/^c1-[a-z0-9]+$/);
+  const path = copy.querySelector("path");
+  expect(path.getAttribute("fill")).toBe(`url(#${gradient})`);
+  expect(path.getAttribute("clip-path")).toBe(`url(#${clipId})`);
+  expect(path.getAttribute("style")).toBe(`stroke: url('#${gradient}')`);
+  expect(path.hasAttribute("id")).toBe(false);
+  expect(copy.hasAttribute("id")).toBe(false);
+  expect(copy.querySelector("use").getAttribute("href")).toBe("#sprite-star");
+  expect(card.querySelector("linearGradient").id).toBe("g1");
+  expect(card.querySelector("path").getAttribute("fill")).toBe("url(#g1)");
+  await selectUnit(card.querySelector("h3"));
+  await key(document.body, "Backspace");
+  expect(card.isConnected).toBe(false);
+  expect(document.getElementById(gradient)).not.toBeNull();
+  expect(labels(clay)).toEqual(["Duplicate", "Delete"]);
+});
+
+test("the grip menu's Copy runs the browser's copy, so it writes exactly what Cmd+C writes", async () => {
+  await boot();
+  const first = document.getElementById("first");
+  const store = {};
+  const write = jest.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { write, writeText: write } });
+  document.execCommand = (command) => {
+    if (command !== "copy") return false;
+    const event = new Event("copy", { bubbles: true, cancelable: true, composed: true });
+    Object.defineProperty(event, "clipboardData", { value: { setData: (kind, value) => { store[kind] = value; }, getData: (kind) => store[kind] ?? "" } });
+    (document.activeElement ?? document.body).dispatchEvent(event);
+    return true;
+  };
+  try {
+    await press(first);
+    grip().click();
+    await rest();
+    item("Copy").click();
+    await rest();
+    expect(store["text/html"]).toBe('<div data-clay-blocks=""><p class="body" id="first" data-id="p1">One <b>bold</b> two</p></div>');
+    expect(store["text/plain"]).toBe("One bold two");
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    delete document.execCommand;
+    delete navigator.clipboard;
+  }
+});
+
+test("a plain Tab on the grip goes back into the block, so the browser's Tab goes on to the page's next control", async () => {
+  await boot();
+  const first = document.getElementById("first");
+  await press(first);
+  caret(first.firstChild, 0);
+  await key(first, "Tab");
+  expect(ui().activeElement).toBe(grip());
+  const tab = await key(grip(), "Tab");
+  expect(tab.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(first);
+  await key(first, "Tab");
+  const back = await key(grip(), "Tab", { shiftKey: true });
+  expect(back.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(first);
+});
+
+test("under a finger the grip stays off the block being typed in, and still shows beside a selected image", async () => {
+  const had = Object.prototype.hasOwnProperty.call(window, "matchMedia");
+  const real = window.matchMedia;
+  window.matchMedia = (query) => ({ matches: query === "(pointer: coarse)", media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+  try {
+    await boot();
+    const first = document.getElementById("first");
+    await press(first);
+    expect(active()).toEqual([first]);
+    expect(ui().querySelector(".slot").hidden).toBe(true);
+    await press(main().querySelector("img"));
+    expect(ui().querySelector(".slot").hidden).toBe(false);
+  } finally {
+    if (had) window.matchMedia = real;
+    else delete window.matchMedia;
+  }
 });

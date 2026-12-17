@@ -9,7 +9,7 @@ import { startsAtImport } from "../core/is-edit-mode.js";
 import { createMenu } from "../ui/bevel-menu.js";
 import { startDrag } from "../ui/drag-gesture.js";
 import { borrow, host } from "./blocks/host.js";
-import { BLOCKS, CHROME, blockOf, blocksIn, canRepeat, family, firstTextBlock, isBlockField, isUnit, lookOf, rowOf, siblingRow, siblingUnits, unitOf } from "./blocks/rules.js";
+import { BLOCKS, CHROME, atTop, blockOf, blocksIn, canRepeat, clearWords, family, firstTextBlock, isBlockField, isUnit, lookOf, rowOf, siblingRow, siblingUnits, unitOf } from "./blocks/rules.js";
 import { duplicate, edge, enter, insertRows, join, pasteParagraphs, pointAt, removeUnit, textOffset } from "./blocks/edit.js";
 import { clipboardHTML, paragraphsOf, rowsFrom, unitText } from "./blocks/clipboard.js";
 import { createOverlay } from "./blocks/overlay.js";
@@ -99,7 +99,7 @@ function createSession(root) {
   return {
     root, admitted: false, block: null, container: null, leaving: null, selected: null, typing: false,
     hover: null, under: null, hovering: 0, gripUnit: null, drag: null, menu: null, releaseMoves: null,
-    overlay: null, steps: new Map(), off: [], undo: null,
+    overlay: null, steps: new Map(), off: [], undo: null, copying: null,
   };
 }
 
@@ -182,10 +182,13 @@ function current(record) {
 }
 
 // The grip sits beside the unit the pointer last passed over, else the current unit,
-// and holds still while its menu is open or a drag runs.
+// and holds still while its menu is open or a drag runs. Under a finger it shows only
+// beside a selected unit: a phone leaves no margin, so beside the block being typed in
+// it would cover the block's first words.
 function showGrip(record) {
   if (!record.overlay || record.drag || record.menu?.isOpen) return;
-  record.gripUnit = (record.hover?.isConnected && record.hover) || current(record);
+  const typing = coarse() && record.block && !record.selected;
+  record.gripUnit = typing ? null : (record.hover?.isConnected && record.hover) || current(record);
   record.overlay.show("grip", record.gripUnit);
 }
 
@@ -332,11 +335,21 @@ function selectedKey(record, event) {
   select(record, null);
 }
 
+// The last unit of its parent, when it is one text block, is emptied instead and opened
+// for typing, so the parent keeps a block: Duplicate and paste make blocks only beside one.
 function deleteUnit(record, unit, label = "Delete") {
   const container = containerOf(unit);
   if (!container) return;
   if (record.block && unit.contains(record.block)) unmount(record);
   select(record, null);
+  const top = atTop(unit);
+  if (top && !top.media && siblingUnits(unit, container).length === 1) {
+    // Emptied with its editor mounted, as Enter splits a block, so undo reads the
+    // block in the form the editor keeps.
+    mount(record, top.block, container, pointAt(top.block, 0));
+    step(label, () => clearWords(top.block));
+    return mount(record, top.block, container, pointAt(top.block, 0));
+  }
   step(label, () => removeUnit(unit, container));
 }
 
@@ -370,8 +383,16 @@ function moveUnit(record, unit, back) {
   select(record, unit);
 }
 
-// The menu's Copy writes the two flavors a Cmd+C on a selected unit writes.
-function copyUnit(unit) {
+// The menu's Copy runs the browser's own copy, so onCopy writes exactly what Cmd+C
+// writes. The async clipboard, which a browser may rewrite, is the fallback.
+function copyUnit(record, unit) {
+  record.copying = unit;
+  try {
+    document.execCommand?.("copy");
+  } catch {}
+  const wrote = record.copying === null;
+  record.copying = null;
+  if (wrote) return;
   const clip = navigator.clipboard;
   const refused = () => window.clay?.toast?.("This browser didn't let the page use the clipboard.", "error");
   if (!clip) return refused();
@@ -386,8 +407,10 @@ function copyUnit(unit) {
 // Cmd+C and Cmd+X on a selected unit take the whole unit. While typing, the clipboard
 // is the text editor's.
 function onCopy(record, event) {
-  const unit = record.admitted && !record.block && current(record);
-  if (!unit || !event.clipboardData || typesElsewhere(record, event)) return;
+  const asked = record.copying;
+  const unit = asked || (record.admitted && !record.block && !typesElsewhere(record, event) && current(record));
+  if (!unit || !event.clipboardData) return;
+  record.copying = null;
   event.preventDefault();
   event.clipboardData.setData("text/html", clipboardHTML(unit));
   event.clipboardData.setData("text/plain", unitText(unit));
@@ -395,14 +418,16 @@ function onCopy(record, event) {
 }
 
 // A paste while typing or with a unit selected. Blocks copied from a blocks page land
-// after the current unit; plain text of several paragraphs typed into a block becomes
-// one block per paragraph. Anything else is richclay's own paste.
+// after the current unit; plain text of several paragraphs, with no HTML beside it,
+// becomes one block per paragraph. Anything else is richclay's own paste, which keeps
+// the links and bold of HTML copied from another page.
 function onPaste(record, event) {
   if (!record.admitted || !event.clipboardData || typesElsewhere(record, event)) return;
   if (!record.block && !record.selected) return;
   const data = event.clipboardData;
-  const rows = rowsFrom(data.getData("text/html"));
-  const done = (rows?.length && pasteRows(record, rows)) || (record.block && pasteText(record, data.getData("text/plain")));
+  const html = data.getData("text/html");
+  const rows = rowsFrom(html);
+  const done = (rows?.length && pasteRows(record, rows)) || (record.block && !html && pasteText(record, data.getData("text/plain")));
   if (!done) return;
   event.preventDefault();
   event.stopPropagation();
@@ -473,10 +498,11 @@ function onGripClick(record, event) {
   if (event.detail === 0 && containerOf(record.gripUnit)) openMenu(record, record.gripUnit);
 }
 
-// Shift+Tab from the grip goes back to the block being typed in.
+// Tab from the grip goes back to the block being typed in. Shift+Tab stops there; a
+// plain Tab goes on from it, so focus reaches the page's next control after the block.
 function onGripKey(record, event) {
-  if (event.key !== "Tab" || !event.shiftKey || !record.block) return;
-  event.preventDefault();
+  if (event.key !== "Tab" || !record.block) return;
+  if (event.shiftKey) event.preventDefault();
   record.block.focus({ preventScroll: true });
 }
 
@@ -491,7 +517,7 @@ function openMenu(record, unit) {
       { id: "duplicate", label: "Duplicate", detail: keys("⌘D", "Ctrl+D"), onSelect: () => duplicateUnit(record, unit) },
       { id: "move-up", label: "Move up", disabled: at < 1, onSelect: () => moveUnit(record, unit, true) },
       { id: "move-down", label: "Move down", disabled: at === units.length - 1, onSelect: () => moveUnit(record, unit, false) },
-      { id: "copy", label: "Copy", detail: keys("⌘C", "Ctrl+C"), onSelect: () => copyUnit(unit) },
+      { id: "copy", label: "Copy", detail: keys("⌘C", "Ctrl+C"), onSelect: () => copyUnit(record, unit) },
       { id: "delete", label: "Delete", danger: true, onSelect: () => deleteUnit(record, unit) },
     ],
   });
