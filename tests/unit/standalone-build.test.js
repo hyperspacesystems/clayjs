@@ -123,8 +123,11 @@ test("carries the core, every plugin and every satellite", () => {
   // browser pass fixes: the name box jump, Custom formula is, region date codes and time functions
   // (2026-12-16, 9,790,298 measured locally with lane B's work), then to 10.05 MB for the RE2
   // matcher behind REGEXMATCH, REGEXEXTRACT and REGEXREPLACE, about 240 KB as this build prints
-  // its minified code (2026-12-16, 10,041,254 measured locally against 9,791,974 before).
-  expect(bundle.length).toBeLessThan(10_071_040);
+  // its minified code (2026-12-16, 10,041,254 measured locally against 9,791,974 before), then
+  // to 10.20 MB for editable="blocks": the blocks plugin's rules, edits, overlay, image popover
+  // and phone bar, with the re-vendored richclay and hyper-undo (2026-12-16, 10,165,306 measured
+  // locally on top of the RE2 matcher).
+  expect(bundle.length).toBeLessThan(10_195_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the
