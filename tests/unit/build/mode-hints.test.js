@@ -216,3 +216,18 @@ test("the meter counts the supplement once for an initial explicit edit and once
   // loader's hint fetch has nothing left to download.
   expect(predicateOf(await read("clay.js"))("?plugins=blockeditor&editmode=true", OWNER)).toBe(true);
 });
+
+// SortableJS comes with a page's first sortable list: on a blocks page with none it is a
+// feature's first use (the CMS panel's own lists), and on a page with a list it is late work.
+test("the meter counts SortableJS as late work only on a page with a sortable list", async () => {
+  const vendor = `m/${built.manifest.entries["vendor/Sortable.vendor.js"]}`;
+  const page = (body) => `<script src="https://clayjs.com/v1/clay.js?plugins=cms"></script>${body}`;
+  const files = (phase) => phase.files.map(({ path }) => path);
+  const blocks = await measureBuilt({ html: page('<main editable="blocks"><p>Words</p></main>'), mode: "edit", dir: outdir });
+  const listed = await measureBuilt({ html: page('<main editable="blocks"><p>Words</p></main><ul sortable><li>A</li></ul>'), mode: "edit", dir: outdir });
+
+  expect(blocks.plugins).toContain("plugins/blocks.js");
+  expect(files(blocks.phases.late)).not.toContain(vendor);
+  expect(files(blocks.phases.firstUse)).toContain(vendor);
+  expect(files(listed.phases.late)).toContain(vendor);
+});

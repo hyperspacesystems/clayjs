@@ -93,6 +93,12 @@ test("a sortable plan preloads the vendor its init awaits", () => {
   ]);
 });
 
+test("a sortable plan on a page with no sortable list preloads no SortableJS", () => {
+  expect(preloadEntries(boot, ["plugins/sortable.js"], { hasSortable: false })).toBe(1);
+
+  expect(links().map((link) => link.href)).toEqual(["https://cdn.test/1.0.0/m/sortable-1.js"]);
+});
+
 test("a derive plan preloads the sapjs core", () => {
   expect(preloadEntries(boot, ["plugins/derive.js"])).toBe(2);
   expect(links().map((link) => link.href)).toContain("https://cdn.test/1.0.0/m/sap-core-1.js");

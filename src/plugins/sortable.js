@@ -11,7 +11,7 @@
    - e.g. <ul sortable onsorted="console.log('Items reordered!')"></ul>
 
    This wrapper conditionally loads the full Sortable.js vendor script (~118KB)
-   only when in edit mode, using dynamic import().
+   only in edit mode, once the page has a [sortable] list, using dynamic import().
 
    The editor it wires is one mode lease (see sortableParticipant): every instance,
    subscription, listener and pending restore belongs to the session that made it, so a
@@ -440,6 +440,22 @@ function install() {
   return installation;
 }
 
+// SortableJS comes with the page's first sortable list, not with the edit session: a
+// page with none (a blocks page moves its blocks through `move`) never downloads it.
+// A failed fetch leaves the lists undraggable, and the next list to arrive asks again.
+function wire(record, elements) {
+  if (!elements.length) return;
+  if (record.Sortable) {
+    for (const el of elements) makeSortable(el, record.Sortable, record);
+    return;
+  }
+  loadVendor().then((Sortable) => {
+    record.Sortable = Sortable;
+    if (!record.admitted) return;
+    for (const el of elements) if (el.isConnected) makeSortable(el, Sortable, record);
+  }, (error) => console.error("clayjs: SortableJS could not load:", error));
+}
+
 // One edit session over the live DOM. `enable` creates the instances and starts watching
 // for containers that arrive afterwards; `quiesce` closes admission, so a drag that ends
 // after it produces no event; `resume` is the refused exit; `dispose` destroys every
@@ -449,7 +465,7 @@ function sortableLease(record) {
     enable() {
       if (record.admitted) return;
       record.admitted = true;
-      for (const el of record.root.querySelectorAll('[sortable]')) makeSortable(el, record.Sortable, record);
+      wire(record, [...record.root.querySelectorAll('[sortable]')]);
       // Set up listener for dynamically added elements.
       // require:'observed' so drag works inside no-save / save-* regions (e.g. the
       // CMS panel); pausable:false so it keeps wiring during a live-sync pause.
@@ -460,9 +476,7 @@ function sortableLease(record) {
         pausable: false
       }, (changes) => {
         if (!record.admitted) return;
-        changes.forEach(({ element }) => {
-          makeSortable(element, record.Sortable, record);
-        });
+        wire(record, changes.map(({ element }) => element));
       });
     },
     quiesce() {
@@ -500,7 +514,7 @@ const isStale = (context) => {
  * Sortable as a mode participant: the drag editor the commit that enters edit starts, and
  * the one the exit takes back.
  *
- * `prepare` fetches the vendor and answers with the lease; the fetch can outlive the
+ * `prepare` fetches the vendor when the page already has a sortable list, and answers with the lease; the fetch can outlive the
  * session that asked for it, so the generation is asked again once it is here. `enable`
  * creates the instances. `quiesce` refuses a completion that arrives after it. `dispose`
  * destroys the instances and hands back every listener and timer this session started.
@@ -511,12 +525,16 @@ export function sortableParticipant(root = document) {
     order: 300,
     async prepare(context = {}) {
       if (context.initial === true) return adopt();
-      const Sortable = await loadVendor();
+      // A page whose lists are already here waits for SortableJS, so they drag as soon
+      // as the page is editable; a page with none fetches it when its first list arrives.
+      const Sortable = root.querySelector("[sortable]") ? await loadVendor() : null;
       if (isStale(context)) {
         throw Object.assign(new Error("clay:sortable prepared for a stale generation"), { code: "stale-document" });
       }
       install();
-      return sortableLease(session || (session = ownership(Sortable, root)));
+      const record = session || (session = ownership(Sortable, root));
+      record.Sortable ??= Sortable;
+      return sortableLease(record);
     },
   };
 }

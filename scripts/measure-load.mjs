@@ -80,12 +80,16 @@ function parseDocument(html) {
   let rootAttrs = {};
   let apiRules = null;
   let hasSap = false;
+  let hasSortable = false;
+  let hasBlocks = false;
   let templateSource = null;
 
   const walk = (node) => {
     const attrs = attrsOf(node);
     if (node.tagName === "html") rootAttrs = attrs;
     if (node.tagName && Object.hasOwn(attrs, "sap")) hasSap = true;
+    if (node.tagName && Object.hasOwn(attrs, "sortable")) hasSortable = true;
+    if (node.tagName && /(?:^|\s)blocks(?:\s|$)/.test(`${attrs.editable ?? ""} ${attrs["clay-editable"] ?? ""}`)) hasBlocks = true;
     if (node.tagName === "meta" && (attrs.name || "").toLowerCase() === "hyper-source") templateSource = attrs.content || null;
     if (node.tagName === "script") {
       if (attrs.src) scripts.push(new URL(attrs.src, FIXTURE_ORIGIN));
@@ -127,6 +131,8 @@ function parseDocument(html) {
     stylesheets,
     fontPreloads,
     hasSap,
+    hasSortable,
+    hasBlocks,
     templateSource,
     draftDocument,
   };
@@ -384,12 +390,12 @@ function thirdPartyScripts(document) {
 
 export async function measure({ html, mode }) {
   const document = parseDocument(html);
-  const { bootstrap, params, names, hasSap, templateSource } = document;
+  const { bootstrap, params, names, hasSap, hasSortable, hasBlocks, templateSource } = document;
   const isDraftMode = mode === "draft";
   // An owner can edit, and a copy of a starter template upgrades from its own
   // `hyper-source`: both are requests the page really makes before ready.
   const plan = bootstrap
-    ? resolveModules(params, mode === "edit" || isDraftMode, { isDraftMode, hasSap, canEdit: true, templateSource })
+    ? resolveModules(params, mode === "edit" || isDraftMode, { isDraftMode, hasSap, hasBlocks, canEdit: true, templateSource })
     : { core: [], plugins: [] };
   const targets = names.map(satelliteTarget).filter(Boolean);
   const graphEntries = [...(bootstrap ? ["src/loader.js"] : []), ...targets.map((target) => `src/${target}`)];
@@ -408,6 +414,7 @@ export async function measure({ html, mode }) {
     for (const importer of fetched.added) {
       if (importer === "src/plugins/derive.js" && names.includes("sap.js")) continue;
       for (const target of BOOT_IMPORTS[importer.replace(/^src\//, "")] || []) {
+        if (target === "vendor/Sortable.vendor.js" && !hasSortable) continue;
         mainDepth += closure(inputs, `src/${target}`, loaded).levels;
       }
     }
@@ -542,15 +549,15 @@ const FIRST_USE = "firstUse";
 // starts by itself, then the first save, first merge and first feature use.
 export async function measureBuilt({ html, mode, dir, search = "", owner = true }) {
   const document = parseDocument(html);
-  const { bootstrap, params, names, hasSap, templateSource } = document;
+  const { bootstrap, params, names, hasSap, hasSortable, hasBlocks, templateSource } = document;
   const isDraftMode = mode === "draft";
   const plan = bootstrap
-    ? resolveModules(params, mode === "edit" || isDraftMode, { isDraftMode, hasSap, canEdit: true, templateSource })
+    ? resolveModules(params, mode === "edit" || isDraftMode, { isDraftMode, hasSap, hasBlocks, canEdit: true, templateSource })
     : { core: [], plugins: [] };
   // What a reader of the same document reaches before ready: an edit page fetches it
   // too, and a byte counted there is not counted again in the editor's increment.
   const viewPlan = bootstrap
-    ? resolveModules(params, false, { isDraftMode: false, hasSap, canEdit: true, templateSource })
+    ? resolveModules(params, false, { isDraftMode: false, hasSap, hasBlocks, canEdit: true, templateSource })
     : { core: [], plugins: [] };
   const manifest = JSON.parse(readFileSync(join(dir, "m/manifest.json"), "utf8"));
   const chunkModules = await chunkModulesOf(dir, manifest);
@@ -559,6 +566,7 @@ export async function measureBuilt({ html, mode, dir, search = "", owner = true 
     for (const path of [...target.core, ...target.plugins]) {
       for (const file of BOOT_IMPORTS[path] ?? []) {
         if (file === "vendor/sap-core.vendor.js" && names.includes("sap.js")) continue;
+        if (file === "vendor/Sortable.vendor.js" && !hasSortable) continue;
         list.push(file);
       }
     }
@@ -728,12 +736,15 @@ export async function measureBuilt({ html, mode, dir, search = "", owner = true 
     return FIRST_USE;
   };
   const dynamicsOf = (path) => (path.startsWith("m/") ? manifest.files[path.slice(2)]?.dynamicImports ?? [] : []);
+  // sortable.js fetches SortableJS only once the page has a sortable list, so on a page
+  // with none it is a feature's first use (the CMS panel's lists), never automatic work.
+  const sortableVendor = hasSortable ? null : entries["vendor/Sortable.vendor.js"];
   const queue = [];
   for (const path of loaded) {
     for (const dep of dynamicsOf(path)) queue.push({ target: `m/${dep}`, from: path, key: triggerOf(`m/${dep}`, path) });
   }
   for (const path of phases.late) {
-    for (const dep of dynamicsOf(path)) queue.push({ target: `m/${dep}`, from: path, key: "late" });
+    for (const dep of dynamicsOf(path)) queue.push({ target: `m/${dep}`, from: path, key: dep === sortableVendor ? FIRST_USE : "late" });
   }
   // Automatic late work first, then the save, then the merge, then a feature: a chunk
   // two triggers share is paid once, by the trigger that comes first in this order.

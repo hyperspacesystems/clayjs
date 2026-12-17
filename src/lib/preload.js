@@ -12,12 +12,14 @@ export function mergeManifests(manifest, supplement) {
 // the links out of every save and out of live sync's merge.
 const PAGE_PLUGIN = "plugins/page.js";
 
-export function preloadEntries(manifest, paths, { isEditMode = false, isDraftMode = false, hasSapJs = false } = {}, doc = document) {
+export function preloadEntries(manifest, paths, { isEditMode = false, isDraftMode = false, hasSapJs = false, hasSortable = true } = {}, doc = document) {
   if (!manifest?.entries) return 0;
   const seeds = [...paths];
   for (const path of paths) {
     for (const file of manifest.bootImports?.[path] ?? []) {
       if (hasSapJs && file === "vendor/sap-core.vendor.js") continue;
+      // SortableJS comes with a page's first sortable list (plugins/sortable.js).
+      if (!hasSortable && file === "vendor/Sortable.vendor.js") continue;
       seeds.push(file);
     }
   }

@@ -45,9 +45,9 @@ function announce(path) {
 // A live entry's hint fetch: the bootstrap's cached one, preloading the plan the entry will
 // import. It lives here, beside the helper, because one more static edge into the reader's
 // graph is one more chunk of every reader's closure.
-const editHints = (loadEditHints, manifest, plan, hasSapJs) => () =>
+const editHints = (loadEditHints, manifest, plan, facts) => () =>
   loadEditHints().then((hints) => {
-    preloadEntries(mergeManifests(manifest, hints), [...plan.core, ...plan.plugins, ...plan.late], { isEditMode: true, hasSapJs });
+    preloadEntries(mergeManifests(manifest, hints), [...plan.core, ...plan.plugins, ...plan.late], { isEditMode: true, ...facts });
     return hints;
   });
 
@@ -102,6 +102,9 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   const hasSite = /(?:^|[{,])\s*["']?site["']?\s*:/.test(document.querySelector('script[data-rules-name~="api"]')?.textContent ?? "");
   // derive.js imports the sapjs core only when no sap.js script took the page over.
   const hasSapJs = Boolean(document.querySelector('script[src*="sap.js"]'));
+  // sortable.js fetches SortableJS only for a page with a sortable list.
+  const hasSortable = Boolean(document.querySelector("[sortable]"));
+  const preloadFacts = { hasSapJs, hasSortable };
   bootPhase.holdSettle = hasSap && isEditMode;
   const planFacts = { isDraftMode, hasSap, hasBlocks, hasVariants, hasSite, canEdit, templateSource: templateSource(), fromDisk: editMode.fromDisk };
   const plan = resolveModules(params, isEditMode, planFacts);
@@ -109,13 +112,13 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   // demo plugin into localStorage, and everything else to the host. setMode takes no
   // destination, and V4 has no draft-to-host transition.
   if (plan.plugins.includes("plugins/demo.js")) editMode.commitModeFacts({ destination: "demo" });
-  preloadEntries(mergeManifests(manifest, supplement), [...plan.core, ...plan.plugins], { isEditMode, isDraftMode, hasSapJs });
+  preloadEntries(mergeManifests(manifest, supplement), [...plan.core, ...plan.plugins], { isEditMode, isDraftMode, ...preloadFacts });
   // A resolved initial edit or draft fetches the release's hint index, whether or not
   // the URL announced it. It lands beside preparation and only ever adds modulepreloads:
   // a failed fetch defers hints, never an import already mapped.
   if ((isEditMode || isDraftMode) && !supplement && loadEditHints) {
     loadEditHints()
-      .then((hints) => preloadEntries(mergeManifests(manifest, hints), [...plan.core, ...plan.plugins], { isEditMode, isDraftMode, hasSapJs }))
+      .then((hints) => preloadEntries(mergeManifests(manifest, hints), [...plan.core, ...plan.plugins], { isEditMode, isDraftMode, ...preloadFacts }))
       .catch(() => {});
   }
   // Not awaited by boot: an entry that overlaps the tail waits on this rather than
@@ -160,7 +163,7 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
       },
       attachEditCore,
       announce,
-      loadEditHints: loadEditHints ? editHints(loadEditHints, manifest, editing, hasSapJs) : null,
+      loadEditHints: loadEditHints ? editHints(loadEditHints, manifest, editing, preloadFacts) : null,
       late: lateDone,
     });
   }
