@@ -336,6 +336,16 @@ function makeSortable(sortableElem, Sortable, record = loose) {
   record.instances.add(sortableElem);
 }
 
+// Parents no `sortable` attribute declares, whose children another layer still moves:
+// the blocks layer's units. Each admitter answers for an item inside its own parent;
+// crossing parents still takes two declared sortables of one group.
+const admitters = new Set();
+
+function admitMoves(admit) {
+  admitters.add(admit);
+  return () => admitters.delete(admit);
+}
+
 // The semantic move: the reorder a drag makes, without dragging, without SortableJS and
 // without waiting for it. Everything is validated before anything moves, and every
 // refusal says why. It does not guess: an anchor that is gone is refused rather than
@@ -359,9 +369,12 @@ function move(item, toContainer, beforeItem = null) {
     return refusal('detached');
   }
   // The item has to be one of its source's own items, and the destination has to be a
-  // declared sortable that would hold it. A subtree cannot be moved into itself.
-  if (!from.hasAttribute('sortable') || !isItemOf(from, item)) return refusal('item');
-  if (!toContainer.hasAttribute('sortable') || !acceptsItem(toContainer, item)) return refusal('item');
+  // declared sortable that would hold it, unless the move stays inside one parent and an
+  // admitter takes it there. A subtree cannot be moved into itself.
+  const declared = from.hasAttribute('sortable') && isItemOf(from, item) &&
+    toContainer.hasAttribute('sortable') && acceptsItem(toContainer, item);
+  const admitted = from === toContainer && [...admitters].some((admit) => admit(item, from));
+  if (!declared && !admitted) return refusal('item');
   if (item === toContainer || item.contains(toContainer)) return refusal('item');
   // Crossing containers needs an equal, named group on both. Within one container there
   // is nothing to compare, and SortableJS's own ungrouped lists stay single-list too.
@@ -529,6 +542,6 @@ const ready = init();
 // control never waits for the vendor the drag editor awaits.
 const sortable = Object.freeze({ move });
 
-export { init, ready, makeSortable, move, sortable };
+export { init, ready, makeSortable, move, sortable, admitMoves };
 export { sortableParticipant as modeParticipant };
 export default init;

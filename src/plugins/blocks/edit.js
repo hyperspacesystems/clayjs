@@ -4,7 +4,7 @@
 // rewriting the block's text), or { select } for a neighbour to highlight, or
 // null when the key is not this layer's.
 import { host } from "./host.js";
-import { atTop, blankRow, blocksIn, canRepeat, clearWords, exampleAfter, firstRow, isLocked, kindOf, lastRow, lookOf, newRowAfter, proseAfter, rowOf, siblingRow, unitOf } from "./rules.js";
+import { atTop, blankRow, blocksIn, canRepeat, clearWords, exampleAfter, firstRow, freshen, isLocked, kindOf, lastRow, lookOf, newRowAfter, proseAfter, rowOf, siblingRow, unitOf } from "./rules.js";
 
 const clean = (node) => host.RichClay.savedClone(node);
 const VISIBLE = /[^\s​﻿]/;
@@ -206,4 +206,69 @@ export function edge(block, container, back, selected, repeat = false) {
 // The selected unit, removed by Backspace or Delete with no block mounted.
 export function removeUnit(unit, container) {
   removeRow(unit, container);
+}
+
+// A copy of the unit right after it: no id, fresh data-ids, no editor state.
+export function duplicate(unit) {
+  const copy = freshen(clean(unit));
+  unit.after(copy);
+  return copy;
+}
+
+// Rows from a blocks clipboard, each made a new node, go after `unit` in order.
+// Answers the last.
+export function insertRows(unit, rows) {
+  let at = unit;
+  for (const row of rows) {
+    at.after(freshen(row));
+    at = row;
+  }
+  return at;
+}
+
+// Pasted words: each newline inside a paragraph is a line break.
+function words(doc, text) {
+  const out = doc.createDocumentFragment();
+  text.split("\n").forEach((line, i) => {
+    if (i) out.append(doc.createElement("br"));
+    out.append(line);
+  });
+  return out;
+}
+
+// Plain text of several paragraphs pasted at the caret in `block`: the first goes in
+// at the caret, each later one is a new block of the kind Enter would make there, and
+// the last one joins the words that followed the caret. The first and the last go in
+// together and the block splits between them, so every row is whole before it enters
+// the page and undo records one insertion per row. Answers the caret: the end of the
+// last paragraph.
+export function pasteParagraphs(block, container, range, paragraphs) {
+  const doc = block.ownerDocument;
+  const row = rowOf(block, container);
+  const example = exampleAfter(block, container);
+  range.deleteContents();
+  const rest = doc.createRange();
+  rest.setStart(range.startContainer, range.startOffset);
+  rest.setEnd(block, block.childNodes.length);
+  const joins = holdsSomething(rest.cloneContents());
+  if (!holdsSomething(block)) dropPlaceholder(block);
+  const lead = words(doc, paragraphs[0]);
+  const leadEnd = lead.lastChild;
+  if (joins) lead.append(words(doc, paragraphs.at(-1)));
+  range.insertNode(lead);
+  let tail = null;
+  if (joins) {
+    const cut = doc.createRange();
+    cut.setStartAfter(leadEnd);
+    tail = split(block, row, cut).block;
+  }
+  let last = { row, block };
+  for (const text of paragraphs.slice(1, joins ? -1 : undefined)) {
+    const made = newRowAfter(last.row, last.block, example, clean);
+    (lookOf(made.block).at(-1) ?? made.block).replaceChildren(words(doc, text));
+    last.row.after(made.row);
+    last = made;
+  }
+  if (tail) return { block: tail, offset: paragraphs.at(-1).replaceAll("\n", "").length };
+  return { block: last.block, offset: last.block.textContent.length };
 }

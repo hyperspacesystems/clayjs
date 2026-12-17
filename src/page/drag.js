@@ -3,22 +3,12 @@ import { outlineOf } from "./outline-cache.js";
 import { selectBlocks, asStep, currentSpan } from "./blocksel.js";
 import { gapTargets, summaryTarget, pickTarget, moveSpanTo } from "./drop.js";
 import { announce } from "./announce.js";
+import { startDrag } from "../ui/drag-gesture.js";
 
-const SLOP = 4;
-const HOLD = 250;
-const HOLD_SLOP = 8;
-const EDGE = 56;
-const MAX_SPEED = 18;
+export { scrollParent } from "../ui/drag-gesture.js";
+
 // Attributes a copy of the page's blocks must not repeat: ids, and what makes it editable.
 const STRIP = ["id", "contenteditable", "data-focus", "draggable"];
-
-export function scrollParent(el) {
-  for (let n = el.parentElement; n; n = n.parentElement) {
-    const o = getComputedStyle(n).overflowY;
-    if ((o === "auto" || o === "scroll") && n.scrollHeight > n.clientHeight) return n;
-  }
-  return el.ownerDocument.scrollingElement;
-}
 
 // The blocks a pointer can land on, in vertical order: one list per outline, so
 // every frame of a drag searches it instead of walking the document.
@@ -64,19 +54,6 @@ export class BlockDrag {
     this.line.setAttribute("aria-hidden", "true");
     this.shell.append(this.line);
     this.state = null;
-    this.onMove = (e) => this.move(e);
-    this.onUp = (e) => this.end(e);
-    this.onCancel = (e) => { if (e.pointerId === this.state?.pointer) this.cancel(); };
-    this.onKey = (e) => {
-      if (e.key === "Escape" && this.state?.active) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.cancel();
-      }
-    };
-    this.onOther = (e) => { if (this.state && e.pointerId !== this.state.pointer) this.cancel(); };
-    this.onBlur = () => this.cancel();
-    this.onScroll = () => { if (this.state && !this.state.active) this.stop(); };
     grip.addEventListener("pointerdown", (e) => this.start(e));
   }
 
@@ -86,69 +63,37 @@ export class BlockDrag {
     const index = Math.min(this.index(), ents.length - 1);
     const cur = sel.empty ? null : currentSpan(st, ents);
     const { lo, hi } = cur && index >= cur.lo && index <= ents[cur.hi].subEnd ? cur : siblingSpan(ents, index, index);
-    this.state = {
-      index, span: captureSpan(ents, lo, hi), touch: event.pointerType === "touch",
-      pointer: event.pointerId, x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY,
-      hold: 0, active: false, raf: 0, gap: undefined, targets: [], target: null,
-    };
-    this.grip.setPointerCapture?.(event.pointerId);
-    this.grip.addEventListener("pointermove", this.onMove);
-    this.grip.addEventListener("pointerup", this.onUp);
-    this.grip.addEventListener("pointercancel", this.onCancel);
-    this.grip.addEventListener("lostpointercapture", this.onCancel);
-    if (this.state.touch) {
-      const s = this.state;
-      s.hold = setTimeout(() => this.held(s), HOLD);
-      window.addEventListener("pointerdown", this.onOther, true);
-      window.addEventListener("blur", this.onBlur);
-      window.addEventListener("scroll", this.onScroll, true);
-    }
-    event.preventDefault();
+    const s = startDrag({
+      handle: this.grip,
+      event,
+      scrollFrom: this.view.dom,
+      editable: () => this.view.editable,
+      onStart: () => this.begin(),
+      onMove: () => this.track(),
+      onDrop: (done) => this.drop(done),
+      onClick: (done) => this.click(done),
+      onCancel: () => announce(this.view, "Move cancelled"),
+      onEnd: (done) => this.finish(done),
+    });
+    this.state = Object.assign(s, { index, span: captureSpan(ents, lo, hi), gap: undefined, targets: [], target: null });
   }
 
-  // A touch keeps still for a quarter second before it drags: the press the mouse
-  // starts on its first move only reaches the same place once a scroll would have
-  // begun, so the hold tells the two apart. A tap before then is the menu.
-  held(s) {
-    if (this.state !== s || s.active) return;
-    s.hold = 0;
-    if (Math.hypot(s.x - s.x0, s.y - s.y0) > HOLD_SLOP || !this.view.editable) return this.stop();
-    this.begin();
-  }
-
-  move(event) {
-    const s = this.state;
-    if (!s || event.pointerId !== s.pointer) return;
-    s.x = event.clientX;
-    s.y = event.clientY;
-    if (s.touch && !this.view.editable) return s.active ? this.cancel() : this.stop();
-    if (!s.active) {
-      const reach = Math.hypot(s.x - s.x0, s.y - s.y0);
-      if (s.touch) { if (reach > HOLD_SLOP) this.stop(); return; }
-      if (reach <= SLOP) return;
-      this.begin();
-    }
-    this.track();
+  end(event) {
+    this.state?.end(event);
   }
 
   begin() {
     const s = this.state;
-    if (!s || s.active) return;
     const st = this.view.state, ents = outlineOf(st.doc);
     const span = resolveSpan(ents, s.span);
-    if (!span) return this.cancel();
-    s.active = true;
+    if (!span) return s.cancel();
     this.view.dispatch(st.tr.setSelection(selectBlocks(st.doc, span.lo, span.hi)));
     this.shell.classList.add("is-dragging");
     const probe = this.shell.appendChild(document.createElement("div"));
     probe.style.cssText = "position:absolute;visibility:hidden;width:var(--blockeditor-indent)";
     this.indentPx = probe.getBoundingClientRect().width || 27;
     probe.remove();
-    this.scroller = scrollParent(this.view.dom);
     this.lift(st, ents, span);
-    window.addEventListener("keydown", this.onKey, true);
-    this.loop();
-    this.track();
   }
 
   // A copy of the dragged blocks follows the pointer while the page holds still, so
@@ -183,7 +128,7 @@ export class BlockDrag {
     if (!s) return;
     if (s.ghost) s.ghost.style.transform = `translate(${s.x - s.dx}px, ${s.y - s.dy}px)`;
     const ents = outlineOf(st.doc), span = resolveSpan(ents, s.span);
-    if (!span) return this.cancel();
+    if (!span) return s.cancel();
     const { lo, hi } = span;
     const visible = visibleOf(ents, view);
     const k = firstBelow(visible, s.y);
@@ -218,42 +163,15 @@ export class BlockDrag {
     this.line.style.setProperty("--blockeditor-drop-w", `${view.dom.getBoundingClientRect().right - edLeft - s.target.depth * this.indentPx}px`);
   }
 
-  loop() {
-    const step = () => {
-      const s = this.state;
-      if (!s?.active) return;
-      if (s.touch && !this.view.editable) return this.cancel();
-      const sc = this.scroller;
-      const box = sc === sc.ownerDocument.scrollingElement ? { top: 0, bottom: window.innerHeight } : sc.getBoundingClientRect();
-      let v = 0;
-      if (s.y < box.top + EDGE) v = -MAX_SPEED * Math.min(1, (box.top + EDGE - s.y) / EDGE);
-      else if (s.y > box.bottom - EDGE) v = MAX_SPEED * Math.min(1, (s.y - (box.bottom - EDGE)) / EDGE);
-      if (v) {
-        sc.scrollTop += v;
-        this.track();
-      }
-      s.raf = requestAnimationFrame(step);
-    };
-    this.state.raf = requestAnimationFrame(step);
+  click(s) {
+    const span = resolveSpan(outlineOf(this.view.state.doc), s.span);
+    if (span) this.onClick(span.lo);
   }
 
-  end(event) {
-    const s = this.state;
-    if (!s || event.pointerId !== s.pointer) return;
-    if (!s.active) {
-      this.stop();
-      if (event.type === "pointerup") {
-        const ents = outlineOf(this.view.state.doc), span = resolveSpan(ents, s.span);
-        if (span) this.onClick(span.lo);
-      }
-      return;
-    }
-    this.track();
-    if (this.state !== s) return;
+  drop(s) {
     const target = s.target;
     const st = this.view.state, ents = outlineOf(st.doc);
     const span = resolveSpan(ents, s.span);
-    this.stop();
     if (!target || !span) return;
     const { lo, hi } = span;
     const same = !target.open && (target.at === ents[lo].at || target.at === ents[hi].end) && target.parent === (ents[lo].node.attrs.parent ?? null)
@@ -266,26 +184,8 @@ export class BlockDrag {
     this.view.focus();
   }
 
-  cancel() {
-    this.stop();
-    announce(this.view, "Move cancelled");
-  }
-
-  stop() {
-    const s = this.state;
-    if (!s) return;
+  finish(s) {
     this.state = null;
-    clearTimeout(s.hold);
-    cancelAnimationFrame(s.raf);
-    this.grip.removeEventListener("pointermove", this.onMove);
-    this.grip.removeEventListener("pointerup", this.onUp);
-    this.grip.removeEventListener("pointercancel", this.onCancel);
-    this.grip.removeEventListener("lostpointercapture", this.onCancel);
-    this.grip.releasePointerCapture?.(s.pointer);
-    window.removeEventListener("pointerdown", this.onOther, true);
-    window.removeEventListener("blur", this.onBlur);
-    window.removeEventListener("scroll", this.onScroll, true);
-    window.removeEventListener("keydown", this.onKey, true);
     s.ghost?.remove();
     this.shell.classList.remove("is-dragging");
     delete this.shell.dataset.drop;
@@ -293,7 +193,7 @@ export class BlockDrag {
   }
 
   destroy() {
-    this.stop();
+    this.state?.stop();
     this.line.remove();
   }
 }

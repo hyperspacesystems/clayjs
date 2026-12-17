@@ -127,6 +127,28 @@ export function unitOf(block, container) {
 
 export const canRepeat = (row) => !SINGLE.has(row.nodeName);
 
+// What the layer moves, duplicates, copies and deletes whole: a card, or the row a
+// block sits at the top of. Never one in a locked or hidden subtree, and never one
+// that cannot repeat beside itself (a cell, a caption).
+export function isUnit(el, container) {
+  if (!isElement(el) || el === container || !container.contains(el) || !canRepeat(el) || hidden(el)) return false;
+  for (let at = el; at !== container; at = at.parentElement) if (isLocked(at)) return false;
+  if (el.matches(CARD)) return true;
+  const top = atTop(el);
+  return Boolean(top) && unitOf(top.block, container) === el;
+}
+
+// The units beside `unit` in its parent, itself included, in order: where a move or
+// a drag may put it.
+export const siblingUnits = (unit, container) => [...unit.parentElement.children].filter((el) => isUnit(el, container));
+
+// The text block a unit opens on: the one at its top, else its first. Null for media.
+export function firstTextBlock(unit) {
+  const top = atTop(unit);
+  if (top) return top.media ? null : top.block;
+  return blocksIn(unit).find((entry) => !entry.media)?.block ?? null;
+}
+
 // The inline wrappers that hold all of a block's words, outermost first. A trailing
 // <br> is the empty line's placeholder, not content.
 export function lookOf(block) {

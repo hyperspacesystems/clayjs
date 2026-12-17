@@ -1,21 +1,34 @@
 // editable="blocks": edit a finished page as it is. One richclay inline editor at a
 // time, mounted on the block a person clicks; Enter, Backspace, Delete and the arrows
 // at a block's edge make, join and leave blocks, each one step of the page's undo
-// history. Nothing scans or rewrites the page on open: blocks are found on demand,
+// history. Escape selects the unit a block moves with (its card or its row), and the
+// keys, the clipboard, the grip and the grip's menu duplicate, copy, move and delete a
+// unit whole. Nothing scans or rewrites the page on open: blocks are found on demand,
 // walking up from a click or a caret (./blocks/rules.js).
 import { startsAtImport } from "../core/is-edit-mode.js";
+import { createMenu } from "../ui/bevel-menu.js";
+import { startDrag } from "../ui/drag-gesture.js";
 import { borrow, host } from "./blocks/host.js";
-import { BLOCKS, CHROME, blockOf, blocksIn, canRepeat, isBlockField, unitOf } from "./blocks/rules.js";
-import { edge, enter, join, pointAt, removeUnit, textOffset } from "./blocks/edit.js";
+import { BLOCKS, CHROME, blockOf, blocksIn, canRepeat, family, firstTextBlock, isBlockField, isUnit, lookOf, rowOf, siblingRow, siblingUnits, unitOf } from "./blocks/rules.js";
+import { duplicate, edge, enter, insertRows, join, pasteParagraphs, pointAt, removeUnit, textOffset } from "./blocks/edit.js";
+import { clipboardHTML, paragraphsOf, rowsFrom, unitText } from "./blocks/clipboard.js";
 import { createOverlay } from "./blocks/overlay.js";
 
 const TOOLBAR = ["bold", "italic", "code", "link"];
 const ARROWS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 const MODIFIERS = new Set(["Shift", "Meta", "Control", "Alt", "CapsLock"]);
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const CLIPBOARD_KEYS = new Set(["c", "x", "v"]);
 
 const inChrome = (event) => event.composedPath().some((node) => node.nodeType === 1 && node.matches(CHROME));
 const tokensOf = (container) => (container.getAttribute("editable") ?? container.getAttribute("clay-editable") ?? "").split(/\s+/);
 const optionsFor = (container) => ({ inline: true, keepTextShape: true, toolbarOnSelect: true, toolbar: tokensOf(container).includes("no-toolbar") ? false : TOOLBAR });
+// Cmd on a Mac and Ctrl elsewhere, Shift exactly as asked, and no Alt.
+const chord = (event, shift) => (MAC ? event.metaKey : event.ctrlKey) && event.shiftKey === shift && !event.altKey;
+const bare = (event) => !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+const coarse = () => window.matchMedia?.("(pointer: coarse)").matches === true;
+// The blocks container a unit sits in, or null once it has left the page.
+const containerOf = (el) => (el?.isConnected ? el.parentElement?.closest(BLOCKS) ?? null : null);
 
 // Moving the editor from one block to another is not an edit: the mount, the strip
 // and the zero-width cleanup Squire does on blur stay out of history.
@@ -71,10 +84,23 @@ function pointFrom(block, x, up) {
   return pointUnder(block, Math.min(Math.max(x, box.left + 1), box.right - 1), up ? box.bottom - 2 : box.top + 2);
 }
 
+// The words of a freshly duplicated block, selected so typing replaces them.
+function selectWords(block) {
+  const range = block.ownerDocument.createRange();
+  range.selectNodeContents(lookOf(block).at(-1) ?? block);
+  const selection = block.ownerDocument.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 let session = null;
 
 function createSession(root) {
-  return { root, admitted: false, block: null, container: null, leaving: null, selected: null, typing: false, overlay: null, steps: new Map(), off: [], undo: null };
+  return {
+    root, admitted: false, block: null, container: null, leaving: null, selected: null, typing: false,
+    hover: null, under: null, hovering: 0, gripUnit: null, drag: null, menu: null, releaseMoves: null,
+    overlay: null, steps: new Map(), off: [], undo: null,
+  };
 }
 
 function mount(record, block, container, point) {
@@ -104,7 +130,9 @@ function mount(record, block, container, point) {
   });
   if (!mounted) return;
   record.typing = true;
+  record.hover = null;
   record.overlay?.show("focus", block);
+  showGrip(record);
 }
 
 // The editor went away. When the layer asked (`unmount`), the block is done. Otherwise
@@ -118,6 +146,7 @@ function gone(record, block) {
   record.leaving = null;
   record.block = null;
   record.overlay?.show("focus", null);
+  showGrip(record);
   if (asked) return;
   queueMicrotask(() => {
     if (!record.admitted || record.block || !block.isConnected) return;
@@ -135,9 +164,38 @@ function unmount(record) {
   gone(record, block);
 }
 
+// A key, a press or a step that picks a block or a unit also takes the grip back from
+// whatever unit the pointer last passed over.
 function select(record, unit) {
   record.selected = unit;
+  record.hover = null;
   record.overlay?.show("selected", unit);
+  showGrip(record);
+}
+
+// The unit the keys, the clipboard and the grip act on: the selected one, else the
+// unit of the block being typed in. Null when that is not a unit (a cell, a caption).
+function current(record) {
+  const el = record.selected ?? (record.block && unitOf(record.block, record.container));
+  const container = containerOf(el);
+  return container && isUnit(el, container) ? el : null;
+}
+
+// The grip sits beside the unit the pointer last passed over, else the current unit,
+// and holds still while its menu is open or a drag runs.
+function showGrip(record) {
+  if (!record.overlay || record.drag || record.menu?.isOpen) return;
+  record.gripUnit = (record.hover?.isConnected && record.hover) || current(record);
+  record.overlay.show("grip", record.gripUnit);
+}
+
+// The unit holding `target`, when `target` is in a block of a blocks container.
+function unitUnder(target) {
+  const container = target?.closest?.(BLOCKS);
+  const hit = container && blockOf(target, container);
+  if (!hit) return null;
+  const unit = unitOf(hit.block, container);
+  return isUnit(unit, container) ? unit : null;
 }
 
 function onPointerDown(record, event) {
@@ -153,6 +211,20 @@ function onPointerDown(record, event) {
   }
   // A touch mounts on the click that ends a tap, so a scroll never opens the keyboard.
   if (hit.block !== record.block && event.pointerType !== "touch") mount(record, hit.block, container);
+}
+
+// The grip follows the pointer from unit to unit, at most once a frame. Space between
+// units keeps it where it is, so the pointer can travel to it.
+function onPointerMove(record, event) {
+  if (!record.admitted || inChrome(event)) return;
+  record.under = event.target;
+  record.hovering ||= requestAnimationFrame(() => {
+    record.hovering = 0;
+    const unit = unitUnder(record.under);
+    if (!unit || unit === record.hover) return;
+    record.hover = unit;
+    showGrip(record);
+  });
 }
 
 // A plain click on a link in a block would leave the page; Cmd or Ctrl still opens it.
@@ -186,17 +258,277 @@ function typesElsewhere(record, event) {
 }
 
 function onKeyDown(record, event) {
-  if (!record.selected || MODIFIERS.has(event.key) || typesElsewhere(record, event)) return;
-  if (event.key === "Escape") return select(record, null);
-  if ((event.key === "Backspace" || event.key === "Delete") && !record.block) {
+  if (!record.admitted || event.isComposing || MODIFIERS.has(event.key) || typesElsewhere(record, event)) return;
+  if (!record.block && !record.selected) return;
+  // Cmd+D is the browser's bookmark key, so it is taken even where nothing repeats.
+  if (chord(event, false) && event.key.toLowerCase() === "d") {
     event.preventDefault();
-    const unit = record.selected;
-    select(record, null);
-    step("Delete", () => removeUnit(unit, unit.closest(BLOCKS)));
+    const unit = current(record);
+    if (unit) duplicateUnit(record, unit);
     return;
   }
-  // The second Backspace or Delete arrives as a richclay:edge and removes it there.
-  if (event.key !== "Backspace" && event.key !== "Delete") select(record, null);
+  if (event.key === "Tab" && bare(event)) {
+    record.hover = null;
+    showGrip(record);
+    if (!record.gripUnit) return;
+    event.preventDefault();
+    record.overlay.grip.focus();
+    return;
+  }
+  if (record.block) typingKey(record, event);
+  else selectedKey(record, event);
+}
+
+// While typing, Escape stops typing and selects the block's unit. A neighbour that
+// Backspace highlighted is cleared by any key but a second Backspace or Delete, which
+// arrives as a richclay:edge and removes it there.
+function typingKey(record, event) {
+  const { key } = event;
+  if (record.selected) {
+    if (key !== "Backspace" && key !== "Delete") select(record, null);
+    return;
+  }
+  if (key !== "Escape") return;
+  event.preventDefault();
+  const container = record.container;
+  const unit = unitOf(record.block, container);
+  unmount(record);
+  select(record, isUnit(unit, container) ? unit : null);
+}
+
+// A selected unit: Escape clears it, Backspace and Delete remove it, the up and down
+// arrows select the unit above or below among its siblings, Cmd+Shift with them moves
+// it there, and Enter opens its first text block. Cmd+C, Cmd+X and Cmd+V keep it for
+// the clipboard event that follows. Any other key clears it.
+function selectedKey(record, event) {
+  const { key } = event;
+  const unit = record.selected;
+  if (key === "Escape") return select(record, null);
+  if (chord(event, false) && CLIPBOARD_KEYS.has(key.toLowerCase())) return;
+  if (key === "Backspace" || key === "Delete") {
+    event.preventDefault();
+    return deleteUnit(record, unit);
+  }
+  const own = current(record);
+  const vertical = key === "ArrowUp" || key === "ArrowDown";
+  if (own && vertical && chord(event, true)) {
+    event.preventDefault();
+    return moveUnit(record, own, key === "ArrowUp");
+  }
+  if (own && vertical && bare(event)) {
+    event.preventDefault();
+    const units = siblingUnits(own, containerOf(own));
+    const next = units[units.indexOf(own) + (key === "ArrowUp" ? -1 : 1)];
+    if (next) select(record, next);
+    return;
+  }
+  const block = own && key === "Enter" && bare(event) && firstTextBlock(own);
+  if (block) {
+    event.preventDefault();
+    const container = containerOf(own);
+    select(record, null);
+    return mount(record, block, container, pointAt(block, Infinity));
+  }
+  select(record, null);
+}
+
+function deleteUnit(record, unit, label = "Delete") {
+  const container = containerOf(unit);
+  if (!container) return;
+  if (record.block && unit.contains(record.block)) unmount(record);
+  select(record, null);
+  step(label, () => removeUnit(unit, container));
+}
+
+// The copy goes right after the unit. Its first text block opens with every word
+// selected, so typing replaces them; a copy with no text (an image) is selected.
+function duplicateUnit(record, unit) {
+  const container = containerOf(unit);
+  if (!container) return;
+  const before = record.block ? { block: record.block, offset: caretOffset(record.block) } : null;
+  const { result: copy, id } = step("Duplicate", () => duplicate(unit));
+  const block = firstTextBlock(copy);
+  if (!block) {
+    unmount(record);
+    return select(record, copy);
+  }
+  select(record, null);
+  mount(record, block, container, null);
+  selectWords(block);
+  if (id && before) record.steps.set(id, { before, after: { block, offset: block.textContent.length } });
+}
+
+// One sibling up or down, through clay.sortable.move: one "Move" step in undo.
+function moveUnit(record, unit, back) {
+  const container = containerOf(unit);
+  if (!container) return;
+  const units = siblingUnits(unit, container);
+  const other = units[units.indexOf(unit) + (back ? -1 : 1)];
+  if (!other) return;
+  unmount(record);
+  host.move(unit, unit.parentElement, back ? other : siblingRow(other, false));
+  select(record, unit);
+}
+
+// The menu's Copy writes the two flavors a Cmd+C on a selected unit writes.
+function copyUnit(unit) {
+  const clip = navigator.clipboard;
+  const refused = () => window.clay?.toast?.("This browser didn't let the page use the clipboard.", "error");
+  if (!clip) return refused();
+  const html = clipboardHTML(unit);
+  const text = unitText(unit);
+  const written = typeof clip.write === "function" && typeof ClipboardItem === "function"
+    ? clip.write([new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })])
+    : clip.writeText(text);
+  written.catch(refused);
+}
+
+// Cmd+C and Cmd+X on a selected unit take the whole unit. While typing, the clipboard
+// is the text editor's.
+function onCopy(record, event) {
+  const unit = record.admitted && !record.block && current(record);
+  if (!unit || !event.clipboardData || typesElsewhere(record, event)) return;
+  event.preventDefault();
+  event.clipboardData.setData("text/html", clipboardHTML(unit));
+  event.clipboardData.setData("text/plain", unitText(unit));
+  if (event.type === "cut") deleteUnit(record, unit, "Cut");
+}
+
+// A paste while typing or with a unit selected. Blocks copied from a blocks page land
+// after the current unit; plain text of several paragraphs typed into a block becomes
+// one block per paragraph. Anything else is richclay's own paste.
+function onPaste(record, event) {
+  if (!record.admitted || !event.clipboardData || typesElsewhere(record, event)) return;
+  if (!record.block && !record.selected) return;
+  const data = event.clipboardData;
+  const rows = rowsFrom(data.getData("text/html"));
+  const done = (rows?.length && pasteRows(record, rows)) || (record.block && pasteText(record, data.getData("text/plain")));
+  if (!done) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+// Rows land only where they fit beside the current unit: rows among table rows,
+// items among list items, anything else among flow content.
+function pasteRows(record, rows) {
+  const unit = current(record);
+  if (!unit || !rows.every((row) => family(row) === family(unit))) return false;
+  const container = containerOf(unit);
+  const before = record.block ? { block: record.block, offset: caretOffset(record.block) } : null;
+  const { result: last, id } = step("Paste", () => insertRows(unit, rows));
+  const block = before && firstTextBlock(last);
+  if (!block) {
+    unmount(record);
+    select(record, last);
+    return true;
+  }
+  const offset = block.textContent.length;
+  mount(record, block, container, pointAt(block, offset));
+  if (id) record.steps.set(id, { before, after: { block, offset } });
+  return true;
+}
+
+function pasteText(record, text) {
+  const paragraphs = paragraphsOf(text);
+  const { block, container } = record;
+  const selection = block.ownerDocument.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (!paragraphs || !range || block.nodeName === "PRE" || !canRepeat(rowOf(block, container))) return false;
+  if (!block.contains(range.startContainer) || !block.contains(range.endContainer)) return false;
+  const before = { block, offset: caretOffset(block) };
+  const { result, id } = step("Paste", () => pasteParagraphs(block, container, range, paragraphs));
+  mount(record, result.block, container, pointAt(result.block, result.offset));
+  if (id) record.steps.set(id, { before, after: result });
+  return true;
+}
+
+// A press on the grip drags its unit among its siblings; a press that never drags
+// opens the menu.
+function onGripDown(record, event) {
+  const unit = record.gripUnit;
+  if (!record.admitted || event.button !== 0 || record.drag || !containerOf(unit)) return;
+  record.drag = startDrag({
+    handle: record.overlay.grip,
+    event,
+    scrollFrom: unit,
+    editable: () => record.admitted,
+    onStart: (s) => {
+      unmount(record);
+      select(record, unit);
+      s.units = siblingUnits(unit, containerOf(unit));
+    },
+    onMove: (s) => track(record, s, unit),
+    onDrop: (s) => dropUnit(record, s, unit),
+    onClick: () => openMenu(record, unit),
+    onEnd: () => {
+      record.drag = null;
+      record.overlay?.line(null);
+      showGrip(record);
+    },
+  });
+}
+
+// Enter or Space on the focused grip opens the menu; a pointer's click already did.
+function onGripClick(record, event) {
+  if (event.detail === 0 && containerOf(record.gripUnit)) openMenu(record, record.gripUnit);
+}
+
+// Shift+Tab from the grip goes back to the block being typed in.
+function onGripKey(record, event) {
+  if (event.key !== "Tab" || !event.shiftKey || !record.block) return;
+  event.preventDefault();
+  record.block.focus({ preventScroll: true });
+}
+
+function openMenu(record, unit) {
+  const units = siblingUnits(unit, containerOf(unit));
+  const at = units.indexOf(unit);
+  const keys = (mac, other) => (coarse() ? undefined : MAC ? mac : other);
+  record.menu.open({
+    anchor: record.overlay.grip,
+    label: "Block actions",
+    items: [
+      { id: "duplicate", label: "Duplicate", detail: keys("⌘D", "Ctrl+D"), onSelect: () => duplicateUnit(record, unit) },
+      { id: "move-up", label: "Move up", disabled: at < 1, onSelect: () => moveUnit(record, unit, true) },
+      { id: "move-down", label: "Move down", disabled: at === units.length - 1, onSelect: () => moveUnit(record, unit, false) },
+      { id: "copy", label: "Copy", detail: keys("⌘C", "Ctrl+C"), onSelect: () => copyUnit(unit) },
+      { id: "delete", label: "Delete", danger: true, onSelect: () => deleteUnit(record, unit) },
+    ],
+  });
+}
+
+// The gap a drag would drop the unit in: before the first sibling unit whose middle
+// is below the pointer, or after the last. The two gaps beside the unit itself move
+// nothing, so they show no line.
+function track(record, s, unit) {
+  const { units } = s;
+  const below = units.findIndex((other) => {
+    const box = other.getBoundingClientRect();
+    return s.y < box.top + box.height / 2;
+  });
+  const gap = below < 0 ? units.length : below;
+  const at = units.indexOf(unit);
+  s.gap = gap === at || gap === at + 1 ? null : gap;
+  record.overlay.line(s.gap === null ? null : lineAt(units, s.gap));
+}
+
+// The 2px bar for a gap: halfway between the two units, or just past the first or
+// the last, as wide as the units beside it.
+function lineAt(units, gap) {
+  const above = units[gap - 1]?.getBoundingClientRect();
+  const below = units[gap]?.getBoundingClientRect();
+  const edges = [above, below].filter(Boolean);
+  const left = Math.min(...edges.map((box) => box.left));
+  const right = Math.max(...edges.map((box) => box.right));
+  const top = above && below ? (above.bottom + below.top) / 2 : below ? below.top - 2 : above.bottom + 2;
+  return { left, top, width: right - left };
+}
+
+function dropUnit(record, s, unit) {
+  if (s.gap == null) return;
+  const { units } = s;
+  host.move(unit, unit.parentElement, s.gap < units.length ? units[s.gap] : siblingRow(units.at(-1), false));
+  select(record, unit);
 }
 
 function onEdge(record, event) {
@@ -236,8 +568,10 @@ function move(record, event, block, container, key, rect) {
 }
 
 // After an undo or redo, the caret goes back into the block it belongs to, mounting
-// that block, but only when the person was typing in a block when they asked.
+// that block, but only when the person was typing in a block when they asked. A
+// selected unit the replay took off the page is no longer selected.
 function onReplay(record, receipt) {
+  if (!record.selected?.isConnected) select(record, null);
   if (!receipt?.ok || !record.typing) return;
   const own = record.steps.get(receipt.entryId);
   const hint = receipt.caret;
@@ -270,6 +604,13 @@ function unfollow(record) {
   record.undo = null;
 }
 
+// A unit moves among its own siblings through clay.sortable.move, whose parent no
+// `sortable` attribute declares.
+const admitUnit = (item, parent) => {
+  const container = parent.closest(BLOCKS);
+  return Boolean(container) && isUnit(item, container);
+};
+
 function listen(record) {
   const doc = record.root.ownerDocument || record.root;
   const on = (target, type, handler, options) => {
@@ -278,23 +619,33 @@ function listen(record) {
     record.off.push(() => target.removeEventListener(type, listener, options));
   };
   on(doc, "pointerdown", onPointerDown, true);
+  on(doc, "pointermove", onPointerMove, { capture: true, passive: true });
   on(doc, "click", onClick, true);
   on(doc, "focusin", onFocusIn, true);
   on(doc, "keydown", onKeyDown, true);
+  on(doc, "copy", onCopy, true);
+  on(doc, "cut", onCopy, true);
+  on(doc, "paste", onPaste, true);
   on(doc, "richclay:edge", onEdge, false);
   on(doc, "clay:undo-session", follow, false);
   on(doc, "clay:ready", follow, false);
+  on(record.overlay.grip, "pointerdown", onGripDown, false);
+  on(record.overlay.grip, "click", onGripClick, false);
+  on(record.overlay.grip, "keydown", onGripKey, false);
 }
 
-// One edit session. `enable` starts listening and follows the page's undo; `quiesce`
-// stops mounting; `resume` is the refused exit; `dispose` unmounts the block, removes
-// the overlay and every listener, and forgets the steps.
+// One edit session. `enable` starts listening, draws the overlay and its menu, admits
+// unit moves and follows the page's undo; `quiesce` stops mounting; `resume` is the
+// refused exit; `dispose` ends a drag, closes the menu, unmounts the block, removes the
+// overlay and every listener, and forgets the steps.
 function blocksLease(record) {
   return {
     enable() {
       if (record.admitted) return;
       record.admitted = true;
       record.overlay = createOverlay(record.root.ownerDocument || record.root);
+      record.menu = createMenu({ container: record.overlay.layer, getReturnFocus: () => record.overlay?.grip });
+      record.releaseMoves = host.admitMoves(admitUnit);
       listen(record);
       follow(record);
     },
@@ -306,12 +657,20 @@ function blocksLease(record) {
     },
     dispose() {
       record.admitted = false;
+      record.drag?.stop();
+      record.menu?.dispose();
+      record.menu = null;
+      record.releaseMoves?.();
+      record.releaseMoves = null;
+      cancelAnimationFrame(record.hovering);
+      record.hovering = 0;
       unmount(record);
       select(record, null);
       for (const off of record.off.splice(0)) off();
       unfollow(record);
       record.overlay?.remove();
       record.overlay = null;
+      record.gripUnit = null;
       record.steps.clear();
       if (session === record) session = null;
     },

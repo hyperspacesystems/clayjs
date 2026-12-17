@@ -275,3 +275,31 @@ test("the loader attaches the facade to clay.sortable when the module loads", ()
   expect(window.clay.sortable).toBe(sortable.sortable);
   expect(typeof window.clay.sortable.move).toBe("function");
 });
+
+// The blocks layer moves its units through the same facade, inside parents no
+// `sortable` attribute declares: an admitter it registers answers for them.
+test("an undeclared parent refuses a move until an admitter takes the item, and only inside that parent", async () => {
+  await ready();
+  document.body.insertAdjacentHTML("beforeend", '<div id="p"><p id="p1">P1</p><p id="p2">P2</p><p id="p3">P3</p></div><div id="q"><p id="q1">Q1</p></div>');
+  const p = el("p");
+
+  expect(sortable.move(el("p3"), p, el("p1"))).toEqual({ ok: false, code: "item" });
+
+  const release = sortable.admitMoves((item, parent) => parent === p || parent === el("q"));
+  try {
+    const result = sortable.move(el("p3"), p, el("p1"));
+    expect(result).toMatchObject({ ok: true, moved: true });
+    expect(result.to).toBe(p);
+    expect(ids(p)).toEqual(["p3", "p1", "p2"]);
+    expect(seen.filter((entry) => entry.type === "clay:sorted").map((entry) => entry.target)).toEqual([p]);
+
+    expect(sortable.move(el("p1"), el("q"), null)).toEqual({ ok: false, code: "item" });
+    expect(sortable.move(el("p1"), el("a"), el("a1"))).toEqual({ ok: false, code: "item" });
+    expect(ids(p)).toEqual(["p3", "p1", "p2"]);
+  } finally {
+    release();
+  }
+
+  expect(sortable.move(el("p1"), p, el("p3"))).toEqual({ ok: false, code: "item" });
+  expect(ids(p)).toEqual(["p3", "p1", "p2"]);
+});
