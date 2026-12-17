@@ -233,7 +233,10 @@ export function insertRows(unit, rows) {
 }
 
 // Pasted words: each newline inside a paragraph is a line break.
+// A pasted paragraph as nodes: plain text with its line breaks, or a copy of the
+// fragment the clipboard's HTML made.
 function words(doc, text) {
+  if (typeof text !== "string") return doc.importNode(text, true);
   const out = doc.createDocumentFragment();
   text.split("\n").forEach((line, i) => {
     if (i) out.append(doc.createElement("br"));
@@ -248,6 +251,8 @@ function words(doc, text) {
 // together and the block splits between them, so every row is whole before it enters
 // the page and undo records one insertion per row. Answers the caret: the end of the
 // last paragraph.
+const lengthOf = (paragraph) => (typeof paragraph === "string" ? paragraph.replaceAll("\n", "") : paragraph.textContent).length;
+
 export function pasteParagraphs(block, container, range, paragraphs) {
   const doc = block.ownerDocument;
   const row = rowOf(block, container);
@@ -275,7 +280,7 @@ export function pasteParagraphs(block, container, range, paragraphs) {
     last.row.after(made.row);
     last = made;
   }
-  if (tail) return { block: tail, offset: paragraphs.at(-1).replaceAll("\n", "").length };
+  if (tail) return { block: tail, offset: lengthOf(paragraphs.at(-1)) };
   return { block: last.block, offset: last.block.textContent.length };
 }
 

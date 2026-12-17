@@ -14,7 +14,7 @@ import { startDrag } from "../ui/drag-gesture.js";
 import { borrow, host } from "./blocks/host.js";
 import { BLOCKS, CHROME, atTop, blockOf, blocksIn, canRepeat, clearWords, family, firstTextBlock, imageIn, imageNear, isBlockField, isLocked, isUnit, lookOf, rowOf, siblingRow, siblingUnits, unitOf } from "./blocks/rules.js";
 import { duplicate, edge, enter, imageRow, insertRows, join, pasteParagraphs, pointAt, removeUnit, setLink, setSource, textOffset } from "./blocks/edit.js";
-import { clipboardHTML, paragraphsOf, rowsFrom, unitText } from "./blocks/clipboard.js";
+import { clipboardHTML, paragraphsFromHTML, paragraphsOf, rowsFrom, unitText } from "./blocks/clipboard.js";
 import { aspectOf, canStore, createImagePanel, imageFile, store } from "./blocks/image.js";
 import { createOverlay } from "./blocks/overlay.js";
 import { createPhoneBar } from "./blocks/phone-bar.js";
@@ -495,7 +495,7 @@ function onPaste(record, event) {
   const html = data.getData("text/html");
   const rows = rowsFrom(html);
   const file = !holdsWords(data, html) && imageFile(data);
-  const done = (rows?.length && pasteRows(record, rows)) || (file && pasteImage(record, file)) || (record.block && !html && pasteText(record, data.getData("text/plain")));
+  const done = (rows?.length && pasteRows(record, rows)) || (file && pasteImage(record, file)) || (record.block && pasteSplit(record, html ? paragraphsFromHTML(html) : paragraphsOf(data.getData("text/plain"))));
   if (!done) return;
   event.preventDefault();
   event.stopPropagation();
@@ -538,8 +538,9 @@ function pasteImage(record, file) {
   return true;
 }
 
-function pasteText(record, text) {
-  const paragraphs = paragraphsOf(text);
+// Several paragraphs, of plain text or copied from another page, land as blocks shaped
+// like the one the caret is in. One paragraph is richclay's own paste.
+function pasteSplit(record, paragraphs) {
   const { block, container } = record;
   const selection = block.ownerDocument.getSelection();
   const range = selection?.rangeCount ? selection.getRangeAt(0) : null;

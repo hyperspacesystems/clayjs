@@ -344,15 +344,48 @@ test("a drag on the grip drops the unit in the gap under the pointer, in one Mov
   expect(labels(clay)).toEqual(["Move"]);
 });
 
-test("two paragraphs copied from a web page go to richclay's paste, which keeps their link and bold", async () => {
+test("paragraphs copied from a web page land as blocks in one Paste step, keeping their links and bold and losing scripts", async () => {
+  const clay = await boot();
+  const refusals = watchRefusals();
+  const before = saved(clay);
+  const first = document.getElementById("first");
+  await press(first);
+  caret(first.lastChild, first.lastChild.length);
+  const html = '<meta charset="utf-8"><p>Read <a href="https://example.com/guide" onclick="alert(1)">the guide</a>\n   first.</p><p>Then <b>ship</b> it.<img src="x.png" onerror="alert(2)"></p><ul><li>Last <a href="javascript:alert(3)">step</a></li></ul>';
+  const pasted = await clip("paste", first, { "text/html": html, "text/plain": "Read the guide first.\nThen ship it.\nLast step" });
+  expect(pasted.event.defaultPrevented).toBe(true);
+  const second = next(first);
+  const third = next(second);
+  expect(first.innerHTML).toBe('One <b>bold</b> twoRead <a href="https://example.com/guide">the guide</a> first.');
+  expect(clay.RichClay.savedClone(second).outerHTML).toMatch(/^<p class="body" data-id="[a-z0-9]+">Then <b>ship<\/b> it\.<\/p>$/);
+  expect(third.innerHTML).toBe("Last <a>step</a>");
+  expect(labels(clay)).toEqual(["Paste"]);
+  await clay.undo.undo();
+  await rest();
+  expect(refusals).toEqual([]);
+  expect(saved(clay)).toBe(before);
+});
+
+test("a Google Docs paste keeps its bold and italic words and drops the bold wrapper around them", async () => {
   await boot();
   const first = document.getElementById("first");
   await press(first);
   caret(first.lastChild, first.lastChild.length);
-  const html = '<meta charset="utf-8"><p>Read <a href="https://example.com/guide">the guide</a> first.</p><p>Then <b>ship</b> it.</p>';
-  await clip("paste", first, { "text/html": html, "text/plain": "Read the guide first.\n\nThen ship it." });
-  expect(main().querySelectorAll('a[href="https://example.com/guide"]').length).toBe(1);
-  expect([...main().querySelectorAll("b")].some((b) => b.textContent === "ship")).toBe(true);
+  const html = '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-4f2a"><p dir="ltr" style="line-height:1.38;margin-top:0pt;"><span style="font-size:11pt;font-weight:700;">Big</span><span style="font-size:11pt;font-weight:400;"> news</span></p><br><p dir="ltr" style="line-height:1.38;"><span style="font-style:italic;font-weight:400;">Second</span><span style="font-weight:400;"> line</span></p></b>';
+  await clip("paste", first, { "text/html": html, "text/plain": "Big news\nSecond line" });
+  expect(first.innerHTML).toBe("One <b>bold</b> two<b>Big</b> news");
+  expect(next(first).innerHTML).toBe("<i>Second</i> line");
+});
+
+test("code copied from an editor, laid out line by line, stays one paste for richclay", async () => {
+  await boot();
+  const first = document.getElementById("first");
+  const count = main().querySelectorAll("p").length;
+  await press(first);
+  caret(first.lastChild, first.lastChild.length);
+  const html = '<meta charset="utf-8"><div style="color: #d4d4d4; white-space: pre;"><div><span>const a = 1;</span></div><div><span>const b = 2;</span></div></div>';
+  await clip("paste", first, { "text/html": html, "text/plain": "const a = 1;\nconst b = 2;" });
+  expect(main().querySelectorAll("p").length).toBe(count);
 });
 
 const SECTION = `
