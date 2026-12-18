@@ -1308,12 +1308,9 @@ export function createCommandActions({
     });
   }
 
-  function openCellContextMenu(r, c, x, y, { touch = false } = {}) {
-    const sel = getSel();
-    if (!sel) return;
-    const tabId = sel.tab;
-    const view = viewOf(tabId);
-    const box = selectionBox(view, sel);
+  // Fill down and fill right copy the box's top row or left column, merged cells included,
+  // so each needs the box to reach past that source.
+  function fillReach(view, box) {
     let sourceBottom = box ? box.top : 0;
     let sourceRight = box ? box.left : 0;
     if (box) {
@@ -1326,8 +1323,16 @@ export function createCommandActions({
         sourceRight = Math.max(sourceRight, own.c + own.cols - 1);
       }
     }
-    const canFillDown = Boolean(box && box.bottom > sourceBottom);
-    const canFillRight = Boolean(box && box.right > sourceRight);
+    return { canFillDown: Boolean(box && box.bottom > sourceBottom), canFillRight: Boolean(box && box.right > sourceRight) };
+  }
+
+  function openCellContextMenu(r, c, x, y, { touch = false } = {}) {
+    const sel = getSel();
+    if (!sel) return;
+    const tabId = sel.tab;
+    const view = viewOf(tabId);
+    const box = selectionBox(view, sel);
+    const { canFillDown, canFillRight } = fillReach(view, box);
     const canSortRange = Boolean(box && box.bottom - box.top + 1 >= 2);
     const mac = Boolean(isMac?.());
     menu.open({
@@ -1613,21 +1618,21 @@ export function createCommandActions({
     });
   }
 
-  function openNumberFormatMenu() {
+  function numberFormatItems() {
     const info = activeCellInfo();
-    menu.open({
-      anchor: chrome.getButton("number-format"),
-      label: "Number format",
-      items: numberFormatMenuItems({
-        activeValue: info?.cell?.value ?? null,
-        activeFmt: info?.effectiveFmt ?? null,
-        formatValue: win.Sap?.grid?.formatValue,
-        region: gridOf(tabTable(workbook, getSel()?.tab))?.region?.() ?? null,
-        shownOf: win.Sap?.grid?.shownOf,
-        onPick: (fmt) => runArea((g, v, range) => applyNumberFormat(g, v, range, fmt)),
-        onCustom: openCustomNumberFormat,
-      }),
+    return numberFormatMenuItems({
+      activeValue: info?.cell?.value ?? null,
+      activeFmt: info?.effectiveFmt ?? null,
+      formatValue: win.Sap?.grid?.formatValue,
+      region: gridOf(tabTable(workbook, getSel()?.tab))?.region?.() ?? null,
+      shownOf: win.Sap?.grid?.shownOf,
+      onPick: (fmt) => runArea((g, v, range) => applyNumberFormat(g, v, range, fmt)),
+      onCustom: openCustomNumberFormat,
     });
+  }
+
+  function openNumberFormatMenu() {
+    menu.open({ anchor: chrome.getButton("number-format"), label: "Number format", items: numberFormatItems() });
   }
 
   function openCustomColor(title, current, onPick) {
@@ -1702,34 +1707,33 @@ export function createCommandActions({
     });
   }
 
-  function openAlignMenu() {
-    const info = activeCellInfo();
-    const st = cellStyleState(info?.cell);
-    menu.open({
-      anchor: chrome.getButton("align"),
-      label: "Align",
-      items: alignMenuItems({
-        current: st.align,
-        vertical: st.verticalAlign,
-        onPick: (align) => runArea((g, v, range) => applyAlign(g, v, range, align)),
-        onPickVertical: (valign) => runArea((g, v, range) => applyCellStyle(g, v, range, { "vertical-align": valign })),
-      }),
+  function alignItems() {
+    const st = cellStyleState(activeCellInfo()?.cell);
+    return alignMenuItems({
+      current: st.align,
+      vertical: st.verticalAlign,
+      onPick: (align) => runArea((g, v, range) => applyAlign(g, v, range, align)),
+      onPickVertical: (valign) => runArea((g, v, range) => applyCellStyle(g, v, range, { "vertical-align": valign })),
     });
+  }
+
+  function openAlignMenu() {
+    menu.open({ anchor: chrome.getButton("align"), label: "Align", items: alignItems() });
   }
 
   const vocabulary = () => win.Sap?.grid?.vocabulary ?? {};
 
-  function openFontSizeMenu() {
+  function fontSizeItems() {
     const st = cellStyleState(activeCellInfo()?.cell);
-    menu.open({
-      anchor: chrome.getButton("font-size"),
-      label: "Font size",
-      items: fontSizeMenuItems({
-        current: st.fontSize,
-        range: vocabulary().fontPoints,
-        onPick: (pt) => runArea((g, v, range) => applyCellStyle(g, v, range, { "font-size": `${pt}pt` })),
-      }),
+    return fontSizeMenuItems({
+      current: st.fontSize,
+      range: vocabulary().fontPoints,
+      onPick: (pt) => runArea((g, v, range) => applyCellStyle(g, v, range, { "font-size": `${pt}pt` })),
     });
+  }
+
+  function openFontSizeMenu() {
+    menu.open({ anchor: chrome.getButton("font-size"), label: "Font size", items: fontSizeItems() });
   }
 
   function openFontFamilyMenu() {
@@ -1745,17 +1749,17 @@ export function createCommandActions({
     });
   }
 
-  function openRotateMenu() {
+  function rotationItems() {
     const st = cellStyleState(activeCellInfo()?.cell);
     const rotations = vocabulary().rotations;
-    menu.open({
-      anchor: chrome.getButton("rotate"),
-      label: "Text rotation",
-      items: rotationMenuItems({
-        current: rotationOf(st.style, rotations),
-        onPick: (key) => runArea((g, v, range) => applyCellStyle(g, v, range, rotationStyle(key, rotations))),
-      }),
+    return rotationMenuItems({
+      current: rotationOf(st.style, rotations),
+      onPick: (key) => runArea((g, v, range) => applyCellStyle(g, v, range, rotationStyle(key, rotations))),
     });
+  }
+
+  function openRotateMenu() {
+    menu.open({ anchor: chrome.getButton("rotate"), label: "Text rotation", items: rotationItems() });
   }
 
   function triggerMerge() {
@@ -1967,6 +1971,202 @@ export function createCommandActions({
     return true;
   }
 
+  // The menu bar's menus: Sheet's own commands, placed where Google Sheets puts them, so a
+  // person who knows Sheets finds each one. Toolbar commands run through the toolbar's own
+  // handlers (chrome.run), so a menu item and its button can never disagree.
+  function topMenuItems(name, { fileItems = [], view: shown = {}, onToggleView, onLink, onPrint } = {}) {
+    const mac = Boolean(isMac?.());
+    const keys = (onMac, other) => ({ detail: mac ? onMac : other });
+    const sep = { type: "separator" };
+    const tool = (id, label, more = {}) => ({ id, label, disabled: !chrome.can(id), onSelect: () => chrome.run(id), ...more });
+    const sel = getSel();
+    const tabId = sel?.tab ?? null;
+    const view = tabId ? viewOf(tabId) : null;
+    const box = view && sel ? selectionBox(view, sel) : null;
+    const table = tabId ? tabTable(workbook, tabId) : null;
+    const canEdit = Boolean(box && gridOf(table)) && !editor.editing;
+    const top = box?.top ?? 0;
+    const bottom = box?.bottom ?? 0;
+    const left = box?.left ?? 0;
+    const right = box?.right ?? 0;
+    const rows = bottom - top + 1;
+    const cols = right - left + 1;
+    const frozen = table ? frozenOf(table) : { rows: 0, cols: 0 };
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+    switch (name) {
+      case "File":
+        return [...fileItems, ...(fileItems.length ? [sep] : []), { id: "print", label: "Print", ...keys("⌘P", "Ctrl+P"), onSelect: () => onPrint?.() }];
+      case "Edit": {
+        const { canFillDown, canFillRight } = fillReach(view, box);
+        return [
+          tool("undo", "Undo", keys("⌘Z", "Ctrl+Z")),
+          tool("redo", "Redo", keys("⌘⇧Z", "Ctrl+Y")),
+          sep,
+          { id: "cut", label: "Cut", disabled: !canEdit, ...keys("⌘X", "Ctrl+X"), onSelect: () => onClipboard?.("cut", {}) },
+          { id: "copy", label: "Copy", disabled: !box, ...keys("⌘C", "Ctrl+C"), onSelect: () => onClipboard?.("copy", {}) },
+          { id: "paste", label: "Paste", disabled: !canEdit, ...keys("⌘V", "Ctrl+V"), onSelect: () => onClipboard?.("paste", {}) },
+          {
+            id: "paste-special",
+            label: "Paste special",
+            disabled: !canEdit,
+            items: [
+              { id: "paste-values", label: "Values only", ...keys("⌘⇧V", "Ctrl+Shift+V"), onSelect: () => onPasteSpecial?.("values") },
+              { id: "paste-format", label: "Format only", onSelect: () => onPasteSpecial?.("format") },
+              { id: "paste-transpose", label: "Transposed", onSelect: () => onPasteSpecial?.("transpose") },
+            ],
+          },
+          sep,
+          { id: "fill-down", label: "Fill down", disabled: !canEdit || !canFillDown, ...keys("⌘D", "Ctrl+D"), onSelect: () => onFillShortcut?.("down") },
+          { id: "fill-right", label: "Fill right", disabled: !canEdit || !canFillRight, ...keys("⌘R", "Ctrl+R"), onSelect: () => onFillShortcut?.("right") },
+          sep,
+          {
+            id: "delete",
+            label: "Delete",
+            disabled: !canEdit,
+            items: [
+              { id: "delete-rows", label: capital(spanLabel("rows", top, bottom)), onSelect: () => deleteRowsAt(top, bottom) },
+              { id: "delete-cols", label: capital(spanLabel("cols", left, right)), onSelect: () => deleteColsAt(left, right) },
+            ],
+          },
+          sep,
+          tool("find", "Find and replace", keys("⌘⇧H", "Ctrl+H")),
+        ];
+      }
+      case "View": {
+        const freezeRows = (n) => runFormat((g) => g.freeze({ rows: n, cols: frozen.cols }));
+        const freezeCols = (n) => (mergeCrossesCol(view, n) ? chrome.showNotice(FREEZE_MERGE_MESSAGE) : runFormat((g) => g.freeze({ rows: frozen.rows, cols: n })));
+        const upToRow = bottom + 1;
+        const upToCol = right + 1;
+        return [
+          {
+            id: "show",
+            label: "Show",
+            items: [
+              { id: "show-formula-bar", label: "Formula bar", checked: shown.formulaBar !== false, onSelect: () => onToggleView?.("formulaBar") },
+              { id: "show-gridlines", label: "Gridlines", checked: shown.gridlines !== false, onSelect: () => onToggleView?.("gridlines") },
+            ],
+          },
+          {
+            id: "freeze",
+            label: "Freeze",
+            disabled: !canEdit,
+            items: [
+              { id: "freeze-rows-0", label: "No rows", checked: frozen.rows === 0, onSelect: () => freezeRows(0) },
+              { id: "freeze-rows-1", label: "1 row", checked: frozen.rows === 1, onSelect: () => freezeRows(1) },
+              { id: "freeze-rows-2", label: "2 rows", checked: frozen.rows === 2, onSelect: () => freezeRows(2) },
+              ...(upToRow > 2 ? [{ id: "freeze-rows-sel", label: `Up to row ${upToRow}`, checked: frozen.rows === upToRow, onSelect: () => freezeRows(upToRow) }] : []),
+              sep,
+              { id: "freeze-cols-0", label: "No columns", checked: frozen.cols === 0, onSelect: () => freezeCols(0) },
+              { id: "freeze-cols-1", label: "1 column", checked: frozen.cols === 1, onSelect: () => freezeCols(1) },
+              { id: "freeze-cols-2", label: "2 columns", checked: frozen.cols === 2, onSelect: () => freezeCols(2) },
+              ...(upToCol > 2 ? [{ id: "freeze-cols-sel", label: `Up to column ${colName(right)}`, checked: frozen.cols === upToCol, onSelect: () => freezeCols(upToCol) }] : []),
+            ],
+          },
+        ];
+      }
+      case "Insert":
+        return [
+          {
+            id: "insert-rows",
+            label: "Rows",
+            disabled: !canEdit,
+            items: [
+              { id: "insert-rows-above", label: `Insert ${plural(rows, "row")} above`, onSelect: () => insertRowsAt(top, rows, top + 1, false) },
+              { id: "insert-rows-below", label: `Insert ${plural(rows, "row")} below`, onSelect: () => insertRowsAt(bottom + 1, rows, bottom + 1, false) },
+            ],
+          },
+          {
+            id: "insert-cols",
+            label: "Columns",
+            disabled: !canEdit,
+            items: [
+              { id: "insert-cols-left", label: `Insert ${plural(cols, "column")} left`, onSelect: () => insertColsAt(left, cols, colName(left), false) },
+              { id: "insert-cols-right", label: `Insert ${plural(cols, "column")} right`, onSelect: () => insertColsAt(right + 1, cols, colName(right), false) },
+            ],
+          },
+          tool("add-tab", "Sheet"),
+          sep,
+          tool("chart", "Chart"),
+          { id: "link", label: "Link", disabled: !canEdit, ...keys("⌘K", "Ctrl+K"), onSelect: () => onLink?.() },
+          sep,
+          tool("checkbox", "Checkbox"),
+          tool("dropdown", "Dropdown"),
+        ];
+      case "Format": {
+        const wrapped = chrome.isOn("wrap");
+        return [
+          { id: "format-number", label: "Number", disabled: !canEdit, items: numberFormatItems() },
+          {
+            id: "format-text",
+            label: "Text",
+            disabled: !canEdit,
+            items: [
+              tool("bold", "Bold", { checked: chrome.isOn("bold"), ...keys("⌘B", "Ctrl+B") }),
+              tool("italic", "Italic", { checked: chrome.isOn("italic"), ...keys("⌘I", "Ctrl+I") }),
+              tool("strikethrough", "Strikethrough", { checked: chrome.isOn("strikethrough"), ...keys("⌘⇧X", "Alt+Shift+5") }),
+            ],
+          },
+          { id: "format-align", label: "Alignment", disabled: !canEdit, items: alignItems() },
+          {
+            id: "format-wrap",
+            label: "Wrapping",
+            disabled: !canEdit,
+            items: [
+              { id: "wrap-overflow", label: "Overflow", checked: !wrapped, onSelect: () => wrapped && chrome.run("wrap") },
+              { id: "wrap-wrap", label: "Wrap", checked: wrapped, onSelect: () => !wrapped && chrome.run("wrap") },
+            ],
+          },
+          { id: "format-rotation", label: "Rotation", disabled: !canEdit, items: rotationItems() },
+          { id: "format-font-size", label: "Font size", disabled: !canEdit, items: fontSizeItems() },
+          tool("merge", chrome.isOn("merge") ? "Unmerge cells" : "Merge cells"),
+          sep,
+          tool("conditional-format", "Conditional formatting"),
+          sep,
+          {
+            id: "clear-format",
+            label: "Clear formatting",
+            disabled: !canEdit,
+            ...keys("⌘\\", "Ctrl+\\"),
+            onSelect: () => runArea((g, v, range) => applyClearFormatting(g, v, range, history)),
+          },
+        ];
+      }
+      case "Data": {
+        const c = view && sel ? view.cols.indexOf(sel.anchor.col) : -1;
+        const canSortSheet = Boolean(view) && c !== -1 && view.rows.length - frozen.rows >= 2 && canEdit;
+        const canSortRange = canEdit && rows >= 2;
+        const letter = c === -1 ? "" : colName(c);
+        return [
+          {
+            id: "sort-sheet",
+            label: "Sort sheet",
+            disabled: !canSortSheet,
+            items: [
+              { id: "sort-sheet-asc", label: `Sort sheet by column ${letter}, A to Z`, onSelect: () => sortSheetByCol(tabId, c, "asc") },
+              { id: "sort-sheet-desc", label: `Sort sheet by column ${letter}, Z to A`, onSelect: () => sortSheetByCol(tabId, c, "desc") },
+            ],
+          },
+          {
+            id: "sort-range",
+            label: "Sort range",
+            disabled: !canSortRange,
+            items: [
+              { id: "sort-range-asc", label: "Sort range A to Z", onSelect: () => sortSelectedRange(tabId, "asc") },
+              { id: "sort-range-desc", label: "Sort range Z to A", onSelect: () => sortSelectedRange(tabId, "desc") },
+            ],
+          },
+          sep,
+          tool("filter", chrome.isOn("filter") ? "Remove filter" : "Create a filter"),
+        ];
+      }
+      case "Help":
+        return [{ id: "shortcuts", label: "Keyboard shortcuts", ...keys("⌘/", "Ctrl+/"), onSelect: () => onShortcuts?.() }];
+      default:
+        return [];
+    }
+  }
+
   function runToolbarCommand(id) {
     const sel = getSel();
     const seen = new Set();
@@ -2054,6 +2254,7 @@ export function createCommandActions({
     startTabRename,
     handleRenameTab,
     runToolbarCommand,
+    topMenuItems,
     handleInsertAxisShortcut,
     handleDeleteAxisShortcut,
     handleContextMenuShortcut,

@@ -260,7 +260,7 @@ test("buttons for commands that cannot act or land in later milestones are drawn
     expect(btn).not.toBeNull();
     expect(btn.getAttribute("aria-disabled")).toBe("true");
   }
-  for (const id of ["number-format", "currency", "bold", "borders", "find", "import", "filter", "checkbox", "chart", "sort"]) {
+  for (const id of ["number-format", "currency", "bold", "borders", "find", "filter", "checkbox", "chart", "sort"]) {
     const btn = inst.chrome.topShadow.querySelector(`[data-command="${id}"]`);
     expect(btn).not.toBeNull();
     expect(btn.getAttribute("aria-disabled")).toBeNull();
@@ -1978,10 +1978,11 @@ test("toolbar tracks active-cell pressed states, format label and Merge/Unmerge 
 
   press(textarea, "ArrowRight", { shiftKey: true });
   expect(cmd("merge").getAttribute("aria-disabled")).toBeNull();
-  expect(cmd("merge").textContent).toBe("Merge");
+  expect(cmd("merge").getAttribute("aria-label")).toBe("Merge cells");
+  expect(cmd("merge").getAttribute("aria-pressed")).toBe("false");
   cmd("merge").click();
-  expect(cmd("merge").textContent).toBe("Unmerge");
   expect(cmd("merge").getAttribute("aria-label")).toBe("Unmerge cells");
+  expect(cmd("merge").getAttribute("aria-pressed")).toBe("true");
 
   typeInto(textarea, "editing");
   expect(inst.editor.editing).toBe(true);
@@ -2430,7 +2431,7 @@ test("c8b slice: drag fill B2:B3 to B6, double-click fill C2 formulas, find '4',
   expect(inst.chrome.statusText.textContent).toBe("Sum 15 · Average 3 · Count 5");
 
   // Import a CSV into a new tab through the preview dialog.
-  inst.chrome.topShadow.querySelector('[data-command="import"]').click();
+  inst.chrome.topShadow.querySelector('[data-top-menu="File"]').click();
   await turn();
   inst.chrome.topShadow.querySelector('[data-menu-item="import-delimited"]').click();
   const fileInput = inst.chrome.topShadow.querySelector("[data-csv-file-input]");
@@ -2475,7 +2476,7 @@ test("c8b slice: drag fill B2:B3 to B6, double-click fill C2 formulas, find '4',
       scheduled.push({ fn, ms });
       return 0;
     });
-    inst.chrome.topShadow.querySelector('[data-command="import"]').click();
+    inst.chrome.topShadow.querySelector('[data-top-menu="File"]').click();
     inst.chrome.topShadow.querySelector('[data-menu-item="export-csv"]').click();
     timerSpy.mockRestore();
     expect(downloadName).toBe("Inventory.csv");
@@ -2901,9 +2902,9 @@ test("a lazy formatting shortcut that lands after the selection moved drops the 
 });
 
 // Bug: two Import clicks before the CSV module arrived opened the menu and immediately closed it again.
-test("clicking Import twice before the CSV module arrives leaves the menu open once", async () => {
+test("clicking File twice before the CSV module arrives leaves the menu open once", async () => {
   const { ui, inst } = await start();
-  const importBtn = inst.chrome.topShadow.querySelector('[data-command="import"]');
+  const importBtn = inst.chrome.topShadow.querySelector('[data-top-menu="File"]');
 
   importBtn.click();
   importBtn.click();
@@ -3783,7 +3784,8 @@ test("a phone-width sheet shows Undo, Bold, $%, Filter, Row + and More in one ro
 
   inst.chrome.setLayout("wide");
   expect(toolbar().querySelector('[data-command="number-format"]').textContent).toBe("Automatic");
-  expect(toolbar().querySelector('[data-command="more"]').hidden).toBe(false);
+  // A wide toolbar folds tools into More only when they overflow, and jsdom has no layout, so none do.
+  expect(toolbar().querySelector('[data-command="more"]').hidden).toBe(true);
   expect(toolbar().querySelector('[data-command="insert-row"]').hidden).toBe(true);
 
   ui.dispose();
@@ -3808,10 +3810,56 @@ test("a phone-width sheet's status shows only the sum, with the full text as its
   ui.dispose();
 });
 
+// Bug: a person who knows Google Sheets looks for Bold under Format and for gridlines under View, and found neither.
+test("the menu bar's Format, Text, Bold bolds the selection, and View, Show, Gridlines hides gridlines in this browser only", async () => {
+  window.localStorage.clear();
+  let { Sap, ui, inst, root, getAdopted } = await start();
+  const item = () => (id) => inst.chrome.topShadow.querySelector(`[data-menu-item="${id}"]`);
+  const openTop = async (name) => {
+    inst.chrome.topShadow.querySelector(`[data-top-menu="${name}"]`).click();
+    await turn();
+    await turn();
+  };
+  const gridlinesOff = () => getAdopted().some((sheet) => sheet.text.includes("border-right-color: transparent"));
+
+  await openTop("Format");
+  item()("format-text").click();
+  await turn();
+  item()("bold").click();
+  await turn();
+  await turn();
+  expect(Sap.grid(tableOf("s1")).cell("A1").style).toContain("font-weight:bold");
+  expect(inst.chrome.topShadow.querySelector('[data-command="bold"]').getAttribute("aria-pressed")).toBe("true");
+
+  const saved = root.outerHTML;
+  await openTop("View");
+  item()("show").click();
+  await turn();
+  expect(item()("show-gridlines").getAttribute("aria-checked")).toBe("true");
+  item()("show-gridlines").click();
+  await turn();
+  expect(gridlinesOff()).toBe(true);
+  expect(root.outerHTML).toBe(saved);
+
+  // The choice is this browser's, so it holds after the page opens again.
+  ui.dispose();
+  ({ ui, inst, getAdopted } = await start());
+  expect(gridlinesOff()).toBe(true);
+  await openTop("View");
+  item()("show").click();
+  await turn();
+  item()("show-gridlines").click();
+  await turn();
+  expect(gridlinesOff()).toBe(false);
+
+  window.localStorage.clear();
+  ui.dispose();
+});
+
 // Bug: the phone and compact layouts hid tools with no way to reach them.
-test("tools that do not fit are reachable from More", async () => {
+test("tools that do not fit are reachable from More, and a phone's More opens the menus", async () => {
   const { ui, inst } = await start();
-  inst.chrome.setLayout("compact");
+  inst.chrome.setLayout("phone");
 
   const moreBtn = inst.chrome.topShadow.querySelector('[data-command="more"]');
   expect(moreBtn.hidden).toBe(false);
@@ -3820,18 +3868,26 @@ test("tools that do not fit are reachable from More", async () => {
   await turn();
 
   const ids = [...inst.chrome.topShadow.querySelectorAll("[data-menu-item]")].map((el) => el.getAttribute("data-menu-item"));
-  expect(ids).toEqual(["filter", "sort", "checkbox", "dropdown", "conditional-format", "chart", "find"]);
+  expect(ids).toEqual(expect.arrayContaining(["redo", "italic", "sort", "checkbox", "chart", "find", "menu-file", "menu-format", "menu-help"]));
+  expect(ids).not.toContain("bold");
   expect(inst.chrome.getButton("find")).toBe(moreBtn);
   expect(inst.chrome.getButton("bold")).toBe(inst.chrome.topShadow.querySelector('[data-command="bold"]'));
 
+  // A menu's name in More opens that menu.
+  inst.chrome.topShadow.querySelector('[data-menu-item="menu-insert"]').click();
+  await turn();
+  await turn();
+  expect(inst.chrome.topShadow.querySelector('[data-menu-item="insert-rows"]')).not.toBeNull();
+
   // The screen turning (a layout switch) closes the menu rather than leaving it at its old place.
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("wide");
   await turn();
   expect(inst.chrome.topShadow.querySelectorAll('[role="menu"]').length).toBe(0);
-  // Out of compact, the data group (Filter, Row +) is still in the toolbar.
   expect(inst.chrome.topShadow.querySelector('[data-toolbar-group="data"]').hidden).toBe(false);
+  expect(inst.chrome.getButton("find")).toBe(inst.chrome.topShadow.querySelector('[data-command="find"]'));
 
   // While editing nothing in More can run, so More is disabled instead of stealing the focus.
+  inst.chrome.setLayout("phone");
   press(inst.editor.textarea, "Enter");
   expect(inst.editor.editing).toBe(true);
   expect(moreBtn.getAttribute("aria-disabled")).toBe("true");
@@ -4852,7 +4908,7 @@ test("the dropdown panel writes items and open over the selection and removes an
   press(textarea, "ArrowDown", { shiftKey: true });
   expect(inst.chrome.nameBox.textContent).toBe("B2:B3");
 
-  inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+  inst.chrome.topShadow.querySelector('[data-top-menu="Insert"]').click();
   await turn();
   await turn();
   inst.chrome.topShadow.querySelector('[data-menu-item="dropdown"]').click();
@@ -4899,7 +4955,7 @@ test("the dropdown panel writes items and open over the selection and removes an
     .querySelector('[data-col="2"]')
     .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
   window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+  inst.chrome.topShadow.querySelector('[data-top-menu="Insert"]').click();
   await turn();
   inst.chrome.topShadow.querySelector('[data-menu-item="dropdown"]').click();
   await turn();
@@ -4918,7 +4974,7 @@ test("the conditional formatting panel adds a when rule with the chosen test, va
   press(textarea, "ArrowDown", { shiftKey: true });
   expect(inst.chrome.nameBox.textContent).toBe("A1:B2");
 
-  inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+  inst.chrome.topShadow.querySelector('[data-top-menu="Format"]').click();
   await turn();
   await turn();
   inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]').click();
@@ -4964,7 +5020,7 @@ test("the conditional formatting panel adds a when rule with the chosen test, va
 test("the conditional formatting panel's Custom formula is saves a formula rule and refuses one that does not parse", async () => {
   const { Sap, ui, inst } = await start();
   const grid = Sap.grid(tableOf("s1"));
-  inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+  inst.chrome.topShadow.querySelector('[data-top-menu="Format"]').click();
   await turn();
   await turn();
   inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]').click();
@@ -4996,7 +5052,7 @@ test("the conditional formatting panel's Custom formula is saves a formula rule 
 test("a conditional formatting panel notice goes when the person cancels or closes the panel, and another notice stays", async () => {
   const { ui, inst } = await start();
   const open = async () => {
-    inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+    inst.chrome.topShadow.querySelector('[data-top-menu="Format"]').click();
     await turn();
     await turn();
     inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]').click();
@@ -5202,7 +5258,7 @@ test("the Conditional formatting panel lists a formula rule, Edit shows its form
   grid.setRules({ set: [rule] });
 
   const openList = async () => {
-    inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+    inst.chrome.topShadow.querySelector('[data-top-menu="Format"]').click();
     await turn();
     inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]').click();
     await turn();
@@ -5291,7 +5347,7 @@ test("the Dropdown panel refuses an empty item list with a plain message", async
   const { Sap, ui, inst } = await start();
   const grid = Sap.grid(tableOf("s1"));
 
-  inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+  inst.chrome.topShadow.querySelector('[data-top-menu="Insert"]').click();
   await turn();
   inst.chrome.topShadow.querySelector('[data-menu-item="dropdown"]').click();
   await turn();
@@ -5313,7 +5369,7 @@ test("the Conditional formatting panel refuses a test with no value with a plain
   const { Sap, book, ui, inst } = await start();
   const grid = Sap.grid(tableOf("s1"));
 
-  inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+  inst.chrome.topShadow.querySelector('[data-top-menu="Format"]').click();
   await turn();
   inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]').click();
   await turn();
@@ -5374,7 +5430,7 @@ test("the conditional formatting badge carries no url from a rule's style", asyn
   const grid = Sap.grid(tableOf("s1"));
   expect(grid.rules()).toHaveLength(1);
 
-  inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+  inst.chrome.topShadow.querySelector('[data-top-menu="Format"]').click();
   await turn();
   inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]').click();
   await turn();
@@ -5469,9 +5525,8 @@ test("Insert chart over A1:B4 writes one chart rule at D1:I15 with type column, 
     .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, shiftKey: true }));
   window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
 
-  inst.chrome.topShadow.querySelector('[data-command="more"]').click();
+  inst.chrome.topShadow.querySelector('[data-command="chart"]').click();
   await turn();
-  inst.chrome.topShadow.querySelector('[data-menu-item="chart"]').click();
   await turn();
   await turn();
 

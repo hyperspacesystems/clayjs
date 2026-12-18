@@ -8,83 +8,102 @@ import {
   protectIcon,
   setShown,
 } from "../ui/bevel-controls.js";
-import { FONT_MONO, FONT_SANS, RULES, TOKENS } from "../ui/bevel.js";
+import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { set } from "../lib/hostile-css.js";
 import { resolveTheme } from "../ui/theme.js";
+import { themed } from "../ui/theme-parts.js";
 import { mountEditorUI } from "../ui/editor-ui.js";
 
 const LONG_PRESS_MS = 420;
 const TAB_DRAG_SLOP = 6;
 
 const svgFill = (d) => `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
-const svgStroke = (d, w = 1.75) =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="${d}"/></svg>`;
+// The toolbar's icons: one 24 px line set, drawn at 18 px.
+const line = (body) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+// A color tool's bar under its glyph shows the active cell's color.
+const BAR = '<rect data-bar="" x="4" y="19" width="16" height="2.6" rx=".6" fill="currentColor" stroke="none"/>';
+// Phosphor's paint bucket, in a box that leaves room for the color bar.
+const BUCKET = "M234.53,139.07a8,8,0,0,0,3.13-13.24L122.17,10.34a8,8,0,0,0-11.31,0L70.25,51,45.65,26.34A8,8,0,0,0,34.34,37.66l24.6,24.6L15,106.17a24,24,0,0,0,0,33.94L99.89,225a24,24,0,0,0,33.94,0l78.49-78.49Zm-32.19-5.24-79.83,79.83a8,8,0,0,1-11.31,0L26.34,128.8a8,8,0,0,1,0-11.31L70.25,73.57l29.12,29.12a28,28,0,1,0,11.31-11.32L81.57,62.26l35-34.95L217.19,128l-11.72,3.9A8.09,8.09,0,0,0,202.34,133.83Zm-86.83-26.31,0,0a13.26,13.26,0,1,1-.05.06S115.51,107.53,115.51,107.52Zm123.15,56a8,8,0,0,0-13.32,0C223.57,166.23,208,190.09,208,208a24,24,0,0,0,48,0C256,190.09,240.43,166.23,238.66,163.56ZM232,216a8,8,0,0,1-8-8c0-6.8,4-16.32,8-24.08,4,7.76,8,17.34,8,24.08A8,8,0,0,1,232,216Z";
 
 const ICONS = {
-  undo: svgFill("M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39l-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z"),
-  redo: svgFill("M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z"),
-  bold: svgFill("M178.48,115.7A44,44,0,0,0,148,40H80a8,8,0,0,0-8,8V200a8,8,0,0,0,8,8h80a48,48,0,0,0,18.48-92.3ZM88,56h60a28,28,0,0,1,0,56H88Zm72,136H88V128h72a32,32,0,0,1,0,64Z"),
-  italic: svgFill("M200,56a8,8,0,0,1-8,8H157.77L115.1,192H144a8,8,0,0,1,0,16H64a8,8,0,0,1,0-16H98.23L140.9,64H112a8,8,0,0,1,0-16h80A8,8,0,0,1,200,56Z"),
-  strike: svgFill("M224,128a8,8,0,0,1-8,8H175.93c9.19,7.11,16.07,17.2,16.07,32,0,13.34-7,25.7-19.75,34.79C160.33,211.31,144.61,216,128,216s-32.33-4.69-44.25-13.21C71,193.7,64,181.34,64,168a8,8,0,0,1,16,0c0,17.35,22,32,48,32s48-14.65,48-32c0-14.85-10.54-23.58-38.77-32H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"),
-  fill: svgStroke("M10 12l8-8a2 2 0 0 1 3 3l-8 8ZM10 12c-3-1-5 1-5 4 0 2-2 4-2 4s5 1 8-1c2-1 3-3 2-4"),
-  grid: svgStroke("M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z"),
-  wrap: svgStroke("M19 3v12H5m5-5-5 5 5 5"),
-  paint: svgStroke("M5 4h12v5H5ZM17 6.5h3V12h-8v3M11 15h2v6h-2Z"),
-  filter: svgStroke("M3 5h18l-7 8v6l-4 2v-8Z"),
-  sort: svgStroke("M4 6h16M7 12h10M10 18h4"),
-  checkCircle: svgStroke("M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12l3 3 5-6"),
-  chart: svgStroke("M4 3v18M4 5h11v4.5H4M4 9.5h16V14H4M4 14h8v4.5H4"),
-  search: svgStroke("M20 20l-4.5-4.5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"),
+  undo: line('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
+  redo: line('<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>'),
+  paint: line('<rect x="4" y="4" width="13" height="5" rx="1"/><path d="M17 6.5h2a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-7a1 1 0 0 0-1 1v1.5"/><rect x="9.5" y="14" width="3" height="6" rx="1"/>'),
+  currency: line('<path d="M12 3.5v17"/><path d="M15.8 7.5c-.5-1.3-1.9-2-3.8-2-2.2 0-3.7 1.1-3.7 2.6 0 3.3 7.7 2.1 7.7 5.6 0 1.6-1.6 2.8-4 2.8-2 0-3.5-.8-4-2.2"/>'),
+  percent: line('<path d="M18 6 6 18"/><circle cx="7.5" cy="7.5" r="2"/><circle cx="16.5" cy="16.5" r="2"/>'),
+  decLess: line('<circle cx="4.5" cy="13.5" r="1.1" fill="currentColor" stroke="none"/><rect x="8" y="4" width="7.5" height="11" rx="3.75"/><path d="M19.5 19.5H9m0 0 2.5-2.5M9 19.5l2.5 2.5"/>'),
+  decMore: line('<circle cx="2.8" cy="13.5" r="1.1" fill="currentColor" stroke="none"/><rect x="5.5" y="4" width="6.5" height="11" rx="3.25"/><rect x="14" y="4" width="6.5" height="11" rx="3.25"/><path d="M8 19.5h11.5m0 0L17 17m2.5 2.5L17 22"/>'),
+  bold: line('<path d="M7 5h5.8a3.5 3.5 0 0 1 0 7H7V5Zm0 7h6.8a3.5 3.5 0 0 1 0 7H7v-7Z"/>'),
+  italic: line('<path d="M10 5h6M8 19h6M13.5 5l-3 14"/>'),
+  strike: line('<path d="M4 12h16"/><path d="M15.6 7.5c-.6-1.4-2-2.2-3.7-2.2-2.2 0-3.7 1.1-3.7 2.6 0 1.4 1.1 2.1 3.3 2.6M8 16.3c.6 1.5 2.1 2.4 4.1 2.4 2.4 0 4-1.2 4-2.9 0-1-.5-1.8-1.6-2.3"/>'),
+  textColor: line('<path d="M7.5 15.5 12 4.8l4.5 10.7M9.1 12h5.8"/>' + BAR),
+  fillColor: line(`<svg x="3" y="0" width="17" height="17" viewBox="0 0 256 256"><path d="${BUCKET}" fill="currentColor" stroke="none"/></svg>${BAR}`),
+  borders: line('<rect x="4.5" y="4.5" width="15" height="15"/><path d="M12 4.5v15M4.5 12h15"/>'),
+  merge: line('<rect x="3.5" y="5" width="17" height="14" rx="1.2"/><path d="M6.8 12h3.7m0 0-1.9-1.9M10.5 12l-1.9 1.9M17.2 12h-3.7m0 0 1.9-1.9M13.5 12l1.9 1.9"/>'),
+  alignLeft: line('<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>'),
+  alignCenter: line('<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>'),
+  alignRight: line('<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>'),
+  wrap: line('<path d="M4 6.5h16M4 12h11.5a3 3 0 0 1 0 6H12m0 0 2-2m-2 2 2 2M4 17.5h4.5"/>'),
+  rotate: line('<path d="M6 18 18 6m0 0h-4.5M18 6v4.5M6.5 12.5l1-5.5 4.5 3.3"/>'),
+  filter: line('<path d="M4 5.5h16l-6.2 7v5l-3.6 1.8v-6.8L4 5.5Z"/>'),
+  sort: line('<path d="M7 5v14m0 0-3-3m3 3 3-3M13.5 6.5h6.5M13.5 11h4.5M13.5 15.5h2.8"/>'),
+  checkbox: line('<rect x="4.5" y="4.5" width="15" height="15" rx="2"/><path d="m8.5 12.2 2.4 2.4 4.8-5"/>'),
+  chart: line('<path d="M4 19.5h16M7.5 19.5V12M12 19.5V6M16.5 19.5v-5.5"/>'),
+  search: line('<circle cx="10.5" cy="10.5" r="5.5"/><path d="m14.6 14.6 4.9 4.9"/>'),
+  addRow: line('<rect x="3.5" y="12.5" width="17" height="6.5" rx="1"/><path d="M12 4.5v5.5M9.2 7.2h5.6"/>'),
+  more: line('<circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/>'),
   close: svgFill("M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"),
-  check: svgStroke("m5 12 4 4L19 6", 2.2),
-  caret: svgStroke("m6 9 6 6 6-6", 2.2),
-  more: svgFill("M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128ZM196,116a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z"),
+  check: line('<path d="m5 12.5 4.2 4.2L19 7"/>'),
+  caret: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 3.6 5 6.4l2.8-2.8"/></svg>',
 };
+const ALIGN_ICONS = { left: "alignLeft", center: "alignCenter", right: "alignRight" };
 
-// [id, label, icon, text, caret, extraFlags]
+// [id, label, kind, icon]: "icon" is a tool, "menu" an icon that opens a menu, "value" a menu
+// that shows the active cell's value.
 const GROUPS = [
-  ["history", false, [
-    ["undo", "Undo", "undo"],
-    ["redo", "Redo", "redo"],
-    ["paint-format", "Paint format", "paint"],
+  ["history", [
+    ["undo", "Undo", "icon", "undo"],
+    ["redo", "Redo", "icon", "redo"],
+    ["paint-format", "Paint format", "icon", "paint"],
   ]],
-  ["number", false, [
-    ["number-format", "Number format", null, "Automatic", true, ["min-width:88px", "justify-content:space-between"]],
-    ["currency", "Format as currency", null, "$", false, ["width:26px", "padding:0"], true],
-    ["percent", "Format as percent", null, "%", false, ["width:26px", "padding:0"], true],
-    ["decimals-less", "Fewer decimal places", null, ".0", false, ["padding:0 8px", "font-size:11px"], true],
-    ["decimals-more", "More decimal places", null, ".00", false, ["padding:0 8px", "font-size:11px"], true],
+  ["number", [
+    ["number-format", "Number format", "value"],
+    ["currency", "Format as currency", "icon", "currency"],
+    ["percent", "Format as percent", "icon", "percent"],
+    ["decimals-less", "Fewer decimal places", "icon", "decLess"],
+    ["decimals-more", "More decimal places", "icon", "decMore"],
   ]],
-  ["font", false, [
-    ["font-family", "Font", null, "Default", true, ["justify-content:space-between"]],
-    ["font-size", "Font size", null, "10", true, ["justify-content:space-between"], true],
+  ["font", [
+    ["font-family", "Font", "value"],
+    ["font-size", "Font size", "value"],
   ]],
-  ["text", false, [
-    ["bold", "Bold", "bold"],
-    ["italic", "Italic", "italic"],
-    ["strikethrough", "Strikethrough", "strike"],
-    ["text-color", "Text color", null, "A", false, ["width:26px", "padding:0", "font-weight:700"]],
-    ["fill-color", "Fill color", "fill"],
-    ["borders", "Borders", "grid", null, true],
-    ["merge", "Merge cells", null, "Merge"],
-    ["align", "Align", null, "Align", true],
-    ["wrap", "Text wrapping", "wrap", "Wrap"],
-    ["rotate", "Text rotation", null, "Rotate", true],
+  ["text", [
+    ["bold", "Bold", "icon", "bold"],
+    ["italic", "Italic", "icon", "italic"],
+    ["strikethrough", "Strikethrough", "icon", "strike"],
+    ["text-color", "Text color", "menu", "textColor"],
+    ["fill-color", "Fill color", "menu", "fillColor"],
   ]],
-  ["data", false, [
-    ["filter", "Filter", "filter", "Filter"],
-    ["sort", "Sort", "sort", "Sort", true],
-    ["checkbox", "Insert checkbox", "checkCircle", "Check"],
-    ["dropdown", "Dropdown…"],
-    ["conditional-format", "Conditional formatting…"],
-    ["chart", "Insert chart", "chart", "Chart"],
-    ["find", "Find and replace", "search", "Find"],
-    ["insert-row", "Insert row", null, "Row +"],
+  ["cell", [
+    ["borders", "Borders", "menu", "borders"],
+    ["merge", "Merge cells", "icon", "merge"],
+    ["align", "Align", "menu", "alignLeft"],
+    ["wrap", "Text wrapping", "icon", "wrap"],
+    ["rotate", "Text rotation", "menu", "rotate"],
   ]],
-  ["trailing", true, [
-    ["import", "Import or export", null, "Import / Export", true],
+  ["data", [
+    ["filter", "Filter", "icon", "filter"],
+    ["sort", "Sort", "menu", "sort"],
+    ["checkbox", "Insert checkbox", "icon", "checkbox"],
+    ["chart", "Insert chart", "icon", "chart"],
+    ["find", "Find and replace", "icon", "search"],
+    ["insert-row", "Insert row", "icon", "addRow"],
   ]],
 ];
+
+// The menu bar, as Google Sheets names it.
+export const TOP_MENUS = ["File", "Edit", "View", "Insert", "Format", "Data", "Help"];
 
 export const PHONE_MAX = 760;
 export const COMPACT_MAX = 960;
@@ -97,14 +116,16 @@ export function layoutFor(width) {
 
 const PHONE_ORDER = ["undo", "bold", "number-format", "filter", "insert-row"];
 const PHONE_ONLY = new Set(["insert-row"]);
-const MORE_ONLY = new Set(["dropdown", "conditional-format"]);
-const ALWAYS_IN_MORE = new Set(["chart"]);
-const COMPACT_MORE_GROUPS = new Set(["data"]);
+// When the bar is too narrow, tools move into More in this order: the least used first.
+const FOLD_ORDER = [
+  "find", "chart", "checkbox", "sort", "filter", "rotate", "wrap", "merge", "decimals-more", "decimals-less",
+  "strikethrough", "paint-format", "borders", "align", "percent", "currency", "fill-color", "text-color",
+  "font-family", "font-size", "italic", "redo",
+];
 const PHONE_LABELS = { "number-format": "$%" };
 // A label that changes with the active cell keeps its button from jumping as the cell changes.
-const MIN_WIDTHS = { "number-format": "88px", "font-family": "96px", "font-size": "44px" };
+const MIN_WIDTHS = { "number-format": "84px", "font-family": "84px", "font-size": "40px" };
 const QUICK_KEYS = ["=", "(", ")", ":", "+", "$"];
-const PHONE_ICON_ONLY = new Set(["filter"]);
 
 // Bevel controls rebuild their inline style on each state change; pinned declarations survive it.
 function pinStyle(el, props) {
@@ -120,50 +141,43 @@ function appendSvg(parent, markup, size) {
     protectIcon(svg, size);
     parent.append(svg);
   }
+  return svg;
 }
 
-function makeToolButton([id, label, icon, text, caret, extra, mono], theme, onCommand) {
-  const iconOnly = Boolean(icon && !text && !caret);
-  const baseExtra = iconOnly
-    ? ["width:26px", "height:26px", "padding:0", "display:inline-grid", "place-items:center"]
-    : [
-        "height:26px",
-        "padding:0 8px",
-        "gap:4px",
-        "font-size:12px",
-        ...(mono ? [`font-family:${FONT_MONO}`, "font-variant-numeric:tabular-nums"] : []),
-        ...(extra ?? []),
-      ];
-  const stateExtra = [...baseExtra];
-  const btn = bevelButton(text ?? "", {
+function makeToolButton([id, label, kind, icon], theme, onCommand) {
+  const value = kind === "value";
+  const btn = bevelButton("", {
     small: true,
+    variant: "tool",
     onClick: (event) => onCommand(id, event),
     theme,
     parts: ["sheet.tool"],
-    extra: stateExtra,
-    labelExtra: iconOnly
-      ? ["display:inline-grid", "width:12px", "height:12px"]
-      : ["display:inline-flex", "align-items:center", "gap:4px"],
+    extra: value
+      ? ["height:30px", "padding:0 6px 0 8px", "gap:4px", `font:400 12.5px/1 ${FONT_SANS}`, "white-space:nowrap", "justify-content:space-between", "flex:none"]
+      : kind === "menu"
+        ? ["height:30px", "padding:0 3px 0 5px", "gap:1px", "flex:none"]
+        : ["width:30px", "height:30px", "padding:0", "display:inline-grid", "place-items:center", "flex:none"],
+    labelExtra: ["display:inline-flex", "align-items:center", "gap:inherit", "pointer-events:none"],
   });
   const span = btn.firstChild;
   span.textContent = "";
   let textEl = null;
-  if (iconOnly) {
-    span.innerHTML = ICONS[icon];
-    protectIcon(span.firstElementChild, 12);
+  let iconEl = null;
+  if (value) {
+    textEl = bevelText("span", ["font:inherit", "color:inherit", "max-width:112px", "overflow:hidden", "text-overflow:ellipsis"], "", { theme, role: null });
+    span.append(textEl);
   } else {
-    if (icon) appendSvg(span, ICONS[icon], 14);
-    if (text) {
-      textEl = bevelText("span", ["font:inherit", "color:inherit"], text, { theme, role: null });
-      span.append(textEl);
-    }
-    if (caret) appendSvg(span, ICONS.caret, 11);
+    iconEl = appendSvg(span, ICONS[icon], 18);
+  }
+  if (kind !== "icon") {
+    appendSvg(span, ICONS.caret, 10);
+    btn.setAttribute("aria-haspopup", "menu");
   }
   btn.setAttribute("aria-label", label);
   btn.title = label;
   btn.setAttribute("data-command", id);
   btn.addEventListener("mousedown", (e) => e.preventDefault());
-  return { btn, textEl, baseExtra, stateExtra, pressed: false };
+  return { btn, span, textEl, iconEl, icon, display: kind === "icon" ? "inline-grid" : "inline-flex", pressed: false };
 }
 
 export function createChrome({
@@ -182,6 +196,7 @@ export function createChrome({
   onMoreMenu,
   onQuickKey,
   onLayoutChange,
+  onTopMenu,
 } = {}) {
   const doc = scrollBox.ownerDocument ?? document;
   const win = doc.defaultView ?? window;
@@ -209,79 +224,84 @@ export function createChrome({
     `color:${TOKENS.ink}`,
   ], { theme });
 
+  // The page's own colors when it gives a theme, else Bevel's.
+  const tone = (name, fallback) => (themed(theme) && theme.tokens[name]) || fallback;
+
   const toolbar = bevelBox("div", [
     "display:flex",
     "align-items:center",
-    "flex-wrap:wrap",
-    "gap:4px",
-    "min-height:36px",
-    "padding:4px 10px",
-    `background:${TOKENS.ground}`,
-    `border-bottom:1px solid ${TOKENS["line-2"]}`,
-  ], { theme, role: "well" });
+    "flex-wrap:nowrap",
+    "gap:2px",
+    "min-height:40px",
+    "padding:0 8px",
+    "overflow:hidden",
+    `background:${tone("background", TOKENS.ground)}`,
+    `border-bottom:1px solid ${tone("border", TOKENS["line-2"])}`,
+  ], { theme });
   toolbar.setAttribute("role", "toolbar");
   toolbar.setAttribute("aria-label", "Formatting and sheet tools");
 
   const groupEls = new Map();
   const toolGroup = new Map();
   const lastText = new Map();
-  GROUPS.forEach(([name, trailing, items], gIdx) => {
+  const runTool = (cmdId, event) => (event?.detail === 2 && doubles.has(cmdId) ? doubles.get(cmdId)() : registry.get(cmdId)?.());
+  GROUPS.forEach(([name, items], gIdx) => {
     let sep = null;
-    if (gIdx > 0 && !trailing) {
+    if (gIdx > 0) {
       sep = bevelBox("span", [
         "display:inline-block",
         "width:1px",
         "height:18px",
-        "margin:0 4px",
+        "margin:0 5px",
         "flex:none",
-        `background:${TOKENS["line-2"]}`,
+        `background:${tone("border", TOKENS["line-2"])}`,
       ], { theme });
       sep.setAttribute("aria-hidden", "true");
       toolbar.append(sep);
     }
-    const groupEl = bevelBox("div", [
-      "display:inline-flex",
-      "align-items:center",
-      "gap:3px",
-      ...(trailing ? ["margin-inline-start:auto"] : []),
-    ], { theme });
+    const groupEl = bevelBox("div", ["display:inline-flex", "align-items:center", "gap:2px", "flex:none"], { theme });
     groupEl.setAttribute("data-toolbar-group", name);
     for (const spec of items) {
       const id = spec[0];
-      const meta = makeToolButton(spec, theme, (cmdId, event) => (event?.detail === 2 && doubles.has(cmdId) ? doubles.get(cmdId)() : registry.get(cmdId)?.()));
+      const meta = makeToolButton(spec, theme, runTool);
       meta.btn.setDisabled(!registry.has(id));
       buttons.set(id, meta.btn);
       buttonMeta.set(id, meta);
       toolGroup.set(id, name);
-      if (spec[3] != null) lastText.set(id, spec[3]);
       groupEl.append(meta.btn);
     }
     groupEls.set(name, { groupEl, sep });
     toolbar.append(groupEl);
   });
+  lastText.set("number-format", "Automatic");
+  lastText.set("font-family", "Default");
+  lastText.set("font-size", "10");
 
   let layout = null;
+  // Tools the bar had no room for; More lists them.
+  let folded = new Set();
   const shownIn = (id, at = layout) => {
-    if (MORE_ONLY.has(id)) return false;
     if (PHONE_ONLY.has(id)) return at === "phone";
     if (at === "phone") return PHONE_ORDER.includes(id);
-    if (at === "compact") return !COMPACT_MORE_GROUPS.has(toolGroup.get(id));
-    return true;
+    return !folded.has(id);
   };
-  const inMore = (id) => ALWAYS_IN_MORE.has(id) || (!PHONE_ONLY.has(id) && !shownIn(id));
+  const inMore = (id) => !PHONE_ONLY.has(id) && !shownIn(id);
 
   let extraMoreItems = [];
-  const moreBtn = makeToolButton(["more", "More tools", "more"], theme, () => onMoreMenu?.(moreItems(), moreBtn)).btn;
+  const moreMeta = makeToolButton(["more", "More tools", "icon", "more"], theme, () => onMoreMenu?.(moreItems(), moreBtn));
+  const moreBtn = moreMeta.btn;
   moreBtn.setAttribute("aria-haspopup", "menu");
+  pinStyle(moreBtn, { "margin-inline-start": "auto" });
   toolbar.append(moreBtn);
 
   function paintMore() {
-    moreBtn.setDisabled(extraMoreItems.length === 0 && ![...buttonMeta.keys()].some((id) => inMore(id) && registry.has(id)));
+    const phoneMenus = layout === "phone" && Boolean(onTopMenu) && !editingNow;
+    moreBtn.setDisabled(!phoneMenus && extraMoreItems.length === 0 && ![...buttonMeta.keys()].some((id) => inMore(id) && registry.has(id)));
   }
 
   function moreItems() {
     const items = [];
-    for (const [, , specs] of GROUPS) {
+    for (const [, specs] of GROUPS) {
       const ids = specs.map((spec) => spec[0]).filter(inMore);
       if (ids.length === 0) continue;
       if (items.length) items.push({ type: "separator" });
@@ -298,6 +318,11 @@ export function createChrome({
       if (items.length) items.push({ type: "separator" });
       items.push(...extraMoreItems);
     }
+    // A phone has no room for the menu bar, so More opens each menu.
+    if (layout === "phone" && onTopMenu) {
+      if (items.length) items.push({ type: "separator" });
+      for (const name of TOP_MENUS) items.push({ id: `menu-${name.toLowerCase()}`, label: name, onSelect: () => onTopMenu(name, moreBtn) });
+    }
     return items;
   }
 
@@ -306,15 +331,58 @@ export function createChrome({
     if (layout) paintMore();
   }
 
+  // The menu bar: File to Help. A page places it with [sheet-menubar], beside the document's
+  // name; a page without one gets it as the first row of the sheet's top UI.
+  const menubar = bevelBox("div", [
+    "display:flex",
+    "align-items:center",
+    "gap:1px",
+    "min-width:0",
+    "flex-wrap:nowrap",
+    `color-scheme:${theme.scheme}`,
+    `font:13px/1.4 ${FONT_SANS}`,
+    `color:${tone("text", TOKENS.ink)}`,
+  ], { theme });
+  menubar.setAttribute("role", "menubar");
+  menubar.setAttribute("aria-label", "Sheet menus");
+  menubar.setAttribute("data-sheet-menubar", "");
+  let openTop = null;
+  for (const name of TOP_MENUS) {
+    const btn = bevelButton(name, {
+      small: true,
+      variant: "tool",
+      onClick: () => onTopMenu?.(name, btn),
+      theme,
+      parts: ["sheet.menu"],
+      extra: ["height:26px", "padding:0 7px", `font:400 13px/1 ${FONT_SANS}`, `color:${tone("text", TOKENS.ink)}`, "flex:none"],
+    });
+    btn.setAttribute("role", "menuitem");
+    btn.setAttribute("aria-haspopup", "menu");
+    btn.setAttribute("data-top-menu", name);
+    btn.addEventListener("mousedown", (e) => e.preventDefault());
+    // With one menu open, pointing at another name opens that one, as in any menu bar.
+    btn.addEventListener("pointerenter", () => {
+      if (openTop && openTop !== name) onTopMenu?.(name, btn);
+    });
+    menubar.append(btn);
+  }
+  if (!onTopMenu) setShown(menubar, false, "flex");
+  const menuButton = (name) => [...menubar.children].find((btn) => btn.getAttribute("data-top-menu") === name) ?? null;
+  const menuSlot = doc.querySelector?.("[sheet-menubar]") ?? null;
+  const menubarRow = menuSlot
+    ? null
+    : bevelBox("div", ["display:flex", "align-items:center", "min-height:30px", "padding:0 4px", `background:${tone("background", TOKENS.ground)}`], { theme });
+  menubarRow?.append(menubar);
+
   const formulaBar = bevelBox("div", [
     "display:flex",
     "align-items:center",
-    "gap:6px",
+    "gap:0",
     "height:auto",
     "min-height:30px",
-    "padding:0 8px",
-    `background:${TOKENS.surface}`,
-    `border-bottom:1px solid ${TOKENS["line-2"]}`,
+    "padding:0",
+    `background:${tone("surface", TOKENS.surface)}`,
+    `border-bottom:1px solid ${tone("border", TOKENS["line-2"])}`,
   ], { theme });
 
   const monoTheme = {
@@ -330,13 +398,17 @@ export function createChrome({
     theme: monoTheme,
     rules: [
       "width:88px",
-      "min-width:66px",
-      "height:22px",
-      "block-size:22px",
-      "min-block-size:22px",
-      "padding:0 6px",
+      "min-width:62px",
+      "height:30px",
+      "block-size:30px",
+      "min-block-size:30px",
+      "padding:0 8px",
       "text-align:center",
-      `font:600 12px/20px ${FONT_MONO}`,
+      "background:transparent",
+      "border:0",
+      `border-right:1px solid ${tone("border", TOKENS.line)}`,
+      "border-radius:0",
+      `font:500 12px/28px ${FONT_MONO}`,
       "font-variant-numeric:tabular-nums",
     ],
     parts: ["sheet.nameBox"],
@@ -367,11 +439,13 @@ export function createChrome({
   fxActions.append(cancelBtn, commitBtn);
 
   const fxBadge = bevelText("span", [
-    "display:inline-block",
-    "padding:0 4px",
-    "font:italic 600 13px/1 Georgia,serif",
+    "display:inline-flex",
+    "align-items:center",
+    "justify-content:center",
+    "flex:none",
+    "width:30px",
+    `font:500 12px/1 ${FONT_MONO}`,
     `color:${TOKENS.muted}`,
-    `border-right:1px solid ${TOKENS.line}`,
   ], "fx", { theme, role: "mutedText" });
   fxBadge.setAttribute("aria-hidden", "true");
 
@@ -448,13 +522,17 @@ export function createChrome({
   // window keeps the formula bar and the name box (Go to) where they always are.
   let touchMode = Boolean(win.matchMedia?.("(pointer: coarse)")?.matches);
   const docked = () => layout === "phone" && touchMode;
+  // View ▸ Show ▸ Formula bar. The phone's edit bar still shows while a cell is edited.
+  let formulaWanted = true;
   function paintFormulaBar() {
     const phone = docked();
+    // Enter and Escape commit and cancel on a keyboard; a finger gets the X and check buttons.
+    setShown(fxActions, phone, "inline-flex");
     for (const btn of [cancelBtn, commitBtn]) pinStyle(btn, { "min-width": phone ? "44px" : "0" });
     const dock = phone && editingNow;
     for (const [prop, value] of Object.entries(dock ? DOCK : BAR)) set(formulaBar, prop, value);
     set(formulaBar, "bottom", dock ? `${keyboardInset}px` : "auto");
-    setShown(formulaBar, !phone || editingNow, "flex");
+    setShown(formulaBar, phone ? editingNow : formulaWanted, "flex");
     setShown(quickKeys, dock, "flex");
   }
   const viewport = win.visualViewport ?? null;
@@ -511,6 +589,7 @@ export function createChrome({
   noticeBar.append(noticeText, noticeSecondaryBtn, noticeActionBtn, noticeDismiss);
 
   const findSlot = doc.createElement("div");
+  if (menubarRow) topRoot.append(menubarRow);
   topRoot.append(toolbar, formulaBar, findSlot, noticeBar);
 
   const bottomRoot = bevelBox("div", [
@@ -518,14 +597,14 @@ export function createChrome({
     "align-items:stretch",
     "justify-content:space-between",
     "gap:8px",
-    "min-height:30px",
-    "padding:0 10px",
+    "min-height:32px",
+    "padding:0 8px",
     `color-scheme:${theme.scheme}`,
-    `background:${TOKENS.sunk}`,
-    `border-top:1px solid ${TOKENS["line-2"]}`,
+    `background:${tone("background", TOKENS.ground)}`,
+    `border-top:1px solid ${tone("border", TOKENS["line-2"])}`,
     `font:12px/1.3 ${FONT_SANS}`,
-    `color:${TOKENS.ink}`,
-  ], { theme, role: "well" });
+    `color:${tone("text", TOKENS.ink)}`,
+  ], { theme });
 
   const tabStrip = bevelBox("div", ["display:flex", "align-items:stretch", "gap:2px", "overflow-x:auto", "min-width:0", "flex:1 1 auto"], { theme });
   tabStrip.setAttribute("role", "tablist");
@@ -602,6 +681,9 @@ export function createChrome({
     before: scrollBox.nextSibling,
     attributes: { "sap-ignore": "" },
   });
+  const menubarUI = menuSlot
+    ? mountEditorUI({ name: "sheet-menubar", content: menubar, parent: menuSlot, attributes: { "sap-ignore": "" } })
+    : null;
 
   function showNotice(message, action = null) {
     noticeText.textContent = message;
@@ -639,33 +721,53 @@ export function createChrome({
     commitBtn.setDisabled(!editing);
     editingNow = editing;
     paintFormulaBar();
+    if (layout) paintMore();
   }
 
-  function applyLayout(next, notify = true) {
-    if (next === layout) return;
-    layout = next;
+  function showTools() {
     const phone = layout === "phone";
-    set(toolbar, "flex-wrap", phone ? "nowrap" : "wrap");
-    set(toolbar, "overflow", phone ? "hidden" : "visible");
-    set(toolbar, "justify-content", phone ? "space-between" : "flex-start");
-    for (const [id, meta] of buttonMeta) {
-      setShown(meta.btn, shownIn(id), "inline-flex");
-      const order = phone && PHONE_ORDER.includes(id) ? String(PHONE_ORDER.indexOf(id)) : "0";
-      // A finger needs 44 px across as well as down; six tools fit 320 px with Filter as an icon.
-      const minWidth = phone ? "44px" : (MIN_WIDTHS[id] ?? "0");
-      pinStyle(meta.btn, { order, "min-width": minWidth });
-      if (meta.textEl && PHONE_ICON_ONLY.has(id)) setShown(meta.textEl, !phone, "inline");
-    }
+    for (const [id, meta] of buttonMeta) setShown(meta.btn, shownIn(id), meta.display);
     for (const [name, { groupEl, sep }] of groupEls) {
       const any = [...toolGroup].some(([id, group]) => group === name && shownIn(id));
       setShown(groupEl, phone || any, phone ? "contents" : "inline-flex");
       if (sep) setShown(sep, !phone && any, "inline-block");
     }
-    setShown(moreBtn, [...buttonMeta.keys()].some(inMore), "inline-flex");
-    pinStyle(moreBtn, { order: phone ? "99" : "0", "min-width": phone ? "44px" : "0" });
+    setShown(moreBtn, [...buttonMeta.keys()].some(inMore) || extraMoreItems.length > 0 || (phone && Boolean(onTopMenu)), "inline-grid");
+    paintMore();
+  }
+
+  // Fold tools into More, least used first, until the bar fits on one row.
+  function paintFold() {
+    folded = new Set();
+    showTools();
+    if (layout === "phone") return;
+    for (const id of FOLD_ORDER) {
+      if (toolbar.scrollWidth <= toolbar.clientWidth) break;
+      folded.add(id);
+      showTools();
+    }
+  }
+
+  function applyLayout(next, notify = true) {
+    if (next === layout) {
+      paintFold();
+      return;
+    }
+    layout = next;
+    const phone = layout === "phone";
+    set(toolbar, "justify-content", phone ? "space-between" : "flex-start");
+    set(toolbar, "min-height", phone ? "52px" : "40px");
+    set(toolbar, "padding", phone ? "0 4px" : "0 8px");
+    setShown(menubarRow ?? menubar, !phone && Boolean(onTopMenu), "flex");
+    for (const [id, meta] of buttonMeta) {
+      const order = phone && PHONE_ORDER.includes(id) ? String(PHONE_ORDER.indexOf(id)) : "0";
+      // A finger needs 44 px across as well as down.
+      pinStyle(meta.btn, { order, "min-width": phone ? "44px" : (MIN_WIDTHS[id] ?? "0"), height: phone ? "44px" : "30px" });
+    }
+    pinStyle(moreBtn, { order: phone ? "99" : "0", "min-width": phone ? "44px" : "0", height: phone ? "44px" : "30px", "margin-inline-start": phone ? "0" : "auto" });
     pinStyle(addTabBtn, { width: phone ? "44px" : "28px", "min-width": phone ? "44px" : "28px" });
     pinStyle(hiddenTabsBtn, { "min-width": phone ? "44px" : "0" });
-    paintMore();
+    paintFold();
     for (const id of Object.keys(PHONE_LABELS)) paintButtonText(id);
     paintFormulaBar();
     paintStatus();
@@ -678,6 +780,8 @@ export function createChrome({
   if (resizeWatch) resizeWatch.observe(parent);
   else win.addEventListener("resize", measure);
   applyLayout(layoutFor(parent.clientWidth || win.innerWidth || 0), false);
+  // The bar's width is known once its fonts load; fold again then.
+  doc.fonts?.ready?.then?.(() => layout && paintFold());
 
   let lastCoord = "";
   const isNameBoxActive = () => topUI.shadow?.activeElement === nameBox || doc.activeElement === nameBox;
@@ -740,8 +844,30 @@ export function createChrome({
     if (meta.btn.getAttribute("aria-pressed") === val && meta.pressed === next) return;
     meta.pressed = next;
     meta.btn.setAttribute("aria-pressed", val);
-    meta.stateExtra.splice(0, meta.stateExtra.length, ...meta.baseExtra, ...(next ? RULES.recess : []));
-    meta.btn.pin({});
+    meta.btn.setOn(next);
+  }
+
+  // A color tool's bar shows the active cell's color; an empty one shows the default ink.
+  function setButtonColor(id, color) {
+    const bar = buttonMeta.get(id)?.iconEl?.querySelector?.("[data-bar]");
+    if (!bar) return;
+    const next = color || (id === "fill-color" ? "transparent" : "currentColor");
+    if (bar.getAttribute("data-color") === next) return;
+    bar.setAttribute("data-color", next);
+    set(bar, "fill", next);
+    set(bar, "stroke", next === "transparent" ? "currentColor" : "none");
+    set(bar, "stroke-width", next === "transparent" ? "0.8" : "0");
+  }
+
+  // The align tool shows the active cell's alignment.
+  function setAlignIcon(align) {
+    const meta = buttonMeta.get("align");
+    const icon = ALIGN_ICONS[align] ?? "alignLeft";
+    if (!meta || meta.icon === icon) return;
+    const next = appendSvg(meta.span, ICONS[icon], 18);
+    meta.iconEl?.replaceWith(next);
+    meta.iconEl = next;
+    meta.icon = icon;
   }
 
   function paintButtonText(id) {
@@ -752,8 +878,11 @@ export function createChrome({
   function setButtonText(id, text, ariaLabel) {
     const meta = buttonMeta.get(id);
     if (!meta) return;
+    const changed = lastText.get(id) !== text;
     lastText.set(id, text);
     paintButtonText(id);
+    // A longer label can push the bar past its edge, and a shorter one can make room.
+    if (changed && meta.textEl && layout && layout !== "phone" && (folded.size || toolbar.scrollWidth > toolbar.clientWidth)) paintFold();
     if (ariaLabel && meta.btn.getAttribute("aria-label") !== ariaLabel) {
       meta.btn.setAttribute("aria-label", ariaLabel);
       meta.btn.title = ariaLabel;
@@ -918,18 +1047,43 @@ export function createChrome({
       const selected = tab.id === activeId;
       const btn = bevelButton(tab.name, {
         small: true,
-        variant: selected ? "default" : "quiet",
+        variant: "tool",
         onClick: () => onSelectTab?.(tab.id),
         theme,
         parts: ["sheet.tab"],
         extra: [
           "position:relative",
-          "height:28px",
-          "padding:0 12px",
-          "font-size:12px",
-          ...(selected ? [`background:${TOKENS.surface}`, `color:${TOKENS.ink}`, "font-weight:600"] : []),
+          "height:26px",
+          "padding:0 4px 0 10px",
+          "gap:4px",
+          `font:400 12.5px/1 ${FONT_SANS}`,
+          `color:${tone("mutedText", TOKENS.muted)}`,
+          "white-space:nowrap",
         ],
+        labelExtra: ["display:inline-flex", "align-items:center", "gap:inherit"],
       });
+      // The open tab reads as a raised sheet: the surface, a hairline and bold ink.
+      if (!selected) btn.pin({ color: tone("mutedText", TOKENS.muted) });
+      if (selected) {
+        btn.pin({
+          background: tone("surface", TOKENS.surface),
+          "border-color": tone("border", TOKENS["line-2"]),
+          color: tone("text", TOKENS.ink),
+          "font-weight": "600",
+        });
+      }
+      // The caret opens the tab's menu, as in Google Sheets.
+      const caret = bevelBox("span", ["display:inline-grid", "place-items:center", "width:16px", "height:18px", "border-radius:2px", "cursor:pointer"], { theme });
+      caret.setAttribute("data-tab-caret", "");
+      caret.setAttribute("aria-hidden", "true");
+      appendSvg(caret, ICONS.caret, 10);
+      caret.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!selected) onSelectTab?.(tab.id);
+        onTabMenu?.(tab.id, btn, 0, 0);
+      });
+      btn.firstChild.append(caret);
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", selected ? "true" : "false");
       btn.setAttribute("data-tab-id", tab.id);
@@ -989,7 +1143,22 @@ export function createChrome({
     focusNameBox,
     setButtonPressed,
     setButtonText,
-    getButton: (id) => (buttons.has(id) && inMore(id) ? moreBtn : buttons.get(id)) ?? null,
+    getButton: (id) => (buttons.has(id) && inMore(id) ? moreBtn : buttons.get(id)) ?? (layout !== "phone" && openTop ? menuButton(openTop) : moreBtn),
+    setButtonColor,
+    setAlignIcon,
+    menubar,
+    // The menu bar's open menu, so pointing at another name switches to it.
+    topMenuOpened(name) {
+      openTop = name ?? null;
+      for (const btn of menubar.children) btn.setAttribute?.("aria-expanded", btn.getAttribute("data-top-menu") === openTop ? "true" : "false");
+    },
+    setFormulaBarShown(shown) {
+      formulaWanted = Boolean(shown);
+      paintFormulaBar();
+    },
+    isOn: (id) => Boolean(buttonMeta.get(id)?.pressed),
+    can: (id) => registry.has(id),
+    run: (id) => registry.get(id)?.(),
     mountTabRename,
     startRenameTab: (tabId) => onRenameTabStart?.(tabId),
     commitRename: () => renaming?.commit?.() ?? false,
@@ -1007,6 +1176,7 @@ export function createChrome({
       renaming = null;
       topUI.remove();
       bottomUI.remove();
+      menubarUI?.remove();
     },
   };
 }

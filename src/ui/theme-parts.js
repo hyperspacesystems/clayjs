@@ -39,6 +39,11 @@ function button(t, variant, state) {
     if (state === "hover" && bg && fg) r.push(`background:${mix(bg, fg, 12)}`);
     if (state === "active" && bg) r.push(`border-color:${bg}`, ...(fg ? [`background:${mix(bg, fg, 20)}`] : []));
     if (state === "disabled" && bg) r.push("opacity:.55");
+  } else if (variant === "tool") {
+    if (state === "base") r.push(...decl("color", t.text));
+    if (state === "hover") r.push(...decl("background", neutral(t, 7)));
+    if (state === "active") r.push(...decl("background", neutral(t, 12)), ...decl("border-color", t.border));
+    if (state === "disabled") r.push(...decl("color", t.mutedText));
   } else if (variant === "quiet") {
     if (state === "base") r.push(...decl("color", t.text));
     if (state === "hover") r.push(...decl("background", neutral(t, 7)));

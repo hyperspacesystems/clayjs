@@ -162,6 +162,9 @@ function quickToolbarStyle(cell, codes = null) {
   let ws = "";
   let size = "";
   let family = "";
+  let color = "";
+  let fill = "";
+  let align = "";
   if (css) {
     for (const part of css.split(";")) {
       const colon = part.indexOf(":");
@@ -174,6 +177,9 @@ function quickToolbarStyle(cell, codes = null) {
       else if (k === "white-space") ws = v;
       else if (k === "font-size") size = v;
       else if (k === "font-family") family = part.slice(colon + 1).trim();
+      else if (k === "color") color = part.slice(colon + 1).trim();
+      else if (k === "background-color") fill = part.slice(colon + 1).trim();
+      else if (k === "text-align") align = v;
     }
   }
   const rawFmt = cell?.effectiveFmt;
@@ -187,6 +193,9 @@ function quickToolbarStyle(cell, codes = null) {
     fontSize: /^\d+pt$/.test(size) ? String(Number.parseInt(size, 10)) : "10",
     fontFamily: family || "Default",
     formatLabel: formatLabelOf(normFmt, codes),
+    color,
+    fill,
+    align,
   };
 }
 
@@ -1215,7 +1224,62 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       if (liveMenu?.isOpen) liveMenu.close({ restoreFocus: false });
       syncUI();
     },
+    onTopMenu: (name, anchor) => openTopMenu(name, anchor),
   });
+
+  // The menu bar's menus. File lists import and export, which come with the CSV tool.
+  function openTopMenu(name, anchor) {
+    if (disposed || !sel) return;
+    runLazy(cmdTool, (b) => {
+      const cmds = ensureCommands(b);
+      const show = (fileItems = []) => {
+        const items = cmds.actions.topMenuItems(name, {
+          fileItems,
+          view: viewPrefs,
+          onToggleView: toggleView,
+          onLink: () => openLinkForm(),
+          onPrint: () => win.print?.(),
+        });
+        const opened = cmds.menu.open({ anchor, label: name, items, onClose: () => chrome.topMenuOpened(null) });
+        chrome.topMenuOpened(opened ? name : null);
+      };
+      if (name === "File" && !editor.editing) runLazy(csvTool, (c) => show(c.importExportItems(sharedCtx())));
+      else show();
+    });
+  }
+
+  // View ▸ Show: the formula bar and gridlines, kept in this browser for this document.
+  const viewKey = `clay-sheet-view:${win.location?.pathname ?? ""}`;
+  let viewPrefs = { formulaBar: true, gridlines: true };
+  try {
+    viewPrefs = { ...viewPrefs, ...JSON.parse(win.localStorage?.getItem(viewKey) || "{}") };
+  } catch {}
+  let gridlineSheet = null;
+  function applyViewPrefs() {
+    chrome.setFormulaBarShown(viewPrefs.formulaBar !== false);
+    const off = viewPrefs.gridlines === false;
+    if (!off && !gridlineSheet) return;
+    try {
+      if (!gridlineSheet) {
+        gridlineSheet = new win.CSSStyleSheet();
+        doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, gridlineSheet];
+      }
+      // A cell's own borders are inline styles, so they still show.
+      gridlineSheet.replaceSync(
+        off
+          ? "[sheet-workbook] table[grid] :is(td, th) { border-right-color: transparent; border-bottom-color: transparent; } [sheet-workbook] table[grid] { background-image: none !important; }"
+          : "",
+      );
+    } catch {}
+  }
+  function toggleView(key) {
+    viewPrefs = { ...viewPrefs, [key]: viewPrefs[key] === false };
+    try {
+      win.localStorage?.setItem(viewKey, JSON.stringify(viewPrefs));
+    } catch {}
+    applyViewPrefs();
+  }
+  applyViewPrefs();
 
   const editor = createEditor({
     workbook,
@@ -1343,6 +1407,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     chrome.setButtonText("number-format", st.formatLabel);
     chrome.setButtonText("font-size", st.fontSize);
     chrome.setButtonText("font-family", st.fontFamily);
+    chrome.setButtonColor("text-color", st.color);
+    chrome.setButtonColor("fill-color", st.fill);
+    chrome.setAlignIcon(st.align);
 
     const mState = canEdit ? quickMergeState(selGrid, selView, sel) : { canAct: false, isSingleMerge: false };
     chrome.setButtonText(
@@ -1350,6 +1417,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       mState.isSingleMerge ? "Unmerge" : "Merge",
       mState.isSingleMerge ? "Unmerge cells" : "Merge cells",
     );
+    chrome.setButtonPressed("merge", mState.isSingleMerge);
 
     chrome.registerCommand("undo", canEdit && canUndo() ? () => replayStep("undo") : null);
     chrome.registerCommand("paint-format", canEdit ? togglePaintFormat : null);

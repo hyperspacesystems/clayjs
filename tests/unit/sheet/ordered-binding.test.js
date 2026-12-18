@@ -654,7 +654,9 @@ test("16. Peer plain edit outside Ana's open rule panel leaves it open; peer row
   const inst = ana.ui.of(ana.root);
   const panelStillOpen = () => Boolean(inst.chrome.topShadow.querySelector("[data-conditional-panel]"));
   // Open the conditional format panel on A1.
-  inst.chrome.topShadow.querySelector('[data-command="conditional-format"]').click();
+  inst.chrome.topShadow.querySelector('[data-top-menu="Format"]').click();
+  await until(() => inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]'));
+  inst.chrome.topShadow.querySelector('[data-menu-item="conditional-format"]').click();
   await until(panelStillOpen);
 
   // Ben edits C2 (outside Ana's A1 selection): panel must stay open.

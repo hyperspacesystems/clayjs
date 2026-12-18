@@ -28,7 +28,21 @@ const VARIANT = {
   primary: { rest: RULES.buttonPrimary, hover: [...RULES.buttonPrimaryHoverBase, ...RULES.buttonPrimaryHover], active: RULES.buttonPrimaryActive },
   quiet: { rest: [...RULES.button, ...RULES.buttonQuiet], hover: [...RULES.buttonHover, ...RULES.buttonQuietHover], active: [...RULES.buttonActive, ...RULES.buttonQuietActive] },
   danger: { rest: RULES.buttonDanger, hover: RULES.buttonDangerHover, active: RULES.buttonDangerActive },
+  // A flat toolbar tool: no edge or fill until the pointer is on it, then a tint.
+  tool: {
+    rest: [...RULES.button, 'background:transparent', 'border:1px solid transparent', 'border-radius:3px', `color:${TOKENS['ink-2']}`],
+    hover: [`background:${TOKENS.sunk}`, `color:${TOKENS.ink}`],
+    active: [`background:${TOKENS['face-in']}`, `border-color:${TOKENS['line-2']}`],
+  },
 };
+
+// A button that is switched on (Bold on the active cell, a filter that is on): the accent's
+// tint, its border and its ink. It wins over hover and press so it reads while pointed at.
+function onRules(theme) {
+  const t = themed(theme) ? theme.tokens : {};
+  const accent = t.accent || TOKENS.brass;
+  return [`background:color-mix(in srgb, ${t.surface || TOKENS.surface}, ${accent} 14%)`, `border-color:${accent}`, `color:${accent}`];
+}
 
 const media = (query) => typeof matchMedia === 'function' && matchMedia(query).matches;
 
@@ -90,7 +104,7 @@ export function bevelButton(label, { variant = 'default', small = false, onClick
   const forced = media('(forced-colors: active)');
   const coarse = media('(pointer: coarse)');
   const narrow = media('(max-width: 760px)');
-  const flags = { hovered: false, pressed: false, focusVisible: false, disabled: false };
+  const flags = { hovered: false, pressed: false, focusVisible: false, disabled: false, on: false };
   const pinned = new Map();
 
   const b = runtime(make('button', []));
@@ -124,11 +138,12 @@ export function bevelButton(label, { variant = 'default', small = false, onClick
       if (forced) rules.push(...MEDIA.forcedColors);
       rules.push(...floorRules(rules, 'min-height', narrow ? 44 : coarse ? 40 : 0));
     }
+    if (flags.on && !flags.disabled) rules.push(...onRules(theme));
     for (const [prop, value] of pinned) rules.push(`${prop}:${value}`);
     restyle(b, rules);
     const labelRules = [...RESET, 'font:inherit', 'color:inherit', 'cursor:inherit', ...RULES.buttonLabel];
     if (flags.disabled) labelRules.push(...RULES.buttonDisabledLabel);
-    else if (flags.pressed) labelRules.push(...(reducedMotion ? MEDIA.reducedMotion : RULES.buttonActiveLabel));
+    else if (flags.pressed && variantName !== 'tool') labelRules.push(...(reducedMotion ? MEDIA.reducedMotion : RULES.buttonActiveLabel));
     labelRules.push(...labelExtra);
     if (themed(theme)) {
       const act = { hover: flags.hovered, active: flags.pressed, focus: flags.focusVisible, disabled: flags.disabled };
@@ -175,6 +190,12 @@ export function bevelButton(label, { variant = 'default', small = false, onClick
     applyState();
   };
   b.isDisabled = () => flags.disabled;
+  // Switched on: a toggle that holds (Bold on the active cell), unlike a press.
+  b.setOn = (on) => {
+    if (flags.on === !!on) return;
+    flags.on = !!on;
+    applyState();
+  };
   // Declarations that must outlive every state rebuild: where a floating button sits,
   // whether it shows. Written anywhere else, they would be rebuilt away on the next hover.
   b.pin = (props) => {

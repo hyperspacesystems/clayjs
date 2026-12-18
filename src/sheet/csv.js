@@ -513,7 +513,8 @@ export function openImportDialog({
   return handle;
 }
 
-export function openCsvMenu(ctx, menu) {
+// The import and export commands, for the File menu and the toolbar's old Import or export menu.
+export function importExportItems(ctx) {
   const { doc, win, workbook, chrome, editor, tabs } = ctx;
 
   function applyCsvImport(choice, text) {
@@ -622,10 +623,7 @@ export function openCsvMenu(ctx, menu) {
     }
   }
 
-  menu.open({
-    anchor: chrome.getButton("import"),
-    label: "Import or export",
-    items: importExportMenuItems({
+  return importExportMenuItems({
       onImportPick: () =>
         openCsvFilePicker({
           doc,
@@ -648,6 +646,9 @@ export function openCsvMenu(ctx, menu) {
       onExportCsv: () => runExport(","),
       onExportTsv: () => runExport("\t"),
       onExportXlsx: ctx.xlsx ? () => ctx.xlsx((x) => x.downloadXlsx(ctx)) : undefined,
-    }),
-  });
+    });
+}
+
+export function openCsvMenu(ctx, menu) {
+  menu.open({ anchor: ctx.chrome.getButton("import"), label: "Import or export", items: importExportItems(ctx) });
 }
