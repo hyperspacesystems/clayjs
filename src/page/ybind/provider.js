@@ -94,7 +94,7 @@ const utf8Bytes = (text) => (encoder ? encoder.encode(text).length : text.length
 const sameDeletes = (a, b) => Y.equalDeleteSets(Y.createDeleteSetFromStructStore(a.store), Y.createDeleteSetFromStructStore(b.store));
 const svEqual = (a, b) => { if (a.size !== b.size) return false; for (const [c, n] of a) if (b.get(c) !== n) return false; return true; };
 
-export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = setTimeout, clearTimer = clearTimeout, onStopped = () => {}, stats = { applied: 0, offered: 0, compactions: 0 }, journal = null, onLocalUpdate = () => {} }) {
+export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = setTimeout, clearTimer = clearTimeout, onStopped = () => {}, stats = { applied: 0, offered: 0, compactions: 0 }, journal = null, onLocalUpdate = () => {}, receive = (key, update, apply) => apply() }) {
   const initial = entriesOf(store.value.y);
   const known = new Set();
   // Set when this tab's page can no longer reach the room: "lineage" when the room holds
@@ -186,7 +186,7 @@ export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = 
     known.add(k);
     stats.applied++;
     const update = dec(v);
-    Y.applyUpdateV2(ydoc, update, NET);
+    receive(k, update, () => Y.applyUpdateV2(ydoc, update, NET));
     // A received update can be the prerequisite of a later local insert, so the journal
     // keeps it beside the work it owns, and never counts it as this tab's own.
     journal?.dependency(update);

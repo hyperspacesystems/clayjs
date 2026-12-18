@@ -9,15 +9,19 @@ import { seedValue } from "../../../src/page/ybind/seed.js";
 import { buildPageValue, seedClientId } from "../../../src/page/ybind/migrate.js";
 import { blocksFromYValue } from "../../../src/page/ybind/decode.js";
 import { renderFromTags } from "../../../src/page/save-projection.js";
+import { catchUpPage, outsideClient } from "../../../src/page/ybind/catch-up.js";
+import { HyperMorph } from "../../../src/vendor/hyper-morph.vendor.js";
 
 /**
  * A page tab whose page was replaced. A host keeps the page editor's merge state
  * beside the file and composes it back only while it still belongs to the article,
  * so a document with no page tag and a new article rev is a page this tab no
- * longer edits. It stops sending page edits, stops saving, and says so. A tagless
+ * longer edits. It stops sending page edits and stops saving, with no notice: its
+ * unsaved page goes to version history and the tab reloads onto the file. A tagless
  * document whose article rev is unchanged is an outside edit to something else and
  * is ignored, as today; a tag-bearing document is handled as today. A room that
- * answers the page store's frames with unknown-store is the same news.
+ * answers the page store's frames with unknown-store is the same news. A host that
+ * keeps one history across outside edits states the new page itself.
  */
 
 const BLOCKS = [
@@ -26,7 +30,6 @@ const BLOCKS = [
 ];
 const TAG_SEL = 'script[type="application/json"][merge="blockeditor"][clay~="live"]';
 const TOOLS_SEL = 'script[type="application/json"][merge="blockeditor.tools"][clay~="live"]';
-const REPLACED_TEXT = "This page was changed outside the editor. Reload to see it.";
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const flushAsync = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 const poll = async (done, timeout = 500) => {
@@ -85,7 +88,7 @@ const roomState = (room) => ({
 
 let current = null;
 
-async function load({ html = pageHtml(), head = "", liveData = false, answer = () => ({ status: 200, body: { msg: "Saved", etag: "stamp-2" } }) } = {}) {
+async function load({ html = pageHtml(), head = "", liveData = false, meta = { etag: "stamp-1" }, answer = () => ({ status: 200, body: { msg: "Saved", etag: "stamp-2" } }) } = {}) {
   jest.resetModules();
   window.clayEditMode = true;
   document.documentElement.removeAttribute("documentetag");
@@ -100,7 +103,7 @@ async function load({ html = pageHtml(), head = "", liveData = false, answer = (
   const extensions = liveData ? ["blockeditor", "live-data"] : ["blockeditor"];
 
   await jest.unstable_mockModule("../../../src/core/host-meta.js", () => ({
-    hostMeta: async () => ({ spec: 1, extensions, document: { etag: "stamp-1" } }),
+    hostMeta: async () => ({ spec: 1, extensions, document: meta }),
     hostSupports: async (name) => extensions.includes(name),
     hostMetaOutcome: () => "ok",
     querySaveOutcome: () => null,
@@ -134,7 +137,7 @@ async function load({ html = pageHtml(), head = "", liveData = false, answer = (
   }));
 
   global.fetch = jest.fn(async (url, options) => {
-    const reply = answer(saves.length);
+    const reply = answer(saves.length, String(url));
     saves.push({ url: String(url), headers: options?.headers ?? {}, body: String(options?.body ?? "") });
     const status = reply.status ?? 200;
     return {
@@ -154,13 +157,14 @@ async function load({ html = pageHtml(), head = "", liveData = false, answer = (
 }
 
 afterEach(() => {
+  sessionStorage.clear();
   try { current?.dispose(); } catch {}
   current = null;
   document.head.innerHTML = "";
   document.body.innerHTML = "";
 });
 
-test("with rooms (live-data), a tagless incoming document with a new article rev stops the tab and offers reload and download", async () => {
+test("with rooms (live-data), a tagless incoming document with a new article rev stops the tab with no notice", async () => {
   const value = seedValue(BLOCKS);
   const html = pageHtml(value);
   const { page, storeOf, saves, sent } = await load({ html, head: tagHtml(value), liveData: true });
@@ -174,10 +178,8 @@ test("with rooms (live-data), a tagless incoming document with a new article rev
     detail: { source: "peer", html: docOf("", pageHtml(seedValue([{ id: "p", t: "paragraph", text: "Replaced" }]))) },
   }));
 
-  await waitForToast(REPLACED_TEXT);
-  expect(toastText()).toContain(REPLACED_TEXT);
-  expect(toastActions()).toEqual(["Reload", "Download your copy"]);
-  expect(page.view.editable).toBe(false);
+  await until(() => page.view.editable === false, { what: "the editor stopped" });
+  expect(toastText()).toBe("");
 
   // The editor is read-only and detached: a local edit makes no page frame and
   // changes nothing the next save could carry.
@@ -255,23 +257,19 @@ test("an incoming document that carries another page's tag is a replacement", as
   document.dispatchEvent(new CustomEvent("clay:sync-applied", {
     detail: { source: "peer", html: docOf(tagHtml(other), pageHtml(other)) },
   }));
-  await flushAsync();
-  await waitForToast("Download your copy");
-  expect(toastText()).toContain("Download your copy");
-  expect(page.view.editable).toBe(false);
+  await until(() => page.view.editable === false, { what: "the editor stopped" });
+  expect(toastText()).toBe("");
 });
 
-test("an unknown-store refusal of the page store's frames shows the notice", async () => {
+test("an unknown-store refusal of the page store's frames stops the tab with no notice", async () => {
   const value = seedValue(BLOCKS);
   const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value) });
 
   await page.ready;
   storeOf("blockeditor").deliver({ phase: "left", code: "no-store", n: 1 });
 
-  await waitForToast(REPLACED_TEXT);
-  expect(toastText()).toContain(REPLACED_TEXT);
-  expect(toastActions()).toEqual(["Reload", "Download your copy"]);
-  expect(page.view.editable).toBe(false);
+  await until(() => page.view.editable === false, { what: "the editor stopped" });
+  expect(toastText()).toBe("");
 });
 
 test("a downloaded copy carries no page merge state, and keeps the article and the tool store", async () => {
@@ -437,15 +435,78 @@ test("an outside edit made on the tab's own saved file merges without duplicatin
   expect(savedRev).toBeTruthy();
 });
 
-test("a file with no page article on a host with no rooms shows the notice", async () => {
+test("a file with no page article on a host with no rooms stops the tab with no notice", async () => {
   const value = seedValue(BLOCKS);
   const { page } = await load({ html: pageHtml(value), head: tagHtml(value) });
 
   await page.ready;
   await syncFromDisk(docOf("", "<main><p>Not a page</p></main>"));
 
-  expect(toastText()).toContain(REPLACED_TEXT);
-  expect(page.view.editable).toBe(false);
+  await until(() => page.view.editable === false, { what: "the editor stopped" });
+  expect(toastText()).toBe("");
+});
+
+// Two articles are a file still being written: the next write settles it.
+test("a file with two page articles leaves the tab editing", async () => {
+  const value = seedValue(BLOCKS);
+  const { page } = await load({ html: pageHtml(value), head: tagHtml(value) });
+
+  await page.ready;
+  await syncFromDisk(docOf("", pageHtml(value) + pageHtml(value)));
+
+  expect(page.view.editable).toBe(true);
+  expect(toastText()).toBe("");
+});
+
+const GENERATION = "0123456789abcdef0123456789abcdef";
+const STATE_HREF = "/_/blockeditor-state/t1";
+
+test("with a host generation, an outside edit arrives as the host's own update and keeps the tab's typing", async () => {
+  const value = seedValue(BLOCKS);
+  const html = pageHtml(value);
+  const edited = new DOMParser().parseFromString(html, "text/html").querySelector("article");
+  edited.querySelector('[data-id="p"]').textContent = "Hello from outside";
+  const host = catchUpPage(value, edited, { doc: document, merge3: HyperMorph.merge3, mergeJson: HyperMorph.mergeJson, clientID: outsideClient("history", "file:1") });
+  const stated = { version: 1, documentId: null, generation: GENERATION, etag: "stamp-9", stateHash: "a".repeat(64), tag: JSON.stringify(host.value) };
+  const { page, storeOf, saves } = await load({
+    html,
+    head: tagHtml(value),
+    meta: { etag: "stamp-1", blockeditorState: { href: STATE_HREF, generation: GENERATION, principal: "device" } },
+    answer: (n, url) => (url.includes(STATE_HREF) ? { status: 200, body: stated } : { status: 200, body: { msg: "Saved", etag: "stamp-2" } }),
+  });
+
+  await page.ready;
+  page.view.dispatch(page.view.state.tr.insertText("!", 6));
+  await flushAsync();
+  document.dispatchEvent(new CustomEvent("clay:sync-applied", { detail: { source: "disk", etag: "stamp-9", html: outsideEdit(revOf(html), "Hello from outside") } }));
+
+  await until(() => blocksFromYValue(storeOf("blockeditor").value).p.c === "Hello from outside", { what: "the host's update in p" });
+  const store = storeOf("blockeditor");
+  expect(blocksFromYValue(store.value).h.c).toBe("Notes!");
+  expect(Object.keys(store.value.y).filter((key) => key.startsWith("o"))).toEqual(Object.keys(host.value.y).filter((key) => key.startsWith("o")));
+  expect(saves.filter((s) => s.url.includes(STATE_HREF)).map((s) => s.headers["If-Match"])).toEqual(["stamp-9"]);
+  expect(toastText()).toBe("");
+  expect(page.view.editable).toBe(true);
+});
+
+test("with a host generation, a file the host already moved past changes nothing", async () => {
+  const value = seedValue(BLOCKS);
+  const html = pageHtml(value);
+  const { page, storeOf, saves } = await load({
+    html,
+    head: tagHtml(value),
+    meta: { etag: "stamp-1", blockeditorState: { href: STATE_HREF, generation: GENERATION, principal: "device" } },
+    answer: (n, url) => (url.includes(STATE_HREF) ? { status: 412, body: { code: "etag-mismatch" } } : { status: 200, body: { msg: "Saved", etag: "stamp-2" } }),
+  });
+
+  await page.ready;
+  const before = JSON.stringify(storeOf("blockeditor").value);
+  document.dispatchEvent(new CustomEvent("clay:sync-applied", { detail: { source: "disk", etag: "stamp-9", html: outsideEdit(revOf(html), "Hello from outside") } }));
+  await until(() => saves.some((s) => s.url.includes(STATE_HREF)), { what: "the state read" });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(JSON.stringify(storeOf("blockeditor").value)).toBe(before);
+  expect(page.view.editable).toBe(true);
 });
 
 const readDownload = async (click) => {
@@ -535,4 +596,71 @@ test("a host-mode full page's download keeps the edit the room refused", async (
   await waitForToast(PAGE_FULL_MESSAGE);
   const text = await readDownload(() => toastButton("Download your copy").click());
   expect(text).toContain("FULL PAGE EDIT");
+});
+
+
+// A history that ends again within half a minute does not reload the tab a second time; the
+// tab says what happened and offers the reload instead of sitting read-only with no word.
+test("a second history end within half a minute shows the notice with a reload", async () => {
+  sessionStorage.setItem("clay:blockeditor-left", String(Date.now()));
+  const value = seedValue(BLOCKS);
+  const { page } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true });
+  await page.ready;
+  document.dispatchEvent(new CustomEvent("clay:sync-applied", {
+    detail: { source: "peer", html: docOf("", pageHtml(seedValue([{ id: "p", t: "paragraph", text: "Replaced" }]))) },
+  }));
+  await waitForToast("changed outside the editor");
+  expect(page.view.editable).toBe(false);
+  expect(toastActions()).toEqual(["Reload"]);
+});
+
+// On a host that keeps no versions, typing the room took but no save wrote is the tab's only
+// copy: the tab stays, read-only, and offers it, rather than reloading it away.
+test("on a host that keeps no versions, a history end offers the typing no save wrote", async () => {
+  const value = seedValue(BLOCKS);
+  const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true });
+  await page.ready;
+  appendToPage(page.view, " ROOM ONLY");
+  await flushAsync();
+  // The room took the typing; no save has written it to the file.
+  const store = storeOf("blockeditor");
+  store.confirm(store.mark);
+  expect(store.pending).toHaveLength(0);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  document.dispatchEvent(new CustomEvent("clay:sync-applied", {
+    detail: { source: "peer", html: docOf("", pageHtml(seedValue([{ id: "p", t: "paragraph", text: "Replaced" }]))) },
+  }));
+  await waitForToast("changed outside the editor");
+  expect(toastActions()).toEqual(["Reload", "Download your copy"]);
+  expect(await readDownload(() => toastButton("Download your copy").click())).toContain("ROOM ONLY");
+});
+
+// A file the host moved past is not the base of the next: a later write that kept the article
+// (a title change) still brings the edit the first frame missed.
+test("with a host generation, a write after a moved-past file brings the edit it missed", async () => {
+  const value = seedValue(BLOCKS);
+  const html = pageHtml(value);
+  const edited = new DOMParser().parseFromString(html, "text/html").querySelector("article");
+  edited.querySelector('[data-id="p"]').textContent = "Hello from outside";
+  const host = catchUpPage(value, edited, { doc: document, merge3: HyperMorph.merge3, mergeJson: HyperMorph.mergeJson, clientID: outsideClient("history", "file:1") });
+  const stated = { version: 1, documentId: null, generation: GENERATION, etag: "stamp-10", stateHash: "a".repeat(64), tag: JSON.stringify(host.value) };
+  let reads = 0;
+  const { page, storeOf } = await load({
+    html,
+    head: tagHtml(value),
+    meta: { etag: "stamp-1", blockeditorState: { href: STATE_HREF, generation: GENERATION, principal: "device" } },
+    answer: (n, url) => {
+      if (!url.includes(STATE_HREF)) return { status: 200, body: { msg: "Saved", etag: "stamp-2" } };
+      reads += 1;
+      return reads === 1 ? { status: 412, body: { code: "etag-mismatch" } } : { status: 200, body: stated };
+    },
+  });
+  await page.ready;
+  const frame = outsideEdit(revOf(html), "Hello from outside");
+  document.dispatchEvent(new CustomEvent("clay:sync-applied", { detail: { source: "disk", etag: "stamp-9", html: frame } }));
+  await until(() => reads === 1, { what: "the first state read" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  document.dispatchEvent(new CustomEvent("clay:sync-applied", { detail: { source: "disk", etag: "stamp-10", html: frame.replace("<head></head>", "<head><title>New title</title></head>") } }));
+  await until(() => blocksFromYValue(storeOf("blockeditor").value).p.c === "Hello from outside", { what: "the missed edit in p" });
+  expect(reads).toBe(2);
 });

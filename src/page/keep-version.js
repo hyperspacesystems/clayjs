@@ -79,6 +79,12 @@ export async function keepVersion({ html, label = "", key, href, fetch: doFetch 
   return { ok: true, version: body.version };
 }
 
+/** The label of a version that keeps this tab's page from before an outside edit replaced its typing (placeholder copy, final wording in M8). */
+export function replacedTypingLabel(time = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `Replaced typing from ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+}
+
 /**
  * A page file showing another page state: the same file, with its one page tag holding
  * `state` and its article drawn from it. Null when the file is not one Block editor page.

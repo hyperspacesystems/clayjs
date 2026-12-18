@@ -3,8 +3,9 @@ import { NET, createPageDoc, walk, docOf } from "./core.js";
 import { createBridge, keepViewPos } from "./bridge.js";
 import { createYProvider, entriesOf, dec, ownClient } from "./provider.js";
 import { createPageFileDebt } from "./file-debt.js";
+import { createOutsideOverlap } from "./outside-overlap.js";
 
-export function createYPageBinding({ store, ydoc = new Y.Doc(), onNotice = () => {}, ownedTokens = [], authorToken = null, setTimer = setTimeout, clearTimer = clearTimeout, compact, captureTimeout = 500, checkpointWithin = () => {}, requestCheckpoint = null, requestExitCheckpoint = null, registerUnsavedState = null, onStopped = () => {}, journal = null, exitClosed = () => false, stats = { groups: 0, mismatch: 0, renders: 0, first: null } }) {
+export function createYPageBinding({ store, ydoc = new Y.Doc(), onNotice = () => {}, ownedTokens = [], authorToken = null, setTimer = setTimeout, clearTimer = clearTimeout, compact, captureTimeout = 500, checkpointWithin = () => {}, requestCheckpoint = null, requestExitCheckpoint = null, registerUnsavedState = null, onStopped = () => {}, journal = null, keepOverlap = null, exitClosed = () => false, stats = { groups: 0, mismatch: 0, renders: 0, first: null } }) {
   ownClient(ydoc);
   for (const [, v] of entriesOf(store.value.y)) Y.applyUpdateV2(ydoc, dec(v), NET);
   const pd = createPageDoc(ydoc);
@@ -18,6 +19,7 @@ export function createYPageBinding({ store, ydoc = new Y.Doc(), onNotice = () =>
   // building cannot reach an uninitialized name.
   let notifyDebt = () => {};
   const debt = createPageFileDebt({ changed: () => notifyDebt() });
+  const overlap = createOutsideOverlap({ ydoc, store, keep: keepOverlap });
   const provider = createYProvider({
     store,
     ydoc,
@@ -32,6 +34,7 @@ export function createYPageBinding({ store, ydoc = new Y.Doc(), onNotice = () =>
     },
     onLocalUpdate: debt.local,
     journal: { local: (u) => pageJournal?.local(u), dependency: (u) => pageJournal?.dependency(u) },
+    receive: overlap.receive,
   });
   const bridge = createBridge({ pd, onNotice, ownedTokens, authorToken, stats, captureTimeout });
   const waiters = new Set();
@@ -191,6 +194,7 @@ export function createYPageBinding({ store, ydoc = new Y.Doc(), onNotice = () =>
     get recoverable() { return bridge.recoverable; },
     get notices() { return bridge.notices; },
     get lastRemoteAt() { return bridge.lastRemoteAt; },
+    overlapIdle: () => overlap.idle(),
     subscribeRecovery: (listener) => bridge.subscribeRecovery(listener),
     dismiss: (sourceKey, revision) => bridge.dismiss(sourceKey, revision),
     dispose() {
@@ -205,6 +209,7 @@ export function createYPageBinding({ store, ydoc = new Y.Doc(), onNotice = () =>
       pageJournal?.close();
       Promise.resolve(pageJournal?.channel?.flush?.()).catch(() => {});
       for (const waiter of [...waiters]) waiter.finish({ ok: false, code: "disposed" });
+      overlap.dispose();
       bridge.dispose();
       provider.dispose();
     },

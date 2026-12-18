@@ -57,12 +57,14 @@ export function installAdoption({
   seeded = false,
   writerReady = () => Promise.resolve(),
   adopted = () => {},
+  takeHostState = null,
   hold = suspendAutosave,
   release = resumeAutosave,
   holdMs = ADOPTION_TIMEOUT_MS,
   doc = document,
 }) {
   let last = source ? source.article.innerHTML : null;
+  let lastEtag = null;
   // A host that keeps no page data (HTML Clay) sends files with no page tag. What
   // this tab saw on disk per data-rev, in the order it saw it: the boot article,
   // every frame, and every article this tab's own save sent. The base for a frame
@@ -117,8 +119,8 @@ export function installAdoption({
     return counts;
   }
 
-  async function adopt(file) {
-    if (mergeTagless && !file.tags.length) return adoptTagless(file);
+  async function adopt(file, etag) {
+    if (mergeTagless && !file.tags.length) return takeHostState ? hostState(file, etag) : adoptTagless(file);
     const found = classifyFile(file.article, file.tags);
     if (found.kind === "unbased") console.warn("page: the article and its data changed together; kept the data");
     if (found.kind !== "adopt") return UNCHANGED;
@@ -143,6 +145,26 @@ export function installAdoption({
     } finally {
       release();
     }
+  }
+
+  // A host that keeps one history states the new page itself: this tab takes that state and
+  // merges no article. A file the host states no page for merges as on a host with none; a
+  // file the host already moved past waits for the newer one's own event.
+  async function hostState(file, etag) {
+    hold();
+    let taken;
+    try {
+      taken = await takeHostState(etag).catch(() => "missing");
+    } finally {
+      release();
+    }
+    if (disposed) return STOPPED;
+    if (taken === "missing") return adoptTagless(file);
+    // The host moved past this file: it took nothing from it, so it is not the base of the next.
+    if (taken === "stale") return UNCHANGED;
+    record(file.article);
+    disk = file.article;
+    return UNCHANGED;
   }
 
   async function adoptTagless(file) {
@@ -183,9 +205,9 @@ export function installAdoption({
 
   // A failed attempt is an outcome, never a resolved success: the coordinator
   // decides on `ok`, and the outside world keeps its events and quiet queue.
-  async function attempt(file) {
+  async function attempt(file, etag) {
     try {
-      return await adopt(file);
+      return await adopt(file, etag);
     } catch (error) {
       console.error("page: adoption failed", error);
       return FAILED;
@@ -193,9 +215,9 @@ export function installAdoption({
   }
 
   let bootOutcome = null;
-  function run(file, boot = false) {
+  function run(file, boot = false, etag = null) {
     queue = queue
-      .then(() => attempt(file))
+      .then(() => attempt(file, etag))
       .then((outcome) => {
         if (boot) bootOutcome = outcome;
         if (!outcome.ok || outcome.outcome !== "adopted") return outcome;
@@ -211,9 +233,13 @@ export function installAdoption({
     const html = event.detail?.html;
     if (disposed || typeof html !== "string") return;
     const file = readFile(new DOMParser().parseFromString(html, "text/html"));
-    if (!file || file.article.innerHTML === last) return;
+    const etag = event.detail?.etag ?? null;
+    // A host that names each file's bytes sends a new tag for a write that kept the article
+    // (a title change), and that write may hold an edit an earlier, moved-past frame missed.
+    if (!file || (file.article.innerHTML === last && (!etag || etag === lastEtag))) return;
     last = file.article.innerHTML;
-    run(file);
+    lastEtag = etag;
+    run(file, false, event.detail?.etag ?? null);
   }
 
   doc.addEventListener("clay:sync-applied", onFrame);

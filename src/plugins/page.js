@@ -26,10 +26,10 @@ const ARTICLE_SEL = "article[data-blockeditor]";
 const TAG_SEL = 'script[type="application/json"][merge="blockeditor"][clay~="live"]';
 const BLOCKED = { state: "blocked", code: "unsupported-host", message: "This host does not support page editing" };
 const STORE_TEXT = "Changes cannot be stored on this device. Download a copy to keep them.";
+const CHANGED_TEXT = "This page was changed outside the editor. Reload to see it.";
 const RETRY_BOUND_MS = 45000;
 const GENERIC_ERROR = "Couldn't save";
 const GENERIC_OFFLINE = "Offline, will retry";
-const REPLACED_TEXT = "This page was changed outside the editor. Reload to see it.";
 const TOO_LARGE_TEXT = "That change is too large to share, so it was not saved. Reload the page to keep editing.";
 const VISITOR_MEDIA = "Download your copy to add pictures and files.";
 // A visitor's draft lives in browser storage, which keeps no pictures or files. The
@@ -226,28 +226,27 @@ function showSaved(inst) {
   dispatchState("saved", null, "");
 }
 
-// An incoming document with no page tag whose article is not the one this tab
-// last saved: something outside the editor replaced the page, and this tab's
-// state no longer belongs to the file.
-// On a host that keeps no page data every file comes untagged and is merged
-// instead (adopt-boot.js); only a file with no lone article replaced the page.
-function pageReplaced(html, savedRev, mergeTagless = false) {
+// A file this tab's page no longer lives in: it holds no Block editor page at all, or, on a
+// host that keeps page data, its untagged article is neither the one this tab last saved
+// nor a page state the room gave it, so the history this tab edits ended outside the room.
+// A host that keeps no page data sends every file untagged, and a lone article is merged
+// (adopt-boot.js); two articles are a file still being written.
+function historyEnded(inst, html) {
   if (typeof html !== "string" || !html) return false;
   let doc;
   try { doc = new DOMParser().parseFromString(html, "text/html"); } catch { return false; }
+  if (doc.querySelector(TAG_SEL)) return false;
   const articles = doc.querySelectorAll(ARTICLE_SEL);
-  if (mergeTagless) return articles.length !== 1 && !doc.querySelector(TAG_SEL);
-  if (articles.length !== 1 || doc.querySelector(TAG_SEL)) return false;
-  return articles[0].getAttribute("data-rev") !== savedRev;
+  if (!articles.length) return true;
+  if (inst.mergeTagless || articles.length !== 1) return false;
+  const rev = articles[0].getAttribute("data-rev");
+  return rev !== inst.savedRev && !deliveredRev(inst, rev);
 }
 
 // A file the room already gave this tab: the page write that produced it went through the
 // room, so the file's data-rev is the rev of a page state this tab has held, not a replacement.
-function deliveredRev(inst, html) {
-  if (!pageCode || !inst.deliveredValues) return false;
-  let rev;
-  try { rev = new DOMParser().parseFromString(html, "text/html").querySelector(ARTICLE_SEL)?.getAttribute("data-rev"); } catch { return false; }
-  if (!rev) return false;
+function deliveredRev(inst, rev) {
+  if (!pageCode || !inst.deliveredValues || !rev) return false;
   return [inst.store?.value, inst.store?.authoritative, ...inst.deliveredValues].some((value) => {
     if (!value) return false;
     try { return pageCode.renderFromTags([JSON.stringify(value)]).rev === rev; } catch { return false; }
@@ -299,13 +298,70 @@ function stopWithNotice(inst, text, { reload = true } = {}) {
   });
 }
 
-const showReplaced = (inst) => stopWithNotice(inst, REPLACED_TEXT);
 const showTooLarge = (inst) => stopWithNotice(inst, TOO_LARGE_TEXT);
 const showFull = (inst, code) => {
   dispatchState("blocked", code, PAGE_FULL_MESSAGE);
   // A reload replays the refused edit and is refused again, so the notice offers only the download.
   stopWithNotice(inst, PAGE_FULL_MESSAGE, { reload: false });
 };
+
+// A version of this tab's page in the host's history: `html` as it stands, or the page file
+// showing `state`. False when this host keeps no versions or did not store it.
+async function keepPageVersion({ html = null, state = null, key }) {
+  const modules = await pageRecovery();
+  if (!modules) return false;
+  const href = await modules.keep.hostKeepVersionHref().catch(() => null);
+  const file = href ? html ?? modules.keep.versionFileOf(state) : null;
+  if (!file) return false;
+  const receipt = await modules.keep.keepVersion({ html: file, label: modules.keep.replacedTypingLabel(), key, href });
+  return receipt.ok === true;
+}
+
+// One reload onto a changed file per half minute: a host that ends the history again at the
+// next boot leaves the tab as it is instead of reloading it over and over.
+const LEFT_KEY = "clay:blockeditor-left";
+function reloadOnce() {
+  try {
+    const last = Number(globalThis.sessionStorage?.getItem(LEFT_KEY));
+    if (last && Date.now() - last < 30_000) return false;
+    globalThis.sessionStorage?.setItem(LEFT_KEY, String(Date.now()));
+  } catch {
+    return false;
+  }
+  globalThis.location?.reload?.();
+  return true;
+}
+
+// Does this tab hold anything the file it last saved does not: typing the room has not
+// confirmed, or confirmed typing no save has written yet.
+function holdsUnsaved(inst) {
+  const binding = inst.binding;
+  if (binding && (inst.store?.pending?.length || binding.provider.pending || binding.provider.reconcilePending)) return true;
+  if (!inst.tabValue || !pageCode) return false;
+  try { return pageCode.renderFromTags([JSON.stringify(inst.tabValue)]).rev !== inst.savedRev; } catch { return true; }
+}
+
+// The file is no longer this tab's page: nothing more of this tab's reaches it, its unsaved
+// page is kept as a version, and the tab reloads onto the file. A host that keeps no
+// versions, or a second end within half a minute, leaves the tab read-only with a notice
+// that offers the reload and, when the tab holds typing no version took, its copy.
+async function leaveForNewFile(inst) {
+  if (inst.replaced) return;
+  inst.replaced = true;
+  const binding = inst.binding;
+  if (binding && pageCode) inst.tabValue = pageCode.yValueOf(binding.ydoc);
+  const unsaved = holdsUnsaved(inst);
+  stopEditing(inst);
+  const kept = unsaved && inst.tabValue
+    ? await keepPageVersion({ state: inst.tabValue, key: `left:${binding.ydoc.clientID.toString(36)}` }).catch(() => false)
+    : false;
+  if (active !== inst) return;
+  if ((!unsaved || kept) && reloadOnce()) return;
+  const download = { label: "Download your copy", onClick: () => downloadTabCopy(inst) };
+  toastPersistent(CHANGED_TEXT, "warning", {
+    actions: [{ label: "Reload", onClick: () => window.location.reload() }, ...(unsaved && !kept ? [download] : [])],
+  });
+}
 
 function applySaveState(inst, state, code, message) {
   if (state === "saved") showSaved(inst);
@@ -408,7 +464,7 @@ function listenForSaves(inst) {
     if (event.detail?.name !== "blockeditor") return;
     if (event.detail?.code === "op-too-large") return;
     if (event.detail?.code === "unknown-store") {
-      showReplaced(inst);
+      leaveForNewFile(inst);
       return;
     }
     const code = event.detail?.code ?? null;
@@ -431,6 +487,28 @@ async function readStoredArticle() {
   const header = response.headers?.get?.("etag") || null;
   const etag = doc.documentElement.getAttribute("documentetag") || (header && !/^W\//.test(header) ? header : null);
   return { article, value: tag ? parseJsonRelaxed(tag.textContent) : null, etag };
+}
+
+// The page tag a host stored, as the JSON it holds: a host may keep the whole script element.
+function pageTagBody(tag) {
+  const element = /^\s*<script\b[^>]*>([\s\S]*)<\/script>\s*$/i.exec(tag);
+  return element ? element[1] : tag;
+}
+
+// A host that keeps one page history across outside edits states the page for the file that
+// just arrived: the store takes it as it takes a room's, so this tab's unsaved work stays over
+// it and the binding applies only the updates it lacks. "stale" when the host already holds
+// a newer file, whose own event follows; "missing" when it states no page for these bytes.
+async function takeHostState(inst, href, etag) {
+  if (!etag) return "missing";
+  const { readPageState } = await import("../page/checkpoint-proof.js");
+  const read = await readPageState({ href, etag });
+  if (!isCurrent(inst) || !inst.store) return "stale";
+  if (!read.ok) return read.code === "etag-mismatch" ? "stale" : "missing";
+  let value = null;
+  try { value = parseJsonRelaxed(pageTagBody(read.tag)); } catch { value = null; }
+  if (unreadablePage(value)) return "missing";
+  return inst.store.rebase(value, { source: "state" }) === false ? "missing" : "taken";
 }
 
 // A refused first write: the stored document has moved on, or it does not descend
@@ -561,7 +639,6 @@ function dispose() {
   if (!inst) return;
   disposeInstall(inst);
   dismissSaveStateToasts(inst);
-  dismissPersistent(REPLACED_TEXT);
   for (const message of inst.notices?.values() ?? []) dismissPersistent(message);
   if (inst.savesHeld) {
     inst.savesHeld = false;
@@ -1255,7 +1332,7 @@ export function createSteps(inst, options) {
         inst.tabValue = code.yValueOf(binding.ydoc);
         if (reason === "lineage") {
           fastLane()?.abandon?.("blockeditor");
-          showReplaced(inst);
+          leaveForNewFile(inst);
         } else if (reason === "blockeditor-full" || reason === "compaction-failed") {
           showFull(inst, reason);
         } else {
@@ -1268,6 +1345,7 @@ export function createSteps(inst, options) {
       requestCheckpoint,
       requestExitCheckpoint: (options) => requestExitCheckpoint({ name: store.name, ...options }),
       journal,
+      keepOverlap: ({ state, key }) => keepPageVersion({ state, key }),
       // An exit holds admission closed, which is the only time this tab's own input
       // still owing the file holds the leave: outside one, the binding reports what it
       // always reported.
@@ -1321,10 +1399,7 @@ function mountAndAttach(inst, source, loaded) {
     inst.bootRev = source.article.getAttribute("data-rev");
     inst.savedRev = inst.bootRev;
     listen(inst, "clay:sync-applied", (event) => {
-      if (inst.replaced) return;
-      if (!pageReplaced(event.detail?.html, inst.savedRev, inst.mergeTagless)) return;
-      if (deliveredRev(inst, event.detail.html)) return;
-      showReplaced(inst);
+      if (!inst.replaced && historyEnded(inst, event.detail?.html)) leaveForNewFile(inst);
     });
 
     // A page with blocks whose view parts are still coming keeps its saved article on
@@ -1535,6 +1610,7 @@ function mountAndAttach(inst, source, loaded) {
 
   async function adoptSource(inst, source, mounted) {
     const code = await pageCodeReady();
+    const hostState = meta?.document?.blockeditorState ?? null;
     // A hand-edited article is adopted by the room's elected writer only. With a
     // lane but no writer yet, this tab claims the room (a redundant set of an
     // existing Yjs update: a valid nonempty frame that changes nothing) and then
@@ -1583,10 +1659,16 @@ function mountAndAttach(inst, source, loaded) {
       seeded: source.seeded,
       writerReady: awaitWriter,
       adopted: (rev) => fastLane()?.adopted?.("blockeditor", rev, inst.store.mark),
+      takeHostState: inst.mergeTagless && hostState?.generation && hostState.href ? (etag) => takeHostState(inst, hostState.href, etag) : null,
+      // Words the merge replaced go to version history; a host that keeps no versions
+      // still offers the tab's copy.
       notice: (counts) => {
         if (!counts.copy) return;
-        toastPersistent(OVERWRITTEN_TEXT, "warning", {
-          actions: [{ label: "Download your copy", onClick: () => downloadSnapshot(counts.copy) }],
+        keepPageVersion({ html: counts.copy, key: `adopted:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}` }).catch(() => false).then((kept) => {
+          if (kept) return;
+          toastPersistent(OVERWRITTEN_TEXT, "warning", {
+            actions: [{ label: "Download your copy", onClick: () => downloadSnapshot(counts.copy) }],
+          });
         });
       },
     });
