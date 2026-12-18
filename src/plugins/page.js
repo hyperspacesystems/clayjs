@@ -560,13 +560,13 @@ function warnStoreCodeMismatch(inst) {
 // so the file's article is no record to check it against.
 const storeInRoom = (store) => store?.handle?.status?.mode === "fast";
 
-function restoreArticle(inst) {
-  const article = inst.article;
-  if (!article) return;
+// The article the page this session holds renders: the store's page when it states this
+// article's code, or else the file the session booted from.
+function savedArticle(inst) {
   let html = inst.savedHtml ?? inst.bootHtml;
   let rev = inst.savedRev ?? inst.bootRev;
   if (inst.store && pageCode) {
-    const recordArticle = article.ownerDocument.createElement("article");
+    const recordArticle = document.createElement("article");
     recordArticle.innerHTML = html;
     if (!storeInRoom(inst.store) && !pageCode.storeCodeMatches(inst.store.value, recordArticle)) {
       warnStoreCodeMismatch(inst);
@@ -580,9 +580,133 @@ function restoreArticle(inst) {
       }
     }
   }
+  return { html, rev };
+}
+
+function setArticle(article, { html, rev }) {
   article.innerHTML = html;
   if (rev == null) article.removeAttribute("data-rev");
   else article.setAttribute("data-rev", rev);
+}
+
+function restoreArticle(inst) {
+  if (inst.article) setArticle(inst.article, savedArticle(inst));
+}
+
+// The editor this install mounted; a code swap's still picture of the last copy's editor
+// (stillOf) is not it.
+const SHELL = ".blockeditor-shell:not([data-still])";
+
+// A code swap (lib/runtime-swap.js) leaves the page open for the next copy of this code:
+// the store stays open, the Yjs document and its undo steps carry over, peers keep seeing
+// this tab's caret, and a still picture of the editor holds the article until the next
+// copy's editor replaces it. The next copy takes all of it in `begin`, and gives back what
+// it did not use as it ends (dropKept), so a copy that cannot open leaves the page as a
+// plain close and reopen would.
+function keepSession(inst, carry) {
+  dropKept(carry.kept);
+  carry.kept = null;
+  const binding = inst.binding;
+  // A tab whose saves stopped never swaps.
+  if (!binding || !inst.store || inst.replaced || !inst.article) return;
+  const um = binding.bridge?.um;
+  inst.handedOver = carry.kept = {
+    store: inst.store,
+    // The page history the document holds: a store that moves on to another one before the
+    // next binding gets a document of its own (carriedDoc).
+    g: inst.store.value?.g ?? 0,
+    // What this tab typed that no accepted file covers yet, owed on by the next binding.
+    owed: binding.fileOwed?.() ?? null,
+    pageStore: inst.pageStore,
+    staged: inst.staged,
+    ydoc: binding.ydoc,
+    steps: um ? { undo: um.undoStack, redo: um.redoStack } : null,
+    article: savedArticle(inst),
+    still: null,
+    presence: inst.awareness?.handOver() ?? null,
+  };
+}
+
+// The page a code swap's old copy left open, taken once by the session that starts after it.
+function takeKept(carry) {
+  const kept = carry?.kept ?? null;
+  if (carry) carry.kept = null;
+  return kept;
+}
+
+// What the next copy did not take: the document goes, the store closes, the caret leaves
+// the peers' pages, and an article the still picture holds shows the page again.
+function dropKept(kept) {
+  if (!kept) return;
+  try { kept.ydoc?.destroy(); } catch (error) { console.error("clayjs: page plugin document failed to destroy", error); }
+  if (kept.pageStore) {
+    try { closeStore("blockeditor", kept.pageStore); } catch (error) { console.error("clayjs: page plugin store failed to close", error); }
+  }
+  try { kept.staged?.close(); } catch (error) { console.error("clayjs: page plugin staged store failed to close", error); }
+  kept.presence?.();
+  if (kept.still?.isConnected) {
+    Mutation.pause();
+    setArticle(kept.still.parentNode, kept.article);
+    Mutation.resume();
+  }
+  Object.assign(kept, { ydoc: null, steps: null, owed: null, pageStore: null, staged: null, presence: null, still: null });
+}
+
+// The editor as the person sees it, frozen: no input, no focus and no ids, so it holds the
+// article while the next copy's editor opens and answers nothing meanwhile.
+function stillOf(inst) {
+  const shell = inst.article?.querySelector(SHELL);
+  if (!shell) return null;
+  const still = shell.cloneNode(true);
+  still.setAttribute("inert", "");
+  still.setAttribute("data-still", "");
+  still.removeAttribute("id");
+  for (const el of still.querySelectorAll("[id]")) el.removeAttribute("id");
+  return still;
+}
+
+// Like the boot's move, the picture is presentation, not an edit.
+function showStill(inst, still) {
+  Mutation.pause();
+  try {
+    inst.article.replaceChildren(still);
+  } finally {
+    Mutation.resume();
+  }
+  inst.handedOver.still = still;
+}
+
+// The article the page renders, standing in for the live one that a still picture holds.
+function keptArticle(element, saved) {
+  const copy = element.cloneNode(false);
+  setArticle(copy, saved);
+  return copy;
+}
+
+// The Yjs document a code swap carried over, when this session edits the same store and
+// rebuilt nothing from the article; otherwise it goes now.
+function carriedDoc(inst, store, source) {
+  const kept = inst.kept;
+  if (!kept?.ydoc) return null;
+  // Taken off the carry once the binding over it exists (carrySteps), so a binding that
+  // fails to build leaves it to dropKept.
+  if (kept.store === store && !source.codeMismatch && (store.value?.g ?? 0) === kept.g) return kept.ydoc;
+  try { kept.ydoc.destroy(); } catch (error) { console.error("clayjs: page plugin document failed to destroy", error); }
+  kept.ydoc = null;
+  kept.steps = null;
+  kept.owed = null;
+  return null;
+}
+
+// The page's undo steps go with the document they were recorded in.
+function carrySteps(inst, binding) {
+  const steps = inst.kept?.steps;
+  const um = binding.bridge?.um;
+  if (steps && um) {
+    um.undoStack = steps.undo;
+    um.redoStack = steps.redo;
+  }
+  if (inst.kept) Object.assign(inst.kept, { ydoc: null, steps: null, owed: null });
 }
 
 // What a mounted editor installs besides its view: the document listeners that
@@ -603,21 +727,28 @@ function releaseMounted(inst) {
   inst.toolHost = null;
   if (inst.view) toolViews.delete(inst.view);
   if (inst.article) {
-    const shell = inst.article.querySelector(".blockeditor-shell");
+    const shell = inst.article.querySelector(SHELL);
     if (shell) shell.remove();
   }
   try { inst.binding?.dispose(); } catch (error) { console.error("clayjs: page plugin binding failed to dispose", error); }
-  try { inst.binding?.ydoc?.destroy(); } catch (error) { console.error("clayjs: page plugin document failed to destroy", error); }
-  try { inst.staged?.close(); } catch (error) { console.error("clayjs: page plugin staged store failed to close", error); }
-  inst.staged = null;
-  if (inst.pageStore) {
-    try { closeStore("blockeditor", inst.pageStore); } catch (error) { console.error("clayjs: page plugin store failed to close", error); }
-    inst.pageStore = null;
+  // A code swap hands the document and the store to the next copy (keepSession).
+  if (!inst.handedOver) {
+    try { inst.binding?.ydoc?.destroy(); } catch (error) { console.error("clayjs: page plugin document failed to destroy", error); }
   }
+  if (!inst.handedOver) {
+    try { inst.staged?.close(); } catch (error) { console.error("clayjs: page plugin staged store failed to close", error); }
+  }
+  inst.staged = null;
+  if (inst.pageStore && !inst.handedOver) {
+    try { closeStore("blockeditor", inst.pageStore); } catch (error) { console.error("clayjs: page plugin store failed to close", error); }
+  }
+  inst.pageStore = null;
   inst.binding = null;
   inst.flush = null;
   inst.releaseArticle?.();
   inst.releaseArticle = null;
+  dropKept(inst.kept);
+  inst.kept = null;
 }
 
 // Adoption did not land, so this tab must not hold a view of its own making: the
@@ -1095,21 +1226,30 @@ export function createSteps(inst, options) {
     // article the seed is built from come off those bytes once, so a tag another tab
     // changed and a reader's own local state cannot reach what is staged. The live
     // article stays the node the editor mounts over.
-    const seedNode = articles[0];
+    // While a code swap's still picture holds the live article, the page it stands for is the
+    // one the copy before this one kept.
+    const seedNode = inst.kept?.still?.isConnected ? keptArticle(element, inst.kept.article) : articles[0];
     const tagNode = tags[0];
+    // A code swap that hands over the open store hands over the page itself: the store's
+    // value, not the tag the page loaded with (live.js never writes it back) or the file the
+    // host stored, which the room may already be ahead of.
+    const handed = inst.kept?.store && storeOf("blockeditor") === inst.kept.store ? inst.kept.store : null;
     // A tag this tab can read on its own is read here, so a page it cannot boot says so
     // before the room is opened.
-    let value = null;
-    if (!seeded) {
+    let value = handed ? handed.value : null;
+    if (handed) {
+      const unreadable = unreadablePage(value);
+      if (unreadable) return { ok: false, reason: unreadable };
+    } else if (!seeded) {
       try { value = parseJsonRelaxed(tagNode?.textContent); } catch (error) { value = null; }
       const unreadable = unreadablePage(value);
       if (unreadable) return { ok: false, reason: unreadable };
     }
-    const source = { article: seedNode.cloneNode(true), tags: value ? [value] : null, element, blocks: null, seeded, seedValue: null };
+    const source = { article: seedNode.cloneNode(true), tags: value ? [value] : null, element, blocks: null, seeded, seedValue: seeded && handed ? value : null, fromStore: handed !== null };
     source.ready = (async () => {
       const code = await pageCodeReady();
       if (!isCurrent(inst)) return { ok: false, cancelled: true };
-      if (seeded) {
+      if (seeded && !handed) {
         try {
           const meta = await hostMeta();
           const href = meta?.extensions?.includes("blockeditor-recovery-v1") && meta.document?.blockeditorState?.href;
@@ -1252,7 +1392,11 @@ export function createSteps(inst, options) {
     let ownsStore = true;
     try {
       if (source.seeded) {
-        const staged = stageStore("blockeditor", {
+        // A code swap hands over the store this page staged, which its first save took into
+        // the room (keepSession).
+        const kept = inst.kept?.staged && storeOf("blockeditor") === inst.kept.store ? inst.kept.staged : null;
+        if (kept) inst.kept.staged = null;
+        const staged = kept ?? stageStore("blockeditor", {
           value: source.seedValue,
           represented: options.represented ?? { bytes: source.article.outerHTML, etag: representedEtag() ?? lastSeenEtag() },
           persisted: source.persisted,
@@ -1260,10 +1404,17 @@ export function createSteps(inst, options) {
         inst.staged = staged;
         handle = staged.handle;
       } else {
-        const opened = storeOf("blockeditor") === null;
-        ownsStore = opened;
+        const found = storeOf("blockeditor");
+        // A code swap hands over the store the page opened (keepSession): still open, and
+        // still this session's own.
+        const handed = found !== null && inst.kept?.pageStore === found;
+        ownsStore = found === null || handed;
         handle = window.clay.live("blockeditor");
-        if (opened) inst.pageStore = storeOf("blockeditor");
+        if (found === null) inst.pageStore = storeOf("blockeditor");
+        else if (handed) {
+          inst.pageStore = found;
+          inst.kept.pageStore = null;
+        }
       }
     } catch (error) {
       console.warn("clayjs: page plugin could not open the page store", error);
@@ -1307,7 +1458,7 @@ export function createSteps(inst, options) {
       source.codeMismatch = true;
       const dropIds = store.pendingEntries().map((item) => item.id);
       store.rebase(rebuilt, { source: "state", ...(dropIds.length && { dropIds }) });
-    } else if (!ownsStore && !inRoom && !mergeRepresentedPage(store, source.tags?.[0])) {
+    } else if (!ownsStore && !inRoom && !source.fromStore && !mergeRepresentedPage(store, source.tags?.[0])) {
       return { ok: false, reason: "stale-store" };
     }
     inst.store = store;
@@ -1333,8 +1484,10 @@ export function createSteps(inst, options) {
     // the work in a document that a crash must still be able to recover.
     const journal = await openJournal(meta, store);
     if (!isCurrent(inst)) return { ok: false, cancelled: true };
+    const ydoc = carriedDoc(inst, store, source);
     binding = code.createYPageBinding({
       store,
+      ...(ydoc && { ydoc, owed: inst.kept.owed }),
       onStopped: (reason) => {
         inst.tabValue = code.yValueOf(binding.ydoc);
         if (reason === "lineage") {
@@ -1367,6 +1520,7 @@ export function createSteps(inst, options) {
       },
     });
     inst.binding = binding;
+    if (ydoc) carrySteps(inst, binding);
     if (journal) installCheckpointProof(inst);
     inst.flush = (options) => trackFlush(() => binding.flush(options));
     listenForSaves(inst);
@@ -1377,13 +1531,21 @@ export function createSteps(inst, options) {
 // host offers page awareness, after the editor is mounted, so neither a reader nor
 // an editor on a host without presence pays for them.
 function installAwareness(inst, view) {
+  // The caret the copy before this one left on the peers' pages (keepSession): this editor
+  // takes it over, or takes it back when it installs none.
+  const kept = inst.kept?.presence ?? null;
+  if (inst.kept) inst.kept.presence = null;
   import("../page/awareness.js").then(async (mod) => {
-    if (inst.view !== view) return;
-    const handle = await mod.installPageAwareness({ binding: inst.binding, view });
-    if (!handle) return;
+    if (inst.view !== view) { kept?.(); return; }
+    // An editor that already takes input (enable ran first) publishes as any other does.
+    const handle = await mod.installPageAwareness({ binding: inst.binding, view, kept: kept !== null && !inst.inputOpen });
+    if (!handle) { kept?.(); return; }
     if (inst.view !== view || view.isDestroyed) { handle.dispose(); return; }
     inst.awareness = handle;
-  }).catch((error) => console.error("clayjs: page plugin remote carets failed to load", error));
+  }).catch((error) => {
+    kept?.();
+    console.error("clayjs: page plugin remote carets failed to load", error);
+  });
 }
 
 function mountAndAttach(inst, source, loaded) {
@@ -1820,6 +1982,7 @@ function begin(options = {}, { activate = true, context = null } = {}) {
       },
     }),
     article: null, view: null, binding: null, adoption: null, source: null, store: null, toolHost: null, pageAi: null, bootHtml: "", bootRev: null, savedHtml: null, savedRev: null, warnedStoreCode: false, staged: null, pageStore: null, releaseArticle: null, replaced: false, savesHeld: false, flush: null, loadFormatGate: null, listeners: [], retryTimer: null, retryShown: false, statusTimer: null, statusNote: null, notices: null, editorReadyResolve: null, context, inputOpen: false, sessionHeld: false, autosaveSuspended: false, staleRetry: false,
+    kept: context?.reason === "code-changed" ? takeKept(context.carry) : null, handedOver: null, releaseCaret: null,
   };
   active = inst;
   const boot = run(inst, options, { activate }).catch((error) => {
@@ -1849,12 +2012,15 @@ function endSession(inst) {
   inst.titleObserver?.dispose();
   inst.titleObserver = null;
   clearLoadingStatus(inst);
+  // The picture is taken while the view still draws the editor.
+  const still = inst.handedOver ? stillOf(inst) : null;
   if (inst.view && !inst.view.isDestroyed) {
     try { inst.view.destroy(); } catch (error) { console.error("clayjs: page plugin view failed to destroy", error); }
   }
   inst.view = null;
   releaseMounted(inst);
-  restoreArticle(inst);
+  if (still) showStill(inst, still);
+  else restoreArticle(inst);
 }
 
 // The save hold a managed session takes between its preparation and its commit: given
@@ -1877,6 +2043,8 @@ function sessionLease(inst, { held = true } = {}) {
       releaseSessionHold(inst);
       activateInput(inst);
       returnToPlace(inst);
+      // The caret the copy before this one left goes now unless this editor has the focus.
+      inst.awareness?.settle?.();
     },
     quiesce(detail) {
       // A composition in flight is not this session's to cut: the exit is refused, and
@@ -1888,6 +2056,8 @@ function sessionLease(inst, { held = true } = {}) {
         refuseCodeSwap(inst);
         // Holding input takes the focus away, so it is noted first.
         inst.hadFocus = !!inst.view?.hasFocus();
+        // Peers keep seeing this tab's caret while the editor changes copies.
+        inst.releaseCaret = inst.awareness?.hold() ?? null;
       }
       inst.steps?.closeInput?.(inst);
       // Scheduled autosaves stop here; the buffers, the selection and the exit's own
@@ -1904,9 +2074,13 @@ function sessionLease(inst, { held = true } = {}) {
         resumeAutosave();
       }
       inst.steps?.resumeInput?.(inst);
+      inst.releaseCaret?.();
+      inst.releaseCaret = null;
     },
     dispose(detail) {
       if (detail?.carry) keepPlace(inst, detail.carry);
+      if (detail?.reason === "code-changed" && detail.carry) keepSession(inst, detail.carry);
+      inst.releaseCaret = null;
       releaseSessionHold(inst);
       if (inst.autosaveSuspended) {
         inst.autosaveSuspended = false;
@@ -1963,6 +2137,18 @@ export function preparePageSession(context = null, options = {}) {
   const { inst, boot } = begin(options, { activate: false, context });
   inst.sessionHeld = true;
   const lease = sessionLease(inst, { held: true });
+  // A code swap's copy the coordinator gave up on (the join's deadline; lib/app-versions.js
+  // then opens the copy before it again at once) ends now rather than when its boot
+  // settles: what it took over goes back (dropKept), its save hold with it, and the article
+  // shows the saved page before the other copy mounts there. Its boot finds itself stale
+  // after that, and a late dispose finds no article to write.
+  if (context?.reason === "code-changed") {
+    context.signal?.addEventListener("abort", () => {
+      releaseSessionHold(inst);
+      endSession(inst);
+      inst.article = null;
+    }, { once: true });
+  }
   // The facade reads a session as the boot that is staging it, so it settles at the
   // staging or at the blocked outcome, and never rejects.
   page.ready = boot.then(() => page.status);

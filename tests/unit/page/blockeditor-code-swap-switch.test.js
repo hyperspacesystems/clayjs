@@ -7,12 +7,15 @@ import { bootBuilt, builds, nextAppChange, serveManifest } from "../../helpers/t
  * A watch build changes the Block editor's code under a tab that booted in edit and
  * switches mode in place (lib/runtime-swap.js), after the person's first exit was
  * refused: the swap closes the editor the tab booted with and opens the new copy's, and
- * the next exit commits view. Two real builds of a copy of this tree into one folder, the
- * first booted in edit in a real (jsdom) document.
+ * the next exit commits view. The page carries its tag, so the live plugin opens its store,
+ * and the swap hands the new copy that store, the Yjs document and the undo history. Two
+ * real builds of a copy of this tree into one folder, the first booted in edit in a real
+ * (jsdom) document.
  */
 
-const rendered = renderFromTags([JSON.stringify(seedValue([{ id: "p1", t: "paragraph", text: "Keep me" }]))]);
-const BODY = `<article data-blockeditor="1" data-rev="${rendered.rev}">${rendered.html}</article>`;
+const value = seedValue([{ id: "p1", t: "paragraph", text: "Keep me" }]);
+const rendered = renderFromTags([JSON.stringify(value)]);
+const BODY = `<script type="application/json" merge="blockeditor" clay="live">${JSON.stringify(value)}</script><article data-blockeditor="1" data-rev="${rendered.rev}">${rendered.html}</article>`;
 // The fixture comes from this tree's Yjs, and the built copy the tab boots brings its own.
 delete globalThis["__ $YJS$ __"];
 const PAGE = "plugins/page.js";
@@ -48,6 +51,8 @@ test("after a refused exit, a swap closes the editor the tab booted with, and th
   expect(refused).toMatchObject({ ok: false, mode: "edit", code: "composition" });
   expect(before.editable).toBe(true);
   before.dispatch(before.state.tr.insertText("!", 1 + "Keep me".length));
+  const { storeOf } = await import(url(first.entries["plugins/live.js"]));
+  const store = storeOf("blockeditor");
 
   const swap = await built.chunkWith(first, "could not compare ClayJS's files with the ones this page runs");
   serveManifest(second);
@@ -60,6 +65,25 @@ test("after a refused exit, a swap closes the editor the tab booted with, and th
   expect(facade.view.editable).toBe(true);
   expect(facade.view.state.doc.textContent).toBe("Keep me!");
   expect(document.querySelectorAll("article[data-blockeditor] .blockeditor-editor").length).toBe(1);
+  expect(storeOf("blockeditor") === store).toBe(true);
+  facade.history.undo();
+  expect(facade.view.state.doc.textContent).toBe("Keep me");
+  facade.history.redo();
+  expect(facade.view.state.doc.textContent).toBe("Keep me!");
+  // The new copy writes over the same document, and its writes reach a save.
+  const host = globalThis.fetch;
+  const saves = [];
+  globalThis.fetch = async (input, init = {}) => {
+    if ((init.method ?? "GET").toUpperCase() !== "GET") saves.push(String(init.body ?? ""));
+    return host(input, init);
+  };
+  try {
+    facade.view.dispatch(facade.view.state.tr.insertText("?", 1 + "Keep me!".length));
+    for (let i = 0; i < 250 && !saves.some((body) => body.includes("Keep me!?")); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    globalThis.fetch = host;
+  }
+  expect(saves.some((body) => body.includes("Keep me!?"))).toBe(true);
 
   const left = await window.clay.setMode("view");
   expect(left).toMatchObject({ ok: true, mode: "view" });

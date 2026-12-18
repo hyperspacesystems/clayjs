@@ -339,3 +339,80 @@ test("install decides from what the host announced, and the scope is the epoch",
   expect(one.presence.target).toMatchObject({ kind: "blockeditor", epoch: "id:doc-9" });
   expect(await installPageAwareness({ binding: one.binding, view: one.view, store: one.presence, meta: { spec: 1, extensions: ["presence"], document: null } })).toBeNull();
 });
+
+// A code swap closes this copy's editor and opens the next copy's over the same document
+// (plugins/page.js keepSession): the caret peers see stays where it was until the new
+// editor has the focus and publishes its own.
+test("a code swap keeps this tab's caret on the peers' pages", () => {
+  const a = tab();
+  caretIn(a, "q", 2);
+  const published = a.presence.target;
+  expect(published).toMatchObject({ kind: "blockeditor" });
+  const sent = [];
+  const hold = a.presence.hold.bind(a.presence);
+  a.presence.hold = (target) => { sent.push(target); return hold(target); };
+  a.awareness.hold();
+  a.view.dom.dispatchEvent(new Event("blur"));
+  a.awareness.handOver();
+  a.awareness.dispose();
+  const next = new view.EditorView(document.body.appendChild(document.createElement("div")), {
+    state: state.EditorState.create({ doc: a.binding.doc(), plugins: [identityPlugin()] }),
+  });
+  const nextAwareness = createPageAwareness({ binding: a.binding, view: next, store: a.presence, epoch: EPOCH, kept: true, frame: (fn) => { frames.push(fn); return frames.length; }, cancel: () => {} });
+  try {
+    expect(sent).toEqual([]);
+    expect(a.presence.target).toBe(published);
+    // The new copy puts the caret back before its editor takes the focus (swap-place.js).
+    next.dispatch(next.state.tr.setSelection(state.TextSelection.create(next.state.doc, 3)));
+    expect(sent).toEqual([]);
+    expect(a.presence.target).toBe(published);
+    next.dom.dispatchEvent(new Event("focus"));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ kind: "blockeditor" });
+    expect(a.presence.target).toMatchObject({ kind: "blockeditor" });
+  } finally {
+    nextAwareness.dispose();
+    next.destroy();
+  }
+});
+
+test("an inherited caret goes when the next copy takes input without the focus", () => {
+  const a = tab();
+  caretIn(a, "q", 2);
+  a.awareness.hold();
+  a.awareness.handOver();
+  a.awareness.dispose();
+  const next = new view.EditorView(document.body.appendChild(document.createElement("div")), {
+    state: state.EditorState.create({ doc: a.binding.doc(), plugins: [identityPlugin()] }),
+  });
+  const nextAwareness = createPageAwareness({ binding: a.binding, view: next, store: a.presence, epoch: EPOCH, kept: true, frame: (fn) => { frames.push(fn); return frames.length; }, cancel: () => {} });
+  try {
+    expect(a.presence.target).toMatchObject({ kind: "blockeditor" });
+    nextAwareness.settle();
+    expect(a.presence.target).toBe(null);
+  } finally {
+    nextAwareness.dispose();
+    next.destroy();
+  }
+});
+
+test("a caret no next copy takes over leaves the peers' pages", () => {
+  const a = tab();
+  caretIn(a, "q", 2);
+  a.awareness.hold();
+  const takeBack = a.awareness.handOver();
+  a.awareness.dispose();
+  expect(a.presence.target).toMatchObject({ kind: "blockeditor" });
+  takeBack();
+  expect(a.presence.target).toBe(null);
+});
+
+test("a refused code swap lets the caret go on as before", () => {
+  const a = tab();
+  caretIn(a, "q", 2);
+  const release = a.awareness.hold();
+  a.view.dom.dispatchEvent(new Event("blur"));
+  expect(a.presence.target).toMatchObject({ kind: "blockeditor" });
+  release();
+  expect(a.presence.target).toBe(null);
+});

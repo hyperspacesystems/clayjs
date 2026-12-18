@@ -375,3 +375,26 @@ test("a title with an icon and a cover still reads as accepted bytes", () => {
   expect(article).toContain("data-blockeditor-cover");
   expect(acceptedPageState(acceptedHtml(value))).not.toBeNull();
 });
+
+// A code swap's next binding over the same document (plugins/page.js keepSession) owes the
+// file what this tab typed before the swap, until accepted bytes carry it.
+test("a binding over the same document owes what the binding before it owed", () => {
+  const first = open();
+  const before = stateOf(first);
+  type(first, "!");
+  acknowledge(first);
+  expect(first.binding.filePending()).toBe(true);
+  const owed = first.binding.fileOwed();
+  const ydoc = first.binding.ydoc;
+  first.view.destroy();
+  first.binding.dispose();
+  tabs.splice(tabs.indexOf(first), 1);
+  const binding = createYPageBinding({ store: first.store, ydoc, owed, setTimer: () => 1, clearTimer: () => {}, registerUnsavedState: register, exitClosed: () => exitHeld });
+  const next = { store: first.store, binding, view: null };
+  tabs.push(next);
+  expect(binding.filePending()).toBe(true);
+  expect(binding.acceptFile(acceptedPageState(acceptedHtml(before)))).toBe(false);
+  expect(binding.filePending()).toBe(true);
+  expect(saving(next)).toBe(true);
+  expect(binding.filePending()).toBe(false);
+});

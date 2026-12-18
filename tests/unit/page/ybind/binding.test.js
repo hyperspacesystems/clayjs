@@ -143,3 +143,22 @@ test("a binding owes the file the input it authored, and accepted state settles 
   expect(binding.acceptFile(accepted)).toBe(true);
   expect(binding.filePending()).toBe(false);
 });
+
+// A code swap's next binding over the same document (plugins/page.js keepSession): its
+// update names, block ids and operation names count from zero again, so it writes as a new
+// client, even when the binding before it wrote nothing of its own (only the seed, or a
+// recovered crash's work, which the provider names after this tab).
+test("a document that already holds content writes on as a new client", () => {
+  const fresh = new Y.Doc();
+  fresh.clientID = 4242;
+  const store = createStore({ name: "blockeditor", value: seedValue([{ id: "p", text: "Hello" }]) });
+  const first = createYPageBinding({ store, ydoc: fresh });
+  expect(fresh.clientID).toBe(4242);
+  expect(Y.getState(fresh.store, 4242)).toBe(0);
+  first.dispose();
+  const next = createYPageBinding({ store, ydoc: fresh });
+  expect(fresh.clientID).not.toBe(4242);
+  expect(next.ydoc).toBe(fresh);
+  next.dispose();
+  fresh.destroy();
+});

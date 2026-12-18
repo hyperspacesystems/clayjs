@@ -105,7 +105,7 @@ export function decorationsFor({ binding, doc, snapshot, epoch }) {
  * Returns the handle the page's teardown releases. In a reader, or on a host
  * without page awareness, nothing is installed and nothing is sent.
  */
-export function createPageAwareness({ binding, view, store = presenceStore, epoch, composing = null, frame = (fn) => requestAnimationFrame(fn), cancel = (handle) => cancelAnimationFrame(handle) }) {
+export function createPageAwareness({ binding, view, store = presenceStore, epoch, composing = null, frame = (fn) => requestAnimationFrame(fn), cancel = (handle) => cancelAnimationFrame(handle), kept = false }) {
   if (!binding?.awareness || !view || typeof epoch !== "string" || !epoch) return null;
   styleWithLegacyId(STYLE_ID, STYLE_CSS, STYLE_ID, ["editor-ui"]);
   const doc = view.dom.ownerDocument;
@@ -114,18 +114,27 @@ export function createPageAwareness({ binding, view, store = presenceStore, epoc
   // publishes nothing, so a caret move or a doc change during the barrier cannot put
   // a target back the session is about to release.
   let quiesced = barrier;
+  // A code swap (plugins/page.js): the caret this tab published stays on the peers' pages
+  // while one copy of the editor closes and the next opens, and the next copy publishes
+  // over it once its editor has the focus.
+  let holding = false;
+  let keep = false;
   // Focus is a fact about the document, not a guess: an editor mounted in a background
   // tab is not focused, and publishing a target for it would claim a caret nobody holds.
   let focused = typeof view.hasFocus === "function" ? view.hasFocus() === true : view.dom.contains(doc.activeElement);
+  // The next copy (kept) leaves that caret in place until its own editor gains or loses the
+  // focus: a transaction while it opens unfocused (the swap's own selection, a peer's edit)
+  // is not the person leaving.
+  let inherited = kept && !focused;
   let pending = null;
   const isComposing = () => (composing ? composing() === true : view.composing === true);
 
   const supported = () => store.getSnapshot().pageAwareness !== false;
 
   const publish = (state = view.state) => {
-    if (disposed || quiesced) return;
+    if (disposed || quiesced || holding) return;
     if (!supported() || !focused || isComposing()) {
-      store.setTarget(null);
+      if (!inherited || !supported()) store.setTarget(null);
       return;
     }
     const selection = encodeSelection({ ...binding.awareness.map(), doc: state.doc }, state.selection);
@@ -192,8 +201,12 @@ export function createPageAwareness({ binding, view, store = presenceStore, epoc
     publish();
   };
 
-  const onFocus = () => { focused = true; publish(); schedule(); };
-  const onBlur = () => { focused = false; store.setTarget(null); };
+  const onFocus = () => { focused = true; inherited = false; publish(); schedule(); };
+  const onBlur = () => {
+    focused = false;
+    inherited = false;
+    if (!holding) store.setTarget(null);
+  };
   const onHide = () => { store.setTarget(null); };
   const onCompositionEnd = () => { publish(); schedule(); };
 
@@ -204,7 +217,7 @@ export function createPageAwareness({ binding, view, store = presenceStore, epoc
   doc.addEventListener("clay:presence-quiesce", quiesce);
   doc.addEventListener("clay:presence-resume", resume);
   view.updateState(view.state.reconfigure({ plugins: [...view.state.plugins, plugin] }));
-  publish();
+  if (!kept || focused) publish();
   schedule();
 
   return {
@@ -219,6 +232,31 @@ export function createPageAwareness({ binding, view, store = presenceStore, epoc
     get target() {
       return store.target ?? null;
     },
+    // A code swap's next copy takes input: from here its caret is its own focus's.
+    settle() {
+      if (disposed || !inherited) return;
+      inherited = false;
+      publish();
+    },
+    // Returns the release a refused swap calls, which publishes as before.
+    hold() {
+      holding = true;
+      return () => {
+        if (!holding) return;
+        holding = false;
+        publish();
+      };
+    },
+    // The target stays published past this editor's dispose, for the next copy of this
+    // code; the function returned takes it back when no copy does.
+    handOver() {
+      if (disposed) return null;
+      keep = true;
+      return () => {
+        store.setTarget(null);
+        store.releaseTarget();
+      };
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -230,8 +268,10 @@ export function createPageAwareness({ binding, view, store = presenceStore, epoc
       doc.removeEventListener("pagehide", onHide);
       doc.removeEventListener("clay:presence-quiesce", quiesce);
       doc.removeEventListener("clay:presence-resume", resume);
-      store.setTarget(null);
-      store.releaseTarget();
+      if (!keep) {
+        store.setTarget(null);
+        store.releaseTarget();
+      }
       if (!view.isDestroyed) {
         const plugins = view.state.plugins.filter((candidate) => candidate !== plugin);
         view.updateState(view.state.reconfigure({ plugins }));
@@ -245,7 +285,7 @@ export function createPageAwareness({ binding, view, store = presenceStore, epoc
  * document scope the host announced is what a target's epoch names, so peers on
  * the same document agree without the tab guessing its identity.
  */
-export async function installPageAwareness({ binding, view, store = presenceStore, meta = null } = {}) {
+export async function installPageAwareness({ binding, view, store = presenceStore, meta = null, kept = false } = {}) {
   if (!binding?.awareness || !view) return null;
   const answer = meta ?? (await hostMeta());
   const extensions = Array.isArray(answer?.extensions) ? answer.extensions : [];
@@ -257,5 +297,5 @@ export async function installPageAwareness({ binding, view, store = presenceStor
   if (!extensions.includes("blockeditor-awareness-v1")) return null;
   const epoch = answer.document?.awareness?.scope;
   if (typeof epoch !== "string" || !epoch) return null;
-  return createPageAwareness({ binding, view, store, epoch });
+  return createPageAwareness({ binding, view, store, epoch, kept });
 }

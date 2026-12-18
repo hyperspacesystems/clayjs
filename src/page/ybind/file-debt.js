@@ -18,7 +18,7 @@ import { canonicalPageBytes, containsUpdate } from "./recovery-proof.js";
  * The file obligation of one page binding.
  *
  * @param {{changed?: Function}} [options] - notified whenever the answer may have changed
- * @returns {{local: Function, pending: Function, accepted: Function}}
+ * @returns {{local: Function, pending: Function, owed: Function, accepted: Function}}
  */
 export function createPageFileDebt({ changed = () => {} } = {}) {
   // Merged in runs of doubling length, as a binary counter carries: slot k holds 2^k of
@@ -46,6 +46,10 @@ export function createPageFileDebt({ changed = () => {} } = {}) {
     },
     pending() {
       return runs.some(Boolean);
+    },
+    // The one merged update still owed, or null.
+    owed() {
+      return owned();
     },
     accepted(state) {
       const merged = owned();
