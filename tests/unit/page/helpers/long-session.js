@@ -584,7 +584,9 @@ export async function runLongSession({ seed = LONG_DOCUMENT_SEED, operations = 2
     const context = await tabA.binding.journal.context();
     const listed = await tabA.binding.journal.channel.list();
     const outcome = replayJournals({ records: listed.records, current: { context, state: initial }, into: tabA.binding.ydoc });
-    expect(outcome.review).toEqual([]);
+    // Typing into a block the other editor removed at the same moment is kept as a version
+    // ("not-shown"), as a closed tab's typing into a deleted block is; nothing else is left over.
+    expect(outcome.leftover.filter((entry) => entry.code !== "not-shown")).toEqual([]);
     expect(outcome.replayed.length).toBeGreaterThan(0);
     tabA.binding.provider.settle();
     for (const tab of tabs()) tab.timers.flush();
@@ -730,7 +732,7 @@ export async function runLongSession({ seed = LONG_DOCUMENT_SEED, operations = 2
     const recoveredContext = await recovered.binding.journal.context();
     const listed = await recovered.binding.journal.channel.list();
     const outcome = replayJournals({ records: listed.records, current: { context: recoveredContext, state: initial }, into: recovered.binding.ydoc });
-    expect(outcome.review).toEqual([]);
+    expect(outcome.leftover.filter((entry) => entry.code !== "not-shown")).toEqual([]);
     recovered.binding.provider.settle();
     recovered.timers.flush();
     await settleJs();

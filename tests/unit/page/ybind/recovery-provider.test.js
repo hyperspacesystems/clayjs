@@ -206,15 +206,15 @@ test("a crash after a committed append restores the text on a same-authority reo
   await second.ready();
 
   const outcome = await replay(second);
-  expect(outcome.review).toEqual([]);
+  expect(outcome.leftover).toEqual([]);
   expect(outcome.replayed).toHaveLength(1);
   expect(second.binding.ydoc.getText("flow").toString()).toBe(typed);
   second.binding.dispose();
 });
 
-test("a changed authority or generation goes to review and is never merged", async () => {
+test("a changed authority or history is never merged", async () => {
   const channel = fakeStore({ writer: "w-1" });
-  const first = openTab({ channel });
+  const first = openTab({ channel, generation: "generation-1" });
   await first.ready();
   first.binding.ydoc.getText("flow").insert(2, "abc");
   await first.settled();
@@ -228,7 +228,7 @@ test("a changed authority or generation goes to review and is never merged", asy
   await otherDocument.ready();
   const foreign = await replay(otherDocument);
   expect(foreign.replayed).toEqual([]);
-  expect(foreign.review.map((entry) => entry.code)).toEqual(["foreign-authority"]);
+  expect(foreign.kept.map((entry) => entry.code)).toEqual(["foreign-authority"]);
   expect(otherDocument.binding.ydoc.getText("flow").toString()).toBe(textOf(valueOf()));
   expect(textOf(before)).not.toBe(textOf(valueOf()));
 
@@ -236,7 +236,7 @@ test("a changed authority or generation goes to review and is never merged", asy
   await otherGeneration.ready();
   const stale = await replay(otherGeneration);
   expect(stale.replayed).toEqual([]);
-  expect(stale.review.map((entry) => entry.code)).toEqual(["foreign-generation"]);
+  expect(stale.leftover.map((entry) => entry.code)).toEqual(["foreign-generation"]);
   otherDocument.binding.dispose();
   otherGeneration.binding.dispose();
   first.binding.dispose();

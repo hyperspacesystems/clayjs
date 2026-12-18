@@ -86,7 +86,6 @@ export const MODULE_SUPPORT = {
 
 export const PAGE_FEATURE_SUPPORT = {
   "page/ybind/recovery.js": { owner: "plugins/page.js", lifecycle: "child" },
-  "page/recovery-ui.js": { owner: "plugins/page.js", lifecycle: "child" },
 };
 
 export const supportFor = (path) =>

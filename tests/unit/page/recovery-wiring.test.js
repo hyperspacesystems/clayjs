@@ -6,21 +6,19 @@ import { webcrypto } from "node:crypto";
 import { jest } from "@jest/globals";
 import { until } from "../../helpers/until.js";
 import * as Y from "../../../src/vendor/yjs.vendor.js";
-import * as realRecoveryUi from "../../../src/page/recovery-ui.js";
-import { seedValue } from "../../../src/page/ybind/seed.js";
+import { seedFrom, seedValue } from "../../../src/page/ybind/seed.js";
+import { createPageDoc } from "../../../src/page/ybind/layout.js";
+import { pageAuthority } from "../../../src/page/ybind/recovery-replay.js";
 import { renderFromTags } from "../../../src/page/save-projection.js";
 
-const recoveryRoots = () => [...document.querySelectorAll('clay-editor-ui[data-clay-ui="blockeditor-recovery"]')].map((host) => host.shadowRoot);
-const rq = (selector) => recoveryRoots().map((root) => root.querySelector(selector)).find(Boolean) ?? null;
-const rqa = (selector) => recoveryRoots().flatMap((root) => [...root.querySelectorAll(selector)]);
 const recoveryHosts = () => document.querySelectorAll('clay-editor-ui[data-clay-ui="blockeditor-recovery"]');
 
 /**
- * Step 6b: the review a page draws for work its journal may not replay, and the
- * composition shadow, reach the person through the page plugin's own boot. A session
- * with a journal gets one review, drawn in the editor's chrome; a session with nothing
- * to review draws nothing visible; a reader loads none of it; and the review goes with
- * the session that mounted it, listeners included.
+ * Leftover typing reaches the host's version history through the page plugin's own boot,
+ * with nothing drawn: a capsule this page cannot place is kept as one version through the
+ * route discovery names, and leaves the store only once the host answered with it. A host
+ * with no route keeps the capsule where it is, a reader opens nothing, and the composition
+ * watch goes with the session that mounted it.
  */
 
 Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true, writable: true });
@@ -29,7 +27,10 @@ const BLOCKS = [
   { id: "h", t: "heading", text: "Notes" },
   { id: "p", t: "paragraph", text: "Hello" },
 ];
-const TAG_SEL = 'script[type="application/json"][merge="blockeditor"][clay~="live"]';
+const NOW = "0123456789abcdef0123456789abcdef";
+const BEFORE = "fedcba9876543210fedcba9876543210";
+const KEEP_HREF = "/_/versions/tok/keep";
+const META = { spec: 1, extensions: ["blockeditor"], document: { etag: "stamp-1", blockeditorState: { generation: NOW } } };
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const flushAsync = async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); };
@@ -41,35 +42,36 @@ const pageHtml = (value = seedValue(BLOCKS)) => {
 const tagHtml = (value) =>
   `<script type="application/json" merge="blockeditor" clay="live">${JSON.stringify(value)}</script>`;
 
-// The update a page value decodes to, which is what a capsule carries as its work.
-const updateOf = (value) => {
+// Typing of another writer, as a capsule carries its work.
+const ownedBy = (blocks, client = 99) => {
   const doc = new Y.Doc();
+  doc.clientID = client;
+  seedFrom(createPageDoc(doc), blocks);
   try {
-    Y.applyUpdateV2(doc, Y.mergeUpdatesV2(Object.values(value.y).map((part) => Y.fromBase64(part))));
     return Y.encodeStateAsUpdateV2(doc);
   } finally {
     doc.destroy();
   }
 };
 
-// A capsule this page may not replay: another document's, carrying real page bytes, so
-// the review has text of its own to show.
-const foreignCapsule = ({ text = "another page's words" } = {}) => ({
-  id: "capsule:other:w-9",
+// A capsule of this page from before the host replaced it: its typing cannot be placed.
+const leftoverCapsule = ({ text = "words typed before the replace" } = {}) => ({
+  id: "capsule:this:w-9",
   kind: "binary",
   channel: "page.yjs",
   version: 1,
   writerId: "w-9",
   revision: 0,
+  created: Date.parse("2026-12-17T14:02:00"),
   context: {
-    authority: { host: "https://example.com", documentId: "another-document", principalId: "acct-9" },
-    lineage: { generation: "other", baseDigest: "other", baseVector: new Uint8Array(0) },
+    authority: pageAuthority({ meta: META, location: window.location, root: document.documentElement }),
+    lineage: { generation: BEFORE, baseDigest: "b".repeat(64), baseVector: new Uint8Array(0) },
     formatFloor: 0,
   },
   payload: {
     base: new Uint8Array(0),
     dependencies: new Uint8Array(0),
-    owned: updateOf(seedValue([{ id: "q", text }])),
+    owned: ownedBy([{ id: "q", text }]),
   },
 });
 
@@ -78,8 +80,10 @@ const foreignCapsule = ({ text = "another page's words" } = {}) => ({
 function fakeRecovery(records = []) {
   let seq = 0;
   const staged = [];
+  const registered = [];
   const service = {
     register({ channel, version = 1 } = {}) {
+      registered.push(channel);
       return {
         channel,
         version,
@@ -127,12 +131,12 @@ function fakeRecovery(records = []) {
       };
     },
   };
-  return { service, records, staged };
+  return { service, records, staged, registered };
 }
 
 let current = null;
 
-async function load({ html = pageHtml(), head = tagHtml(seedValue(BLOCKS)), editMode = true, records = [] } = {}) {
+async function load({ html = pageHtml(), head = tagHtml(seedValue(BLOCKS)), editMode = true, records = [], meta = META, keepAnswer = (n) => ({ ok: true, version: `v-${n}` }) } = {}) {
   jest.resetModules();
   window.clayEditMode = editMode;
   document.documentElement.removeAttribute("documentetag");
@@ -141,10 +145,10 @@ async function load({ html = pageHtml(), head = tagHtml(seedValue(BLOCKS)), edit
 
   const handlersRef = { h: null };
   const room = { epoch: "e1", seq: 0, writer: null, stores: {} };
-  const requested = [];
+  const keeps = [];
 
   await jest.unstable_mockModule("../../../src/core/host-meta.js", () => ({
-    hostMeta: async () => ({ spec: 1, extensions: ["blockeditor"], document: { etag: "stamp-1" } }),
+    hostMeta: async () => clone(meta),
     hostSupports: async (name) => name === "blockeditor",
     hostMetaOutcome: () => "ok",
     querySaveOutcome: () => null,
@@ -176,26 +180,21 @@ async function load({ html = pageHtml(), head = tagHtml(seedValue(BLOCKS)), edit
     }),
   }));
 
-  // The review is the real one; the factory is where a request for it is seen.
-  await jest.unstable_mockModule("../../../src/page/recovery-ui.js", () => {
-    requested.push("recovery-ui");
-    return realRecoveryUi;
+  const answer = (body) => ({ ok: true, status: 200, statusText: "", headers: { get: () => null }, text: async () => JSON.stringify(body) });
+  global.fetch = jest.fn(async (url, init) => {
+    if (String(url).endsWith(KEEP_HREF)) {
+      keeps.push({ url: String(url), init, body: JSON.parse(init.body) });
+      return answer(keepAnswer(keeps.length));
+    }
+    return answer({});
   });
-
-  global.fetch = jest.fn(async () => ({
-    ok: true,
-    status: 200,
-    statusText: "",
-    headers: { get: () => null },
-    text: async () => "{}",
-  }));
 
   const recovery = fakeRecovery(records);
   const { live, storeOf } = await import("../../../src/plugins/live.js");
   window.clay = { live, recovery: recovery.service };
   const { page } = await import("../../../src/plugins/page.js");
   current = page;
-  return { page, storeOf, requested, ...recovery };
+  return { page, storeOf, keeps, ...recovery };
 }
 
 afterEach(() => {
@@ -205,60 +204,70 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const reviewButton = () => rq(".blockeditor-recovery");
+const withKeep = { ...META, document: { ...META.document, keepVersion: { href: KEEP_HREF } } };
+const holds = (records, id) => records.some((record) => record.id === id);
 
-test("a capsule this page may not replay is shown as a review after boot", async () => {
-  const capsule = foreignCapsule();
-  const { page, requested } = await load({ records: [capsule] });
-
-  await page.ready;
-  await flushAsync();
-  await until(() => reviewButton()?.hidden === false, { timeout: 4000, what: "recovery review button visible" });
-
-  expect(requested).toEqual(["recovery-ui"]);
-  const button = reviewButton();
-  expect(button).toBeTruthy();
-  expect(button.hidden).toBe(false);
-  expect(button.textContent).toBe("Recover work (1)");
-  // Drawn inside the editor's own chrome, so it never reaches the saved file.
-  expect(button.closest('[clay="editor-ui"]')).toBeTruthy();
-
-  button.click();
-  expect(rq(".blockeditor-recovery-panel").hidden).toBe(false);
-  expect(rq(".blockeditor-recovery-panel").textContent).toContain("another page's words");
-  // Nothing of it was applied to the page.
-  expect(page.view.state.doc.textContent).toContain("Hello");
-  expect(page.view.state.doc.textContent).not.toContain("another page's words");
-});
-
-test("a journal with nothing to review draws no review", async () => {
-  const { page, requested } = await load({ records: [] });
+test("leftover typing becomes a version through the host's route, with nothing drawn", async () => {
+  const capsule = leftoverCapsule();
+  const { page, keeps, records } = await load({ records: [capsule], meta: withKeep });
 
   await page.ready;
-  await flushAsync();
+  await until(() => !holds(records, capsule.id), { timeout: 4000, what: "leftover capsule kept as a version and removed" });
 
-  // The journal is open, so the review's module is here; what it drew is hidden.
-  expect(requested).toEqual(["recovery-ui"]);
-  expect(reviewButton()).toBeTruthy();
-  expect(reviewButton().hidden).toBe(true);
-  expect(rq(".blockeditor-recovery-panel").hidden).toBe(true);
-});
-
-test("view mode asks for no recovery module and draws no review", async () => {
-  const { requested } = await load({ editMode: false, records: [foreignCapsule()] });
-
-  await flushAsync();
-
-  expect(requested).toEqual([]);
-  expect(reviewButton()).toBe(null);
+  expect(keeps).toHaveLength(1);
+  expect(keeps[0].init.method).toBe("POST");
+  expect(keeps[0].body.label).toBe("Unsaved typing from 14:02");
+  expect(keeps[0].body.key).toBe(`${capsule.id}:0`);
+  // The version is a whole page file showing the typing, page tag included.
+  expect(keeps[0].body.html).toContain("words typed before the replace");
+  expect(keeps[0].body.html).toContain('merge="blockeditor"');
+  // Nothing of it reached the live page, and nothing was drawn.
+  expect(page.view.state.doc.textContent).toBe("NotesHello");
   expect(recoveryHosts()).toHaveLength(0);
 });
 
-test("mode exit removes the review and its listeners", async () => {
-  const { page, staged } = await load({ records: [foreignCapsule()] });
+test("a refused keep leaves the capsule for the next boot", async () => {
+  const capsule = leftoverCapsule();
+  const { page, keeps, records } = await load({ records: [capsule], meta: withKeep, keepAnswer: () => ({ ok: false, code: "unavailable" }) });
+
   await page.ready;
+  await until(() => keeps.length === 1, { timeout: 4000, what: "keep-version request" });
   await flushAsync();
-  await until(() => reviewButton()?.hidden === false, { timeout: 4000, what: "recovery review button visible" });
+
+  expect(holds(records, capsule.id)).toBe(true);
+  expect(recoveryHosts()).toHaveLength(0);
+});
+
+test("a host with no keep-version route keeps the capsule and asks nothing", async () => {
+  const capsule = leftoverCapsule();
+  const { page, keeps, records, registered } = await load({ records: [capsule] });
+
+  await page.ready;
+  await until(() => registered.includes("page.ime"), { timeout: 4000, what: "composition channel opened" });
+  await flushAsync();
+
+  expect(keeps).toEqual([]);
+  expect(holds(records, capsule.id)).toBe(true);
+  expect(page.view.state.doc.textContent).toBe("NotesHello");
+  expect(recoveryHosts()).toHaveLength(0);
+});
+
+test("view mode opens no recovery channel and keeps nothing", async () => {
+  const capsule = leftoverCapsule();
+  const { keeps, records, registered } = await load({ editMode: false, records: [capsule], meta: withKeep });
+
+  await flushAsync();
+
+  expect(registered).toEqual([]);
+  expect(keeps).toEqual([]);
+  expect(holds(records, capsule.id)).toBe(true);
+  expect(recoveryHosts()).toHaveLength(0);
+});
+
+test("mode exit removes the composition listeners", async () => {
+  const { page, staged, registered } = await load({ records: [] });
+  await page.ready;
+  await until(() => registered.includes("page.ime"), { timeout: 4000, what: "composition channel opened" });
 
   const surface = page.view.dom;
   const block = surface.querySelector('[data-id="p"]');
@@ -267,12 +276,7 @@ test("mode exit removes the review and its listeners", async () => {
   page.dispose();
   await flushAsync();
 
-  expect(reviewButton()).toBe(null);
-  expect(rq(".blockeditor-recovery-panel")).toBe(null);
-  expect(recoveryHosts()).toHaveLength(0);
-
-  // The composition listeners went with it: a composition on the old surface stages
-  // nothing.
+  // A composition on the old surface stages nothing.
   block.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
   block.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true }));
   await flushAsync();
@@ -280,9 +284,9 @@ test("mode exit removes the review and its listeners", async () => {
 });
 
 test("a composition in edit mode reaches the shadow", async () => {
-  const { page, staged } = await load({ records: [] });
+  const { page, staged, registered } = await load({ records: [] });
   await page.ready;
-  await flushAsync();
+  await until(() => registered.includes("page.ime"), { timeout: 4000, what: "composition channel opened" });
 
   const block = page.view.dom.querySelector('[data-id="p"]');
   expect(block).toBeTruthy();

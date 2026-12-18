@@ -30,7 +30,7 @@ import {
   reconstructPage,
   replayPageValue,
 } from "../../../../src/page/ybind/recovery-replay.js";
-import { lineageOf, sameLineage } from "../../../../src/page/ybind/lineage.js";
+import { lineageOf, sameHistory } from "../../../../src/page/ybind/lineage.js";
 import { indexContains, stateIndex } from "../../../../src/page/ybind/containment.js";
 import { sameAuthority } from "../../../../src/recovery/identity.js";
 
@@ -371,7 +371,7 @@ test("a capsule is admitted only into its own authority, account and generation"
   expect(parts.dependencies.length).toBeGreaterThan(0);
 
   const generation = { ...current, context: { ...FIXTURE.context, lineage: { ...FIXTURE.context.lineage, generation: "gen-8" } } };
-  expect(() => admitCapsule({ capsule, batches, current: generation })).toThrow(/another generation/);
+  expect(() => admitCapsule({ capsule, batches, current: generation })).toThrow(/another history/);
   const account = { ...current, context: { ...FIXTURE.context, authority: { ...FIXTURE.context.authority, principalId: "acct-2" } } };
   expect(() => admitCapsule({ capsule, batches, current: account })).toThrow(/another document or account/);
   const document = { ...current, context: { ...FIXTURE.context, authority: { ...FIXTURE.context.authority, documentId: "doc-2" } } };
@@ -400,10 +400,12 @@ test("a capsule's recorded lineage is the digest and vector of its base", async 
   const base = bytesOf(FIXTURE.capsule.payload.base);
   const lineage = await lineageOf(FIXTURE.context.lineage.generation, base);
   expect(lineage).toEqual({ generation: FIXTURE.context.lineage.generation, baseDigest: FIXTURE.context.lineage.baseDigest, baseVector: Y.encodeStateVectorFromUpdateV2(base) });
-  expect(sameLineage(lineage, FIXTURE.context.lineage)).toBe(true);
-  expect(sameLineage(lineage, { ...lineage, generation: "gen-8" })).toBe(false);
-  expect(sameLineage(lineage, { ...lineage, baseDigest: "0".repeat(64) })).toBe(false);
-  expect(sameLineage(null, lineage)).toBe(false);
+  expect(sameHistory(lineage, FIXTURE.context.lineage)).toBe(true);
+  expect(sameHistory(lineage, { ...lineage, generation: "gen-8" })).toBe(false);
+  // A save moves the base digest and keeps the history.
+  expect(sameHistory(lineage, { ...lineage, baseDigest: "0".repeat(64) })).toBe(true);
+  // A lineage written with no host generation names no history, so it never refuses one.
+  expect(sameHistory(lineage, { ...lineage, generation: lineage.baseDigest })).toBe(true);
 
   const capsule = capsuleOf();
   const batches = batchesOf();

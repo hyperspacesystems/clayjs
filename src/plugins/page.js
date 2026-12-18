@@ -581,9 +581,10 @@ function dispose() {
   restoreArticle(inst);
 }
 
-// The page's journal, its replay and the proof that retires it, all imported the first
-// time a page can actually journal: a reader, a page without a pinned identity and a host
-// with no recovery service pay for none of it.
+// The page's journal, its replay, the proof that retires it and the version route that
+// keeps what cannot be placed, all imported the first time a page can actually journal: a
+// reader, a page without a pinned identity and a host with no recovery service pay for
+// none of it.
 let recoveryModules = null;
 
 function pageRecovery() {
@@ -591,9 +592,9 @@ function pageRecovery() {
     recoveryModules = Promise.all([
       import("../page/ybind/recovery-replay.js"),
       import("../page/checkpoint-proof.js"),
-      import("../page/recovery-ui.js"),
+      import("../page/keep-version.js"),
     ])
-      .then(([replay, proof, ui]) => ({ replay, proof, ui }))
+      .then(([replay, proof, keep]) => ({ replay, proof, keep }))
       .catch((error) => {
         console.warn("clayjs: page journal could not load", error);
         return null;
@@ -622,44 +623,57 @@ async function openJournal(meta, store) {
   }
 }
 
-// Replay once, after the authority snapshot is adopted and before input starts. A capsule
-// this page may not replay is kept and named for review; nothing of it is applied.
+// Replay once, after the authority snapshot is adopted and before input starts. Typing
+// from a closed tab merges; what cannot be placed goes to version history afterwards,
+// with nothing on screen.
 async function replayJournal(inst) {
   const journal = inst.binding?.journal;
-  if (!journal || !inst.store) return { replayed: [], review: [] };
+  if (!journal || !inst.store) return null;
   const modules = await pageRecovery();
-  if (!modules) return { replayed: [], review: [] };
+  if (!modules) return null;
   const outcome = await modules.replay.replayInto({ journal, state: inst.store.value, into: inst.binding.ydoc });
   // The recovered page is this tab's page now: it is offered to the room exactly as an
   // edit would be, and it is not one more journal and not one giant undo step.
   installJournalStatus(inst, modules);
   if (outcome.replayed.length) inst.binding.provider.settle();
-  if (outcome.review.length) inst.recoveryReview = outcome.review;
-  installRecoveryReview(inst, modules.ui)?.update({ rows: modules.replay.describeReview(outcome.review) });
+  inst.recovered = outcome.pending;
+  const shadow = watchCompositions(inst, modules);
+  keepLeftovers(inst, modules, outcome, shadow);
   return outcome;
 }
 
-// The review of what this page may not replay, drawn in the editor's own chrome once per
-// session, with the composition shadow that keeps typing which never became a
-// transaction: one object, alive exactly as long as the session that mounted it.
-function installRecoveryReview(inst, ui) {
-  if (inst.recoveryPanel) return inst.recoveryPanel;
-  const view = inst.view;
-  const mount = view?.dom.closest(".blockeditor-shell") ?? inst.article;
-  if (!mount) return null;
-  const review = ui.createRecoveryReview({
-    mount,
-    getView: () => (inst.view && !inst.view.isDestroyed ? inst.view : null),
-    getJournal: () => inst.binding?.journal ?? null,
-    isCurrent: () => isCurrent(inst) && inst.inputOpen && !!inst.view && !inst.view.isDestroyed,
-  });
-  const detach = review.watch(view?.dom ?? null);
-  addDisposer(inst, () => {
-    detach();
-    review.destroy();
-  });
-  inst.recoveryPanel = review;
-  return review;
+// Leftover typing goes to the host's version history, never in the way of input. A host
+// with no keep-version route keeps nothing, and the journal keeps its copy.
+async function keepLeftovers(inst, modules, outcome, shadow) {
+  const href = await modules.keep.hostKeepVersionHref().catch(() => null);
+  if (!isCurrent(inst) || !inst.binding) return;
+  const keep = href ? (request) => modules.keep.keepVersion({ ...request, href }) : null;
+  await modules.replay.keepLeftovers({
+    channel: inst.binding.journal.channel,
+    leftover: outcome.leftover,
+    keep,
+    fileOf: modules.keep.versionFileOf,
+    shadow,
+    into: inst.binding.ydoc,
+  }).catch((error) => console.warn("clayjs: leftover typing could not be kept as a version", error));
+}
+
+// Text composed in a block stays on this device until the journal holds it: one shadow,
+// alive exactly as long as the session that mounted it.
+function watchCompositions(inst, modules) {
+  if (inst.composition) return inst.composition;
+  const journal = inst.binding?.journal;
+  let shadow = null;
+  try {
+    shadow = modules.replay.openImeShadow({ channel: modules.replay.pageImeChannel(globalThis.window?.clay?.recovery ?? null), key: journal?.key ?? "" });
+  } catch {
+    shadow = null;
+  }
+  if (!shadow) return null;
+  const detach = modules.replay.watchComposition({ root: inst.view?.dom ?? null, shadow, journal });
+  addDisposer(inst, detach);
+  inst.composition = shadow;
+  return shadow;
 }
 
 // One accepted save retires the records a proof covers, and no others.
@@ -686,6 +700,7 @@ function installCheckpointProof(inst) {
     if (!answer.ok) return;
     journal.retire(answer.retired);
     inst.pageStatus?.checkpoint();
+    if (inst.recovered?.length) inst.recovered = await modules.replay.settleRecovered({ channel: journal.channel, entries: inst.recovered, state: answer.proof.state });
     await journal.rebase?.(modules.replay.journalBase(answer.proof.state));
   });
 }

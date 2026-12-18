@@ -8,8 +8,9 @@
  * tab had it, read back through the strict decoder — no room, no host, no store.
  *
  * Admission is a separate question from reconstruction: a journal replays only into the
- * authority, principal and generation it was written under, only while the current page
- * still contains the capsule's base, and only into a page sharing its ancestry.
+ * authority and principal it was written under, only into the host history it was written
+ * in, only while the current page still contains the capsule's base, and only into a page
+ * sharing its ancestry.
  */
 
 import * as Y from "../../vendor/yjs.vendor.js";
@@ -17,9 +18,9 @@ import { toBase64 } from "../../vendor/yjs.vendor.js";
 import { NET } from "./layout.js";
 import { blocksFromYValue } from "./decode.js";
 import { sameAuthority, hostIdentityOf, pathIdentityOf } from "../../recovery/identity.js";
-import { sameLineage, sharesAncestry, lineageOf } from "./lineage.js";
+import { sameHistory, sharesAncestry, lineageOf } from "./lineage.js";
 import { canonicalPageBytes, containsUpdate, digestHex, validatePageCheckpoint } from "./recovery-proof.js";
-import { RECOVERY_ORIGIN } from "./provider.js";
+import { RECOVERY_ORIGIN, yValueOf } from "./provider.js";
 import { registerUnsavedState } from "../../lib/unsaved-state.js";
 
 /** The channel this adapter journals and replays: one name, one version, everywhere. */
@@ -124,8 +125,9 @@ export function reconstructPage({ capsule, batches = [] } = {}) {
  *
  * `current` is the page as it is now: its own authority, generation and accepted state.
  * A journal from another authority or principal is never applied, a journal from another
- * generation is a page that was replaced while the tab was away, and a page that no
- * longer contains the capsule's base has nothing to replay it onto.
+ * host history is a page that was replaced while the tab was away, and a page that no
+ * longer contains the capsule's base has nothing to replay it onto. Saves and outside
+ * edits since the journal was written are not a reason: the page still contains its base.
  *
  * @param {{capsule: Object, batches?: Array<Object>, current: {context: Object, state: Object}}} options
  * @returns {Object} the accumulated parts, ready to apply
@@ -134,9 +136,9 @@ export function admitCapsule({ capsule, batches = [], current } = {}) {
   const parts = accumulateCapsule({ capsule, batches });
   if (!parts.context?.authority) fail("missing-identity", "A capsule with no authority is never replayed");
   if (!current?.context?.authority) fail("missing-identity", "Replay needs the page's own authority");
-  if (!sameAuthority(parts.context.authority, current.context.authority)) fail("foreign-authority", "This journal belongs to another document or account");
+  if (!ownsAuthority(current.context, parts.context.authority)) fail("foreign-authority", "This journal belongs to another document or account");
   if (!parts.owned.length) fail("nothing-owned", "This capsule owns no local work");
-  if (!sameLineage(parts.context.lineage, current.context.lineage)) fail("foreign-generation", "This journal belongs to another generation of this page");
+  if (!sameHistory(parts.context.lineage, current.context.lineage)) fail("foreign-generation", "This journal belongs to another history of this page");
   const stateBytes = canonicalPageBytes(current.state);
   if (parts.base.length && !containsUpdate(stateBytes, parts.base)) fail("missing-base", "The page no longer contains the journal's base");
   // The reconstructed page is what has to share this page's ancestry, base included:
@@ -145,6 +147,12 @@ export function admitCapsule({ capsule, batches = [], current } = {}) {
   if (!sharesAncestry(current.state, { v: 1, g: 0, y: { seed: toBase64(rebuilt) } })) fail("foreign-lineage", "This journal shares no ancestry with this page");
   return parts;
 }
+
+// A page journals under one principal, and also opens the journals it recorded under the
+// principal it used before the host named one.
+const ownsAuthority = (context, authority) =>
+  sameAuthority(authority, context.authority) ||
+  (context.former ?? []).some((principalId) => sameAuthority(authority, { ...context.authority, principalId }));
 
 /**
  * One writer's capsules, each with the batches that belong to it.
@@ -189,18 +197,6 @@ export function applyCapsule(doc, parts) {
   }
 }
 
-/**
- * Replay every capsule this page may replay, and name the ones it may not.
- *
- * Nothing is applied for a capsule that fails admission: a changed authority, a changed
- * generation, a base the page no longer contains or no shared ancestry is review, not a
- * merge. A capsule of this page that holds no typed text the page lacks is dropped and
- * removed from the store: one with no owned work, one a later save already holds, and one
- * whose typing the page already shows, however its bytes were rebuilt.
- *
- * @param {{records?: Array<Object>, current: {context: Object, state: Object}, into: Object}} options
- * @returns {{replayed: Array<Object>, review: Array<Object>}}
- */
 function alreadyHeld(entry, current) {
   try {
     const { owned } = accumulateCapsule({ capsule: entry.capsule, batches: entry.batches });
@@ -247,7 +243,7 @@ const blocksOrEmpty = (bytes) => {
 /**
  * Text this capsule typed that the page does not hold anywhere.
  *
- * A capsule a review would show is worth showing only for that text: a string it typed
+ * A capsule is worth keeping only for that text: a string it typed
  * into a block that the same block of the page no longer contains, and that no block of
  * the page shows whole. Words that only turn up inside another block's text are not held.
  * Anything that cannot be read is treated as holding text, so a capsule is only ever
@@ -318,27 +314,173 @@ export async function forgetCapsule(channel, { capsule, batches = [] } = {}) {
   return { ok };
 }
 
+/**
+ * Replay every capsule this page may replay, and sort the rest.
+ *
+ * An admitted capsule is applied: saves and outside edits since it was written are one
+ * history, so its typing merges. Typing the page still cannot show after the replay is a
+ * leftover, and so is a capsule of this page from another history whose typing the page
+ * lacks: both go to version history, never on screen. A capsule of this page that holds no
+ * typed text the page lacks is dropped. One from another account, one that cannot be read,
+ * and one whose work needs items nothing holds any more are kept as they are: never
+ * applied, shown or deleted.
+ *
+ * @param {{records?: Array<Object>, current: {context: Object, state: Object}, into: Object}} options
+ * @returns {{replayed: Array<Object>, dropped: Array<Object>, leftover: Array<Object>, kept: Array<Object>, pending: Array<Object>}}
+ *   `pending`: the replayed capsules whose typing the page shows, for `settleRecovered`;
+ *   `applied`: the work applied, for the journal to carry
+ */
 export function replayJournals({ records = [], current, into } = {}) {
-  const replayed = [];
-  const review = [];
   const dropped = [];
+  const leftover = [];
+  const kept = [];
+  const admitted = [];
   for (const entry of capsulesOf(records)) {
     let parts;
     try {
       parts = admitCapsule({ capsule: entry.capsule, batches: entry.batches, current });
     } catch (error) {
-      const code = error?.code;
-      if (code === "nothing-owned" || (SAME_PAGE.has(code) && (alreadyHeld(entry, current) || !holdsUnsavedText(entry, current)))) {
-        dropped.push(entry);
-        continue;
-      }
-      review.push({ capsule: entry.capsule, batches: entry.batches, code: error?.code ?? "invalid-capsule", message: error?.message ?? "This journal cannot be replayed" });
+      const code = error?.code ?? "invalid-capsule";
+      if (code === "nothing-owned" || (SAME_PAGE.has(code) && !holdsUnsavedText(entry, current))) dropped.push(entry);
+      else if (SAME_PAGE.has(code)) leftover.push({ ...entry, code });
+      else kept.push({ ...entry, code });
       continue;
     }
-    applyCapsule(into, parts);
-    replayed.push({ id: entry.capsule.id, revision: parts.revision, owned: parts.owned.length });
+    // Holding a capsule's items is not showing its typing: a save of a page that replayed
+    // typing out of sight holds it too.
+    if (alreadyHeld(entry, current) && !holdsUnsavedText(entry, current)) dropped.push(entry);
+    else admitted.push({ entry, parts });
   }
-  return { replayed, review, dropped };
+  const { landing, stranded } = landable(current.state, admitted);
+  const replayed = [];
+  for (const { entry, parts } of landing) {
+    applyCapsule(into, parts);
+    replayed.push({ ...entry, revision: parts.revision });
+  }
+  for (const { entry } of stranded) kept.push({ ...entry, code: "missing-dependency" });
+  // The replay check: typing into a block another writer deleted since applies and shows
+  // nothing, so what the page shows after the replay is what decides, and typing someone
+  // deleted after seeing it is not a leftover.
+  if (landing.length) {
+    const shown = { state: yValueOf(into) };
+    for (const { entry, parts } of landing) {
+      if (holdsUnsavedText(entry, shown) && strandedTyping(parts.owned, into)) leftover.push({ ...entry, revision: parts.revision, code: "not-shown" });
+    }
+  }
+  // A save holds a leftover's items without showing its typing, so only the replayed
+  // capsules the page shows may wait for one.
+  const left = new Set(leftover.map(versionKey));
+  const applied = landing.length ? merge(landing.flatMap(({ parts }) => [parts.dependencies, parts.owned])) : null;
+  return { replayed, dropped, leftover, kept, pending: replayed.filter((entry) => !left.has(versionKey(entry))), applied };
+}
+
+// Is any of this typing still in the page but out of sight? Typing a writer saw and
+// deleted or replaced was taken out on purpose, and typing another writer edited around
+// still shows. Typing whose block a concurrent edit removed is still there, only hidden:
+// taking it out of a copy of the page changes nothing anyone sees. A field a concurrent
+// write won over was never seen, and work that cannot be read counts as hidden too.
+const MAX_CHECKED = 32;
+function strandedTyping(owned, doc) {
+  const typed = [];
+  try {
+    const deleted = Y.createDeleteSetFromStructStore(doc.store);
+    for (const struct of Y.decodeUpdateV2(owned).structs) {
+      if (!(struct instanceof Y.Item)) continue;
+      const item = Y.getItem(doc.store, struct.id);
+      if (!carriesText(doc, item, struct.content)) continue;
+      if (liveIn(deleted, struct)) typed.push(struct);
+      else if (item.parentSub !== null && !replacedOnPurpose(item)) return true;
+    }
+  } catch {
+    return true;
+  }
+  if (!typed.length) return false;
+  if (typed.length > MAX_CHECKED) return true;
+  const bytes = Y.encodeStateAsUpdateV2(doc);
+  const shown = visiblePage(yValueOf(doc));
+  return typed.some((struct) => {
+    const copy = new Y.Doc({ gc: false });
+    try {
+      Y.applyUpdateV2(copy, bytes);
+      takeOut(copy, struct);
+      return visiblePage(yValueOf(copy)) === shown;
+    } catch {
+      return true;
+    } finally {
+      copy.destroy();
+    }
+  });
+}
+
+const visiblePage = (value) => JSON.stringify(blocksFromYValue(value));
+
+function liveIn(deleted, { id, length }) {
+  for (let at = id.clock; at < id.clock + length; at++) if (!Y.isDeleted(deleted, { client: id.client, clock: at })) return true;
+  return false;
+}
+
+// Text in the flow, or a string a person typed into a block's fields.
+const FIELD_ROOTS = new Set(["attrs", "boardFields", "tableFields"]);
+function carriesText(doc, item, content) {
+  if (content instanceof Y.ContentString) return true;
+  if (item.parentSub === null || STRUCTURAL.has(item.parentSub)) return false;
+  let type = item.parent;
+  while (type?._item) type = type._item.parent;
+  const root = [...doc.share].find(([, shared]) => shared === type)?.[0];
+  return FIELD_ROOTS.has(root) && blockStrings(content.getContent()).length > 0;
+}
+
+// A field value is replaced on purpose when a later value was written while it was the
+// value its writer saw.
+function replacedOnPurpose(item) {
+  const last = item.id.clock + item.length - 1;
+  for (let other = item.parent._map.get(item.parentSub); other; other = other.left) {
+    if (other !== item && other.origin?.client === item.id.client && other.origin.clock === last) return true;
+  }
+  return false;
+}
+
+function takeOut(doc, { id, length }) {
+  doc.transact((transaction) => {
+    const end = id.clock + length;
+    Y.getItemCleanEnd(transaction, doc.store, { client: id.client, clock: end - 1 });
+    for (let at = id.clock; at < end;) {
+      const item = Y.getItemCleanStart(transaction, { client: id.client, clock: at });
+      if (!item.deleted) item.delete(transaction);
+      at = item.id.clock + item.length;
+    }
+  });
+}
+
+// The admitted capsules whose work lands on this page together. One that needs items no
+// other capsule and no save holds any more would leave the page unreadable, so it is never
+// applied: it waits on this device instead.
+function landable(state, admitted) {
+  if (!admitted.length) return { landing: [], stranded: [] };
+  const base = canonicalPageBytes(state);
+  const lands = (group) => {
+    const doc = new Y.Doc();
+    try {
+      Y.applyUpdateV2(doc, base);
+      for (const { parts } of group) for (const bytes of [parts.base, parts.dependencies, parts.owned]) if (bytes?.length) Y.applyUpdateV2(doc, bytes);
+      return !doc.store.pendingStructs && !doc.store.pendingDs;
+    } finally {
+      doc.destroy();
+    }
+  };
+  if (lands(admitted)) return { landing: admitted, stranded: [] };
+  const landing = [];
+  let rest = admitted;
+  for (let grew = true; grew && rest.length; ) {
+    grew = false;
+    for (const candidate of rest) {
+      if (!lands([...landing, candidate])) continue;
+      landing.push(candidate);
+      grew = true;
+    }
+    rest = rest.filter((candidate) => !landing.includes(candidate));
+  }
+  return { landing, stranded: rest };
 }
 
 /**
@@ -355,16 +497,17 @@ export function replayJournals({ records = [], current, into } = {}) {
  * @param {number} [options.formatFloor]
  * @returns {Promise<Object>}
  */
-export async function pageJournalContext({ authority, generation = null, base = null, formatFloor = 0 } = {}) {
+export async function pageJournalContext({ authority, generation = null, base = null, formatFloor = 0, former = [] } = {}) {
   const bytes = bytesOf(base) ?? new Uint8Array(0);
   const token = typeof generation === "string" && generation ? generation : await digestHex(bytes);
-  return { authority, lineage: await lineageOf(token, bytes), formatFloor };
+  return { authority, lineage: await lineageOf(token, bytes), formatFloor, ...(former.length && { former }) };
 }
 
 /**
  * The authority this page journals under, or null when it cannot be pinned.
  *
- * A host that names people names the account too, and an answer without one is not a
+ * A host with no accounts names the principal itself, in `blockeditorState.principal`. A
+ * host that names people names the account too, and an answer without one is not a
  * principal: replay waits for the next boot rather than filing work under a guess. A
  * host with no people support gives its document to whoever holds it, so the document's
  * own host identity is the principal there.
@@ -386,10 +529,31 @@ export function pageAuthority({ meta = null, location: where = globalThis.locati
   const scope = hostIdentity ? "host" : "path";
   const documentId = hostIdentity?.identity ?? pathIdentityOf(where?.pathname ?? "/").identity;
   if (!documentId) return null;
-  const people = meta?.document?.people;
-  const principalId = people && typeof people === "object" ? people.me?.id ?? null : documentId;
+  const named = meta?.document?.blockeditorState?.principal;
+  const principalId = typeof named === "string" && named ? named : accountOf(meta, documentId);
   if (!principalId) return null;
   return { host, documentId, principalId, scope };
+}
+
+// The principal a page journaled under before its host named one.
+function accountOf(meta, documentId) {
+  const people = meta?.document?.people;
+  return people && typeof people === "object" ? people.me?.id ?? null : documentId;
+}
+
+/**
+ * The principals this page journaled under before its host named one, so their journals
+ * stay this page's after an update.
+ *
+ * @param {Object} options
+ * @param {?Object} options.meta - the host's discovery answer
+ * @param {{documentId: string, principalId: string}} options.authority - from pageAuthority
+ * @returns {Array<string>}
+ */
+export function formerPrincipals({ meta = null, authority } = {}) {
+  if (!authority) return [];
+  const earlier = accountOf(meta, authority.documentId);
+  return earlier && earlier !== authority.principalId ? [earlier] : [];
 }
 
 const journalKey = (id) => (typeof id === "string" ? id : JSON.stringify(id));
@@ -461,6 +625,8 @@ export function pageChannel(service) {
  * @param {?Uint8Array} [options.base] - the accepted state the episode started from
  * @returns {Object}
  */
+const MAX_HELD = 64;
+
 export function createPageJournal({ channel, key, context, base = null, onChange = () => {} }) {
   const records = new Map();
   const waiting = [];
@@ -477,6 +643,7 @@ export function createPageJournal({ channel, key, context, base = null, onChange
   let rebasing = Promise.resolve(null);
   let compacting = null;
   let closed = false;
+  let carried = [];
 
   const journal = {
     channel,
@@ -485,13 +652,16 @@ export function createPageJournal({ channel, key, context, base = null, onChange
     // The context of the base the journal holds now: an accepted save moves it.
     context: () => ready.then(() => resolved),
     local: (bytes) => send(bytes, "local"),
-    // Only while an episode is open: a peer's updates on their own are not this tab's work
-    // to keep, and a page that has journaled nothing owns nothing.
-    dependency: (bytes) => { if (episode) send(bytes, "dependency"); },
+    // A peer's updates on their own are not this tab's work to keep, and a page that has
+    // journaled nothing owns nothing: until this tab types they wait in memory, and they
+    // join its first batch, because that typing can be built on them.
+    dependency: (bytes) => { if (episode) send(bytes, "dependency"); else hold(bytes); },
+    // Work this session replayed from another one waits the same way.
+    carry: (bytes) => hold(bytes),
     records: () => [...records.values()],
     names,
     // The next record this journal commits, or null when the store refuses one or the
-    // session closes: the destination a copy names is only real once it is on this device.
+    // session closes.
     next: () => new Promise((resolve) => { awaiting.push(resolve); }),
     // Does the work this journal holds carry exactly this block's text? The episode's own
     // base is here, so the answer needs no store and no page.
@@ -590,6 +760,7 @@ export function createPageJournal({ channel, key, context, base = null, onChange
         if (answer?.code === "missing") carryBase = true;
         else if (!answer?.ok) return null;
       }
+      carried = carried.filter((bytes) => !containsUpdate(next, bytes));
       bytesOfBase = next;
       resolved = moved;
       for (const record of records.values()) record.context = moved;
@@ -602,6 +773,12 @@ export function createPageJournal({ channel, key, context, base = null, onChange
 
   function names() {
     return [...records.values()].map(({ id, revision }) => ({ id, revision }));
+  }
+
+  function hold(bytes) {
+    if (closed || !bytes?.byteLength) return;
+    carried.push(bytes.slice());
+    if (carried.length > MAX_HELD) carried = [merge(carried)];
   }
 
   function compact() {
@@ -671,7 +848,12 @@ export function createPageJournal({ channel, key, context, base = null, onChange
 
   function send(bytes, origin) {
     if (closed || !bytes || !bytes.byteLength || typeof channel.append !== "function") return;
+    if (!episode && carried.length) enqueue(merge(carried.splice(0)), "dependency");
     episode = true;
+    enqueue(bytes, origin);
+  }
+
+  function enqueue(bytes, origin) {
     if (resolved && !holding) dispatch(resolved, bytes, origin);
     else waiting.push((context) => dispatch(context, bytes, origin));
   }
@@ -699,10 +881,11 @@ export function openPageJournal({ meta = null, service = null, base = null, onCh
   if (!channel) return null;
   const generation = meta?.document?.blockeditorState?.generation ?? null;
   const formatFloor = Array.isArray(meta?.extensions) && meta.extensions.includes("blockeditor-format-v1") ? 1 : 0;
+  const former = formerPrincipals({ meta, authority });
   return createPageJournal({
     channel,
     key: [authority.host, authority.documentId].join(":"),
-    context: (accepted) => pageJournalContext({ authority, generation, base: accepted, formatFloor }),
+    context: (accepted) => pageJournalContext({ authority, generation, base: accepted, formatFloor, former }),
     base,
     onChange,
   });
@@ -792,24 +975,265 @@ export function watchJournal({ journal, store = null, reduce = () => null, onSta
   };
 }
 
+/** The label of an automatic version that keeps typing (placeholder copy, final wording in M8). */
+export function unsavedTypingLabel(at = Date.now()) {
+  const time = new Date(at);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `Unsaved typing from ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+}
+
+// When the typing was last journaled: the newest record of the capsule.
+const typedAt = (records) => Math.max(0, ...records.map((record) => (typeof record?.updated === "number" ? record.updated : typeof record?.created === "number" ? record.created : 0))) || Date.now();
+
+/**
+ * The key a version of one capsule revision is kept under: a retry, or a second tab, gets
+ * the version the first one made.
+ *
+ * @param {{capsule: Object}} entry
+ * @returns {string}
+ */
+export const versionKey = (entry) => `${identityKey(entry.capsule.id)}:${entry.capsule.revision ?? 0}`;
+
+// One tab acts on one record at a time. The lock is taken only when it is free, so a tab
+// booting beside another leaves the work to the one that has it rather than waiting.
+const RECORD_LOCK = "clay-recovery-record:";
+function withRecord(key, run) {
+  const locks = globalThis.navigator?.locks;
+  if (typeof locks?.request !== "function") return run();
+  return locks.request(`${RECORD_LOCK}${key}`, { ifAvailable: true }, (lock) => (lock ? run() : { ok: false, code: "busy" }));
+}
+
+// Ask the host to keep one version, and read its answer: only a receipt with a version
+// name says the bytes are durable.
+async function keptBy(keep, request) {
+  try {
+    const receipt = await keep(request);
+    return receipt?.ok === true && typeof receipt.version === "string" && receipt.version ? receipt : { ok: false, code: receipt?.code ?? "unavailable" };
+  } catch {
+    return { ok: false, code: "unavailable" };
+  }
+}
+
+/**
+ * Keep one capsule's typing as a version of the page, then forget the capsule.
+ *
+ * The version is the page the capsule rebuilds, so the typing sits where it was typed. The
+ * capsule and its batches leave the store only once the host answered with the version
+ * that holds them; any other answer keeps them for the next boot.
+ *
+ * @param {Object} options
+ * @param {Object} options.channel - the `page.yjs` channel api
+ * @param {{capsule: Object, batches?: Array<Object>}} options.entry
+ * @param {Function} options.keep - ({html, label, key}) => Promise<{ok, version}>
+ * @param {Function} options.fileOf - (page value) => the HTML file that shows it
+ * @returns {Promise<{ok: boolean, version?: string, code?: string}>}
+ */
+export function keepCapsule({ channel, entry, keep, fileOf }) {
+  return withRecord(versionKey(entry), async () => {
+    let html;
+    try {
+      html = fileOf(replayPageValue(entry));
+    } catch {
+      html = null;
+    }
+    if (typeof html !== "string" || !html) return { ok: false, code: "unreadable" };
+    const receipt = await keptBy(keep, { html, label: unsavedTypingLabel(typedAt([entry.capsule, ...(entry.batches ?? [])])), key: versionKey(entry) });
+    if (!receipt.ok) return receipt;
+    await forgetCapsule(channel, entry);
+    return { ok: true, version: receipt.version };
+  });
+}
+
+// The page with one composed text in place: in the block it was typed in, or after the
+// page's last block when that block is gone.
+async function composedPage(value, blockId, text) {
+  const { readYValue, writeYValue } = await import("./external.js");
+  const read = await readYValue(value);
+  if (typeof read.blocks[blockId]?.c === "string") {
+    return (await writeYValue(value, { expectedRevision: read.revision, changes: [{ id: blockId, content: { c: text } }] })).value;
+  }
+  const kept = idsInOrder(read.blocks).map((id) => {
+    const { pos: _pos, ...block } = read.blocks[id];
+    return { id, ...block };
+  });
+  return (await writeYValue(value, { expectedRevision: read.revision, blocks: [...kept, { t: "paragraph", c: text }] })).value;
+}
+
+/**
+ * Text composed in a crashed tab, kept as a version when the page does not show it.
+ *
+ * A shadow the page shows, in its own block or as a whole block, is dismissed. Any other
+ * is kept as a version of the page with that text in place, and dismissed once the host
+ * answered with the version.
+ *
+ * @param {Object} options
+ * @param {?Object} options.shadow - from openImeShadow
+ * @param {Object} options.page - the page value after the replay
+ * @param {?Function} options.keep
+ * @param {?Function} options.fileOf
+ * @returns {Promise<Array<Object>>}
+ */
+export async function keepCompositions({ shadow = null, page, keep = null, fileOf = null } = {}) {
+  if (!shadow) return [];
+  let listed;
+  try {
+    listed = await shadow.list();
+  } catch {
+    return [];
+  }
+  const blocks = blocksOrEmptyValue(page);
+  const out = [];
+  for (const entry of imeEntries(listed?.ok ? listed.records : [])) {
+    const own = blockText(blocks[entry.blockId]);
+    const shown = own.includes(entry.text) || Object.values(blocks).some((block) => blockText(block) === entry.text);
+    if (!shown && (!keep || !fileOf)) continue;
+    const key = `${identityKey(entry.id)}:${entry.revision}`;
+    out.push(await withRecord(key, async () => {
+      let receipt = { ok: true, version: null };
+      if (!shown) {
+        let html;
+        try {
+          html = fileOf(await composedPage(page, entry.blockId, entry.text));
+        } catch {
+          html = null;
+        }
+        if (typeof html !== "string" || !html) return { ok: false, code: "unreadable" };
+        receipt = await keptBy(keep, { html, label: unsavedTypingLabel(entry.created ?? Date.now()), key });
+        if (!receipt.ok) return receipt;
+      }
+      try {
+        await shadow.channel.dismiss(entry.id, { revision: entry.revision });
+      } catch {}
+      return receipt;
+    }));
+  }
+  return out;
+}
+
+const blocksOrEmptyValue = (value) => {
+  try {
+    return blocksFromYValue(value) ?? {};
+  } catch {
+    return {};
+  }
+};
+
 /**
  * Replay this page's journal once, after the authority snapshot is adopted.
  *
+ * Admitted typing merges into `into`, and capsules that hold nothing the page lacks
+ * leave the store. Leftovers come back for `keepLeftovers`, which needs the host and so
+ * runs after input is open.
+ *
  * @param {{journal: Object, state: Object, into: Object}} options
- * @returns {Promise<{replayed: Array<Object>, review: Array<Object>}>}
+ * @returns {Promise<{replayed: Array, dropped: Array, leftover: Array, kept: Array, pending: Array}>}
  */
 export async function replayInto({ journal, state, into } = {}) {
-  if (!journal) return { replayed: [], review: [] };
+  const none = { replayed: [], dropped: [], leftover: [], kept: [], pending: [] };
+  if (!journal) return none;
   const context = await journal.context();
-  if (!context) return { replayed: [], review: [] };
+  if (!context) return none;
   const listed = await journal.channel.list();
-  if (!listed?.ok) return { replayed: [], review: [] };
-  const outcome = replayJournals({ records: listed.records, current: { context, state }, into });
+  if (!listed?.ok) return none;
+  // This tab's own records are its live journal, not leftovers: replaying them would forget a
+  // capsule the journal goes on appending to.
+  const own = journal.channel.writerId;
+  const records = own ? listed.records.filter((record) => record.writerId !== own) : listed.records;
+  const outcome = replayJournals({ records, current: { context, state }, into });
   for (const entry of outcome.dropped) await forgetCapsule(journal.channel, entry);
-  if (outcome.review.length) {
-    console.info("[blockeditor] recovery kept journals for review", outcome.review.map((entry) => ({ code: entry.code, revision: entry.capsule?.revision ?? 0 })));
-  }
+  // Typing this session makes next to the replayed text is built on it.
+  if (outcome.applied?.length) journal.carry?.(outcome.applied);
   return outcome;
+}
+
+/**
+ * Keep leftover typing as versions of the page, with nothing on screen.
+ *
+ * Each leftover capsule, and each composition the page does not show, becomes one
+ * version, and leaves this device only once the host answered with it. With no `keep`,
+ * nothing is kept or deleted: the journal is the only copy, and stays.
+ *
+ * @param {Object} options
+ * @param {Object} options.channel - the `page.yjs` channel api
+ * @param {Array<Object>} [options.leftover] - from replayInto
+ * @param {?Function} [options.keep] - ({html, label, key}) => Promise<{ok, version}>
+ * @param {?Function} [options.fileOf] - (page value) => the HTML file that shows it
+ * @param {?Object} [options.shadow] - the composition shadow, from openImeShadow
+ * @param {?Object} [options.into] - the Y.Doc the page is edited in
+ * @returns {Promise<Array<{ok: boolean, version?: string, code?: string}>>}
+ */
+export async function keepLeftovers({ channel, leftover = [], keep = null, fileOf = null, shadow = null, into = null } = {}) {
+  const versions = [];
+  if (keep && fileOf) for (const entry of leftover) versions.push(await keepCapsule({ channel, entry, keep, fileOf }));
+  if (into) versions.push(...(await keepCompositions({ shadow, page: yValueOf(into), keep, fileOf })));
+  return versions;
+}
+
+/**
+ * Forget the replayed capsules an accepted save now holds, and name the rest.
+ *
+ * A replayed capsule the page shows is the only copy of its typing until a save that holds
+ * it is accepted: the state is the one the save's proof was made over. Leftovers never
+ * come here: a save holds their items without showing them.
+ *
+ * @param {{channel: Object, entries?: Array<Object>, state: Object}} options
+ * @returns {Promise<Array<Object>>} the capsules still waiting
+ */
+export async function settleRecovered({ channel, entries = [], state } = {}) {
+  const waiting = [];
+  for (const entry of entries) {
+    if (alreadyHeld(entry, { state })) await forgetCapsule(channel, entry);
+    else waiting.push(entry);
+  }
+  return waiting;
+}
+
+/**
+ * Keep the visible text of a block while a composition is open in it, and let it go once
+ * a journaled update carries that text.
+ *
+ * A composition is never forced into a transaction. Its block's text is staged as it
+ * changes; composition end retires it when the journal holds the same text, now or with
+ * the next record it commits.
+ *
+ * @param {{root: ?Element, shadow: ?Object, journal: ?Object}} options
+ * @returns {Function} detach
+ */
+export function watchComposition({ root = null, shadow = null, journal = null } = {}) {
+  if (!root || !shadow) return () => {};
+  const composing = new Map();
+  const blockOf = (event) => {
+    const element = event?.target?.closest?.("[data-id]") ?? null;
+    return { blockId: element?.getAttribute?.("data-id") ?? null, text: element?.textContent ?? "" };
+  };
+  const settle = async (blockId, text) => {
+    for (let tries = 0; tries < 2; tries++) {
+      const covered = journal?.covers ? journal.covers(blockId, text) : false;
+      const receipt = await shadow.clear({ blockId, text, covered }).catch(() => null);
+      if (receipt?.ok || tries || !journal?.next || !(await journal.next())) return;
+    }
+  };
+  const onCompose = (event) => {
+    const found = blockOf(event);
+    if (!found.blockId) return;
+    composing.set(found.blockId, found.text);
+    shadow.keep(found);
+  };
+  const onComposed = (event) => {
+    const found = blockOf(event);
+    if (!found.blockId) return;
+    const kept = composing.get(found.blockId);
+    composing.delete(found.blockId);
+    settle(found.blockId, found.text || kept || "");
+  };
+  root.addEventListener("compositionstart", onCompose);
+  root.addEventListener("compositionupdate", onCompose);
+  root.addEventListener("compositionend", onComposed);
+  return () => {
+    root.removeEventListener("compositionstart", onCompose);
+    root.removeEventListener("compositionupdate", onCompose);
+    root.removeEventListener("compositionend", onComposed);
+  };
 }
 
 const posOf = (block) => (typeof block?.pos === "string" ? block.pos : "");
@@ -821,8 +1245,7 @@ const idsInOrder = (blocks) =>
     return a < b ? -1 : a > b ? 1 : 0;
   });
 
-// The text of one block, cells included: what a person reads in a review, and what an
-// insert-as-text offers back.
+// The text of one block, cells included.
 function blockText(block) {
   if (typeof block?.c === "string") return block.c;
   if (!block?.rows) return "";
@@ -871,51 +1294,6 @@ function pageOf(records = []) {
 }
 
 /**
- * The readable page a capsule reconstructs: one line per block, in the page's own order.
- *
- * A capsule that cannot be decoded at all reads as no text rather than as an error: a
- * review still says what it can, and nothing here decides whether it may be replayed.
- *
- * @param {{capsule: Object, batches?: Array<Object>}} options
- * @returns {string}
- */
-export function reconstructText({ capsule, batches = [] } = {}) {
-  let blocks;
-  try {
-    blocks = reconstructPage({ capsule, batches });
-  } catch (_) {
-    return "";
-  }
-  const lines = [];
-  for (const id of idsInOrder(blocks)) {
-    const text = blockText(blocks[id]);
-    if (text) lines.push(text);
-  }
-  return lines.join("\n");
-}
-
-/**
- * The review rows a page draws for the journals it may not replay.
- *
- * Each row keeps the capsule it came from, so the person can read it, download it or
- * copy its content, and nothing in a row is applied to the page.
- *
- * @param {Array<{capsule: Object, batches?: Array<Object>, code: string, message: string}>} [review]
- * @returns {Array<Object>}
- */
-export function describeReview(review = []) {
-  return (review || []).map((entry) => ({
-    id: entry?.capsule?.id,
-    revision: entry?.capsule?.revision ?? 0,
-    code: entry?.code ?? "invalid-capsule",
-    message: entry?.message ?? "This journal cannot be replayed",
-    text: reconstructText({ capsule: entry?.capsule, batches: entry?.batches ?? [] }),
-    capsule: entry?.capsule ?? null,
-    batches: entry?.batches ?? [],
-  }));
-}
-
-/**
  * Whether a capsule's own blocks reconstruct to exactly this text.
  *
  * Composition end asks this before retiring a shadow: an update the journal holds is a
@@ -933,118 +1311,6 @@ export function coversText(records = [], blockId = null, text = "") {
   if (!id || !want) return false;
   const blocks = pageOf(records);
   return Boolean(blocks && blocks[id] && blockText(blocks[id]) === want);
-}
-
-/** The channel that records where a reviewed capsule was copied to: one name, one version. */
-export const COPY_CHANNEL = "page.copy";
-export const COPY_VERSION = 1;
-
-// One channel per service, registered the first time something is actually copied.
-const copyChannels = new WeakMap();
-
-/**
- * The copy-marker channel of one recovery service.
- *
- * @param {Object} service - `clay.recovery`
- * @returns {?Object} the channel api
- */
-export function pageCopyChannel(service) {
-  if (!service) return null;
-  const existing = copyChannels.get(service);
-  if (existing) return existing;
-  const channel = service.register({ channel: COPY_CHANNEL, version: COPY_VERSION });
-  copyChannels.set(service, channel);
-  return channel;
-}
-
-const copyKey = (source) => `copy:${source?.key ?? ""}:${identityKey(source?.id)}`;
-
-/**
- * The transfer marker naming one capsule's copy, if this store has one.
- *
- * @param {{records?: Array<Object>, source: {key: string, id: *}}} options
- * @returns {?{record: Object, source: Object, destination: Object}}
- */
-export function markerFor({ records = [], source = null } = {}) {
-  if (!source || source.id === undefined) return null;
-  for (const record of records || []) {
-    const payload = record?.payload;
-    if (!payload?.source || !payload?.destination) continue;
-    if (payload.source.key !== source.key) continue;
-    if (identityKey(payload.source.id) !== identityKey(source.id)) continue;
-    return { record, source: payload.source, destination: payload.destination };
-  }
-  return null;
-}
-
-/**
- * What one marker says about the copy it names.
- *
- * "copied" while the destination record is still in the journal: the copy is on this
- * device and nothing has proved it saved. "covered" once the destination is gone from
- * the journal, which only a checkpoint (or a dismissed destination) can do.
- *
- * @param {{marker: ?Object, records?: Array<Object>}} options
- * @returns {string} "open", "copied" or "covered"
- */
-export function copyState({ marker = null, records = [] } = {}) {
-  if (!marker?.destination) return "open";
-  const id = marker.destination.id;
-  const kept = (records || []).some((record) => record && identityKey(record.id) === identityKey(id));
-  return kept ? "copied" : "covered";
-}
-
-/**
- * Insert a reviewed capsule's content as a copy, with fresh block ids.
- *
- * The content goes in through `insert`, which is the page's own document command and
- * names the destination record it committed; nothing of the capsule's Yjs operations is
- * merged into this page, so a changed lineage is never merged blindly. The source
- * capsule is not retired here: it survives until a checkpoint covers the destination,
- * and the marker written last says where that destination is. A copy already on this
- * device is never made twice, and a refused or failed insert leaves the source exactly
- * where it was.
- *
- * @param {Object} options
- * @param {Object} options.channel - the `page.yjs` channel api
- * @param {Object} options.copies - the copy-marker channel api
- * @param {{key: string, id: *, revision: number}} options.source
- * @param {Function} options.insert - () => Promise<{key: string, id: *, revision: number}>
- * @returns {Promise<{ok: boolean, code?: string, destination?: Object, marker?: Object}>}
- */
-export async function recoverAsCopy({ channel, copies, source, insert } = {}) {
-  if (!channel || !copies || !source || typeof insert !== "function") return { ok: false, code: "unavailable" };
-  let list;
-  let marks;
-  try {
-    [list, marks] = await Promise.all([channel.list(), copies.list()]);
-  } catch (_) {
-    return { ok: false, code: "unavailable" };
-  }
-  const marker = markerFor({ records: marks?.ok ? marks.records : [], source });
-  if (marker) {
-    const state = copyState({ marker, records: list?.ok ? list.records : [] });
-    if (state === "copied") return { ok: false, code: "already-copied", marker };
-    if (state === "covered") return { ok: false, code: "covered", marker };
-  }
-  let destination;
-  try {
-    destination = await insert();
-  } catch (_) {
-    return { ok: false, code: "insert-failed" };
-  }
-  if (!destination || destination.revision === undefined || destination.id === undefined) return { ok: false, code: "insert-failed" };
-  copies.stage({
-    key: copyKey(source),
-    kind: "text",
-    payload: {
-      source: { key: source.key ?? "", id: source.id, revision: source.revision ?? 0 },
-      destination: { key: destination.key ?? "", id: destination.id, revision: destination.revision },
-    },
-  });
-  const written = await copies.flush();
-  if (!written?.ok) return { ok: false, code: written?.code || "error", destination };
-  return { ok: true, destination };
 }
 
 /** The channel a composition's visible text is kept on while it is not a transaction. */
@@ -1131,7 +1397,7 @@ export function openImeShadow({ channel = null, key = "" } = {}) {
 }
 
 /**
- * The composition shadows a page's store holds as reviewable text.
+ * The composition shadows a page's store holds, as text.
  *
  * @param {Array<Object>} [records] - the composition channel's records
  * @returns {Array<{id: *, revision: number, blockId: string, text: string}>}
@@ -1143,7 +1409,7 @@ export function imeEntries(records = []) {
     const payload = record.payload;
     if (!payload || typeof payload.text !== "string" || !payload.text) continue;
     if (typeof payload.blockId !== "string" || !payload.blockId) continue;
-    out.push({ id: record.id, revision: record.revision, blockId: payload.blockId, text: payload.text });
+    out.push({ id: record.id, revision: record.revision, blockId: payload.blockId, text: payload.text, created: record.created });
   }
   return out;
 }

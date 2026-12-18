@@ -777,6 +777,7 @@ export function createRecovery({
     return {
       channel: entry.channel,
       version: entry.version,
+      writerId,
       stage: (spec) => stage(entry, spec),
       flush: () => flush(entry),
       list: () => list(entry),

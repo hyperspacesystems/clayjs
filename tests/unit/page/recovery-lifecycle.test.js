@@ -11,9 +11,6 @@ import { seedValue } from "../../../src/page/ybind/seed.js";
 import { renderFromTags } from "../../../src/page/save-projection.js";
 import { pageStateFor } from "../../../src/page/save-states.js";
 
-const recoveryRoots = () => [...document.querySelectorAll('clay-editor-ui[data-clay-ui="blockeditor-recovery"]')].map((host) => host.shadowRoot);
-const rq = (selector) => recoveryRoots().map((root) => root.querySelector(selector)).find(Boolean) ?? null;
-const rqa = (selector) => recoveryRoots().flatMap((root) => [...root.querySelectorAll(selector)]);
 const recoveryHosts = () => document.querySelectorAll('clay-editor-ui[data-clay-ui="blockeditor-recovery"]');
 
 /**
@@ -22,8 +19,9 @@ const recoveryHosts = () => document.querySelectorAll('clay-editor-ui[data-clay-
  * that earns it: a write in flight is Pending, a committed transaction is Stored, a room's
  * acknowledgement is Shared, and only a checkpoint that covers the records is Saved. A
  * journal that cannot write says so once, and the copy it offers holds the blocked edit.
- * Edit, view, edit leaves one observer and one panel; a refused exit resumes the same
- * document; an exit waits for every append; a reader creates nothing at all.
+ * Edit, view, edit leaves one observer and one composition watch, and draws nothing; a
+ * refused exit resumes the same document; an exit waits for every append; a reader creates
+ * nothing at all.
  */
 
 Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true, writable: true });
@@ -306,7 +304,7 @@ test("the five states answer to the table, and the indicator draws none of them"
 test("the recovery modules are page children, and the page stays an export", async () => {
   const { MODULE_SUPPORT, PAGE_FEATURE_SUPPORT } = await import("../../../src/core/mode-support.js");
 
-  expect(Object.keys(PAGE_FEATURE_SUPPORT).sort()).toEqual(["page/recovery-ui.js", "page/ybind/recovery.js"]);
+  expect(Object.keys(PAGE_FEATURE_SUPPORT).sort()).toEqual(["page/ybind/recovery.js"]);
   for (const [path, row] of Object.entries(PAGE_FEATURE_SUPPORT)) {
     expect({ path, row }).toEqual({ path, row: { owner: "plugins/page.js", lifecycle: "child" } });
   }
@@ -569,7 +567,7 @@ test("an exit waits for every append the journal handed over", async () => {
   expect(pendingIds()).not.toContain("page:journal");
 });
 
-test("edit, view, edit leaves one observer and one panel", async () => {
+test("edit, view, edit leaves one observer and one composition watch", async () => {
   const harness = await load();
   const { preparePageSession } = harness;
   watchStates();
@@ -579,17 +577,14 @@ test("edit, view, edit leaves one observer and one panel", async () => {
     await first.ready;
     await untilBaselineSettled(harness.save);
     first.enable();
-    expect(rqa(".blockeditor-recovery")).toHaveLength(1);
-    const firstPanel = rq(".blockeditor-recovery-panel");
-    expect(firstPanel).toBeTruthy();
+    // Recovery draws nothing of its own.
+    expect(recoveryHosts()).toHaveLength(0);
     const firstSurface = harness.page.view.dom;
     const staged = (channel) => harness.recordsOf(channel).filter((record) => String(record.id).startsWith(`${channel}:stage:`));
 
     first.dispose();
     await tick(20);
-    // The view is gone, and so is everything the session drew or listened to.
-    expect(rqa(".blockeditor-recovery")).toHaveLength(0);
-    expect(rqa(".blockeditor-recovery-panel")).toHaveLength(0);
+    // The view is gone, and so is everything the session listened to.
     expect(recoveryHosts()).toHaveLength(0);
     const before = staged("page.ime").length;
     firstSurface.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
@@ -602,9 +597,7 @@ test("edit, view, edit leaves one observer and one panel", async () => {
       await second.ready;
       await untilBaselineSettled(harness.save);
       second.enable();
-      expect(rqa(".blockeditor-recovery")).toHaveLength(1);
-      expect(rqa(".blockeditor-recovery-panel")).toHaveLength(1);
-      expect(rq(".blockeditor-recovery-panel")).not.toBe(firstPanel);
+      expect(recoveryHosts()).toHaveLength(0);
       // One shadow listens: a composition pair stages its text twice, not four times.
       const block = harness.page.view.dom.querySelector('[data-id="p"]');
       expect(block).toBeTruthy();
@@ -632,7 +625,6 @@ test("a refused exit resumes the same document and the same records", async () =
     await untilBaselineSettled(harness.save);
     lease.enable();
     const view = page.view;
-    const panel = rq(".blockeditor-recovery-panel");
     view.dispatch(view.state.tr.insertText(" there", view.state.doc.content.size - 1));
     await until(() => states.includes("journaled"), { timeout: 5000, what: "journaled save state" });
     const records = harness.recordsOf("page.yjs").length;
@@ -641,13 +633,11 @@ test("a refused exit resumes the same document and the same records", async () =
     await lease.quiesce();
     expect(page.view).toBe(view);
     expect(view.dom.textContent).toContain("Hello there");
-    expect(rq(".blockeditor-recovery-panel")).toBe(panel);
 
     lease.resume();
     expect(page.view).toBe(view);
     expect(view.editable).toBe(true);
     expect(view.dom.textContent).toContain("Hello there");
-    expect(rq(".blockeditor-recovery-panel")).toBe(panel);
     // The records the refused exit kept are the records this session still holds.
     expect(harness.recordsOf("page.yjs").length).toBe(records);
   } finally {
@@ -675,33 +665,5 @@ test("a reader creates no channel and makes no IndexedDB request", async () => {
   expect(opened).toEqual([]);
   expect(await harness.page.ready).toBe(null);
   expect(states).toEqual([]);
-  expect(rq(".blockeditor-recovery")).toBe(null);
   expect(recoveryHosts()).toHaveLength(0);
-});
-
-test("a read that lands after the review is disposed draws nothing", async () => {
-  const { createRecoveryReview } = await import("../../../src/page/recovery-ui.js");
-  const mount = document.createElement("div");
-  document.body.append(mount);
-  let release = null;
-  const channel = {
-    async list() {
-      return new Promise((resolve) => { release = () => resolve({ ok: true, records: [{ id: "c1", revision: 0, payload: { blockId: "p", text: "half typed" } }] }); });
-    },
-    async dismiss() { return { ok: true }; },
-    async stage() { return { ok: true, id: "s1", revision: 1 }; },
-    async flush() { return { ok: true }; },
-  };
-  const review = createRecoveryReview({ mount, service: { register: () => channel } });
-  const pending = review.refresh();
-  review.destroy();
-  release();
-  await pending;
-  await tick(20);
-
-  expect(review.count).toBe(0);
-  expect(rq(".blockeditor-recovery")).toBe(null);
-  expect(rq(".blockeditor-recovery-panel")).toBe(null);
-  expect(recoveryHosts()).toHaveLength(0);
-  expect(mount.children).toHaveLength(0);
 });

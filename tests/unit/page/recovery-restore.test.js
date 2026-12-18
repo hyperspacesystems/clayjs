@@ -1,11 +1,11 @@
-// Scenario: the work a Document's journal holds but may not replay.
+// Scenario: the work a closed or crashed tab's journal holds, brought back with nothing on screen.
 //
-// Step 5 puts a capsule this page may not replay in `inst.recoveryReview` and applies
-// nothing of it. This session proves the person still gets it back: the review reads the
-// page the capsule reconstructs, offers a download, and recovers it as a copy through the
-// page's own document command with fresh block ids — never a blind merge of a changed
-// lineage. The source capsule survives until a checkpoint covers the destination, and
-// text typed during a composition that never became a transaction is offered as text.
+// A journal of the same page history merges into the live page by itself, after saves and
+// outside edits. Typing the page cannot show after that, and a journal of this page from
+// another history, goes to the host's version history as one automatic version per
+// capsule, and the capsule leaves this device only once the host has the version. A
+// journal from another document or account is never applied, shown or deleted. Text typed
+// during a composition that never became a transaction follows the same rule.
 
 import { webcrypto } from "node:crypto";
 import * as Y from "../../../src/vendor/yjs.vendor.js";
@@ -13,33 +13,36 @@ import { state as pmState } from "../../../src/vendor/prosemirror.vendor.js";
 import { schema } from "../../../src/page/schema.js";
 import { createStore } from "../../../src/live/store.js";
 import { seedFrom, seedValue } from "../../../src/page/ybind/seed.js";
+import { createPageDoc, NET } from "../../../src/page/ybind/layout.js";
 import { createYPageBinding } from "../../../src/page/ybind/binding.js";
 import { blocksFromYValue } from "../../../src/page/ybind/decode.js";
 import { docFromBlocks } from "../../../src/page/model.js";
 import { canonicalPageBytes } from "../../../src/page/ybind/recovery-proof.js";
 import * as projection from "../../../src/page/projection.js";
 import { migrateHybridValues, seedPageFromArticle } from "../../../src/page/ybind/migrate.js";
-import { dec, entriesOf } from "../../../src/page/ybind/provider.js";
+import { dec, entriesOf, yValueOf } from "../../../src/page/ybind/provider.js";
 import { readYValue, writeYValue } from "../../../src/page/ybind/external.js";
 import { RECORD } from "./fixtures/all-kinds.js";
 import {
-  copyState,
+  capsulesOf,
   coversText,
   createPageJournal,
-  describeReview,
+  formerPrincipals,
   imeEntries,
-  markerFor,
+  keepCompositions,
+  keepLeftovers,
   openImeShadow,
+  pageAuthority,
   pageChannel,
-  pageCopyChannel,
   pageImeChannel,
   pageJournalContext,
   reconstructPage,
-  recoverAsCopy,
   replayInto,
   replayJournals,
+  settleRecovered,
+  versionKey,
+  watchComposition,
 } from "../../../src/page/ybind/recovery-replay.js";
-import { copyBlocks, createRecoveryReview, insertCopy } from "../../../src/page/recovery-ui.js";
 
 Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true, writable: true });
 if (typeof globalThis.structuredClone !== "function") globalThis.structuredClone = (value) => JSON.parse(JSON.stringify(value));
@@ -80,6 +83,7 @@ function fakeService({ writer = "w-1", records = new Map() } = {}) {
   const channelFor = (name, version) => ({
     channel: name,
     version,
+    writerId: writer,
     stage({ key, kind = "text", payload = null } = {}) {
       const revision = ++seq;
       const id = kind === "text" ? [name, String(key), writer] : `rec-${revision}`;
@@ -174,7 +178,7 @@ const gate = () => {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function openTab({ service, value = world(), generation = null, authority = AUTHORITY, clientID = 5 } = {}) {
+function openTab({ service, value = world(), generation = null, authority = AUTHORITY, former = [], clientID = 5 } = {}) {
   const store = createStore({ name: "blockeditor", value });
   const binding = createYPageBinding({
     store,
@@ -183,7 +187,7 @@ function openTab({ service, value = world(), generation = null, authority = AUTH
     journal: createPageJournal({
       channel: pageChannel(service),
       key: `${authority.host}:${authority.documentId}`,
-      context: (base) => pageJournalContext({ authority, generation, base }),
+      context: (base) => pageJournalContext({ authority, generation, base, former }),
       base: canonicalPageBytes(value),
     }),
   });
@@ -209,18 +213,18 @@ const replay = async (tab) => {
 };
 
 // A tab that typed and then died: its work is in the store and nowhere else.
-async function crashWith(typed = "abc") {
+async function crashWith(typed = "abc", { generation = null, authority = AUTHORITY } = {}) {
   const records = new Map();
   const service = fakeService({ writer: "w-1", records });
-  const tab = openTab({ service, clientID: 5 });
+  const tab = openTab({ service, clientID: 5, generation, authority });
   await tab.ready();
   tab.binding.ydoc.getText("flow").insert(2, typed);
   await tab.settled();
   expect(tab.binding.journal.records()).toHaveLength(1);
-  return { records, text: textOfValue(tab.store.value) };
+  return { records, value: tab.store.value, text: textOfValue(tab.store.value) };
 }
 
-// The editor a copy is inserted into, over the page as it stands.
+// The editor's own view of a page, for its block ids.
 function fakeView(value) {
   let current = pmState.EditorState.create({ schema, doc: docFromBlocks(schema, blocksFromYValue(value)) });
   return {
@@ -235,36 +239,146 @@ const idsOf = (doc) => {
   return out;
 };
 
-// The page command a copy goes in through, with the fresh ids `copyBlocks` gave it.
-const seedOf = (blocks) =>
-  copyBlocks(blocks).map((block) => ({
-    id: block.id,
-    t: block.t,
-    text: typeof block.c === "string" ? block.c : "",
-    attrs: { parent: block.parent },
-  }));
+// A page replaced outside the editor: a real article seeds under a client of its own.
+function replacedWith(blocks, client = 77) {
+  const doc = new Y.Doc();
+  doc.clientID = client;
+  const y = {};
+  let n = 0;
+  doc.on("updateV2", (update) => { y[`seed-${String(n++).padStart(4, "0")}`] = Y.toBase64(update); });
+  seedFrom(createPageDoc(doc), blocks);
+  doc.destroy();
+  return { v: 1, g: 0, y };
+}
 
-test("same-lineage replay is idempotent", async () => {
+// One step of the page's own history written by another writer: another tab's save, or an
+// outside edit the host caught up as a page update.
+async function editedElsewhere(value, edit) {
+  const { revision } = await readYValue(value);
+  return (await writeYValue(value, { expectedRevision: revision, ...edit })).value;
+}
+
+async function withoutBlock(value, gone) {
+  const { blocks } = await readYValue(value);
+  const kept = orderedIds(blocks).filter((id) => id !== gone).map((id) => {
+    const { pos: _pos, ...block } = blocks[id];
+    return { id, ...block };
+  });
+  return editedElsewhere(value, { blocks: kept });
+}
+
+const oldJournal = (records) => [...records.values()].filter((record) => record.writerId === "w-1");
+
+// A host's keep-version route: one version per key, stored before it answers.
+function fakeHost({ answer = null } = {}) {
+  const versions = new Map();
+  const asked = [];
+  const keep = async (request) => {
+    asked.push(request);
+    if (!versions.has(request.key)) versions.set(request.key, { name: `v-${versions.size + 1}`, ...request });
+    if (answer) return answer(request);
+    return { ok: true, version: versions.get(request.key).name };
+  };
+  return { versions, asked, keep };
+}
+
+// The file a version holds, as these tests read it: the page's text.
+const fileOf = (value) => `<article>${textOfValue(value)}</article>`;
+
+test("same-history replay is idempotent", async () => {
   const { records, text } = await crashWith("abc");
 
   const tab = openTab({ service: fakeService({ writer: "w-2", records }), clientID: 6 });
   await tab.ready();
   const once = await replay(tab);
-  expect(once.review).toEqual([]);
+  expect(once.leftover).toEqual([]);
   expect(once.replayed).toHaveLength(1);
   expect(textOfValue(tab.store.value)).toBe(text);
   const blocks = idsOf(fakeView(tab.store.value).state.doc);
 
-  // The same records, replayed again into the same page, add nothing: Yjs merges by
-  // operation identity, so a second pass is not a second page.
+  // The same records against the replayed page add nothing: the page already holds their
+  // typing, so the second pass drops them instead of applying them again.
   const twice = await replay(tab);
-  expect(twice.replayed).toHaveLength(1);
+  expect(twice.replayed).toEqual([]);
+  expect(twice.dropped).toHaveLength(1);
   expect(textOfValue(tab.store.value)).toBe(text);
   expect(idsOf(fakeView(tab.store.value).state.doc)).toEqual(blocks);
   tab.binding.dispose();
 });
 
-test("a foreign document is refused and its work is still readable", async () => {
+test("a crashed tab's typing merges after another writer saved and edited the page", async () => {
+  const { records, text } = await crashWith("abc", { generation: "generation-1" });
+  const [p] = text.split("|");
+
+  // Since the crash another writer saved: the page moved on in the same history.
+  const moved = await editedElsewhere(world(), { changes: [{ id: "q", content: { c: "world, edited elsewhere" } }] });
+  const tab = openTab({ service: fakeService({ writer: "w-2", records }), clientID: 6, value: moved, generation: "generation-1" });
+  await tab.ready();
+  const outcome = await replay(tab);
+
+  expect(outcome.replayed).toHaveLength(1);
+  expect(outcome.leftover).toEqual([]);
+  expect(textOfValue(tab.store.value)).toBe(`${p}|world, edited elsewhere`);
+  tab.binding.dispose();
+});
+
+test("a journal written before the host named a generation still merges", async () => {
+  const { records, text } = await crashWith("abc");
+  const [p] = text.split("|");
+
+  const moved = await editedElsewhere(world(), { changes: [{ id: "q", content: { c: "world, edited elsewhere" } }] });
+  const tab = openTab({ service: fakeService({ writer: "w-2", records }), clientID: 6, value: moved, generation: "generation-1" });
+  await tab.ready();
+  const outcome = await replay(tab);
+
+  expect(outcome.replayed).toHaveLength(1);
+  expect(textOfValue(tab.store.value)).toBe(`${p}|world, edited elsewhere`);
+  tab.binding.dispose();
+});
+
+test("typing into a block deleted since merges as a leftover, not on screen", async () => {
+  const { records } = await crashWith("abc", { generation: "generation-1" });
+
+  const tab = openTab({ service: fakeService({ writer: "w-2", records }), clientID: 6, value: await withoutBlock(world(), "p"), generation: "generation-1" });
+  await tab.ready();
+  const outcome = await replay(tab);
+
+  expect(outcome.replayed).toHaveLength(1);
+  expect(outcome.leftover.map((entry) => entry.code)).toEqual(["not-shown"]);
+  // A save holds the replayed items without showing them, so none of it waits for one.
+  expect(outcome.pending).toEqual([]);
+  expect(textOfValue(tab.store.value)).toBe("world");
+  tab.binding.dispose();
+});
+
+test("a journal from another history of the page is never merged", async () => {
+  const { records } = await crashWith("abc", { generation: "generation-1" });
+
+  // The host replaced the page outside this tab and named a new history for it.
+  const tab = openTab({
+    service: fakeService({ writer: "w-2", records }),
+    clientID: 6,
+    value: replacedWith([{ id: "r", text: "rewritten elsewhere" }]),
+    generation: "generation-2",
+  });
+  await tab.ready();
+  const outcome = await replay(tab);
+  expect(outcome.replayed).toEqual([]);
+  expect(outcome.leftover.map((entry) => entry.code)).toEqual(["foreign-generation"]);
+  expect(textOfValue(tab.store.value)).toBe("rewritten elsewhere");
+  tab.binding.dispose();
+
+  // With no host generation on either side, the replaced page no longer holds the base.
+  const bare = await crashWith("abc");
+  const plain = openTab({ service: fakeService({ writer: "w-2", records: bare.records }), clientID: 6, value: replacedWith([{ id: "r", text: "rewritten elsewhere" }]) });
+  await plain.ready();
+  const refused = await replay(plain);
+  expect(refused.replayed).toEqual([]);
+  expect(refused.leftover.map((entry) => entry.code)).toEqual(["missing-base"]);
+  plain.binding.dispose();
+});
+
+test("a foreign document's journal is never applied, shown or deleted", async () => {
   const { records, text } = await crashWith("abc");
 
   const other = openTab({
@@ -273,87 +387,109 @@ test("a foreign document is refused and its work is still readable", async () =>
     authority: { ...AUTHORITY, documentId: "doc-2" },
   });
   await other.ready();
-  const outcome = await replay(other);
+  const outcome = await replayInto({ journal: other.binding.journal, state: other.store.value, into: other.binding.ydoc });
   expect(outcome.replayed).toEqual([]);
-  expect(outcome.review.map((entry) => entry.code)).toEqual(["foreign-authority"]);
+  expect(outcome.leftover).toEqual([]);
+  expect(outcome.kept.map((entry) => entry.code)).toEqual(["foreign-authority"]);
   expect(textOfValue(other.store.value)).toBe("hello|world");
 
-  const rows = describeReview(outcome.review);
-  expect(rows).toHaveLength(1);
-  expect(rows[0].message).toMatch(/another document/);
-  expect(rows[0].text).toBe(text.split("|").join("\n"));
+  const host = fakeHost();
+  await keepLeftovers({ channel: other.binding.journal.channel, leftover: outcome.leftover, keep: host.keep, fileOf });
+  expect(host.asked).toEqual([]);
+  expect(oldJournal(records)).not.toEqual([]);
+  const [entry] = capsulesOf([...records.values()]);
+  const rebuilt = reconstructPage(entry);
+  expect(orderedIds(rebuilt).map((id) => rebuilt[id].c).join("|")).toBe(text);
   other.binding.dispose();
 });
 
-test("a newer external file goes to review instead of being merged", async () => {
-  const { records, text } = await crashWith("abc");
+test("journals written before the host named a principal stay this page's", async () => {
+  const where = { origin: AUTHORITY.host, pathname: "/notes.html" };
+  const before = pageAuthority({ meta: { document: {} }, location: where, root: document.documentElement });
+  const meta = { document: { blockeditorState: { principal: "device" } } };
+  const after = pageAuthority({ meta, location: where, root: document.documentElement });
+  expect(before.principalId).toBe(before.documentId);
+  expect(after.principalId).toBe("device");
+  const former = formerPrincipals({ meta, authority: after });
+  expect(former).toEqual([before.principalId]);
 
-  // The host serves a page replaced outside this tab, under its own generation.
-  const tab = openTab({
-    service: fakeService({ writer: "w-2", records }),
-    clientID: 6,
-    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
-    generation: "generation-2",
-  });
+  const { records, text } = await crashWith("abc", { authority: before });
+  const tab = openTab({ service: fakeService({ writer: "w-2", records }), clientID: 6, authority: after, former });
   await tab.ready();
   const outcome = await replay(tab);
-  expect(outcome.replayed).toEqual([]);
-  expect(outcome.review.map((entry) => entry.code)).toEqual(["foreign-generation"]);
-  expect(textOfValue(tab.store.value)).toBe("rewritten elsewhere");
-
-  const rows = describeReview(outcome.review);
-  expect(rows[0].text).toBe(text.split("|").join("\n"));
-  expect(rows[0].capsule).toBeTruthy();
+  expect(outcome.replayed).toHaveLength(1);
+  expect(textOfValue(tab.store.value)).toBe(text);
   tab.binding.dispose();
+
+  // A page that names no former principal does not open them.
+  const stranger = openTab({ service: fakeService({ writer: "w-3", records }), clientID: 7, authority: after });
+  await stranger.ready();
+  expect((await replay(stranger)).replayed).toEqual([]);
+  stranger.binding.dispose();
 });
 
-// A journal is worth a review only for typing the page does not show. One whose words
+// A journal is worth keeping only for typing the page does not show. One whose words
 // survived an outside rewrite, or that only deleted, is dropped and leaves the store.
-const oldJournal = (records) => [...records.values()].filter((record) => record.writerId === "w-1");
-
 test("a journal whose typing the page already shows is dropped and removed", async () => {
-  const { records, text } = await crashWith("abc");
+  const { records, text } = await crashWith("abc", { generation: "generation-1" });
   const [p, q] = text.split("|");
 
   // The file was rewritten outside the editor and kept the words this tab typed.
   const tab = openTab({
     service: fakeService({ writer: "w-2", records }),
     clientID: 6,
-    value: valueOf([{ id: "p", text: p }, { id: "q", text: q }, { id: "r", text: "added elsewhere" }]),
+    value: replacedWith([{ id: "p", text: p }, { id: "q", text: q }, { id: "r", text: "added elsewhere" }]),
     generation: "generation-2",
   });
   await tab.ready();
   const outcome = await replayInto({ journal: tab.binding.journal, state: tab.store.value, into: tab.binding.ydoc });
 
-  expect(outcome.review).toEqual([]);
+  expect(outcome.leftover).toEqual([]);
   expect(outcome.dropped).toHaveLength(1);
   expect(oldJournal(records)).toEqual([]);
   expect(textOfValue(tab.store.value)).toBe(`${p}|${q}|added elsewhere`);
   tab.binding.dispose();
 });
 
-test("a journal whose typing only turns up inside another block is kept", async () => {
-  const { records, text } = await crashWith("abc");
+// A tab lists its own records too; at boot they are its live journal, never leftovers.
+test("a tab never replays or forgets its own journal at boot", async () => {
+  const { records, text } = await crashWith("abc", { generation: "generation-1" });
+  const [p, q] = text.split("|");
+  const tab = openTab({
+    service: fakeService({ writer: "w-1", records }),
+    clientID: 6,
+    value: replacedWith([{ id: "p", text: p }, { id: "q", text: q }]),
+    generation: "generation-2",
+  });
+  await tab.ready();
+  const outcome = await replayInto({ journal: tab.binding.journal, state: tab.store.value, into: tab.binding.ydoc });
+  expect(outcome.dropped).toEqual([]);
+  expect(oldJournal(records)).not.toEqual([]);
+  tab.binding.dispose();
+});
+
+test("a journal whose typing only turns up inside another block is a leftover", async () => {
+  const { records, text } = await crashWith("abc", { generation: "generation-1" });
   const [p] = text.split("|");
 
   const tab = openTab({
     service: fakeService({ writer: "w-2", records }),
     clientID: 6,
-    value: valueOf([{ id: "r", text: `quoted: ${p}, and more` }]),
+    value: replacedWith([{ id: "r", text: `quoted: ${p}, and more` }]),
     generation: "generation-2",
   });
   await tab.ready();
   const outcome = await replayInto({ journal: tab.binding.journal, state: tab.store.value, into: tab.binding.ydoc });
 
   expect(outcome.dropped).toEqual([]);
-  expect(outcome.review.map((entry) => entry.code)).toEqual(["foreign-generation"]);
+  expect(outcome.leftover.map((entry) => entry.code)).toEqual(["foreign-generation"]);
   expect(oldJournal(records)).not.toEqual([]);
   tab.binding.dispose();
 });
 
 test("a journal that only deleted text is dropped and removed", async () => {
   const records = new Map();
-  const crashed = openTab({ service: fakeService({ writer: "w-1", records }), clientID: 5 });
+  const crashed = openTab({ service: fakeService({ writer: "w-1", records }), clientID: 5, generation: "generation-1" });
   await crashed.ready();
   crashed.binding.ydoc.getText("flow").delete(2, 1);
   await crashed.settled();
@@ -362,19 +498,19 @@ test("a journal that only deleted text is dropped and removed", async () => {
   const tab = openTab({
     service: fakeService({ writer: "w-2", records }),
     clientID: 6,
-    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
+    value: replacedWith([{ id: "r", text: "rewritten elsewhere" }]),
     generation: "generation-2",
   });
   await tab.ready();
   const outcome = await replayInto({ journal: tab.binding.journal, state: tab.store.value, into: tab.binding.ydoc });
 
-  expect(outcome.review).toEqual([]);
+  expect(outcome.leftover).toEqual([]);
   expect(oldJournal(records)).toEqual([]);
   tab.binding.dispose();
 });
 
-// Typing is not only paragraph text: a card title the page does not show keeps its journal.
-test("a journal whose only edit is a board card title stays for review", async () => {
+// Typing is not only paragraph text: a card title the page does not show is a leftover.
+test("a journal whose only edit is a board card title is a leftover", async () => {
   const seeded = blocksFromYValue(migrateHybridValues([RECORD]));
   const items = projection.project(seeded);
   const article = document.createElement("article");
@@ -388,7 +524,7 @@ test("a journal whose only edit is a board card title stays for review", async (
   cards[cardId].title = "A title typed in a crashed tab";
   const edited = await writeYValue(all, { expectedRevision: (await readYValue(all)).revision, changes: [{ id: boardId, attrs: { cards } }] });
 
-  const old = await pageJournalContext({ authority: AUTHORITY, base: canonicalPageBytes(all) });
+  const old = await pageJournalContext({ authority: AUTHORITY, generation: "generation-1", base: canonicalPageBytes(all) });
   const replacement = world();
   const current = { context: await pageJournalContext({ authority: AUTHORITY, generation: "generation-2", base: canonicalPageBytes(replacement) }), state: replacement };
   const capsule = { kind: "binary", id: "old", revision: 1, context: old, payload: { base: canonicalPageBytes(all), dependencies: new Uint8Array(0), owned: Y.mergeUpdatesV2(entriesOf(edited.updates).map(([, text]) => dec(text))) } };
@@ -397,172 +533,101 @@ test("a journal whose only edit is a board card title stays for review", async (
   into.destroy();
 
   expect(outcome.dropped).toEqual([]);
-  expect(outcome.review).toHaveLength(1);
+  expect(outcome.leftover).toHaveLength(1);
 });
 
-test("Dismiss removes a review row and the work it named", async () => {
-  const { rows, crash } = await reviewOfCrashedPage();
-  const tab = openTab({
-    service: fakeService({ writer: "w-2", records: crash.records }),
-    clientID: 6,
-    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
-    generation: "generation-2",
-  });
+// The leftover typing of one crashed tab, as a page boots: the records and the outcome.
+async function leftoverOfCrashedPage() {
+  const crash = await crashWith("abc", { generation: "generation-1" });
+  const tab = openTab({ service: fakeService({ writer: "w-2", records: crash.records }), clientID: 6, value: await withoutBlock(world(), "p"), generation: "generation-1" });
   await tab.ready();
-  const mount = document.createElement("div");
-  document.body.append(mount);
-  const review = createRecoveryReview({ mount, getJournal: () => tab.binding.journal, service: tab.service });
-  review.update({ rows });
-  expect(review.count).toBe(1);
-  expect(oldJournal(crash.records).length).toBeGreaterThan(0);
+  const outcome = await replayInto({ journal: tab.binding.journal, state: tab.store.value, into: tab.binding.ydoc });
+  expect(outcome.leftover).toHaveLength(1);
+  return { crash, tab, outcome };
+}
 
-  const receipt = await review.discard(rows[0]);
+test("leftover typing becomes a version, and its journal leaves only after the receipt", async () => {
+  const { crash, tab, outcome } = await leftoverOfCrashedPage();
+  const [p] = crash.text.split("|");
+  const host = fakeHost();
 
-  expect(receipt.ok).toBe(true);
-  expect(review.count).toBe(0);
+  const versions = await keepLeftovers({ channel: tab.binding.journal.channel, leftover: outcome.leftover, keep: host.keep, fileOf });
+
+  expect(versions).toEqual([{ ok: true, version: "v-1" }]);
+  expect(host.asked).toHaveLength(1);
+  expect(host.asked[0].label).toMatch(/^Unsaved typing from \d\d:\d\d$/);
+  expect(host.asked[0].key).toBe(versionKey(outcome.leftover[0]));
+  // The version is the page the crashed tab saw, with the typing where it was typed.
+  expect(host.asked[0].html).toBe(`<article>${p}|world</article>`);
   expect(oldJournal(crash.records)).toEqual([]);
-  review.destroy();
-  mount.remove();
+  // Nothing of it reached the live page.
+  expect(textOfValue(tab.store.value)).toBe("world");
   tab.binding.dispose();
 });
 
-// The copy itself: one reconstructed page, fresh ids, no merge of its operations.
-test("Recover as a copy inserts the reviewed page with fresh block ids", async () => {
-  const { rows } = await reviewOfCrashedPage();
-  const destination = world();
-  const view = fakeView(destination);
-  const before = idsOf(view.state.doc);
+test("a refused, lost or nameless answer keeps the journal", async () => {
+  const answers = [
+    async () => ({ ok: false, code: "unavailable" }),
+    async () => { throw new Error("offline"); },
+    async () => ({ ok: true }),
+  ];
+  for (const answer of answers) {
+    const { crash, tab, outcome } = await leftoverOfCrashedPage();
+    const versions = await keepLeftovers({ channel: tab.binding.journal.channel, leftover: outcome.leftover, keep: answer, fileOf });
+    expect(versions.map((receipt) => receipt.ok)).toEqual([false]);
+    expect(oldJournal(crash.records)).not.toEqual([]);
+    tab.binding.dispose();
+  }
 
-  const blocks = reconstructPage({ capsule: rows[0].capsule, batches: rows[0].batches });
-  const inserted = insertCopy(view, blocks);
-
-  expect(inserted.ok).toBe(true);
-  const after = idsOf(view.state.doc);
-  const added = after.filter((id) => !before.includes(id));
-  expect(added).toEqual(inserted.ids);
-  expect(added).toHaveLength(Object.keys(blocks).length);
-  // Fresh ids: not one of the capsule's own block ids is reused.
-  expect(added).not.toContain("p");
-  expect(added).not.toContain("q");
-  expect(view.state.doc.textContent).toBe(`${textOfValue(destination).split("|").join("")}${rows[0].text.split("\n").join("")}`);
+  // A host with no keep-version route keeps nothing, and deletes nothing.
+  const { crash, tab, outcome } = await leftoverOfCrashedPage();
+  expect(await keepLeftovers({ channel: tab.binding.journal.channel, leftover: outcome.leftover, keep: null, fileOf })).toEqual([]);
+  expect(oldJournal(crash.records)).not.toEqual([]);
+  tab.binding.dispose();
 });
 
-// Two tabs offered the same recovery: the first copy names its destination, and the
-// second is refused because that destination is still on this device.
-test("a copy already made is never made twice", async () => {
-  const { rows, crash } = await reviewOfCrashedPage();
-  const records = crash.records;
-  expect(crash.text).toBe(rows[0].text.split("\n").join("|"));
-  const first = openTab({
-    service: fakeService({ writer: "w-2", records }),
-    clientID: 6,
-    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
-    generation: "generation-2",
-  });
-  const second = openTab({
-    service: fakeService({ writer: "w-3", records }),
-    clientID: 7,
-    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
-    generation: "generation-2",
-  });
-  await Promise.all([first.ready(), second.ready()]);
-  const source = (tab) => ({ key: tab.binding.journal.key, id: rows[0].id, revision: rows[0].revision });
+test("a retry after a lost reply gets the version the host already kept", async () => {
+  const { crash, tab, outcome } = await leftoverOfCrashedPage();
+  let lose = true;
+  const host = fakeHost({ answer: (request) => (lose ? ((lose = false), { ok: false, code: "unavailable" }) : { ok: true, version: host.versions.get(request.key).name }) });
 
-  const copied = await recoverAsCopy({
-    channel: first.binding.journal.channel,
-    copies: pageCopyChannel(first.service),
-    source: source(first),
-    insert: insertInto(first, rows[0]),
-  });
-  expect(copied.ok).toBe(true);
-  expect(copied.destination.revision).toBeGreaterThan(0);
+  const first = await keepLeftovers({ channel: tab.binding.journal.channel, leftover: outcome.leftover, keep: host.keep, fileOf });
+  expect(first[0].ok).toBe(false);
+  expect(oldJournal(crash.records)).not.toEqual([]);
+  tab.binding.dispose();
 
-  const twice = await recoverAsCopy({
-    channel: first.binding.journal.channel,
-    copies: pageCopyChannel(first.service),
-    source: source(first),
-    insert: insertInto(first, rows[0]),
-  });
-  expect(twice.ok).toBe(false);
-  expect(twice.code).toBe("already-copied");
-
-  // Another tab, offered the same recovery, sees the same destination and refuses too.
-  const other = await recoverAsCopy({
-    channel: second.binding.journal.channel,
-    copies: pageCopyChannel(second.service),
-    source: source(second),
-    insert: insertInto(second, rows[0]),
-  });
-  expect(other.code).toBe("already-copied");
-
-  // The copy is in the page once, and the source capsule is still there for review.
-  expect(textOfValue(first.store.value)).toBe(`rewritten elsewhere|${crash.text}`);
-  expect(markerFor({ records: [...records.values()], source: source(first) })).toBeTruthy();
-  first.binding.dispose();
-  second.binding.dispose();
+  // The next boot finds the same capsule and asks under the same key.
+  const next = openTab({ service: fakeService({ writer: "w-3", records: crash.records }), clientID: 7, value: await withoutBlock(world(), "p"), generation: "generation-1" });
+  await next.ready();
+  const again = await replayInto({ journal: next.binding.journal, state: next.store.value, into: next.binding.ydoc });
+  const second = await keepLeftovers({ channel: next.binding.journal.channel, leftover: again.leftover, keep: host.keep, fileOf });
+  expect(second).toEqual([{ ok: true, version: "v-1" }]);
+  expect(host.asked.map((request) => request.key)).toEqual([host.asked[0].key, host.asked[0].key]);
+  expect(host.versions.size).toBe(1);
+  expect(oldJournal(crash.records)).toEqual([]);
+  next.binding.dispose();
 });
 
-test("a failed destination save keeps the source", async () => {
-  const { rows, crash } = await reviewOfCrashedPage();
-  const tab = openTab({
-    service: fakeService({ writer: "w-2", records: crash.records }),
-    clientID: 6,
-    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
-    generation: "generation-2",
-  });
+test("a replayed journal leaves only once an accepted save holds its typing", async () => {
+  const { records } = await crashWith("abc", { generation: "generation-1" });
+  const before = await editedElsewhere(world(), { changes: [{ id: "q", content: { c: "world, edited elsewhere" } }] });
+  const tab = openTab({ service: fakeService({ writer: "w-2", records }), clientID: 6, value: before, generation: "generation-1" });
   await tab.ready();
-  tab.service.state.fail = "over-budget";
+  const outcome = await replay(tab);
+  expect(outcome.pending).toHaveLength(1);
 
-  const source = { key: tab.binding.journal.key, id: rows[0].id, revision: rows[0].revision };
-  const result = await recoverAsCopy({
-    channel: tab.binding.journal.channel,
-    copies: pageCopyChannel(tab.service),
-    source,
-    insert: insertInto(tab, rows[0]),
-  });
+  // A save accepted over the page as it was before the replay does not hold the typing.
+  const waiting = await settleRecovered({ channel: tab.binding.journal.channel, entries: outcome.pending, state: before });
+  expect(waiting).toHaveLength(1);
+  expect(oldJournal(records)).not.toEqual([]);
 
-  expect(result.ok).toBe(false);
-  expect(result.code).toBe("insert-failed");
-  // No marker was written, and the capsule it came from is untouched.
-  expect(markerFor({ records: [...crash.records.values()], source })).toBe(null);
-  const listed = await tab.binding.journal.channel.list();
-  expect(listed.records.some((record) => record.id === source.id)).toBe(true);
+  const settled = await settleRecovered({ channel: tab.binding.journal.channel, entries: waiting, state: tab.store.value });
+  expect(settled).toEqual([]);
+  expect(oldJournal(records)).toEqual([]);
   tab.binding.dispose();
 });
 
-test("a deleted destination leaves the source in review", async () => {
-  const { rows, crash } = await reviewOfCrashedPage();
-  const tab = openTab({
-    service: fakeService({ writer: "w-2", records: crash.records }),
-    clientID: 6,
-    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
-    generation: "generation-2",
-  });
-  await tab.ready();
-  const source = { key: tab.binding.journal.key, id: rows[0].id, revision: rows[0].revision };
-  const copies = pageCopyChannel(tab.service);
-  const channel = tab.binding.journal.channel;
-
-  const copied = await recoverAsCopy({ channel, copies, source, insert: insertInto(tab, rows[0]) });
-  expect(copied.ok).toBe(true);
-  const marker = markerFor({ records: [...crash.records.values()], source });
-  const listed = await channel.list();
-  expect(copyState({ marker, records: listed.records })).toBe("copied");
-
-  // The destination is deleted: its journal record is gone, and no checkpoint covered it.
-  await channel.dismiss(copied.destination.id, { revision: copied.destination.revision });
-  const after = await channel.list();
-  expect(copyState({ marker, records: after.records })).toBe("covered");
-
-  const again = await recoverAsCopy({ channel, copies, source, insert: insertInto(tab, rows[0]) });
-  expect(again.ok).toBe(false);
-  expect(again.code).toBe("covered");
-  // Nothing of the source was retired: it is still the only copy of that work.
-  expect(after.records.some((record) => record.id === source.id)).toBe(true);
-  tab.binding.dispose();
-});
-
-test("composition text with no transaction is offered as text", async () => {
+test("composition text with no transaction stays on this device until the journal holds it", async () => {
   const records = new Map();
   const tab = openTab({ service: fakeService({ writer: "w-1", records }), clientID: 5 });
   await tab.ready();
@@ -599,14 +664,12 @@ test("a composition in a block is kept as text without a transaction", async () 
   const records = new Map();
   const tab = openTab({ service: fakeService({ writer: "w-1", records }), clientID: 5 });
   await tab.ready();
+  const shadow = openImeShadow({ channel: pageImeChannel(tab.service), key: tab.binding.journal.key });
 
-  const mount = document.createElement("div");
   const surface = document.createElement("div");
   surface.innerHTML = '<p data-id="p">hello</p>';
-  mount.append(surface);
-  document.body.append(mount);
-  const review = createRecoveryReview({ mount, getJournal: () => tab.binding.journal, service: tab.service });
-  const detach = review.watch(surface);
+  document.body.append(surface);
+  const detach = watchComposition({ root: surface, shadow, journal: tab.binding.journal });
 
   const block = surface.querySelector('[data-id="p"]');
   block.textContent = "hello \u3053\u3093\u306b\u3061";
@@ -615,93 +678,130 @@ test("a composition in a block is kept as text without a transaction", async () 
   // Composition end cannot retire it: no journaled update carries that text yet.
   block.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
   await tab.settled();
-  await review.refresh();
 
-  expect(review.count).toBe(1);
-  expect(review.journaled[0].blockId).toBe("p");
-  expect(review.journaled[0].text).toBe("hello \u3053\u3093\u306b\u3061");
+  const entries = imeEntries((await shadow.channel.list()).records);
+  expect(entries.map(({ blockId, text }) => ({ blockId, text }))).toEqual([{ blockId: "p", text: "hello \u3053\u3093\u306b\u3061" }]);
   // Nothing of it became a transaction, and the page is exactly as it was.
   expect(tab.binding.journal.records()).toEqual([]);
   expect(textOfValue(tab.store.value)).toBe("hello|world");
   detach();
-  review.destroy();
-  mount.remove();
+  surface.remove();
   tab.binding.dispose();
 });
 
-test("mode exit during a recovery await inserts nothing", async () => {
-  const { rows, crash } = await reviewOfCrashedPage();
-  const tab = openTab({
-    service: fakeService({ writer: "w-2", records: crash.records }),
-    clientID: 6,
-    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
-    generation: "generation-2",
-  });
+test("a composition the page does not show becomes a version, and one it shows is let go", async () => {
+  const records = new Map();
+  const service = fakeService({ writer: "w-1", records });
+  const shadow = openImeShadow({ channel: pageImeChannel(service), key: "page" });
+  shadow.keep({ blockId: "p", text: "hello there" });
+  shadow.keep({ blockId: "q", text: "world" });
+
+  // With no keep-version route, only the one the page shows goes.
+  expect(await keepCompositions({ shadow, page: world() })).toEqual([{ ok: true, version: null }]);
+  expect(imeEntries((await shadow.channel.list()).records).map((entry) => entry.text)).toEqual(["hello there"]);
+
+  const host = fakeHost();
+  const versions = await keepCompositions({ shadow, page: world(), keep: host.keep, fileOf });
+  expect(versions).toEqual([{ ok: true, version: "v-1" }]);
+  expect(host.asked[0].html).toBe("<article>hello there|world</article>");
+  expect(host.asked[0].label).toMatch(/^Unsaved typing from \d\d:\d\d$/);
+  expect(imeEntries((await shadow.channel.list()).records)).toEqual([]);
+
+  // A block deleted since: the text comes back as a paragraph after the page.
+  shadow.keep({ blockId: "p", text: "hello again" });
+  const gone = await keepCompositions({ shadow, page: await withoutBlock(world(), "p"), keep: host.keep, fileOf });
+  expect(gone[0].ok).toBe(true);
+  expect(host.asked[1].html).toBe("<article>world|hello again</article>");
+});
+
+test("typing built on a peer's edit, received before this tab typed, rebuilds without the room", async () => {
+  const records = new Map();
+  const tab = openTab({ service: fakeService({ writer: "w-1", records }), clientID: 5, generation: "generation-1" });
   await tab.ready();
 
-  const mount = document.createElement("div");
-  document.body.append(mount);
-  const view = fakeView(tab.store.value);
-  let current = true;
-  let copied = 0;
-  const review = createRecoveryReview({
-    mount,
-    getView: () => view,
-    getJournal: () => tab.binding.journal,
-    service: tab.service,
-    isCurrent: () => current,
-    onCopied: () => { copied += 1; },
-  });
-  review.update({ rows });
-  expect(review.count).toBe(1);
-  review.open();
-  const panelText = mount.querySelector('clay-editor-ui[data-clay-ui="blockeditor-recovery"]').shadowRoot.textContent;
-  for (const line of rows[0].text.split("\n")) expect(panelText).toContain(line);
-
-  // The mode leaves while the copy is still being decided.
-  const slow = gate();
-  tab.service.state.appendGate = slow.promise;
-  const running = review.recover(rows[0]);
-  current = false;
-  slow.release();
-  const result = await running;
-
-  expect(result.ok).toBe(false);
-  expect(result.code).toBe("stale");
-  expect(copied).toBe(1 - 1);
-  expect(idsOf(view.state.doc)).toEqual(idsOf(fakeView(tab.store.value).state.doc));
+  // A peer's word arrives while this tab has typed nothing: nothing is written for it.
+  const peer = new Y.Doc({ gc: false });
+  peer.clientID = 9;
+  Y.applyUpdateV2(peer, Y.encodeStateAsUpdateV2(tab.binding.ydoc));
+  const seen = Y.encodeStateVector(peer);
+  peer.getText("flow").insert(1, "peer ");
+  const update = Y.encodeStateAsUpdateV2(peer, seen);
+  Y.applyUpdateV2(tab.binding.ydoc, update, NET);
+  tab.binding.journal.dependency(update);
+  await tab.settled();
   expect(tab.binding.journal.records()).toEqual([]);
-  review.destroy();
-  mount.remove();
+
+  // This tab types inside the peer's word and crashes.
+  tab.binding.ydoc.getText("flow").insert(3, "!");
+  await tab.settled();
+  const [entry] = capsulesOf([...records.values()]);
+  expect(entry.batches.map((batch) => batch.origin)).toEqual(["dependency", "local"]);
+  const rebuilt = reconstructPage(entry);
+  expect(orderedIds(rebuilt).map((id) => rebuilt[id].c).join("|")).toBe("pe!er hello|world");
   tab.binding.dispose();
 });
 
-// The review one page draws for a crashed tab's capsule: the rows, and the crash the
-// records came from.
-async function reviewOfCrashedPage() {
-  const crash = await crashWith("abc");
-  const tab = openTab({
-    service: fakeService({ writer: "w-2", records: crash.records }),
-    clientID: 6,
-    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
-    generation: "generation-2",
-  });
+test("typing another writer edited around is shown, and is not a leftover", async () => {
+  const { records, value } = await crashWith("abc", { generation: "generation-1" });
+
+  // The room saved the typing before the crash, and another writer then wrote inside it.
+  const moved = await editedElsewhere(value, { changes: [{ id: "p", content: { c: "hab<inside>cello" } }] });
+  const tab = openTab({ service: fakeService({ writer: "w-2", records }), clientID: 6, value: moved, generation: "generation-1" });
   await tab.ready();
   const outcome = await replay(tab);
-  tab.binding.dispose();
-  const rows = describeReview(outcome.review);
-  expect(rows).toHaveLength(1);
-  return { rows, crash };
-}
 
-// The page command a copy goes in through, and the destination record it commits.
-function insertInto(tab, row) {
-  return async () => {
-    const journal = tab.binding.journal;
-    const waiting = journal.next();
-    seedFrom(tab.binding.pd, seedOf(reconstructPage({ capsule: row.capsule, batches: row.batches })));
-    const record = await waiting;
-    if (!record) throw new Error("not-stored");
-    return { key: journal.key, id: record.id, revision: record.revision };
-  };
-}
+  expect(outcome.leftover).toEqual([]);
+  expect(textOfValue(tab.store.value)).toBe("hab<inside>cello|world");
+  tab.binding.dispose();
+});
+
+test("typing made next to replayed text carries what it was built on", async () => {
+  const { records, text } = await crashWith("abc", { generation: "generation-1" });
+  const [p] = text.split("|");
+
+  // The next tab replays the crash, types right after the replayed words, and crashes too.
+  const second = openTab({ service: fakeService({ writer: "w-2", records }), clientID: 6, generation: "generation-1" });
+  await second.ready();
+  const outcome = await replayInto({ journal: second.binding.journal, state: second.store.value, into: second.binding.ydoc });
+  second.binding.provider.settle();
+  await second.settled();
+  expect(outcome.replayed).toHaveLength(1);
+  second.binding.ydoc.getText("flow").insert(5, "!");
+  await second.settled();
+
+  // The first crash's capsule is gone: its version was kept, or a save held it.
+  for (const record of oldJournal(records)) records.delete(keyOf(record.id));
+  const [entry] = capsulesOf([...records.values()]);
+  expect(entry.batches.map((batch) => batch.origin)).toEqual(["dependency", "local"]);
+  const rebuilt = reconstructPage(entry);
+  expect(orderedIds(rebuilt).map((id) => rebuilt[id].c).join("|")).toBe(`${p.slice(0, 4)}!${p.slice(4)}|world`);
+  second.binding.dispose();
+});
+
+test("a capsule whose work needs items nothing holds any more is never applied", async () => {
+  const { records, text } = await crashWith("abc", { generation: "generation-1" });
+  const [p] = text.split("|");
+  const second = openTab({ service: fakeService({ writer: "w-2", records }), clientID: 6, generation: "generation-1" });
+  await second.ready();
+  await replayInto({ journal: second.binding.journal, state: second.store.value, into: second.binding.ydoc });
+  second.binding.provider.settle();
+  await second.settled();
+  second.binding.ydoc.getText("flow").insert(5, "!");
+  await second.settled();
+  second.binding.dispose();
+
+  // A journal written before replayed work was carried: the typing, without what it
+  // was built on, and the capsule it was built on gone.
+  for (const record of oldJournal(records)) records.delete(keyOf(record.id));
+  for (const record of records.values()) if (record.origin === "dependency") records.delete(keyOf(record.id));
+  const tab = openTab({ service: fakeService({ writer: "w-3", records }), clientID: 7, generation: "generation-1" });
+  await tab.ready();
+  const outcome = await replayInto({ journal: tab.binding.journal, state: tab.store.value, into: tab.binding.ydoc });
+
+  expect(outcome.replayed).toEqual([]);
+  expect(outcome.kept.map((entry) => entry.code)).toEqual(["missing-dependency"]);
+  // The page stays readable, and the capsule stays on this device.
+  expect(() => blocksFromYValue(yValueOf(tab.binding.ydoc))).not.toThrow();
+  expect(capsulesOf([...records.values()])).toHaveLength(1);
+  tab.binding.dispose();
+});

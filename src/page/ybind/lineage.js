@@ -37,12 +37,18 @@ export function sharesLineage(stored, incoming) {
   return entriesOf(incoming?.y ?? {}).some(([key, text]) => kept.get(key) === text);
 }
 
-// May a journal written under `a` be replayed into a page under `b`? Same page
-// generation, and the same base bytes: an externally replaced article is another
-// generation even when it shows the same text.
-export function sameLineage(a, b) {
-  if (!a || !b || !a.generation || !b.generation) return false;
-  return a.generation === b.generation && a.baseDigest === b.baseDigest;
+// The page history a host names, or null. A lineage written with no host generation
+// carries its own base digest in that place, and names no history beyond its bytes.
+const hostGeneration = (lineage) =>
+  lineage && typeof lineage.generation === "string" && lineage.generation && lineage.generation !== lineage.baseDigest ? lineage.generation : null;
+
+// May a journal written under `a` be replayed into a page under `b`? A host generation
+// lasts across outside edits and saves, so two histories differ only when both sides name
+// one and the names differ. Without one, containment and ancestry decide.
+export function sameHistory(a, b) {
+  const journaled = hostGeneration(a);
+  const page = hostGeneration(b);
+  return !journaled || !page || journaled === page;
 }
 
 // The lineage a capsule records for its immutable base: the digest the host persists

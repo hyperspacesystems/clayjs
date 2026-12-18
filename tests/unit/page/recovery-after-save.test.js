@@ -11,6 +11,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { createRecovery } from "../../../src/core/recovery.js";
 import { createStore } from "../../../src/live/store.js";
 import { seedValue } from "../../../src/page/ybind/seed.js";
+import { buildPageValue } from "../../../src/page/ybind/migrate.js";
 import { createYPageBinding } from "../../../src/page/ybind/binding.js";
 import { blocksFromYValue } from "../../../src/page/ybind/decode.js";
 import { canonicalPageBytes, pageProof, digestHex } from "../../../src/page/ybind/recovery-proof.js";
@@ -119,7 +120,7 @@ test.each([1, 3])("typing after %i saves is replayed into the page the last save
   const next = openTab({ factory, writerId: "w-2", value: saved, clientID: 6 });
   const context = await next.journal.context();
   const outcome = replayJournals({ records: listed, current: { context, state: next.store.value }, into: next.binding.ydoc });
-  expect(outcome.review).toEqual([]);
+  expect(outcome.leftover).toEqual([]);
   expect(outcome.replayed).toHaveLength(1);
   next.binding.provider.settle();
   await settled();
@@ -146,13 +147,14 @@ test("a journal whose save reached the file after its tab stopped listening asks
   const context = await next.journal.context();
   const outcome = replayJournals({ records: listed, current: { context, state: next.store.value }, into: next.binding.ydoc });
   expect(outcome.replayed).toEqual([]);
-  expect(outcome.review).toEqual([]);
+  expect(outcome.leftover).toEqual([]);
   expect(outcome.dropped).toHaveLength(1);
 
-  // The same journal on the page before that save still needs review.
-  const before = openTab({ factory, writerId: "w-3", value: { v: 1, g: 0, y: { ...seedValue([{ id: "p", text: "other" }]).y } }, clientID: 7 });
+  // The same journal on a page replaced since is a leftover: that page never held its base.
+  const replaced = buildPageValue([{ blocks: { p: { t: "paragraph", c: "other", pos: "00000001" } } }], 77);
+  const before = openTab({ factory, writerId: "w-3", value: replaced, clientID: 7 });
   const elsewhere = await before.journal.context();
-  expect(replayJournals({ records: listed, current: { context: elsewhere, state: before.store.value }, into: before.binding.ydoc }).review).toHaveLength(1);
+  expect(replayJournals({ records: listed, current: { context: elsewhere, state: before.store.value }, into: before.binding.ydoc }).leftover).toHaveLength(1);
 
   tab.binding.dispose();
   next.binding.dispose();
