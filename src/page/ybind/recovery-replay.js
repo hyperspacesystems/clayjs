@@ -593,7 +593,9 @@ export const journalBase = (state) => canonicalPageBytes(state);
  * @param {Object} service - `clay.recovery`
  * @returns {Object} the channel api
  */
-const channels = new WeakMap();
+// Kept on the page, not in this module: a copy of this module a code swap runs
+// (lib/runtime-swap.js) journals on the channel the first copy registered.
+const channels = (globalThis[Symbol.for("clay.blockeditor.recoveryChannels")] ??= new WeakMap());
 export function pageChannel(service) {
   if (!service) return null;
   const existing = channels.get(service);
@@ -1319,7 +1321,7 @@ export const IME_VERSION = 1;
 
 const IME_PREFIX = "composing:";
 
-const imeChannels = new WeakMap();
+const imeChannels = (globalThis[Symbol.for("clay.blockeditor.imeChannels")] ??= new WeakMap());
 
 /**
  * The composition-shadow channel of one recovery service.

@@ -57,6 +57,7 @@ beforeAll(async () => {
   for (const dir of ["src", "entries"]) await cp(path.join(root, dir), path.join(work, dir), { recursive: true });
   await cp(path.join(root, "scripts/build-chunks.mjs"), path.join(work, "scripts/build-chunks.mjs"));
   await cp(path.join(root, "scripts/ownership.mjs"), path.join(work, "scripts/ownership.mjs"));
+  await cp(path.join(root, "scripts/satellites.mjs"), path.join(work, "scripts/satellites.mjs"));
   await cp(path.join(root, "package.json"), path.join(work, "package.json"));
   await symlink(path.join(root, "node_modules"), path.join(work, "node_modules"));
   outdir = path.join(work, "out");

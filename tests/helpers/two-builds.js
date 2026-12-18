@@ -15,7 +15,7 @@ export async function builds(prefix, count, edits) {
   const root = path.resolve(new URL("../..", import.meta.url).pathname);
   const work = await mkdtemp(path.join(os.tmpdir(), prefix));
   for (const dir of ["src", "entries"]) await cp(path.join(root, dir), path.join(work, dir), { recursive: true });
-  for (const file of ["scripts/build-chunks.mjs", "scripts/ownership.mjs", "package.json"]) await cp(path.join(root, file), path.join(work, file));
+  for (const file of ["scripts/build-chunks.mjs", "scripts/ownership.mjs", "scripts/satellites.mjs", "package.json"]) await cp(path.join(root, file), path.join(work, file));
   await symlink(path.join(root, "node_modules"), path.join(work, "node_modules"));
   const outdir = path.join(work, "out");
   const rewrite = async (file, from, to) => {

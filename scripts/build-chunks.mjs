@@ -5,11 +5,12 @@
 // static imports, so a bootstrap and the loader can preload a closure in one round trip.
 import * as esbuild from "esbuild";
 import { createHash } from "node:crypto";
-import { access, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { BOOT_IMPORTS, EDIT_BOOT_IMPORTS, EDITOR_BOOT_IMPORTS } from "../src/lib/boot-imports.js";
-import { ownedModules, SWAPS } from "./ownership.mjs";
+import { ownedModules, READER_CORE, rootsOf, SWAPS } from "./ownership.mjs";
+import { satelliteTargets } from "./satellites.mjs";
 
 export const BOOT_PREFIX = ["core/draft-mode.js", "core/is-edit-mode.js", "lib/region-policy.js"];
 // Chunks an edit boot fetches through a dynamic import, which no static closure sees:
@@ -18,24 +19,11 @@ export const BOOT_PREFIX = ["core/draft-mode.js", "core/is-edit-mode.js", "lib/r
 // supplement's edit boot imports, so the loader preloads them with the rest of its plan,
 // and only a page that fetched the supplement ever sees the list.
 export const EDIT_DYNAMIC_IMPORTS = ["sync/live-sync-edit.js", "sync/conflicts-edit.js", "sync/conflicts.js", "sync/conflict-footprints.js", "core/mode-lifecycle.js", "sync/presence-store.js", "lib/app-versions.js"];
-// The one build entry that carries the always-wave core (src/reader-core.js).
-const READER_CORE = "reader-core.js";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 // A file's code without the names of the chunks it imports: a file renamed only because a
 // chunk it names got a new hash keeps the same `code` (src/lib/runtime-swap.js).
 const CHUNK_NAME = /(["'])(?:\.\.?\/)+[\w./-]*?-[A-Z0-9]{8}\.js\1/g;
 const codeOf = (text) => sha256(text.replace(CHUNK_NAME, '"#"')).slice(0, 16);
-
-export async function satelliteTargets(root) {
-  const out = {};
-  for (const name of (await readdir(path.join(root, "entries"))).filter((n) => n.endsWith(".js")).sort()) {
-    const src = await readFile(path.join(root, "entries", name), "utf8");
-    const found = [...src.matchAll(/import\(base \+ "\/src\/([^"]+)"\)/g)].map((m) => m[1]);
-    if (found.length > 1) throw new Error(`entries/${name} imports more than one module from src/`);
-    if (found.length) out[name] = found[0];
-  }
-  return out;
-}
 
 // What one build of the runtime entries needs: the loader's tables, the package, and the
 // logical paths esbuild builds.
@@ -139,7 +127,7 @@ async function finishChunks({ MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, ve
   }
   // The modules each swappable plugin alone reaches (scripts/ownership.mjs): a chunk made
   // only of them is that plugin's (`own`), and an open tab may run a new copy of it.
-  const roots = ["loader.js", READER_CORE, ...Object.keys(MODULES), ...Object.values(satellites)].map((p) => `src/${p}`);
+  const roots = rootsOf(MODULES, satellites);
   const owners = Object.entries(SWAPS).map(([name, paths]) => [name, ownedModules(result.metafile.inputs, roots, paths.map((p) => `src/${p}`))]);
   const glue = [];
   for (const [out, meta] of Object.entries(result.metafile.outputs)) {

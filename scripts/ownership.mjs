@@ -7,6 +7,13 @@
 // manifest.json (`swap`), so the tab reads it there and no page downloads it.
 export const SWAPS = { "clay:blockeditor": ["plugins/page.js", "plugins/page-view.js"] };
 
+// The one build entry that carries the always-wave core (src/reader-core.js).
+export const READER_CORE = "reader-core.js";
+
+// Every module something loads by name, from the build root: the loader, the core entry,
+// each MODULES path and each satellite's target.
+export const rootsOf = (modules, satellites) => ["loader.js", READER_CORE, ...Object.keys(modules), ...Object.values(satellites)].map((p) => `src/${p}`);
+
 const isVendor = (module) => /(^|\/)(vendor|node_modules)\//.test(module);
 
 /**

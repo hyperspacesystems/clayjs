@@ -79,25 +79,32 @@ export function verdict({ booted, next, roots, swapRoots = [], optional = [] }) 
   return fresh.length ? { kind: "swap", owner: files[fresh[0]].own, fresh } : { kind: null };
 }
 
-// The satellites (entries/*.js) this page loaded by their own script tag. The manifest
-// sits in <folder>/m/ and the satellites in <folder>/.
-function satelliteRoots(satellites = {}, base) {
-  const dir = new URL("..", base).pathname;
-  const loaded = new Set([...document.querySelectorAll("script[src]")].map((script) => {
+// The names of the scripts this page loaded by their own tag straight from the folder at
+// pathname `dir`: clay.js and the satellites (entries/*.js) beside it.
+function scriptsIn(dir) {
+  return [...document.querySelectorAll("script[src]")].flatMap((script) => {
     try {
-      return new URL(script.getAttribute("src"), document.baseURI).pathname;
+      const path = new URL(script.getAttribute("src"), document.baseURI).pathname;
+      return path.startsWith(dir) && !path.slice(dir.length).includes("/") ? [path.slice(dir.length)] : [];
     } catch {
-      return null;
+      return [];
     }
-  }));
-  return Object.entries(satellites).filter(([name]) => loaded.has(dir + name)).map(([, target]) => target);
+  });
+}
+
+// The satellites this page loaded. The manifest sits in <folder>/m/ and the satellites in
+// <folder>/.
+function satelliteRoots(satellites = {}, base) {
+  const loaded = new Set(scriptsIn(new URL("..", base).pathname));
+  return Object.entries(satellites).filter(([name]) => loaded.has(name)).map(([, target]) => target);
 }
 
 /** What this tab should do about the ClayJS files that just changed on disk. */
 export async function check() {
-  // The chunked bootstrap keeps the release this tab booted. The module tree has none, so
-  // only a reload brings in its new code.
+  // The chunked bootstrap keeps the release this tab booted. A dev host serving the module
+  // tree can say where it answers for its source; any other module tree gets a reload.
   const booted = await window.clay?.__runtime;
+  if (booted?.source) return fromSource(booted);
   if (!booted?.chunks) return { kind: "stale" };
   let next;
   try {
@@ -113,6 +120,28 @@ export async function check() {
   const roots = [...plan.roots, ...satelliteRoots(next.satellites, booted.dir)];
   const swapRoots = plan.swapRoots.filter((path) => names[path]);
   return { ...verdict({ booted: names, next, roots, swapRoots, optional: plan.optional }), names, next, load: booted.load };
+}
+
+// The stamp of the last answer a source host gave this tab: what changed after it is news.
+let seen = null;
+
+// A dev host serving ClayJS's source (scripts/source-swap.mjs) stamps the Block editor's
+// own modules and answers in the shape the built manifest gives the swap.
+async function fromSource(booted) {
+  const url = new URL(booted.source, location.href);
+  url.searchParams.set("since", String(seen ?? booted.stamp ?? 0));
+  url.searchParams.set("plugins", (window.clay.plugins ?? []).join(","));
+  url.searchParams.set("editPlugins", (window.clay.editPlugins ?? []).join(","));
+  url.searchParams.set("satellites", scriptsIn(new URL(".", url).pathname).join(","));
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) return { kind: "stale" };
+  const answer = await response.json();
+  // This tab runs shared code older than the source until it reloads, so every later
+  // change is asked about from before that one, and answers stale too.
+  if (answer.kind === "stale") return { kind: "stale" };
+  seen = answer.stamp;
+  if (answer.kind !== "swap") return { kind: answer.kind ?? null };
+  return { kind: "swap", names: running ?? answer.booted, next: answer.next, fresh: answer.fresh, load: booted.load };
 }
 
 // file-change.js already waited for each path to go quiet; this joins the paths of one build.
