@@ -1982,17 +1982,26 @@ export const page = {
   },
 };
 
-// The page's accepted bytes are the only thing that clears what this tab owes the file,
-// and one module-level observer is enough: the hook API has no unsubscribe, so a binding
-// registers none of its own and the current session's binding answers each save.
-onSaveAccepted((html) => {
-  const binding = active?.binding;
-  if (!binding?.filePending()) return;
-  const state = pageCode?.acceptedPageState(html);
-  if (state) binding.acceptFile(state);
-});
+// A copy that a code swap imports (lib/runtime-swap.js) waits for copy.start: two copies
+// would each install, and each answer every accepted save and every other tab's draft.
+const importedBySwap = globalThis[Symbol.for("clay.swap.importing")] === "clay:blockeditor";
+let listening = null;
 
-if (isDraftMode) {
+function listenAsCopy() {
+  if (listening) return;
+  listening = new AbortController();
+  const { signal } = listening;
+  // The page's accepted bytes are the only thing that clears what this tab owes the file,
+  // and one observer per copy is enough: the hook API has no unsubscribe, so a binding
+  // registers none of its own and the current session's binding answers each save.
+  onSaveAccepted((html) => {
+    if (signal.aborted) return;
+    const binding = active?.binding;
+    if (!binding?.filePending()) return;
+    const state = pageCode?.acceptedPageState(html);
+    if (state) binding.acceptFile(state);
+  });
+  if (!isDraftMode) return;
   // Another tab of this visitor's draft recorded its page: it joins this tab's in one Y
   // document, the same merge a represented page takes, and the next save records both.
   document.addEventListener("clay:drafts-blockeditor-external", (event) => {
@@ -2014,12 +2023,29 @@ if (isDraftMode) {
     // capture the other tab's page alone. Reconcile now, so a capture holds both.
     if (merged) active?.binding?.provider?.settle?.();
     if (merged) adopted?.();
-  });
-  document.dispatchEvent(new CustomEvent("clay:drafts-blockeditor-listening"));
+  }, { signal });
+  if (!importedBySwap) document.dispatchEvent(new CustomEvent("clay:drafts-blockeditor-listening"));
 }
+
+/**
+ * This copy of the Block editor's code. A code swap starts the copy it imported and
+ * retires the one it replaces, or the reverse when the new copy fails.
+ */
+export const copy = {
+  start() {
+    listenAsCopy();
+    return pageCodeReady().then((pack) => pack.takeSaves());
+  },
+  retire() {
+    listening?.abort();
+    listening = null;
+  },
+};
+
+if (!importedBySwap) listenAsCopy();
 
 // A live entry imports this module while the committed mode is still view: the install
 // belongs to the explicit edit boot alone, and a managed session starts its own.
-page.ready = startsAtImport() ? install() : null;
+page.ready = !importedBySwap && startsAtImport() ? install() : null;
 
 export default page;

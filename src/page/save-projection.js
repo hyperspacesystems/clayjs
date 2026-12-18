@@ -349,4 +349,23 @@ export function storeCodeMatches(storeValue, article) {
   return true;
 }
 
-addDocumentTransform(projectInto, { required: true });
+const SAVES = Symbol.for("clay.blockeditor.saves");
+
+/**
+ * Make this copy's projection the one every save runs. A page registers one transform,
+ * keyed by the snapshot module it registered with, so a code swap changes which copy
+ * projects without moving it among the page's other transforms.
+ */
+export function takeSaves() {
+  const slots = (globalThis[SAVES] ??= new WeakMap());
+  let slot = slots.get(addDocumentTransform);
+  if (!slot) {
+    slot = { project: null };
+    slots.set(addDocumentTransform, slot);
+    addDocumentTransform((clone) => slot.project(clone), { required: true });
+  }
+  slot.project = projectInto;
+}
+
+// A copy that a code swap imports (lib/runtime-swap.js) waits for plugins/page.js copy.start.
+if (globalThis[Symbol.for("clay.swap.importing")] !== "clay:blockeditor") takeSaves();

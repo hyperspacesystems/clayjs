@@ -237,7 +237,9 @@ export class BlockSelection extends Selection {
   }
 }
 BlockSelection.prototype.visible = false;
-Selection.jsonID("blockeditor-block", BlockSelection);
+// A second copy, which a code swap imports, finds the name taken: the first copy's class
+// answers Selection.fromJSON, and nothing here reads a block selection back by name.
+try { Selection.jsonID("blockeditor-block", BlockSelection); } catch (_) {}
 
 class BlockBookmark {
   constructor(anchor, head, span) { this.anchor = anchor; this.head = head; this.span = span; }

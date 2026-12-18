@@ -82,7 +82,7 @@ afterAll(async () => {
 
 test("the build marks the Block editor's own chunks, and not the ones live sync, the menu or ProseMirror share", () => {
   const files = builds[0].files;
-  const chunkOf = (module) => Object.entries(metafile.outputs).find(([, out]) => out.inputs[module])?.[0].replace(/^.*\/out\//, "");
+  const chunkOf = (module) => Object.entries(metafile.outputs).find(([, out]) => out.inputs[module])?.[0].replace(/^(.*\/)?out\//, "");
   expect(files[builds[0].entries["plugins/page.js"]].own).toBe("clay:blockeditor");
   expect(files[builds[0].entries["plugins/page-view.js"]].own).toBe("clay:blockeditor");
   expect(files[chunkOf("src/page/editor.js")].own).toBe("clay:blockeditor");

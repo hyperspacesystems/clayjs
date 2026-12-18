@@ -424,5 +424,5 @@ export function createFeature({ view = null } = {}) {
   const off = view ? addViewHook(view, { decorations, focusControl }) : () => {};
   const unwatch = view ? watchDay(view) : () => {};
   if (view && !view.isDestroyed) view.dispatch(view.state.tr.setMeta("addToHistory", false));
-  return { id: "checklist", dispose() { off(); unwatch(); } };
+  return { id: "checklist", dispose() { off(); unwatch(); openPopup?.close(); } };
 }
