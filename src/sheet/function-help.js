@@ -121,7 +121,7 @@ export function createFunctionHelp({
   isDocked = () => false,
   container,
   win = window,
-  theme = resolveTheme(),
+  theme = resolveTheme({ live: true }),
   editor,
   overlays,
   getTokenize: customGetTokenize = null,

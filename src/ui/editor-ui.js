@@ -3,8 +3,9 @@ import { addRegionToken } from "../lib/region-policy.js";
 // Every interface ClayJS draws over a document mounts through here, inside an open
 // shadow root, so the document's own CSS cannot restyle it. The host takes no box
 // (display: contents) and stops inheritance at the boundary (all: initial); custom
-// properties still cross, which is how theme tokens arrive.
-export const HOST_CSS = `:host { all: initial !important; display: contents !important; }
+// properties still cross, which is how theme tokens arrive, and so does the page's
+// color-scheme, so a surface that inherits it follows the page's Light and Dark.
+export const HOST_CSS = `:host { all: initial !important; display: contents !important; color-scheme: inherit !important; }
 :host([hidden]) { display: none !important; }
 @media print { :host { display: none !important; } }`;
 

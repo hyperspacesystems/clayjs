@@ -294,7 +294,7 @@ export function createOverlays(
 ) {
   const doc = workbook.ownerDocument ?? document;
   const winObj = doc.defaultView ?? window;
-  const theme = resolveTheme();
+  const theme = resolveTheme({ live: true });
   const root = doc.createElement("div");
   root.className = "sheet-overlays";
   const pageScheme = winObj.getComputedStyle?.(doc.documentElement)?.colorScheme;

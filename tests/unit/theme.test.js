@@ -303,6 +303,37 @@ test("colorScheme 'page' follows the root, and an unset root is light dark", () 
   expect(resolveTheme().scheme).toBe("light");
 });
 
+// Bug: a sheet's toolbar kept the colours of the look and Light or Dark setting the page had when it opened.
+test("a live theme points at the page's --clay-ui-* properties and inherits the page's scheme", () => {
+  document.body.style.setProperty("--clay-ui-text", "#141821");
+  document.body.style.setProperty("--clay-ui-surface", "#fbfcfe");
+  document.body.style.setProperty("--clay-ui-accent", "#1d5b79");
+  window.clayTheme = { tokens: { danger: "#a83a2c" } };
+
+  const live = resolveTheme({ live: true });
+  expect(live.tokens.text).toBe("var(--clay-ui-text, #141821)");
+  expect(live.tokens.accent).toBe("var(--clay-ui-accent, #1d5b79)");
+  // The contrast pick reads today's colours and answers with the live reference.
+  expect(live.tokens.accentText).toBe("var(--clay-ui-surface, #fbfcfe)");
+  expect(live.tokens.mutedText).toBe("color-mix(in srgb, var(--clay-ui-text, #141821) 70%, var(--clay-ui-surface, #fbfcfe))");
+  // A value given to clay.theme() is the page's choice in script, so it stays as given.
+  expect(live.tokens.danger).toBe("#a83a2c");
+  // No scheme named on the page: the surface keeps the one it resolves now.
+  expect(live.scheme).toBe("light dark");
+
+  const meta = document.createElement("meta");
+  meta.name = "color-scheme";
+  meta.content = "light dark";
+  document.head.append(meta);
+  try {
+    expect(resolveTheme({ live: true }).scheme).toBe("inherit");
+    expect(resolveTheme().scheme).toBe("light dark");
+    expect(resolveTheme().tokens.text).toBe("#141821");
+  } finally {
+    meta.remove();
+  }
+});
+
 test("PART_NAMES carries every part the controls can style", () => {
   expect(PART_NAMES.size).toBe(12 + 3 * 18 + 3 + 9 + 6 + 4 * 23);
   expect(PART_NAMES.has("people.choice")).toBe(true);

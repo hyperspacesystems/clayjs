@@ -157,7 +157,7 @@ export function numberFormatMenuItems({ activeValue, activeFmt, formatValue, reg
 export function openCustomFormatDialog({
   doc = document,
   win = doc.defaultView ?? window,
-  theme = resolveTheme(),
+  theme = resolveTheme({ live: true }),
   container = null,
   initialFmt = "",
   activeValue = null,
@@ -364,7 +364,7 @@ export function borderMenuItems({ onPick, weight = 1, color = BORDER_COLOR, rece
 
 export function openCustomColorDialog({
   doc = document,
-  theme = resolveTheme(),
+  theme = resolveTheme({ live: true }),
   container = null,
   title = "Custom color",
   initial = null,

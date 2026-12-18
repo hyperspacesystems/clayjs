@@ -294,7 +294,7 @@ const selectCss = ({ wide = false } = {}) =>
 
 export function openImportDialog({
   doc = document,
-  theme = resolveTheme(),
+  theme = resolveTheme({ live: true }),
   container = null,
   fileName = "Imported.csv",
   text = "",

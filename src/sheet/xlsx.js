@@ -765,7 +765,7 @@ export async function exportXlsx({ ExcelJS, tabList, gridOf, fmtKind, tokenize, 
 const plural = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 // Shows what the import will add and what will not come across, before anything is written.
-export function openXlsxImportDialog({ doc = document, theme = resolveTheme(), container = null, fileName, plan, getReturnFocus, onConfirm, onCancel }) {
+export function openXlsxImportDialog({ doc = document, theme = resolveTheme({ live: true }), container = null, fileName, plan, getReturnFocus, onConfirm, onCancel }) {
   const shell = bevelDialog({ zIndex: "2147483001", width: "560px", closable: true, titled: true, theme });
   const stack = bevelBox("div", ["display:flex", "flex-direction:column", "gap:12px"], { theme });
   const heading = (text) => bevelText("div", [`font:600 12.5px/1.3 ${FONT_SANS}`, `color:${TOKENS.ink}`], text, { theme, role: null });

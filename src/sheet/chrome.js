@@ -201,7 +201,7 @@ export function createChrome({
   const doc = scrollBox.ownerDocument ?? document;
   const win = doc.defaultView ?? window;
   const parent = scrollBox.parentElement ?? doc.body;
-  const theme = resolveTheme();
+  const theme = resolveTheme({ live: true });
   const registry = new Map(Object.entries(commands));
   const doubles = new Map();
   const buttons = new Map();

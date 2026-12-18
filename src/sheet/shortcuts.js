@@ -100,7 +100,7 @@ export function shortcutGroups(platform = "") {
 
 export function openShortcutsDialog({
   doc = document,
-  theme = resolveTheme(),
+  theme = resolveTheme({ live: true }),
   platform = "",
   container = null,
   getReturnFocus,

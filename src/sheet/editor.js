@@ -83,7 +83,7 @@ export function createEditor({
   getCellFont,
   getRegion,
 }) {
-  const theme = resolveTheme();
+  const theme = resolveTheme({ live: true });
   // The edited cell's font, last in the editor's part, so a page theme's font does not replace it.
   const pagePart = theme.parts?.["sheet.editor"]?.base ?? {};
   const cellFont = { ...pagePart };

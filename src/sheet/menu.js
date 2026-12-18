@@ -105,7 +105,7 @@ export function mountSheetDialog(doc, shell, { title, confirmLabel, confirmVaria
   return { shell, confirmBtn, cancelBtn, close: () => settle(false) };
 }
 
-export function openMergeKeepDialog({ doc = document, theme = resolveTheme(), items, totalCount, onConfirm, onCancel, getReturnFocus, container = null }) {
+export function openMergeKeepDialog({ doc = document, theme = resolveTheme({ live: true }), items, totalCount, onConfirm, onCancel, getReturnFocus, container = null }) {
   const shell = bevelDialog({ zIndex: "2147483001", width: "420px", closable: true, titled: true, theme });
   const stack = bevelBox("div", ["display:flex", "flex-direction:column", "gap:10px"], { theme });
   const intro = bevelText("div", [
@@ -216,7 +216,7 @@ export function openMergeKeepDialog({ doc = document, theme = resolveTheme(), it
   return handle;
 }
 
-export function openDeleteTabDialog({ doc = document, theme = resolveTheme(), tabName, onConfirm, onCancel, getReturnFocus, container = null }) {
+export function openDeleteTabDialog({ doc = document, theme = resolveTheme({ live: true }), tabName, onConfirm, onCancel, getReturnFocus, container = null }) {
   const shell = bevelDialog({ zIndex: "2147483001", width: "400px", closable: true, titled: true, theme });
   const msg = bevelText("div", [
     `font:400 13.5px/1.5 ${FONT_SANS}`,

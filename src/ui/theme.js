@@ -116,30 +116,53 @@ function onColor(fill, t) {
   return null;
 }
 
+// The page names its own scheme: on the root, or with <meta name="color-scheme">.
+function pageDeclaresScheme() {
+  const s = getComputedStyle(document.documentElement).colorScheme;
+  if (s && s !== "normal") return true;
+  return /\b(light|dark)\b/.test(document.querySelector('meta[name="color-scheme"]')?.getAttribute("content") ?? "");
+}
+
 /**
  * The theme for one surface, captured when it is built.
  * Returns { bevel: true, scheme } for the exact Bevel look, otherwise
  * { bevel: false, scheme, tokens, parts }. An absent token means "keep Bevel's
  * declaration for that part".
+ *
+ * `live`: a surface that stays open while the page changes its look or its Light and
+ * Dark setting. Each token the page sets with a --clay-ui-* property becomes a var()
+ * reference to it (custom properties cross the editor-ui boundary), and the scheme is
+ * "inherit" when the page names one, so the surface follows the page without being built
+ * again. Values set with clay.theme() stay as given.
  */
-export function resolveTheme() {
+export function resolveTheme({ live = false } = {}) {
   initTheme();
   const config = currentConfig();
   if (config === false) return { bevel: true, scheme: pageScheme(), tokens: {}, parts: {} };
   const sampled = config.auto ? samplePage() : {};
-  const tokens = { ...sampled, ...cssTokens(), ...config.tokens };
+  const fromCss = cssTokens();
+  const tokens = { ...sampled, ...fromCss, ...config.tokens };
+  // The colours as they read now, for the contrast picks below.
+  const now = { ...tokens };
+  if (live) {
+    for (const name of Object.keys(fromCss)) {
+      if (!(name in config.tokens)) tokens[name] = `var(--clay-ui-${kebab(name)}, ${fromCss[name]})`;
+    }
+  }
   if (tokens.text && tokens.surface) {
     tokens.mutedText ??= `color-mix(in srgb, ${tokens.text} 70%, ${tokens.surface})`;
     tokens.border ??= `color-mix(in srgb, ${tokens.text} 18%, ${tokens.surface})`;
     tokens.overlay ??= `color-mix(in srgb, ${tokens.text} 20%, transparent)`;
     // A page's own ink is its primary colour unless it names one.
     tokens.accent ??= tokens.text;
+    now.accent ??= now.text;
   }
   for (const [fill, on] of [["accent", "accentText"], ["danger", "dangerText"]]) {
     if (!tokens[fill] || tokens[on]) continue;
-    const pick = onColor(tokens[fill], tokens);
-    if (pick) tokens[on] = pick;
+    const pick = onColor(now[fill], now);
+    if (pick) tokens[on] = pick === now.text ? tokens.text : tokens.surface;
     else console.warn(`clayjs: theme sets ${fill} without ${on}; pass ${on} so text on it stays readable`);
   }
-  return { bevel: false, scheme: scheme(config.colorScheme, tokens), tokens, parts: config.parts };
+  const followPage = live && config.colorScheme === "page" && pageDeclaresScheme();
+  return { bevel: false, scheme: followPage ? "inherit" : scheme(config.colorScheme, tokens), tokens, parts: config.parts };
 }
