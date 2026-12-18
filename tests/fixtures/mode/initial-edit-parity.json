@@ -5,7 +5,7 @@
       "eventSources": 1,
       "listeners": {
         "window": 14,
-        "document": 87,
+        "document": 90,
         "Element": 40
       },
       "observers": 3,
@@ -109,7 +109,7 @@
       "eventSources": 1,
       "listeners": {
         "window": 9,
-        "document": 28,
+        "document": 31,
         "Element": 13
       },
       "observers": 2,
@@ -173,8 +173,8 @@
       "eventSources": 1,
       "listeners": {
         "window": 20,
-        "document": 121,
-        "Element": 56
+        "document": 124,
+        "Element": 57
       },
       "observers": 3,
       "intervals": 0,
@@ -284,8 +284,8 @@
       "eventSources": 1,
       "listeners": {
         "window": 9,
-        "document": 42,
-        "Element": 11
+        "document": 45,
+        "Element": 12
       },
       "observers": 1,
       "intervals": 0,
@@ -363,8 +363,8 @@
       "eventSources": 1,
       "listeners": {
         "window": 17,
-        "document": 88,
-        "Element": 13
+        "document": 91,
+        "Element": 14
       },
       "observers": 1,
       "intervals": 0,
@@ -463,8 +463,8 @@
       "eventSources": 1,
       "listeners": {
         "window": 9,
-        "document": 42,
-        "Element": 9
+        "document": 45,
+        "Element": 10
       },
       "observers": 0,
       "intervals": 0,
