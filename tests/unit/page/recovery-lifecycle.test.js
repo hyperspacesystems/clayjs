@@ -236,6 +236,9 @@ async function load({ editMode = true, liveData = true, answer = STAMPED } = {})
 
 let states = [];
 let onState = null;
+// An indicator a test armed stops listening when the test ends, so a later test's page
+// states reach only the chip that test loaded.
+const disarms = [];
 
 function watchStates() {
   states = [];
@@ -244,6 +247,7 @@ function watchStates() {
 }
 
 afterEach(() => {
+  for (const disarm of disarms.splice(0)) disarm();
   if (onState) document.removeEventListener("clay:blockeditor-save-state", onState);
   onState = null;
   try { current?.dispose(); } catch {}
@@ -280,7 +284,8 @@ test("the five states answer to the table, and the indicator draws none of them"
   jest.resetModules();
   window.clayEditMode = true;
   document.body.innerHTML = "";
-  await import("../../../src/plugins/indicator.js");
+  const indicator = await import("../../../src/plugins/indicator.js");
+  disarms.push(() => indicator.indicatorParticipant().prepare({}).dispose());
   const quiet = ["pending", "acknowledged", "checkpointed"];
   for (const state of quiet) {
     document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state } }));
@@ -288,15 +293,16 @@ test("the five states answer to the table, and the indicator draws none of them"
     const chip = document.querySelector("[data-clay-indicator]");
     expect({ state, chip }).toEqual({ state, chip: null });
   }
-  // A page that cannot store its changes says so in its own notice, with Download copy, so the
-  // corner chip stands down instead of saying it twice.
+  // A page that cannot store its changes says so in the chip, the one place save problems show.
   document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state: "unavailable" } }));
   await drawn();
-  expect(document.querySelector("[data-clay-indicator]")).toBeNull();
+  expect(document.querySelector("[data-clay-indicator]").textContent).toBe("Can't store changes: download a copy");
+  document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state: "checkpointed" } }));
+  await drawn();
   // The journal is not a save: it draws no chip of its own, so typing stays quiet.
   document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state: "journaled" } }));
   await drawn();
-  expect(document.querySelector("[data-clay-indicator]")).toBeNull();
+  expect(document.querySelector("[data-clay-indicator]").textContent).toBe("");
 });
 
 // The page's recovery pieces are its own children: the page participant prepares,
@@ -319,7 +325,8 @@ test("a failure stays on screen while the journal reports, and a checkpointed pa
   jest.resetModules();
   window.clayEditMode = true;
   document.body.innerHTML = "";
-  await import("../../../src/plugins/indicator.js");
+  const indicator = await import("../../../src/plugins/indicator.js");
+  disarms.push(() => indicator.indicatorParticipant().prepare({}).dispose());
   jest.useFakeTimers();
 
   const fire = (state) => document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state } }));
@@ -473,7 +480,7 @@ test("a journal that cannot write says so once, and the copy it offers holds the
 // A device that cannot open the journal says where the work has nowhere to live, once. That
 // toast belongs to the session that raised it: leaving edit takes its node out of the page
 // before it can fade to nobody, and the next session raises one again, not two.
-test("a journal that cannot open says so in edit, and leaving edit takes its toast out", async () => {
+test("a journal that cannot open says so in the chip in edit, and leaving edit takes it down", async () => {
   const real = globalThis.crypto;
   const noDigest = new Proxy(real, {
     get(target, property) {
@@ -483,8 +490,10 @@ test("a journal that cannot open says so in edit, and leaving edit takes its toa
     },
   });
   Object.defineProperty(globalThis, "crypto", { value: noDigest, configurable: true, writable: true });
-  const STORAGE_TEXT = "Changes cannot be stored on this device.";
-  const storageToasts = () => $$("[data-clay-toast]", "toasts").filter((el) => el.textContent.includes(STORAGE_TEXT));
+  const shown = () => {
+    const chip = document.querySelector("[data-clay-indicator]");
+    return chip?.dataset.state === "unavailable" && chip.style.opacity === "1" && chip.querySelector("button")?.textContent === "Download copy";
+  };
   let second = null;
   try {
     const harness = await load();
@@ -496,21 +505,21 @@ test("a journal that cannot open says so in edit, and leaving edit takes its toa
       await first.ready;
       await untilBaselineSettled(harness.save);
       first.enable();
-      await until(() => storageToasts().length === 1, { timeout: 5000, what: "storage warning toast" });
+      await until(shown, { timeout: 5000, what: "storage warning in the chip" });
     } finally {
       first.dispose();
     }
-    // The session is over, so its toast goes now rather than through the fade.
-    await tick(10);
-    expect(storageToasts()).toHaveLength(0);
+    await drawn();
+    expect(shown()).toBe(false);
 
     second = preparePageSession(context());
     await second.ready;
     await untilBaselineSettled(harness.save);
     second.enable();
-    await until(() => storageToasts().length === 1, { timeout: 5000, what: "storage warning toast" });
+    await until(shown, { timeout: 5000, what: "storage warning in the chip" });
     await tick(40);
-    expect(storageToasts()).toHaveLength(1);
+    expect(shown()).toBe(true);
+    expect($$("[data-clay-toast]", "toasts").filter((el) => el.textContent.includes("Changes cannot be stored"))).toHaveLength(0);
   } finally {
     try { second?.dispose(); } catch {}
     Object.defineProperty(globalThis, "crypto", { value: real, configurable: true, writable: true });
@@ -538,6 +547,41 @@ test("the journal compacts at sixty-four batches, and a refused compaction evict
   // A compaction the store refused retires nothing, and nothing is called Saved.
   expect(recordsOf("page.yjs").length).toBe(64);
   expect(states).not.toContain("checkpointed");
+});
+
+// The leave-page warning (core/unsaved-warning.js) asks whether leaving loses work. Typing
+// the journal holds comes back when the page opens again, so it does not hold the leave;
+// typing still on its way to the journal does, and so does a page that cannot save.
+test("leaving stays quiet once the journal holds the typing, and warns before that and when saving is impossible", async () => {
+  const harness = await load({ liveData: false, answer: () => ({ status: 503, body: { msg: "Busy", code: "busy" } }) });
+  const { page, gate, commitNext } = harness;
+  await page.ready;
+  await untilBaselineSettled(harness.save);
+  await until(() => !!page.view, { timeout: 5000, what: "page editor view" });
+  const { hasUnsavedChanges } = await import("../../../src/core/unsaved-warning.js");
+  const { hasUnsavedState, pendingIds } = await import("../../../src/lib/unsaved-state.js");
+
+  gate.manual = true;
+  const view = page.view;
+  view.dispatch(view.state.tr.insertText(" there", view.state.doc.content.size - 1));
+  await tick();
+  expect(pendingIds()).toContain("page:journal");
+  expect(hasUnsavedChanges({ leaving: true })).toBe(true);
+
+  while (commitNext()) await tick(0);
+  await until(() => !pendingIds().includes("page:journal"), { timeout: 5000, what: "the journal's write" });
+  expect(hasUnsavedState()).toBe(true);
+  expect(hasUnsavedChanges()).toBe(true);
+  expect(hasUnsavedChanges({ leaving: true })).toBe(false);
+  const quiet = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(quiet);
+  expect(quiet.defaultPrevented).toBe(false);
+
+  document.dispatchEvent(new CustomEvent("clay:save-error", { detail: { code: "too-large", msg: "This page is too large to save" } }));
+  expect(hasUnsavedChanges({ leaving: true })).toBe(true);
+  const held = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(held);
+  expect(held.defaultPrevented).toBe(true);
 });
 
 test("an exit waits for every append the journal handed over", async () => {

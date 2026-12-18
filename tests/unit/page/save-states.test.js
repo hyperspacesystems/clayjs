@@ -108,11 +108,6 @@ test("every code maps to exactly one state, unknown codes fall to error, saved a
   expect(saveStates.saveStateFor({ offline: true, code: "too-large" })).toBe("retrying");
 });
 
-test("the two texts are the exact wording the indicator and toast show", () => {
-  expect(saveStates.BLOCKED_TEXT).toBe("Can't save here. Your edits are still in this tab.");
-  expect(saveStates.RETRY_TEXT).toBe("Still trying to save. Your edits are safe in this tab.");
-});
-
 const blobText = (blob) => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(String(reader.result));
@@ -237,7 +232,7 @@ test("a persistent toast with options shows the detail and two actions that neve
   jest.useFakeTimers();
   try {
     const fired = [];
-    toastPersistent(saveStates.BLOCKED_TEXT, "error", {
+    toastPersistent("Can't save here.", "error", {
       detail: "The page is too large to save",
       actions: [
         { label: "Download a copy", onClick: () => fired.push("download") },
@@ -247,7 +242,7 @@ test("a persistent toast with options shows the detail and two actions that neve
     jest.advanceTimersByTime(10);
 
     const el = $("[data-clay-toast]", "toasts");
-    expect(el.textContent).toContain(saveStates.BLOCKED_TEXT);
+    expect(el.textContent).toContain("Can't save here.");
     expect(el.textContent).toContain("The page is too large to save");
 
     const buttons = [...el.querySelectorAll("button")].filter((b) => b.textContent);

@@ -273,7 +273,7 @@ test("a host without the page capability blocks and reports it", async () => {
 
     expect(page.status).toMatchObject({ phase: "blocked", reason: "missing-capability" });
     expect(page.view).toBe(null);
-    expect(states.at(-1)).toEqual({ state: "blocked", code: "unsupported-host", message: "This host does not support page editing" });
+    expect(states.at(-1)).toMatchObject({ state: "readonly", code: "unsupported-host", message: "This host does not support page editing" });
     expectNoInput(page);
   } finally {
     page.dispose();

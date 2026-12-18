@@ -147,3 +147,27 @@ test("window.clay.registerUnsavedState is the registry's own function", () => {
   handle.dispose();
   expect(closeWouldWarn()).toBe(false);
 });
+
+test("work its owner already keeps does not hold the leave, though it is still unsaved", () => {
+  let kept = true;
+  register({ id: "journaled", isPending: () => true, isKept: () => kept });
+  bytesMatchLastSave();
+
+  expect(closeWouldWarn()).toBe(false);
+  expect(unsaved.hasUnsavedState()).toBe(true);
+
+  kept = false;
+  expect(closeWouldWarn()).toBe(true);
+});
+
+test("a keep check that throws keeps nothing, and says so", () => {
+  const spy = jest.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    register({ id: "journaled", isPending: () => true, isKept: () => { throw new Error("boom"); } });
+    bytesMatchLastSave();
+    expect(closeWouldWarn()).toBe(true);
+    expect(spy).toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});

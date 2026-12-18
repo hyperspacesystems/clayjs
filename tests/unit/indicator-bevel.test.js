@@ -27,7 +27,7 @@ const fire = (state) => captureAsync(async () => {
 const chip = () => document.querySelector("[data-clay-indicator]");
 
 test("hostile-proof: runtime-only, no class or id, every declaration !important and resolved", () => {
-  expect(expectHostileProof(chip())).toBe(1);
+  expect(expectHostileProof(chip())).toBe(2);
   expectCallsResolved(calls, chip());
   expect(chip().style.item(0)).toBe("all");
 });

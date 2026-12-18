@@ -4,13 +4,14 @@ import { registerUnsavedState } from "../lib/unsaved-state.js";
 import Mutation from "../lib/mutation.js";
 import { hostMeta } from "../core/host-meta.js";
 import { savePageForce, holdAllSaves, releaseAllSaves, suspendAutosave, resumeAutosave, getLastSavedBytes, savesAdmitted, claimFailure } from "../core/save.js";
+import { saveFeedback } from "../core/save-feedback.js";
 import { setSaveHeader, onSaveAccepted } from "../core/save-core.js";
 import { lastSeenEtag, representedEtag, recordEtag } from "../core/etag.js";
 import { captureForSaveAndComparison } from "../core/snapshot.js";
 import { storeOf, stageStore, closeStore, checkpointWithin, requestCheckpoint, requestExitCheckpoint, fastLane, localLane, lanePending, pageLaneReady, pageWriterReady, registerPageCheckpoints } from "./live.js";
 import { serializeLive } from "../live/ops.js";
 import { parseJsonRelaxed } from "../vendor/hyper-morph-json.vendor.js";
-import { saveStateFor, pageStateFor, BLOCKED_TEXT, RETRY_TEXT, downloadPageCopy, downloadSnapshot, copyPageText } from "../page/save-states.js";
+import { saveStateFor, pageStateFor, downloadPageCopy, downloadSnapshot } from "../page/save-states.js";
 import toast, { toastPersistent, dismissPersistent } from "../ui/toast-lazy.js";
 import { claim } from "../page/runtime-owner.js";
 import { authorIdentity } from "../page/ybind/author.js";
@@ -25,23 +26,20 @@ import { previewShown } from "../page/ai-preview.js";
 const ARTICLE_SEL = "article[data-blockeditor]";
 const TAG_SEL = 'script[type="application/json"][merge="blockeditor"][clay~="live"]';
 const BLOCKED = { state: "blocked", code: "unsupported-host", message: "This host does not support page editing" };
-const STORE_TEXT = "Changes cannot be stored on this device. Download a copy to keep them.";
 const CHANGED_TEXT = "This page was changed outside the editor. Reload to see it.";
 const RETRY_BOUND_MS = 45000;
 const GENERIC_ERROR = "Couldn't save";
 const GENERIC_OFFLINE = "Offline, will retry";
 const TOO_LARGE_TEXT = "That change is too large to share, so it was not saved. Reload the page to keep editing.";
-const VISITOR_MEDIA = "Download your copy to add pictures and files.";
-// A visitor's draft lives in browser storage, which keeps no pictures or files. The
-// menus still offer Image and File, marked, and picking one says where they work.
-const VISITOR_MEDIA_NOTE = {
-  hint: "Needs your copy",
-  title: "Add pictures and files in your own copy",
-  detail: "Your edits here save in your browser, while pictures and files need the file saved somewhere that keeps them. Download your copy, or host it on a service like Hyperclay.",
-  download: "Download copy",
-  onDownload: () => window.clay?.visitorDrafts?.download?.(),
-};
-const draftUpload = (file, opts) => Promise.resolve({ ok: false, code: "draft", msg: VISITOR_MEDIA });
+// A page kept only in this browser (a visitor's draft, a copy of a page its host cannot
+// save) stores no uploads: a picture goes inside the document, as on any host that stores
+// no files (page/media.js), and reaches the file with the download.
+const localUpload = () => Promise.resolve({ ok: false, code: "unsupported", msg: "" });
+const localMeta = () => ({ spec: null, extensions: ["blockeditor"], document: null });
+const localOnly = (inst) => isDraftMode || inst?.copy === true;
+const EDIT_COPY_LABEL = "Start editing";
+const DOWNLOAD_LABEL = "Download copy";
+const COPY_HOLD = "Hit Download copy before you close out of this tab.";
 const CLIENT_KEY = /^[ur][0-9a-z]+(-[0-9a-z]+){2}$/;
 export const PAGE_FULL_MESSAGE = "This document is full, though your changes are still here to download. To edit again, reload this tab after another editor, or the owner in another browser, deletes content.";
 const OVERWRITTEN_TEXT = "Some changes you made were replaced by a change made outside the editor.";
@@ -169,8 +167,52 @@ function scrollToHashBlock(view, loc = globalThis.location) {
   globalThis.requestAnimationFrame?.(() => view.nodeDOM(found)?.scrollIntoView?.({ block: "start" }));
 }
 
-function dispatchState(state, code = null, message = "") {
-  document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state, code, message } }));
+// The save chip is where the page's save problems show. Without the indicator plugin
+// nothing else draws it, so the page draws it, from the first state it has words for.
+const CHIP_SHOWS = new Set(["blocked", "unavailable", "stalled", "readonly", "copy"]);
+let chipModule = null;
+// A load that failed (the network was down at the first problem) is tried again at the next.
+const chipDrawing = () => (chipModule ??= import("./indicator-chip.js").catch((error) => { chipModule = null; throw error; }));
+
+function dispatchState(state, code = null, message = "", extra = null) {
+  const detail = extra ? { state, code, message, ...extra } : { state, code, message };
+  document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail }));
+  if (!saveFeedback.chip && (chipModule || CHIP_SHOWS.has(state))) chipDrawing().then((m) => m.showPage(detail), () => {});
+}
+
+function showAction(inst, state, code, message, action) {
+  inst.chipShown = true;
+  dispatchState(state, code, message, { action });
+}
+
+function dropAction(inst) {
+  if (!inst.chipShown) return;
+  inst.chipShown = false;
+  chipDrawing().then((m) => m.standDown(), () => {});
+}
+
+// The page as it is saved, with a way into a copy of it: the editor over the same page,
+// whose saves go nowhere until the person downloads it. A managed session's entry is the
+// coordinator's to refuse, so it keeps the blocked notice.
+function offerCopy(inst, options) {
+  if (inst.context) return showBlocked(inst, BLOCKED.code, BLOCKED.message);
+  showAction(inst, "readonly", BLOCKED.code, BLOCKED.message, {
+    label: EDIT_COPY_LABEL,
+    onClick: () => { page.ready = page.install({ ...options, copy: true }); },
+  });
+}
+
+function holdCopy(inst) {
+  if (!inst.copy || inst.copyHeld) return;
+  inst.copyHeld = true;
+  holdAllSaves(COPY_HOLD);
+}
+
+function releaseCopy(inst) {
+  dropAction(inst);
+  if (!inst.copyHeld) return;
+  inst.copyHeld = false;
+  releaseAllSaves({ replay: false, reason: COPY_HOLD });
 }
 
 function dismissGeneric() {
@@ -184,52 +226,41 @@ function clearRetry(inst) {
     inst.retryTimer = null;
   }
   inst.retryShown = false;
-  dismissPersistent(RETRY_TEXT);
 }
 
 function armRetry(inst, code, message) {
   dismissGeneric();
   dispatchState("retrying", code, message);
   // One clock for a run of temporary failures: a later retry of the same save
-  // does not push the bound out again, and once it has passed the toast stands.
+  // does not push the bound out again, and once it has passed the chip says so.
   if (inst.retryTimer || inst.retryShown) return;
   inst.retryTimer = setTimeout(() => {
     inst.retryTimer = null;
     inst.retryShown = true;
-    toastPersistent(RETRY_TEXT, "warning");
+    inst.chipShown = true;
+    dispatchState("stalled", code, message);
   }, RETRY_BOUND_MS);
 }
 
-// The persistent save-state toasts a session raises, taken down together: at the page's
-// own teardown the fade plays, and at a session's end, where nobody is left to read it,
-// the nodes go now.
-function dismissSaveStateToasts(inst, now = false) {
-  if (inst.retryTimer) {
-    clearTimeout(inst.retryTimer);
-    inst.retryTimer = null;
-  }
-  dismissPersistent(RETRY_TEXT, { now });
-  dismissPersistent(BLOCKED_TEXT, { now });
-  dismissPersistent(STORE_TEXT, { now });
+// A session's save problems end with it: the retry clock stops and the chip it drew goes.
+function endSaveStates(inst) {
+  clearRetry(inst);
+  dropAction(inst);
 }
 
+// Saving is impossible here until a save lands: the chip says so, with a download, and
+// the leave-page warning stops trusting the journal.
 function showBlocked(inst, code, message, state = "blocked") {
   clearRetry(inst);
   dismissGeneric();
-  dispatchState(state, code, message);
-  toastPersistent(state === "unavailable" ? STORE_TEXT : BLOCKED_TEXT, "error", {
-    detail: message,
-    actions: [
-      { label: "Download copy", onClick: downloadPageCopy },
-      { label: "Copy text", onClick: copyPageText },
-    ],
-  });
+  inst.cannotSave = true;
+  showAction(inst, state, code, message, { label: DOWNLOAD_LABEL, onClick: downloadPageCopy });
 }
 
 function showSaved(inst) {
   clearRetry(inst);
-  dismissPersistent(BLOCKED_TEXT);
-  dismissPersistent(STORE_TEXT);
+  inst.cannotSave = false;
+  inst.chipShown = false;
   dispatchState("saved", null, "");
 }
 
@@ -306,8 +337,10 @@ function stopWithNotice(inst, text, { reload = true } = {}) {
 }
 
 const showTooLarge = (inst) => stopWithNotice(inst, TOO_LARGE_TEXT);
+// The stopped editor's notice explains the full document and offers its download, so the
+// chip says nothing beside it.
 const showFull = (inst, code) => {
-  dispatchState("blocked", code, PAGE_FULL_MESSAGE);
+  dispatchState("blocked", code, PAGE_FULL_MESSAGE, { noticed: true });
   // A reload replays the refused edit and is refused again, so the notice offers only the download.
   stopWithNotice(inst, PAGE_FULL_MESSAGE, { reload: false });
 };
@@ -449,6 +482,7 @@ function listenForSaves(inst) {
   });
   listen(inst, "clay:save-offline", (event) => {
     reportFailure(event, saveStateFor({ code: event.detail?.code ?? null, offline: true }));
+    if (!saveFeedback.chip) chipDrawing().then((m) => m.show("offline", event.detail), () => {});
   });
   listen(inst, "clay:save-conflict", (event) => {
     const code = event.detail?.code ?? null;
@@ -776,7 +810,8 @@ function dispose() {
   registerPageCheckpoints(null);
   if (!inst) return;
   disposeInstall(inst);
-  dismissSaveStateToasts(inst);
+  endSaveStates(inst);
+  releaseCopy(inst);
   for (const message of inst.notices?.values() ?? []) dismissPersistent(message);
   if (inst.savesHeld) {
     inst.savesHeld = false;
@@ -821,9 +856,9 @@ function pageRecovery() {
 // A visitor's draft has no recovery identity on this host: its record in this browser is the copy.
 // What this session journals under, or null when this page cannot pin an identity or this
 // host has no recovery service: the document is then edited with no local copy, as before.
-async function openJournal(meta, store) {
+async function openJournal(inst, meta, store) {
   const service = globalThis.window?.clay?.recovery ?? null;
-  if (isDraftMode || !service || !store) return null;
+  if (localOnly(inst) || !service || !store) return null;
   const modules = await pageRecovery();
   if (!modules) return null;
   try {
@@ -1325,7 +1360,7 @@ export function createSteps(inst, options) {
         if (!isCurrent(inst) || !editorView) return null;
         const undo = () => (paged() ? window.clay.undo.undo() : binding.undo());
         const redo = () => (paged() ? window.clay.undo.redo() : binding.redo());
-        const context = { view: editorView, upload: isDraftMode ? draftUpload : options.upload, board: binding.board, undo, redo, revise: aiRequested() ? (toolId) => { openAi({ target: { toolId } }); } : null };
+        const context = { view: editorView, upload: localOnly(inst) ? localUpload : options.upload, board: binding.board, undo, redo, revise: aiRequested() ? (toolId) => { openAi({ target: { toolId } }); } : null };
         if (id === "tool") {
           context.toolHost = await openTools();
           if (!isCurrent(inst)) return null;
@@ -1360,13 +1395,14 @@ export function createSteps(inst, options) {
     // download: it starts here, beside authority, and only a page that must rebuild
     // its tag waits for it before the join. Nothing else on this path touches a vendor.
     const codePromise = pageCodeReady();
-    // A visitor's draft never asks the host: the editor's only store is this browser's.
-    try { meta = isDraftMode ? { spec: null, extensions: ["blockeditor"], document: null } : await hostMeta(); } catch (error) { meta = null; }
+    // A visitor's draft and a copy never ask the host: the editor's only store is this browser's.
+    try { meta = localOnly(inst) ? localMeta() : await hostMeta(); } catch (error) { meta = null; }
     if (!isCurrent(inst)) return { ok: false, cancelled: true };
     if (!meta || !Array.isArray(meta.extensions) || !meta.extensions.includes("blockeditor")) {
-      showBlocked(inst, BLOCKED.code, BLOCKED.message);
+      offerCopy(inst, options);
       return { ok: false, reason: "missing-capability" };
     }
+    holdCopy(inst);
 
     // A host that keeps no page data keeps its files untagged, and every one of them
     // is merged by the boot instead of being read as a replacement.
@@ -1469,6 +1505,20 @@ export function createSteps(inst, options) {
       if (inst.deliveredValues.length > 20) inst.deliveredValues.shift();
     });
     addDisposer(inst, () => offDelivered?.());
+    // A copy saves nowhere, so its typing is unsaved from the first keystroke until the tab
+    // closes, whatever the local lane has confirmed.
+    if (inst.copy) {
+      let edited = false;
+      const copySource = registerUnsavedState({ id: "page:copy", isPending: () => edited });
+      const offCopy = store.onLocal(() => { if (!edited) { edited = true; copySource.changed(); } });
+      addDisposer(inst, () => { offCopy?.(); copySource.dispose(); });
+    }
+    // The save chip is in memory before the first outage, so a page without the indicator
+    // plugin can still show it while the network is down.
+    if (!saveFeedback.chip) {
+      const preload = setTimeout(() => { if (!saveFeedback.chip) chipDrawing().catch(() => {}); }, 3000);
+      addDisposer(inst, () => clearTimeout(preload));
+    }
 
     let flushFailed = false;
     let registered = null;
@@ -1482,7 +1532,7 @@ export function createSteps(inst, options) {
     // The journal is installed before the editor is enabled, and whether or not this tab
     // can reach the room: a refused offer, a lost room and an oversize update all leave
     // the work in a document that a crash must still be able to recover.
-    const journal = await openJournal(meta, store);
+    const journal = await openJournal(inst, meta, store);
     if (!isCurrent(inst)) return { ok: false, cancelled: true };
     const ydoc = carriedDoc(inst, store, source);
     binding = code.createYPageBinding({
@@ -1514,6 +1564,7 @@ export function createSteps(inst, options) {
         registered = registerUnsavedState({
           id: def.id,
           isPending: () => flushFailed || def.isPending(),
+          isKept: () => Boolean(journal) && !journal.failure && journal.pending() === 0 && !inst.cannotSave,
           flush: (options) => trackFlush(() => def.flush(options)),
         });
         return registered;
@@ -1590,9 +1641,8 @@ function mountAndAttach(inst, source, loaded) {
         board: binding.board,
         editable: false,
         features,
-        upload: isDraftMode ? draftUpload : options.upload,
+        upload: localOnly(inst) ? localUpload : options.upload,
         onAiTool: aiRequested() ? (_view, remove) => { openAi({ remove }); } : null,
-        mediaNote: isDraftMode ? VISITOR_MEDIA_NOTE : null,
         reviseTool: aiRequested() ? (toolId) => { openAi({ target: { toolId } }); } : null,
         formatGate: inst.loadFormatGate,
       });
@@ -1978,11 +2028,13 @@ function begin(options = {}, { activate = true, context = null } = {}) {
         // A settled boot says so by taking the waiting line away, whatever it settled
         // as: there is nothing left to wait for.
         if (result.phase === "ready" || result.phase === "blocked" || result.phase === "error") clearLoadingStatus(inst);
+        if (result.phase === "ready" && inst.copy) showAction(inst, "copy", null, "", { label: DOWNLOAD_LABEL, onClick: downloadPageCopy });
         options.onPhase?.(result);
       },
     }),
     article: null, view: null, binding: null, adoption: null, source: null, store: null, toolHost: null, pageAi: null, bootHtml: "", bootRev: null, savedHtml: null, savedRev: null, warnedStoreCode: false, staged: null, pageStore: null, releaseArticle: null, replaced: false, savesHeld: false, flush: null, loadFormatGate: null, listeners: [], retryTimer: null, retryShown: false, statusTimer: null, statusNote: null, notices: null, editorReadyResolve: null, context, inputOpen: false, sessionHeld: false, autosaveSuspended: false, staleRetry: false,
     kept: context?.reason === "code-changed" ? takeKept(context.carry) : null, handedOver: null, releaseCaret: null,
+    copy: options.copy === true, copyHeld: false, chipShown: false, cannotSave: false,
   };
   active = inst;
   const boot = run(inst, options, { activate }).catch((error) => {
@@ -2008,7 +2060,8 @@ function endSession(inst) {
   }
   setSaveHeader("Blockeditor-Write", null);
   disposeInstall(inst);
-  dismissSaveStateToasts(inst, true);
+  endSaveStates(inst);
+  releaseCopy(inst);
   inst.titleObserver?.dispose();
   inst.titleObserver = null;
   clearLoadingStatus(inst);

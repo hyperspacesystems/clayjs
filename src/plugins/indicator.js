@@ -11,12 +11,9 @@ const show = (state, detail) => {
   loadChip().then((m) => { if (listeners) m.show(state, detail); }, () => {});
 };
 
-// The page editor puts up its own notice, with Download and Copy text, whenever it cannot
-// save at all (plugins/page.js showBlocked and showFull), so the chip stands down for those.
-const PAGE_NOTICED = new Set(["blocked", "unavailable"]);
-const showPageState = (state) => {
-  if (!PAGE_NOTICED.has(state)) return show(state);
-  loadChip().then((m) => { if (listeners) m.standDown(); }, () => {});
+// The page editor's save problems show here and nowhere else (plugins/page.js).
+const showPageState = (detail) => {
+  loadChip().then((m) => { if (listeners) m.showPage(detail); }, () => {});
 };
 
 let listeners = null;
@@ -35,7 +32,7 @@ function arm() {
   for (const state of SAVE_EVENTS) {
     document.addEventListener("clay:save-" + state, (event) => show(state, event.detail), { signal });
   }
-  document.addEventListener("clay:blockeditor-save-state", (event) => showPageState(event.detail?.state), { signal });
+  document.addEventListener("clay:blockeditor-save-state", (event) => showPageState(event.detail), { signal });
   document.addEventListener("clay:save-status", (event) => show(event.detail?.state), { signal });
 }
 

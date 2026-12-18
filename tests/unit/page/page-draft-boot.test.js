@@ -198,31 +198,22 @@ test("a reload finds the visitor's page from the record alone", async () => {
 
 const menuRow = (menu, label) => [...menu.querySelectorAll(".blockeditor-menu-item")].find((row) => row.querySelector(".blockeditor-menu-label").textContent === label);
 
-test("a visitor's slash menu offers Image and File, each marked as needing their own copy", async () => {
-  const { clay } = await bootPage();
-  await clay.blockeditor.ready;
-  const menu = await openSlashMenu(clay.blockeditor.view);
-  expect(menu).toBeTruthy();
-  for (const label of ["Image", "File"]) expect(menuRow(menu, label).querySelector(".blockeditor-menu-hint").textContent).toBe("Needs your copy");
-  expect(menuRow(menu, "Text").querySelector(".blockeditor-menu-hint")?.textContent).not.toBe("Needs your copy");
-}, 30000);
-
-test("a visitor who picks Image gets the notice with a download button, not the file picker", async () => {
+test("a visitor who picks Image gets the file picker", async () => {
   const { clay } = await bootPage();
   await clay.blockeditor.ready;
   const view = clay.blockeditor.view;
-  const picker = jest.spyOn(HTMLInputElement.prototype, "click");
-  const menu = await openSlashMenu(view);
-  menuRow(menu, "Image").click();
-  const toasts = () => document.querySelector('clay-editor-ui[data-clay-ui="toasts"]')?.shadowRoot;
-  await until(() => [...(toasts()?.querySelectorAll("button") ?? [])].some((b) => b.textContent === "Download copy"), { timeout: 15000, what: "the pictures notice" });
-  expect(toasts().textContent).toContain("Add pictures and files in your own copy");
-  expect(picker).not.toHaveBeenCalled();
-  picker.mockRestore();
-  expect(view.state.doc.textContent).not.toContain("/");
+  const picker = jest.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+  try {
+    const menu = await openSlashMenu(view);
+    menuRow(menu, "Image").click();
+    await until(() => picker.mock.calls.length > 0, { timeout: 15000, what: "the file picker" });
+    expect(picker.mock.contexts.at(-1).type).toBe("file");
+  } finally {
+    picker.mockRestore();
+  }
 }, 30000);
 
-test("a visitor's more menu has no Add cover", async () => {
+test("a visitor's more menu offers Add cover", async () => {
   const { clay } = await bootPage();
   await clay.blockeditor.ready;
   const view = clay.blockeditor.view;
@@ -232,11 +223,11 @@ test("a visitor's more menu has no Add cover", async () => {
   const menu = view.dom.parentElement.querySelector(".blockeditor-menu");
   expect(menu).toBeTruthy();
   const labels = menuLabels(menu);
-  expect(labels).not.toContain("Add cover");
+  expect(labels).toContain("Add cover");
   expect(labels).toContain("Page icon");
 }, 30000);
 
-test("a visitor's dropped image is refused with the note, not offered as an embed", async () => {
+test("a visitor's dropped image is offered inside the draft, which keeps it in this browser until the download", async () => {
   const { clay } = await bootPage();
   await clay.blockeditor.ready;
   const view = clay.blockeditor.view;
@@ -244,9 +235,8 @@ test("a visitor's dropped image is refused with the note, not offered as an embe
   const item = () => mediaKey.getState(view.state).items[0];
   insertFiles(view, [new File(["x"], "a.png", { type: "image/png" })]);
   await until(() => item()?.state !== "uploading", { timeout: 15000, what: "dropped image upload settled" });
-  expect(item().state).toBe("error");
-  expect(item().state).not.toBe("embed-choice");
-  expect(item().message).toBe("Download your copy to add pictures and files.");
+  expect(item().state).toBe("embed-choice");
+  expect(item().code).toBe("unsupported");
 }, 30000);
 
 test("no persistent storage warning appears for a visitor", async () => {

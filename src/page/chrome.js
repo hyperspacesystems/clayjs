@@ -11,7 +11,7 @@ import { currentSpan, selectBlocks, duplicateBlocks, deleteBlocks, asStep, typeI
 import { BlockDrag } from "./drag.js";
 import { openLinkEditor } from "./link.js";
 import { BLOCK_TYPES, MENU_ITEMS, blockTypeOf, turnBlocks, turnInto, insertAfter, rankItems, runItem, retype, canTurnInto, insertItemsFor, loadChartPart, runMenuCommand } from "./items.js";
-import toast, { toastPersistent } from "../ui/toast-lazy.js";
+import toast from "../ui/toast-lazy.js";
 import { pickCsv } from "./csv-import.js";
 import { HISTORY_INTENT, typingIntent } from "./history-intent.js";
 import { composing } from "./markdown.js";
@@ -323,13 +323,10 @@ export function reanchorPageMenu(view, from, to) {
   return true;
 }
 
-const isMedia = (item) => item.insert === "image" || item.insert === "file";
-
 class Chrome {
-  constructor(view, onAiTool, mediaNote) {
+  constructor(view, onAiTool) {
     this.view = view;
     this.onAiTool = onAiTool;
-    this.mediaNote = mediaNote;
     this.shell = view.dom.parentElement;
     this.menu = null;
     this.priorAria = null;
@@ -650,7 +647,7 @@ class Chrome {
       // The tap that picks this row would close a menu opened during it, so it opens after.
       ...(phone && this.pageMenu ? [{ key: "settings", label: "Document settings", icon: "gear", focus: false, run: (view, chrome) => chrome.win.setTimeout(() => chrome.pageMenu?.open(), 0) }] : []),
       { key: "titleIcon", label: "Page icon", icon: "\u263A", run: (view) => runMenuCommand(view, "titleIcon") },
-      ...(this.mediaNote ? [] : [{ key: "titleCover", label: "Add cover", icon: "\u25A4", run: (view) => runMenuCommand(view, "titleCover") }]),
+      { key: "titleCover", label: "Add cover", icon: "\u25A4", run: (view) => runMenuCommand(view, "titleCover") },
       { key: "exportHtml", label: "Export reading copy", icon: "\u21E9", run: (view) => runMenuCommand(view, "exportHtml") },
       { key: "exportMarkdown", label: "Export as Markdown", icon: "M\u21E9", run: (view) => runMenuCommand(view, "exportMarkdown") },
     ];
@@ -663,8 +660,7 @@ class Chrome {
     const all = this.onAiTool
       ? [...MENU_ITEMS, { key: "ai", label: "Make a tool with AI…", icon: "✦", aliases: ["tool", "generate"], insert: "ai" }]
       : MENU_ITEMS;
-    const offered = this.mediaNote ? all.map((item) => (isMedia(item) ? { ...item, hint: this.mediaNote.hint } : item)) : all;
-    const items = m.mode === "turn" ? BLOCK_TYPES : insertItemsFor(this.view.state, offered);
+    const items = m.mode === "turn" ? BLOCK_TYPES : insertItemsFor(this.view.state, all);
     return rankItems(items, m.query);
   }
 
@@ -780,18 +776,8 @@ class Chrome {
       if (!this.menu && item.focus !== false) this.view.focus();
     } else {
       if (item.insert === "ai") this.onAiTool(this.view, remove);
-      else if (this.mediaNote && isMedia(item)) this.explainMedia(remove);
       else runItem(this.view, item, index >= 0 ? index : this.blockIndex(), remove);
     }
-  }
-
-  // A visitor's draft cannot keep a picture or a file, so the pick says where they
-  // work instead of opening the file picker.
-  explainMedia(remove) {
-    if (remove) this.view.dispatch(this.view.state.tr.delete(remove.from, remove.to));
-    const note = this.mediaNote;
-    toastPersistent(note.title, "info", { detail: note.detail, actions: [{ label: note.download, onClick: note.onDownload }] });
-    this.view.focus();
   }
 
   // Keys while the menu is open; anything else falls through to the editor.
@@ -1038,12 +1024,12 @@ class Chrome {
   }
 }
 
-export function chromePlugin({ onAiTool = null, mediaNote = null } = {}) {
+export function chromePlugin({ onAiTool = null } = {}) {
   let chrome = null;
   return new Plugin({
     key: chromeKey,
     view(view) {
-      chrome = new Chrome(view, onAiTool, mediaNote);
+      chrome = new Chrome(view, onAiTool);
       chromeFor.set(view, chrome);
       return chrome;
     },

@@ -608,10 +608,10 @@ function toolFollowPlugin(toolHost) {
   });
 }
 
-export function pagePlugins({ upload = defaultUpload, highlight, history: useHistory = true, undo, redo, onAiTool = null, mediaNote = null, toolHost = null, features = null, commandHost = null } = {}) {
+export function pagePlugins({ upload = defaultUpload, highlight, history: useHistory = true, undo, redo, onAiTool = null, toolHost = null, features = null, commandHost = null } = {}) {
   return [
     announcementPlugin(),
-    chromePlugin({ onAiTool, mediaNote }),
+    chromePlugin({ onAiTool }),
     commandHost ? commandWatchPlugin(commandHost) : null,
     slashRangePlugin(),
     toolFollowPlugin(toolHost),
@@ -702,7 +702,7 @@ function pageTopInset(doc, least) {
 // Mounts the editor in `mount`, inside a .blockeditor-shell wrapper (the surface a
 // theme styles). `onChange(record)` gets the block record (blockMap) after
 // every transaction that changed the document.
-export function createPageEditor(mount, { blocks = null, onChange = null, upload, highlight, doc: initialDoc, dispatch, history: useHistory = true, undo, redo, editable = true, toolHost = null, onAiTool = null, mediaNote = null, reviseTool = null, board = null, features: providedFeatures = null, formatGate = null } = {}) {
+export function createPageEditor(mount, { blocks = null, onChange = null, upload, highlight, doc: initialDoc, dispatch, history: useHistory = true, undo, redo, editable = true, toolHost = null, onAiTool = null, reviseTool = null, board = null, features: providedFeatures = null, formatGate = null } = {}) {
   const doc = mount.ownerDocument;
   // Editor chrome, injected on every edit-mode boot and kept out of the saved file:
   // the reader theme <link> styles the page for visitors.
@@ -733,7 +733,7 @@ export function createPageEditor(mount, { blocks = null, onChange = null, upload
     };
   }
   view = new pmView.EditorView(shell, {
-    state: blockeditorState(blocks, { upload, highlight, doc: initialDoc, history: useHistory, undo, redo, onAiTool, mediaNote, toolHost, features, commandHost }),
+    state: blockeditorState(blocks, { upload, highlight, doc: initialDoc, history: useHistory, undo, redo, onAiTool, toolHost, features, commandHost }),
     attributes: { class: "blockeditor-editor" },
     // The phone keeps a fixed bar and the plus and grip at the bottom, and a page with a
     // sticky header declares its height as scroll-padding-top: a caret scrolled into view

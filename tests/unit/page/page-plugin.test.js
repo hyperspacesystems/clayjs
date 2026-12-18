@@ -153,7 +153,7 @@ test("an outside edit to words the tab also changed offers a download of the tab
   expect(actionLabels(toast)).toEqual(["Download your copy"]);
 });
 
-test("an unsupported host keeps the article untouched and reports blocked", async () => {
+test("an unsupported host keeps the article untouched and offers a copy", async () => {
   extensions = [];
   setPage([{ id: "p", t: "paragraph", text: "Hello" }]);
   const before = document.querySelector("article[data-blockeditor]").outerHTML;
@@ -165,7 +165,9 @@ test("an unsupported host keeps the article untouched and reports blocked", asyn
   expect(page.view).toBe(null);
   expect(document.querySelectorAll(".blockeditor-shell")).toHaveLength(0);
   expect(document.querySelector("article[data-blockeditor]").outerHTML).toBe(before);
-  expect(states).toEqual([{ state: "blocked", code: "unsupported-host", message: "This host does not support page editing" }]);
+  expect(states).toHaveLength(1);
+  expect(states[0]).toMatchObject({ state: "readonly", code: "unsupported-host", message: "This host does not support page editing" });
+  expect(states[0].action.label).toBe("Start editing");
   document.removeEventListener("clay:blockeditor-save-state", onState);
 });
 
@@ -333,7 +335,7 @@ const untilToasts = async () => {
   for (let i = 0; i < 50 && toasts().length === 0; i++) await tick(0);
 };
 
-test("a known code shows the blocked chip and toast, a retrying save waits out its bound and clears on saved", async () => {
+test("a known code shows in the chip with Download copy and no toast, and a retry that runs long says so there", async () => {
   setPage([{ id: "p", t: "paragraph", text: "Hello" }]);
   await page.install();
   const states = [];
@@ -345,48 +347,46 @@ test("a known code shows the blocked chip and toast, a retrying save waits out i
     }));
     await drawn();
 
-    // The toast says it, with Download copy and Copy text, so the corner chip stands down.
-    expect(chip()?.textContent ?? "").toBe("");
-    expect(states.at(-1)).toEqual({ state: "blocked", code: "too-large", message: "This page is too large to save" });
-    await untilToasts();
-    const blocked = toasts().at(-1);
-    expect(blocked.textContent).toContain("Can't save here. Your edits are still in this tab.");
-    expect(blocked.textContent).toContain("This page is too large to save");
-    expect(actionLabels(blocked)).toEqual(["Download copy", "Copy text"]);
-
-    // Saved clears the blocked toast and the chip reports it.
-    document.dispatchEvent(new CustomEvent("clay:save-saved"));
-    await new Promise((resolve) => setTimeout(resolve, 520));
+    expect(states.at(-1)).toMatchObject({ state: "blocked", code: "too-large", message: "This page is too large to save" });
+    expect(chip().dataset.state).toBe("blocked");
+    expect(chip().firstChild.textContent).toBe("Can't save here");
+    expect(actionLabels(chip())).toEqual(["Download copy"]);
+    await tick(300);
     expect(toasts()).toEqual([]);
+
+    // Saved takes the chip down.
+    document.dispatchEvent(new CustomEvent("clay:save-saved"));
+    await drawn();
+    expect(chip().textContent).toBe("");
     expect(states.at(-1).state).toBe("saved");
 
     // An unknown code leaves the generic feedback alone.
     const before = states.length;
     document.dispatchEvent(new CustomEvent("clay:save-error", { detail: { code: "mystery", msg: "?" } }));
     expect(states).toHaveLength(before);
-    expect(toasts()).toEqual([]);
 
-    // Fake timers only for the 45-second bound: retrying leaves the chip hidden, and the
-    // toast waits for the bound, survives a repeated failure, and clears on saved.
+    // Fake timers only for the 45-second bound: retrying says nothing, the bound puts the
+    // long retry in the chip and never in a toast, and saved takes it down.
     jest.useFakeTimers();
     document.dispatchEvent(new CustomEvent("clay:save-error", { detail: { code: "busy", msg: "Busy" } }));
     await drawn();
-    expect(chip()?.textContent ?? "").toBe("");
+    expect(chip().textContent).toBe("");
     expect(states.at(-1)).toEqual({ state: "retrying", code: "busy", message: "Busy" });
-    expect(toasts()).toEqual([]);
 
     jest.advanceTimersByTime(10000);
     document.dispatchEvent(new CustomEvent("clay:save-error", { detail: { code: "busy", msg: "Busy" } }));
     jest.advanceTimersByTime(34999);
-    expect(toasts()).toEqual([]);
+    await drawn();
+    expect(chip().textContent).toBe("");
     jest.advanceTimersByTime(1);
-    await flush();
-    expect(toasts().at(-1).textContent).toContain("Still trying to save. Your edits are safe in this tab.");
+    await drawn();
+    expect(states.at(-1)).toEqual({ state: "stalled", code: "busy", message: "Busy" });
+    expect(chip().textContent).toBe("Saving, still in retry");
+    expect(toasts()).toEqual([]);
 
     document.dispatchEvent(new CustomEvent("clay:save-saved"));
-    await flush();
-    jest.advanceTimersByTime(500);
-    expect(toasts()).toEqual([]);
+    await drawn();
+    expect(chip().textContent).toBe("");
     expect(states.at(-1).state).toBe("saved");
     jest.runOnlyPendingTimers();
   } finally {
@@ -395,19 +395,19 @@ test("a known code shows the blocked chip and toast, a retrying save waits out i
   }
 });
 
-test("an unsupported host shows the blocked toast with both export actions", async () => {
+test("an unsupported host puts its offer in the chip and raises no toast", async () => {
   extensions = [];
   setPage([{ id: "p", t: "paragraph", text: "Hello" }]);
   await page.install();
-
-  const toast = toasts().at(-1);
-  expect(toast.textContent).toContain("Can't save here. Your edits are still in this tab.");
-  expect(toast.textContent).toContain("This host does not support page editing");
-  expect(actionLabels(toast)).toEqual(["Download copy", "Copy text"]);
+  await drawn();
+  expect(chip().dataset.state).toBe("readonly");
+  expect(actionLabels(chip())).toEqual(["Start editing"]);
+  await tick(300);
+  expect(toasts()).toEqual([]);
 
   page.dispose();
-  await new Promise((resolve) => setTimeout(resolve, 520));
-  expect(toasts()).toEqual([]);
+  await drawn();
+  expect(chip().textContent).toBe("");
 });
 
 test("a retrying event with no code is retrying, and an unknown code never dispatches a page state", async () => {

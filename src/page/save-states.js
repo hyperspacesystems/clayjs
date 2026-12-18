@@ -40,9 +40,6 @@ const pageStateFor = ({ unavailable, pending, journaled, acknowledged, checkpoin
         : acknowledged > 0 ? "acknowledged"
           : checkpointed ? "checkpointed" : null;
 
-const BLOCKED_TEXT = "Can't save here. Your edits are still in this tab.";
-const RETRY_TEXT = "Still trying to save. Your edits are safe in this tab.";
-
 function saveStateFor({ ok = false, code = null, offline = false } = {}) {
   if (ok) return "saved";
   if (offline) return "retrying";
@@ -93,4 +90,4 @@ async function copyPageText() {
   }
 }
 
-export { SAVE_STATE_BY_CODE, BLOCKED_TEXT, RETRY_TEXT, pageStateFor, saveStateFor, downloadPageCopy, downloadSnapshot, copyPageText };
+export { SAVE_STATE_BY_CODE, pageStateFor, saveStateFor, downloadPageCopy, downloadSnapshot, copyPageText };

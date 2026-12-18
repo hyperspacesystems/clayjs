@@ -132,8 +132,10 @@ test("carries the core, every plugin and every satellite", () => {
   // and the Block editor code swap's build check and second-copy guard (2026-12-18,
   // 10,243,572 measured on the box), then to 10.262 MB for the Block editor code swap's
   // slot (2026-12-18, 10,256,276 measured locally), then to 10.270 MB for the swap's hand-over
-  // of the room, undo history and caret (2026-12-18, 10,266,896 measured locally).
-  expect(bundle.length).toBeLessThan(10_270_000);
+  // of the room, undo history and caret (2026-12-18, 10,266,896 measured locally), then to
+  // 10.274 MB for Quiet sync's "Edit a copy" and save chip states (2026-12-18, 10,271,033
+  // measured locally).
+  expect(bundle.length).toBeLessThan(10_274_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

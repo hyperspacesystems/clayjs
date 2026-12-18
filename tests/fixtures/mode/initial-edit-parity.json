@@ -6,7 +6,7 @@
       "listeners": {
         "window": 14,
         "document": 90,
-        "Element": 40
+        "Element": 23
       },
       "observers": 3,
       "intervals": 0,

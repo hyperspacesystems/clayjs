@@ -20,7 +20,7 @@ import { draftStoreFailed, draftUnconfirmed, flushDraft } from "./draft-mode.js"
 import { captureForDirtyCheck } from "./snapshot.js";
 import { getLastSavedDirty, sessionParked, styleAdoptionPending } from "./save.js";
 import { logUnloadDiffSync, preloadIfEnabled } from "../lib/autosave-debug-gate.js";
-import { hasUnsavedState, pageLiveState, pendingIds } from "../lib/unsaved-state.js";
+import { hasUnsavedState, hasUnkeptState, pageLiveState, pendingIds } from "../lib/unsaved-state.js";
 import { hostMeta, hostMetaOutcome } from "./host-meta.js";
 import { pageMaybeDirty } from "../lib/dirty-gate.js";
 import { saveToken } from "./host-attrs.js";
@@ -49,8 +49,10 @@ preloadIfEnabled();
 // the person editing it deserves the warning.
 //
 // The same predicate is exposed as `clay.hasUnsavedChanges`, which a host asks
-// synchronously before deciding whether a save is worth asking for.
-export function hasUnsavedChanges() {
+// synchronously before deciding whether a save is worth asking for. Leaving asks a
+// narrower question: work this device already keeps (typing in the block editor's
+// journal) is not lost by closing the tab, so it does not hold the leave.
+export function hasUnsavedChanges({ leaving = false } = {}) {
   // Bytes a save session parked before its exit were never written, and whatever mode the
   // page reports by then, they are still only here. Asked first, because the mode is a
   // claim about the page and this is a claim about the host.
@@ -59,7 +61,7 @@ export function hasUnsavedChanges() {
 
   // Work outside the DOM first: it needs no capture, and a capture that throws
   // must not hide it. The demo plugin does not save it either, so it warns there too.
-  if (hasUnsavedState()) return true;
+  if (leaving ? hasUnkeptState() : hasUnsavedState()) return true;
   if (isDraftMode) return draftStoreFailed() || draftUnconfirmed();
 
   // The demo plugin saves the page's bytes into this browser's own storage, so
@@ -125,7 +127,7 @@ window.addEventListener('beforeunload', (event) => {
   }
 
   const flushed = isDraftMode ? flushDraft() : true;
-  if (flushed && !hasUnsavedChanges()) return;
+  if (flushed && !hasUnsavedChanges({ leaving: true })) return;
 
   event.preventDefault();
   event.returnValue = '';

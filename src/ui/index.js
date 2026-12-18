@@ -1,7 +1,7 @@
 import toast, { toastPersistent, dismissPersistent } from "./toast.js";
 import themodal from "./modal.js";
 import { ask, consent, tell, snippet } from "./dialogs.js";
-import { saveFeedback } from "../core/save-feedback.js";
+import { saveFeedback, FAILURE_CLAIMED } from "../core/save-feedback.js";
 import { initTheme } from "./theme.js";
 
 // Attach the public surface explicitly (§2.3). We do NOT rely on toast.js /
@@ -42,8 +42,12 @@ document.addEventListener("clay:save-saved", (e) => {
   if (e.detail?.msgType === "warning") toast(e.detail.msg || "Saved", "warning");
   else if (saveFeedback.savedToast) toast(e.detail?.msg || "Saved", "success");
 });
-document.addEventListener("clay:save-error", () => toastPersistent("Couldn't save", "error"));
-document.addEventListener("clay:save-offline", () => toastPersistent("Offline, will retry", "warning"));
+// A failure the block editor claimed shows in its save chip, never in a toast. The claim
+// is made while the event is still being dispatched, so it is read once every listener
+// has seen it.
+const unclaimed = (event, show) => queueMicrotask(() => { if (!event.detail?.[FAILURE_CLAIMED]) show(); });
+document.addEventListener("clay:save-error", (e) => unclaimed(e, () => toastPersistent("Couldn't save", "error")));
+document.addEventListener("clay:save-offline", (e) => unclaimed(e, () => toastPersistent("Offline, will retry", "warning")));
 document.addEventListener("clay:live-notice", (e) => {
   if (e.detail?.code === "save-uncertain") toastPersistent(e.detail.message, "warning");
   if (e.detail?.code === "op-too-large") toast(e.detail.message, "warning");

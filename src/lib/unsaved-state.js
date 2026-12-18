@@ -11,9 +11,9 @@
 const sources = new Map();
 let nextKey = 0;
 
-export function registerUnsavedState({ id = '', isPending, flush = null }) {
+export function registerUnsavedState({ id = '', isPending, flush = null, isKept = null }) {
   const key = ++nextKey;
-  sources.set(key, { id, isPending, flush });
+  sources.set(key, { id, isPending, flush, isKept });
   let disposed = false;
   return {
     changed() {
@@ -46,6 +46,22 @@ export function pendingIds() {
 
 export function hasUnsavedState() {
   for (const source of sources.values()) if (isPending(source)) return true;
+  return false;
+}
+
+// Unsaved work this device already keeps where the next open of the page finds it (the
+// block editor's journal): leaving loses none of it. A check that throws keeps nothing.
+function isKept(source) {
+  try {
+    return typeof source.isKept === 'function' && !!source.isKept();
+  } catch (err) {
+    console.error(`[clay] unsaved-state check "${source.id}" threw`, err);
+    return false;
+  }
+}
+
+export function hasUnkeptState() {
+  for (const source of sources.values()) if (isPending(source) && !isKept(source)) return true;
   return false;
 }
 

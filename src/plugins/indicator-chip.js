@@ -1,7 +1,7 @@
 // The save chip's drawing: loaded at the person's first input or the first save state,
 // so a page nobody edits never pays for the surface it is drawn with.
 import { set, style } from "../lib/hostile-css.js";
-import { bevelSurface, pageScheme, paintLook } from "../ui/bevel-controls.js";
+import { bevelButton, bevelSurface, bevelText, pageScheme, paintLook } from "../ui/bevel-controls.js";
 import { TOKENS, FONT_SANS } from "../ui/bevel.js";
 import { saveFeedback, FAILURE_CLAIMED } from "../core/save-feedback.js";
 
@@ -16,13 +16,25 @@ const LABELS = {
   offline: "Offline, will retry",
   blocked: "Can't save here",
   unavailable: "Can't store changes: download a copy",
+  stalled: "Saving, still in retry",
+  readonly: "You can't save edits",
+  copy: "Copy stored in this one tab",
 };
+
+// The page's states that are no failure: the page as its host keeps it, with a way into a
+// copy, and that copy. They show beside clay-ui's toasts, in the surface's own colours.
+const CALM = new Set(["readonly", "copy"]);
+const CALM_LOOK = [
+  `background:${TOKENS.surface}`,
+  `color:${TOKENS.ink}`,
+  `border-color:${TOKENS["line-2"]}`,
+];
 
 // The chip has words only for a save that did not go through. A save on its way says
 // nothing and leaves a standing failure up, and a save that landed takes the chip down.
 // The block editor's retrying takes down a plain "Couldn't save" (it keeps trying on its
-// own and raises its own notice if that runs long) but leaves "Offline, will retry" up,
-// which is still true.
+// own and says so here if that runs long) but leaves "Offline, will retry" up, which is
+// still true and says more.
 const QUIET = new Set(["saving", "pending", "acknowledged"]);
 const CLEARS = new Set(["saved", "checkpointed"]);
 
@@ -41,6 +53,7 @@ function ensure() {
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   el = bevelSurface("div", [
     "position:fixed", "right:16px", "bottom:16px", "z-index:2147483000",
+    "display:flex", "align-items:center", "gap:10px",
     "padding:4px 12px", `font:500 13px/1.6 ${FONT_SANS}`,
     "opacity:0", `transition:${reduced ? "none" : "opacity .25s"}`, "pointer-events:none",
     `color-scheme:${pageScheme()}`,
@@ -64,30 +77,68 @@ export function standDown() {
   hide();
 }
 
-export function show(state, detail) {
-  if (QUIET.has(state)) return;
-  if (CLEARS.has(state)) return hide();
+// The words, and the one button a state may carry: the chip itself never takes the
+// pointer, only its button does.
+// Bevel sizes a button for touch itself on coarse pointers and narrow screens; elsewhere
+// the chip's button keeps the desktop floor.
+const touchSized = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse), (max-width: 760px)").matches;
+
+function draw(node, text, action) {
+  node.replaceChildren(bevelText("span", ["color:inherit"], text));
+  set(node, "padding", action ? "3px 3px 3px 12px" : "4px 12px");
+  if (!action) return;
+  const extra = touchSized() ? ["pointer-events:auto"] : ["min-height:28px", "pointer-events:auto"];
+  node.append(bevelButton(action.label, { small: true, onClick: action.onClick, extra }));
+}
+
+function paint(state, detail) {
+  const node = ensure();
+  draw(node, LABELS[state], detail?.action);
+  node.dataset.state = state;
+  style(node, CALM.has(state) ? CALM_LOOK : ALARM);
+  paintLook(node, { background: null });
+  set(node, "opacity", "1");
+}
+
+// True when the state leaves nothing to draw.
+function settled(state) {
+  if (QUIET.has(state)) return true;
+  if (CLEARS.has(state)) {
+    hide();
+    return true;
+  }
   if (state === "retrying") {
     if (el?.dataset.state === "error") hide();
-    return;
+    return true;
   }
-  if (!LABELS[state]) return;
-  // The block editor put its own notice up for this failure. Read here, after every
-  // listener has seen the event, so the order the two subscribed in does not matter.
-  if (state === "error" && detail?.[FAILURE_CLAIMED]) return;
+  return !LABELS[state];
+}
+
+export function show(state, detail) {
+  if (settled(state)) return;
+  // Read here, after every listener has seen the event, so the order they subscribed in
+  // does not matter. The block editor reports a failure it claimed as its own page state;
+  // an offline save it claimed is still this chip's to say, and clay-ui leaves it alone.
+  const claimed = Boolean(detail?.[FAILURE_CLAIMED]);
+  if (state === "error" && claimed) return;
   // A failed or offline save is the persistent toast's to report when clay-ui is loaded.
   // Blocked is the exception: the page cannot save at all, so the chip stays even beside
   // the generic toast.
-  if (saveFeedback.toasts && state !== "blocked") {
+  if (saveFeedback.toasts && !claimed && state !== "blocked") {
     hide();
     return;
   }
-  const node = ensure();
-  node.textContent = LABELS[state];
-  node.dataset.state = state;
-  style(node, ALARM);
-  paintLook(node, { background: null });
-  set(node, "opacity", "1");
+  paint(state, detail);
+}
+
+// The block editor's own states (plugins/page.js): its save problems show here and
+// nowhere else, whatever else the page loaded.
+export function showPage(detail) {
+  const state = detail?.state;
+  if (detail?.noticed) return hide();
+  if (settled(state)) return;
+  if (state === "stalled" && el?.dataset.state === "offline") return;
+  paint(state, detail);
 }
 
 export function remove() {

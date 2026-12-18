@@ -1,7 +1,7 @@
-import { FAILURE_CLAIMED } from "../../src/core/save-feedback.js";
+import { FAILURE_CLAIMED, saveFeedback } from "../../src/core/save-feedback.js";
 
-// The chip beside the block editor's own save notices. The editor claims the failures it
-// puts its own notice up for, and moves to `retrying` while it keeps trying on its own.
+// The chip and the block editor's own save states. The editor claims the failures it
+// reports as a page state, and moves to `retrying` while it keeps trying on its own.
 // Here a stand-in for the editor subscribes before the indicator, which is the order after
 // a view to edit switch, so the chip must read the claim rather than rely on going last.
 
@@ -44,12 +44,30 @@ test("a plain Couldn't save gives way to the block editor's retrying", async () 
   expect(chip().style.opacity).toBe("0");
 });
 
-test("a failure the block editor claimed draws no chip, whichever listener ran first", async () => {
+test("a failure the block editor claimed shows its page state, never Couldn't save, whichever listener ran first", async () => {
   claiming = true;
   fire("error");
   claiming = false;
   await drawn();
-  expect(chip().textContent).toBe("");
+  expect(chip().dataset.state).toBe("blocked");
+  expect(chip().textContent).toBe("Can't save here");
+});
+
+test("an offline save the block editor claimed stays in the chip beside clay-ui's toasts", async () => {
+  saveFeedback.toasts = true;
+  try {
+    const detail = { [FAILURE_CLAIMED]: true };
+    fire("offline", detail);
+    editorState("retrying");
+    await drawn();
+    expect(chip().textContent).toBe("Offline, will retry");
+
+    fire("offline", {});
+    await drawn();
+    expect(chip().textContent).toBe("");
+  } finally {
+    saveFeedback.toasts = false;
+  }
 });
 
 test("control: the same failure unclaimed draws the chip", async () => {
