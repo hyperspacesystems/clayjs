@@ -2,7 +2,7 @@ import { load } from 'cheerio';
 import { merge3, mergeJson } from 'hyper-morph';
 import { catchUpPage } from '../../page/ybind/catch-up.js';
 import { blocksFromPageValues } from '../../page/ybind/decode.js';
-import { fragmentCleaner, project, renderModel, revOf } from '../../page/projection.js';
+import { fragmentCleaner, parseModel, project, renderModel, revOf } from '../../page/projection.js';
 import { blockeditorFormatFloor } from '../../core/page-format.js';
 import { articleOf, stampPageRev } from './page-rebase.js';
 import { inert } from './page-state.js';
@@ -36,6 +36,15 @@ function savedFile(html, value, doc) {
   holder.innerHTML = renderModel(model, { fallbackOf, clean: fragmentCleaner(doc) });
   const body = html.slice(0, start) + holder.innerHTML + html.slice(end);
   return stampPageRev(body, revOf(model), blockeditorFormatFloor(html));
+}
+
+// Whether the article was changed after the editor last wrote it: its data-rev no longer
+// names its own content. A file an editor saved (a tab, HTML Clay, a catch-up) reads false.
+export function articleEditedByHand(html, createDocument) {
+  const found = articleOf(html, createDocument());
+  if (!found) return false;
+  const rev = found.article.getAttribute('data-rev');
+  return !rev || revOf(parseModel(found.article, { seed: rev })) !== rev;
 }
 
 // One outside edit of a page file, as the host sees it: tag is the stored page tag exactly

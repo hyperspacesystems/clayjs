@@ -47,7 +47,7 @@ export { splitPage, composePage, pageRev } from './page-state.js';
 
 export { closestBase, rebasePage, stampPageRev } from './page-rebase.js';
 
-export { catchUpFile } from './page-catch-up.js';
+export { articleEditedByHand, catchUpFile } from './page-catch-up.js';
 
 export { catchUpPage, outsideClient } from '../../page/ybind/catch-up.js';
 

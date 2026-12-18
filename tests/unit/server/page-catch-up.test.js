@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { catchUpFile, composePage, outsideClient, splitPage } from "../../../src/server/rooms/index.js";
+import { articleEditedByHand, catchUpFile, composePage, outsideClient, splitPage } from "../../../src/server/rooms/index.js";
 import { inspectPage } from "../../../src/server/rooms/page-admission.js";
 import { seedPageFromArticle } from "../../../src/page/ybind/migrate.js";
 import { blocksFromYValue } from "../../../src/page/ybind/decode.js";
@@ -89,4 +89,11 @@ test("a checkout of a tab-saved file with a non-breaking space comes back byte f
   const rollback = catchUp(tabSaved, later.tag);
   expect(rollback.kind).toBe("edited");
   expect(rollback.html).toBe(tabSaved);
+});
+
+test("a file an editor saved reads as untouched, and a hand edit of its article does not", () => {
+  const saved = catchUp(file(ARTICLE.replace("Hello world", "Hello saved world"))).html;
+  expect(articleEditedByHand(saved, createDocument)).toBe(false);
+  expect(articleEditedByHand(saved.replace("Second block", "Second block, by hand"), createDocument)).toBe(true);
+  expect(articleEditedByHand("<!doctype html><p>no article</p>", createDocument)).toBe(false);
 });
