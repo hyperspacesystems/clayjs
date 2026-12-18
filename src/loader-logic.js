@@ -217,6 +217,8 @@ const PLUGIN_ORDER = ["visitor-drafts", "visitor-menu", "richclay", "indicator",
 // image and file blocks send through `clay.upload`: without the plugin every drop
 // ends in "File uploads are not available", while with it a host that stores no
 // files answers `unsupported` and the editor offers to embed the file instead.
+// A Document's settings are rows in the page menu, opened from its toolbar's gear, so it
+// brings the menu too.
 // The menu is how a person opens the CMS: hypercms adds no button of its own. It loads
 // in view too, because that is where a person starts, and it shows itself only to
 // someone who can edit. A page with its own control uses exclude=menu.
@@ -225,7 +227,7 @@ const PLUGIN_ORDER = ["visitor-drafts", "visitor-menu", "richclay", "indicator",
 // document editor. Its grip and its keys move blocks through clay.sortable.move, so
 // it brings sortable too, and its images crop through clay.quickcrop and store through
 // clay.upload, so it brings both.
-const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit"], sheet: ["sync", "live-room"] };
+const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit", "menu"], sheet: ["sync", "live-room"] };
 
 // A Document's editor owns its article's rich text, so richclay (for [editable]) has
 // nothing to do there; plugins=blockeditor,richclay still loads it.

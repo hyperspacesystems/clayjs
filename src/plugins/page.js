@@ -812,11 +812,12 @@ export function createSteps(inst, options) {
     return toolsOpening;
   };
 
-  // The document's own switches travel with it: the gear panel writes them into the
-  // page's live store, and a document that never touched one opens no store at all.
-  // Turning a switch off hides a tag; the owner and due values stay in the file.
+  // The document's own switches travel with it: their rows in the page menu write them
+  // into the page's live store, and a document that never touched one opens no store at
+  // all. Turning a switch off hides a tag; the owner and due values stay in the file.
   const SETTINGS_SEL = 'script[type="application/json"][merge="blockeditor.settings"][clay~="live"]';
-  const SETTING_KEYS = ["assignees", "dates"];
+  const SETTING_ROWS = [["assignees", "Checklist assignees"], ["dates", "Checklist due dates"]];
+  const SETTING_KEYS = SETTING_ROWS.map(([key]) => key);
   let settingsOpening = null;
   let settingsValue = { assignees: true, dates: true };
 
@@ -834,8 +835,30 @@ export function createSteps(inst, options) {
     return settingsFrom(value);
   }
 
+  // The switches are rows in the page menu, beside the page's other settings. The menu can
+  // arrive after the editor, so the rows are drawn again when it does.
+  function drawSettings() {
+    const menu = window.clay?.menu;
+    if (typeof menu?.addItem !== "function" || !isCurrent(inst)) return;
+    for (const [key, label] of SETTING_ROWS) {
+      menu.addItem({ id: `blockeditor.${key}`, label, toggle: true, checked: settingsValue[key], run: () => flipSetting(key) });
+    }
+  }
+
+  // The row turns at once, and goes back with a toast when the store refuses the write.
+  function flipSetting(key) {
+    const before = settingsValue;
+    const on = !before[key];
+    applySettings({ ...before, [key]: on });
+    inst.settings.set(key, on).catch(() => {
+      applySettings(before);
+      toast("That setting could not be saved.", "error");
+    });
+  }
+
   function applySettings(next) {
     settingsValue = settingsFrom(next);
+    drawSettings();
     const dom = inst.view && !inst.view.isDestroyed ? inst.view.dom : null;
     if (!dom) return;
     for (const key of SETTING_KEYS) {
@@ -873,16 +896,18 @@ export function createSteps(inst, options) {
     return settingsOpening;
   };
 
-  // The gear panel's API: what the document shows now, and a switch that writes the
+  // The switches' API: what the document shows now, and a switch that writes the
   // document's store and takes effect here at once, without waiting for the change.
   inst.settings = {
     read: () => ({ ...settingsValue }),
-    set: async (key, on) => {
+    // A switch takes true or false.
+    set: async (key, value) => {
       if (!SETTING_KEYS.includes(key)) throw new TypeError(`clayjs: "${key}" is not a page setting`);
       const handle = await openSettings();
       if (!handle) throw new Error("clayjs: the page settings store could not be opened");
-      const next = { ...settingsFrom(handle.data), [key]: on !== false };
-      handle.set([key], next[key]);
+      const stored = value !== false;
+      const next = { ...settingsFrom(handle.data), [key]: stored };
+      handle.set([key], stored);
       applySettings(next);
     },
   };
@@ -1318,6 +1343,10 @@ function mountAndAttach(inst, source, loaded) {
         return null;
       });
     applySettings(readSettings());
+    listen(inst, "clay:menu-ready", drawSettings);
+    addDisposer(inst, () => {
+      for (const [key] of SETTING_ROWS) window.clay?.menu?.removeItem?.(`blockeditor.${key}`);
+    });
     // A document that states settings opens their store so a peer's change reaches this
     // tab; one that states none opens it when a switch is first written.
     if (document.querySelector(SETTINGS_SEL)) openSettings().catch(() => null);

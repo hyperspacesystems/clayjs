@@ -146,8 +146,8 @@ const TOOLS = [
 const PHONE_TOOLS = new Set(["strong", "em", "link"]);
 const MORE_ACTIONS = new Set(["up", "down", "indent", "outdent"]);
 const PHONE_BAR_WIDTH = 204, PHONE_BAR_HEIGHT = 52, PHONE_INSET = 8;
+const POP_GAP = 8;
 const LIST_KINDS = new Set(["bullet", "ordered", "check"]);
-const SETTING_ROWS = [["assignees", "Checklist assignees"], ["dates", "Checklist due dates"]];
 const LINE_TYPES = new Set(["paragraph", "heading", "list_item"]);
 
 // The top-level blocks a toolbar command acts on. A nonempty selection's end is
@@ -347,17 +347,11 @@ class Chrome {
     this.turn = el("button", "blockeditor-tool blockeditor-tool-turn blockeditor-tool-desk", { type: "button", "aria-haspopup": "menu" });
     this.more = el("button", "blockeditor-tool blockeditor-tool-primary blockeditor-tool-more", { type: "button", "aria-label": "More", title: "More", "aria-haspopup": "menu" });
     this.more.innerHTML = ICONS.more;
-    this.settingsBtn = el("button", "blockeditor-tool blockeditor-tool-desk blockeditor-tool-settings", { type: "button", "aria-label": "Document settings", title: "Document settings", "aria-haspopup": "dialog", "aria-expanded": "false" });
+    this.settingsBtn = el("button", "blockeditor-tool blockeditor-tool-desk blockeditor-tool-settings", { type: "button", "aria-label": "Document settings", title: "Document settings", hidden: "" });
     this.settingsBtn.innerHTML = ICONS.gear;
-    this.settingsEl = null;
-    this.settingsOpen = false;
-    this.settingsAnchor = null;
-    this.settingSwitches = {};
+    this.pageMenu = null;
     this.dock.append(this.turn, el("span", "blockeditor-tool-sep blockeditor-tool-desk"), ...TOOLS.map(([n, l]) => toolButton(n, l)), this.more);
-    // The loader publishes the page facade when its module arrives, which can be after
-    // this toolbar is built, so the gear asks for the settings each time it is drawn.
     this.dock.insertBefore(this.settingsBtn, this.more);
-    this.settingsBtn.hidden = !this.settingsAPI;
     this.plus = el("button", "blockeditor-plus", { type: "button", "aria-label": "Add a block", title: "Add a block" });
     this.plus.innerHTML = ICONS.plus;
     this.grip = el("button", "blockeditor-grip", { type: "button", "aria-label": "Block actions", title: "Drag to move, click for actions", "aria-haspopup": "menu" });
@@ -383,7 +377,6 @@ class Chrome {
     }
     this.turn.addEventListener("click", () => this.toggleMenu("turn", this.turn));
     this.more.addEventListener("click", () => this.toggleMenu("more", this.more));
-    this.settingsBtn.addEventListener("click", () => this.toggleSettings());
     this.bubbleTurn.addEventListener("click", () => this.toggleMenu("turn", this.bubbleTurn));
     this.bubbleMore.addEventListener("click", () => this.toggleMenu("more", this.bubbleMore));
     this.dock.addEventListener("keydown", (e) => this.dockKey(e));
@@ -420,21 +413,16 @@ class Chrome {
       this.setHover(null);
     };
     this.onLeave = () => { this.pendingHover = null; this.setHover(null); };
-    this.onResize = () => { this.scheduleLayout(); this.placeSettings(); };
+    this.onResize = () => this.scheduleLayout();
     this.onDocDown = (e) => {
-      if (this.settingsOpen && ![this.settingsEl, this.settingsAnchor].some((part) => part?.contains(e.target))) this.closeSettings();
       if (!this.menu) return;
       if ([this.menuEl, this.plus, this.grip, this.turn, this.bubbleTurn, this.bubbleMore].some((part) => part.contains(e.target))) return;
       this.closeMenu();
     };
-    this.onSettingsKey = (e) => {
-      if (e.key !== "Escape" || !this.settingsOpen) return;
-      e.preventDefault();
-      e.stopPropagation();
-      this.closeSettings(true);
-    };
+    this.onMenuReady = () => this.attachMenu();
     document.addEventListener("mousedown", this.onDocDown, true);
-    document.addEventListener("keydown", this.onSettingsKey, true);
+    document.addEventListener("clay:menu-ready", this.onMenuReady);
+    this.attachMenu();
     this.shell.addEventListener("mousemove", this.onMove);
     this.shell.addEventListener("mouseleave", this.onLeave);
     this.shell.addEventListener("keydown", this.onKey);
@@ -594,99 +582,15 @@ class Chrome {
     this.openMenu("insert", this.plus, null, null, this.view.state.doc.child(i).attrs.id);
   }
 
-  // The gear's panel: built once, filled from the document's own settings, and
-  // placed under the control that opened it.
-  buildSettings() {
-    if (this.settingsEl) return this.settingsEl;
-    const panel = el("div", "blockeditor-settings", { role: "dialog", "aria-label": "Document settings", hidden: "" });
-    const head = el("div", "blockeditor-settings-head");
-    const title = el("span", "blockeditor-settings-title");
-    title.textContent = "Document settings";
-    const close = el("button", "blockeditor-settings-close", { type: "button", "aria-label": "Close settings" });
-    close.innerHTML = ICONS.close;
-    close.addEventListener("click", () => this.closeSettings(true));
-    head.append(title, close);
-    const rows = SETTING_ROWS.map(([key, label]) => {
-      const row = el("div", "blockeditor-settings-row");
-      const name = el("span", "blockeditor-settings-name", { id: `${this.menuId}-set-${key}` });
-      name.textContent = label;
-      const sw = el("button", "blockeditor-settings-switch", { type: "button", role: "switch", "aria-checked": "true", "aria-labelledby": name.id, "data-setting": key });
-      sw.append(el("span", "blockeditor-settings-knob"));
-      sw.addEventListener("click", () => this.flipSetting(key));
-      this.settingSwitches[key] = sw;
-      row.append(name, sw);
-      return row;
-    });
-    const note = el("div", "blockeditor-settings-note");
-    note.textContent = "Hidden values stay saved and come back when turned on.";
-    panel.append(head, ...rows, note);
-    this.settingsEl = panel;
-    this.shell.append(panel);
-    return panel;
-  }
-
-  flipSetting(key) {
-    const sw = this.settingSwitches[key];
-    const on = sw.getAttribute("aria-checked") !== "true";
-    sw.setAttribute("aria-checked", String(on));
-    Promise.resolve().then(() => this.settingsAPI.set(key, on)).catch(() => {
-      sw.setAttribute("aria-checked", String(!on));
-      toast("That setting could not be saved.", "error");
-    });
-  }
-
-  openSettings(anchor = this.settingsBtn) {
-    if (!this.settingsAPI) return;
-    if (this.menu) this.closeMenu();
-    const panel = this.buildSettings();
-    const now = this.settingsAPI.read();
-    for (const [key, sw] of Object.entries(this.settingSwitches)) sw.setAttribute("aria-checked", String(now[key] !== false));
-    this.settingsOpen = true;
-    this.settingsAnchor = anchor;
-    anchor.setAttribute("aria-expanded", "true");
-    panel.hidden = false;
-    this.placeSettings();
-    panel.querySelector(".blockeditor-settings-close")?.focus({ preventScroll: true });
-  }
-
-  closeSettings(restoreFocus = false) {
-    if (!this.settingsOpen) return;
-    const anchor = this.settingsAnchor;
-    this.settingsOpen = false;
-    this.settingsAnchor = null;
-    if (this.settingsEl) this.settingsEl.hidden = true;
-    anchor?.setAttribute("aria-expanded", "false");
-    if (restoreFocus && anchor?.isConnected) anchor.focus({ preventScroll: true });
-  }
-
-  toggleSettings() {
-    if (this.settingsOpen) this.closeSettings(true);
-    else this.openSettings(this.settingsBtn);
-  }
-
-  // The panel's right edge sits on its control's right edge, under it, and it
-  // flips above the control when there is no room below.
-  placeSettings() {
-    const panel = this.settingsEl;
-    if (!panel || panel.hidden || !this.settingsAnchor) return;
-    const r = this.settingsAnchor.getBoundingClientRect();
-    const width = panel.offsetWidth || 264;
-    const height = panel.offsetHeight || 0;
-    if (this.isPhone()) {
-      const v = phoneViewport(this.win);
-      const x = Math.max(v.left + PHONE_INSET, Math.min(r.right - width, v.left + v.width - PHONE_INSET - width));
-      let y = r.top - 6 - height;
-      if (y < v.top + PHONE_INSET) y = Math.min(r.bottom + 6, v.top + v.height - PHONE_INSET - height);
-      panel.style.setProperty("--blockeditor-pop-x", `${x}px`);
-      panel.style.setProperty("--blockeditor-pop-y", `${Math.max(v.top + PHONE_INSET, y)}px`);
-      return;
-    }
-    const shellBox = this.shell.getBoundingClientRect();
-    const x = Math.max(8, Math.min(r.right - shellBox.left - width, Math.max(8, shellBox.width - width - 8)));
-    let y = r.bottom - shellBox.top + 6;
-    if (y + height > this.win.innerHeight - 8 && r.top - shellBox.top - 6 - height >= 8) y = r.top - shellBox.top - 6 - height;
-    panel.style.setProperty("--blockeditor-pop-x", `${x}px`);
-    panel.style.setProperty("--blockeditor-pop-y", `${y}px`);
+  // The page menu opens from the gear: the menu's own button stays out of sight and its
+  // list hangs 8px below this toolbar. The menu can arrive after the toolbar, so the gear
+  // waits for it, and shows only once there is a menu to open.
+  attachMenu() {
+    const menu = globalThis.clay?.menu;
+    if (this.destroyed || typeof menu?.attach !== "function") return;
+    menu.attach(this.settingsBtn, { below: this.dock });
+    this.pageMenu = menu;
+    this.settingsBtn.hidden = false;
   }
 
   toggleMenu(mode, anchor) {
@@ -702,7 +606,7 @@ class Chrome {
   }
 
   openMenu(mode, anchor, slashAt = null, ids = null, anchorId = null) {
-    this.closeSettings();
+    this.pageMenu?.close();
     this.menu = { mode, anchor, slashAt, anchorId, ids: ids ?? (mode === "insert" ? [] : this.selectionIds()), query: "", active: 0, items: [], persist: false };
     anchor.setAttribute("aria-expanded", "true");
     if (slashAt !== null) {
@@ -742,7 +646,8 @@ class Chrome {
       ...(phone ? [{ key: "turn", label: "Turn into", icon: "turn", run: (view, chrome) => chrome.openMenu("turn", chrome.more) }] : []),
       { key: "insert", label: "Insert", icon: "+", run: (view, chrome) => chrome.openMenu("insert", chrome.pickedFrom ?? chrome.more, null, null, view.state.doc.child(chrome.blockIndex()).attrs.id) },
       ...actions,
-      ...(phone && this.settingsAPI ? [{ key: "settings", label: "Document settings", icon: "gear", focus: false, run: (view, chrome) => chrome.openSettings(chrome.more) }] : []),
+      // The tap that picks this row would close a menu opened during it, so it opens after.
+      ...(phone && this.pageMenu ? [{ key: "settings", label: "Document settings", icon: "gear", focus: false, run: (view, chrome) => chrome.win.setTimeout(() => chrome.pageMenu?.open(), 0) }] : []),
       { key: "titleIcon", label: "Page icon", icon: "\u263A", run: (view) => runMenuCommand(view, "titleIcon") },
       ...(this.mediaNote ? [] : [{ key: "titleCover", label: "Add cover", icon: "\u25A4", run: (view) => runMenuCommand(view, "titleCover") }]),
       { key: "exportHtml", label: "Export reading copy", icon: "\u21E9", run: (view) => runMenuCommand(view, "exportHtml") },
@@ -965,8 +870,8 @@ class Chrome {
     if (applied) this.menuEl.style.setProperty("--blockeditor-pop-max", applied);
     const height = Math.min(natural, maxHeight);
     const left = Math.max(v.left + PHONE_INSET, Math.min(bar.left, v.left + v.width - PHONE_INSET - width));
-    let top = bar.top - 6 - height;
-    if (top < v.top + PHONE_INSET) top = Math.min(bar.top + bar.height + 6, v.top + v.height - PHONE_INSET - height);
+    let top = bar.top - POP_GAP - height;
+    if (top < v.top + PHONE_INSET) top = Math.min(bar.top + bar.height + POP_GAP, v.top + v.height - PHONE_INSET - height);
     return { left, top, width, maxHeight };
   }
 
@@ -1017,10 +922,13 @@ class Chrome {
         if (top + height > this.win.innerHeight - 8 && c.top - 6 - height >= 8) top = c.top - 6 - height;
       } else {
         const r = m.anchor === this.plus ? (dom?.getBoundingClientRect?.() ?? edBox) : m.anchor.getBoundingClientRect();
+        const toolbar = m.anchor === this.plus ? null : m.anchor.closest(".blockeditor-dock, .blockeditor-bubble");
+        const edge = toolbar ? toolbar.getBoundingClientRect() : r;
+        const gap = toolbar ? POP_GAP : 6;
         left = r.left;
-        top = r.bottom + 6;
+        top = edge.bottom + gap;
         const height = this.menuEl.offsetHeight;
-        if (top + height > this.win.innerHeight - 8 && r.top - 6 - height >= 8) top = r.top - 6 - height;
+        if (top + height > this.win.innerHeight - 8 && edge.top - gap - height >= 8) top = edge.top - gap - height;
       }
       out.menu = { x: Math.max(8, Math.min(left - shellBox.left, shellBox.width - 280)), y: top - shellBox.top };
     }
@@ -1059,13 +967,7 @@ class Chrome {
     }
   }
 
-  get settingsAPI() {
-    return globalThis.clay?.blockeditor?.settings ?? null;
-  }
-
   update(view, prev) {
-    const settingsHidden = !this.settingsAPI;
-    if (this.settingsBtn.hidden !== settingsHidden) this.settingsBtn.hidden = settingsHidden;
     this.view = view;
     if (this.menu && this.menu.slashAt === null && prev && prev.doc !== view.state.doc) {
       // A menu whose rows resolve their targets by id, from a control the page keeps,
@@ -1117,8 +1019,9 @@ class Chrome {
     this.win.visualViewport?.removeEventListener("resize", this.onResize);
     this.win.visualViewport?.removeEventListener("scroll", this.onResize);
     document.removeEventListener("mousedown", this.onDocDown, true);
-    document.removeEventListener("keydown", this.onSettingsKey, true);
-    for (const part of [this.dock, this.plus, this.grip, this.bubble, this.scrim, this.menuEl, this.settingsEl, this.probe]) part?.remove();
+    document.removeEventListener("clay:menu-ready", this.onMenuReady);
+    if (this.pageMenu && globalThis.clay?.menu === this.pageMenu) this.pageMenu.attach(null);
+    for (const part of [this.dock, this.plus, this.grip, this.bubble, this.scrim, this.menuEl, this.probe]) part?.remove();
   }
 }
 

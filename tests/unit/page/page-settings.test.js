@@ -93,6 +93,7 @@ afterEach(() => {
   current = null;
   document.head.innerHTML = "";
   document.body.innerHTML = "";
+  document.documentElement.removeAttribute("data-theme");
   delete globalThis.clay;
 });
 
@@ -153,8 +154,77 @@ test("a setting that is not one of the two switches is refused and writes nothin
   await page.ready;
 
   await expect(page.settings.set("other", false)).rejects.toThrow(TypeError);
+  await expect(page.settings.set("theme", "dark")).rejects.toThrow(TypeError);
   expect(opens).toHaveLength(0);
   expect(document.querySelector(SETTINGS_SEL)).toBeNull();
+});
+
+const pageMenu = () => {
+  const items = new Map();
+  return {
+    items,
+    addItem: jest.fn((item) => {
+      items.set(item.id, item);
+      return item.id;
+    }),
+    removeItem: jest.fn((id) => items.delete(id)),
+  };
+};
+const rowState = (menu) => [...menu.items.values()].map(({ id, label, toggle, checked }) => ({ id, label, toggle, checked }));
+const menuReady = (menu) => {
+  window.clay.menu = menu;
+  document.dispatchEvent(new CustomEvent("clay:menu-ready"));
+};
+
+test("the two switches are rows in the page menu, and turning one applies at once and writes the store", async () => {
+  const { page, peers } = await load();
+  await page.ready;
+  const menu = pageMenu();
+  menuReady(menu);
+  expect(rowState(menu)).toEqual([
+    { id: "blockeditor.assignees", label: "Checklist assignees", toggle: true, checked: true },
+    { id: "blockeditor.dates", label: "Checklist due dates", toggle: true, checked: true },
+  ]);
+
+  menu.items.get("blockeditor.dates").run();
+  expect(menu.items.get("blockeditor.dates").checked).toBe(false);
+  expect(page.view.dom.dataset.dates).toBe("false");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(peers[0].handle.data).toEqual({ dates: false });
+
+  peers[0].change({ dates: true });
+  expect(menu.items.get("blockeditor.dates").checked).toBe(true);
+  expect(page.view.dom.hasAttribute("data-dates")).toBe(false);
+});
+
+test("a switch whose store cannot open turns back", async () => {
+  const { page } = await load();
+  await page.ready;
+  const menu = pageMenu();
+  menuReady(menu);
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    window.clay.live = () => { throw new Error("offline"); };
+    menu.items.get("blockeditor.assignees").run();
+    expect(menu.items.get("blockeditor.assignees").checked).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(menu.items.get("blockeditor.assignees").checked).toBe(true);
+    expect(page.view.dom.hasAttribute("data-assignees")).toBe(false);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("the rows leave the page menu with the editor", async () => {
+  const { page } = await load();
+  await page.ready;
+  const menu = pageMenu();
+  menuReady(menu);
+  page.dispose();
+  current = null;
+  expect(menu.removeItem).toHaveBeenCalledWith("blockeditor.assignees");
+  expect(menu.removeItem).toHaveBeenCalledWith("blockeditor.dates");
+  expect(menu.items.size).toBe(0);
 });
 
 test("the editor's stylesheet hides the tags a document switched off", async () => {

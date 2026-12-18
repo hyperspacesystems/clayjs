@@ -515,23 +515,23 @@ describe("blockeditor-view, the reader half of page", () => {
 describe("a Document's plugin plan", () => {
   const everywhere = (plan) => [...plan.core, ...plan.plugins, ...plan.late];
 
-  test("plugins=blockeditor: no richclay anywhere, the wire, the composer and source in late", () => {
+  test("plugins=blockeditor: no richclay anywhere, the menu, the wire, the composer and source in late", () => {
     const plan = resolveModules(params({ plugins: "blockeditor" }), true);
     expect(everywhere(plan)).not.toContain("plugins/richclay.js");
     expect(plan.plugins).not.toContain("plugins/source.js");
-    expect(plan.late).toEqual(["plugins/wire.js", "plugins/ai-edit.js", "plugins/source.js"]);
+    expect(plan.late).toEqual(["plugins/menu.js", "plugins/wire.js", "plugins/ai-edit.js", "plugins/source.js"]);
   });
 
   test("plugins=blockeditor,richclay: asking for it by name defeats the displacement", () => {
     const plan = resolveModules(params({ plugins: "blockeditor,richclay" }), true);
     expect(plan.plugins).toContain("plugins/richclay.js");
-    expect(plan.late).toEqual(["plugins/wire.js", "plugins/ai-edit.js", "plugins/source.js"]);
+    expect(plan.late).toEqual(["plugins/menu.js", "plugins/wire.js", "plugins/ai-edit.js", "plugins/source.js"]);
   });
 
   test("plugins=blockeditor,source: source stays late even when named", () => {
     const plan = resolveModules(params({ plugins: "blockeditor,source" }), true);
     expect(plan.plugins).not.toContain("plugins/source.js");
-    expect(plan.late).toEqual(["plugins/wire.js", "plugins/ai-edit.js", "plugins/source.js"]);
+    expect(plan.late).toEqual(["plugins/menu.js", "plugins/wire.js", "plugins/ai-edit.js", "plugins/source.js"]);
   });
 
   test("view mode plugins=blockeditor: neither richclay nor source", () => {

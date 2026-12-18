@@ -1,3 +1,4 @@
+import { jest } from "@jest/globals";
 import { editor, key, posOf, select, shape, typeText } from "./view-helpers.js";
 
 afterEach(() => { document.body.innerHTML = ""; });
@@ -141,8 +142,9 @@ describe("Code toggles a code block back into text", () => {
   });
 });
 
-test("the document settings gear is the dock control immediately before More", () => {
-  window.clay = { blockeditor: { settings: { read: () => ({ assignees: true, dates: true }), set: () => Promise.resolve() } } };
+test("the document settings gear is the dock control immediately before More, and it opens the page menu", () => {
+  const menu = { attach: jest.fn(), open: jest.fn(), close: jest.fn() };
+  window.clay = { menu, blockeditor: { settings: { read: () => ({ assignees: true, dates: true }), set: () => Promise.resolve() } } };
   try {
     const view = editor(DOC);
     const toolbar = bar(view, ".blockeditor-dock");
@@ -150,7 +152,8 @@ test("the document settings gear is the dock control immediately before More", (
     const gear = toolbar.querySelector(".blockeditor-tool-settings");
     expect(buttons.indexOf(gear)).toBe(buttons.length - 2);
     expect(buttons[buttons.length - 1].classList.contains("blockeditor-tool-more")).toBe(true);
-    expect(gear.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(menu.attach).toHaveBeenCalledWith(gear, { below: toolbar });
+    expect(gear.hidden).toBe(false);
     expect(gear.getAttribute("aria-label")).toBe("Document settings");
   } finally {
     delete window.clay;

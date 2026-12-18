@@ -93,7 +93,7 @@ export const PAGE_EDITOR_CSS = `
 @media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"]) :is(article[data-blockeditor], .blockeditor-shell)) {${DARK} } }
 :where(:root[data-theme="dark"] :is(article[data-blockeditor], .blockeditor-shell)) {${DARK} }
 
-.blockeditor-shell { position: relative; background: var(--blockeditor-bg); color: var(--blockeditor-ink); font-family: var(--blockeditor-font); font-size: var(--blockeditor-font-size); line-height: var(--blockeditor-line-height); padding: 0 16px; }
+.blockeditor-shell { position: relative; display: flow-root; background: var(--blockeditor-bg); color: var(--blockeditor-ink); font-family: var(--blockeditor-font); font-size: var(--blockeditor-font-size); line-height: var(--blockeditor-line-height); padding: 0 16px; }
 .blockeditor-editor { max-width: var(--blockeditor-measure); margin: 0 auto; padding: var(--blockeditor-pad-top) 0 30vh; outline: none; white-space: pre-wrap; overflow-wrap: break-word; caret-color: var(--blockeditor-caret); }
 :where(article[data-blockeditor], .blockeditor-editor) ::selection { background: var(--blockeditor-selection); }
 :where(article[data-blockeditor], .blockeditor-editor) > * { margin: var(--blockeditor-block-gap) 0; margin-inline-start: calc(var(--blockeditor-depth, 0) * var(--blockeditor-indent)); }
@@ -136,6 +136,7 @@ ${INDENTS.map((n) => `:where(article[data-blockeditor], .blockeditor-editor) .bl
 /* One formatting bar at a time: the selection bar covers what the fixed bar offers. Hidden, not removed, so the page does not shift under the selection. */
 .blockeditor-shell:has(.blockeditor-bubble:not([hidden])) .blockeditor-dock { visibility: hidden; }
 .blockeditor-dock, .blockeditor-shell.is-moved .blockeditor-dock { background: var(--blockeditor-pop-bg); }
+.blockeditor-shell .blockeditor-dock:has([aria-expanded="true"]) { color: var(--blockeditor-chrome-ink-moved); border-color: var(--blockeditor-chrome-line-moved); box-shadow: var(--blockeditor-chrome-shadow-moved); }
 .blockeditor-dock + .blockeditor-editor { padding-top: max(16px, calc(var(--blockeditor-pad-top) - var(--blockeditor-dock-space, 48px))); }
 .blockeditor-tool { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 5px; background: none; color: inherit; font: 500 13px/1 var(--blockeditor-font); cursor: pointer; }
 .blockeditor-tool:hover, .blockeditor-tool[aria-pressed="true"] { background: var(--blockeditor-pop-hover); }
@@ -148,21 +149,9 @@ ${INDENTS.map((n) => `:where(article[data-blockeditor], .blockeditor-editor) .bl
 .blockeditor-plus[aria-expanded="true"] { color: var(--blockeditor-chrome-ink-moved); background: var(--blockeditor-chrome-bg-moved); }
 .blockeditor-grip { position: absolute; z-index: 2; top: calc(var(--blockeditor-plus-top, 0px) - var(--blockeditor-grip-size, var(--blockeditor-plus-size)) / 2); left: calc(var(--blockeditor-plus-left, 0px) - var(--blockeditor-plus-size) - 12px - var(--blockeditor-grip-size, var(--blockeditor-plus-size)) - 2px); width: var(--blockeditor-grip-size, var(--blockeditor-plus-size)); height: var(--blockeditor-grip-size, var(--blockeditor-plus-size)); display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--blockeditor-chrome-radius); background: none; color: var(--blockeditor-chrome-ink-moved); opacity: 0; cursor: grab; touch-action: none; transition: opacity var(--blockeditor-fade); }
 .blockeditor-shell.is-moved .blockeditor-grip, .blockeditor-grip.is-on, .blockeditor-grip:focus-visible, .blockeditor-grip[aria-expanded="true"] { opacity: 1; }
-.blockeditor-bubble, .blockeditor-menu { position: absolute; z-index: 4; background: var(--blockeditor-pop-bg); color: var(--blockeditor-pop-ink); border: 1px solid var(--blockeditor-pop-line); box-shadow: var(--blockeditor-pop-shadow); border-radius: var(--blockeditor-pop-radius); }
+.blockeditor-bubble, .blockeditor-menu { position: absolute; z-index: 4; background: var(--blockeditor-pop-bg); color: var(--blockeditor-pop-ink); border: 1px solid var(--blockeditor-chrome-line-moved); box-shadow: var(--blockeditor-pop-shadow); border-radius: var(--blockeditor-pop-radius); }
 .blockeditor-bubble { display: flex; gap: 1px; padding: 3px; left: var(--blockeditor-pop-x, 0px); top: var(--blockeditor-pop-y, 0px); transform: translate(-50%, calc(-100% - 8px)); }
 .blockeditor-menu { left: var(--blockeditor-pop-x, 0px); top: var(--blockeditor-pop-y, 0px); width: 260px; max-height: 340px; overflow-y: auto; padding: 6px; font-size: 14px; }
-.blockeditor-settings { position: absolute; z-index: 4; box-sizing: border-box; left: var(--blockeditor-pop-x, 0px); top: var(--blockeditor-pop-y, 0px); width: min(264px, calc(100vw - 28px)); padding: 9px 11px; background: var(--blockeditor-pop-bg); color: var(--blockeditor-pop-ink); border: 1px solid var(--blockeditor-pop-line); border-radius: var(--blockeditor-pop-radius); box-shadow: var(--blockeditor-pop-shadow); font-size: 13px; }
-.blockeditor-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 6px; margin-bottom: 2px; border-bottom: 1px solid var(--blockeditor-pop-line); }
-.blockeditor-settings-title { font-size: 12.5px; font-weight: 600; color: var(--blockeditor-pop-ink); }
-.blockeditor-settings-close { display: inline-grid; place-content: center; width: 20px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--blockeditor-pop-muted); cursor: pointer; }
-.blockeditor-settings-close:hover { background: var(--blockeditor-pop-hover); color: var(--blockeditor-pop-ink); }
-.blockeditor-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
-.blockeditor-settings-name { min-width: 0; font-weight: 500; line-height: 1.3; }
-.blockeditor-settings-switch { position: relative; flex: 0 0 30px; box-sizing: border-box; width: 30px; height: 18px; padding: 0; border: 0; border-radius: 9px; background: var(--blockeditor-chrome-line-moved); cursor: pointer; transition: background-color var(--blockeditor-fade); }
-.blockeditor-settings-switch[aria-checked="true"] { background: var(--blockeditor-accent); }
-.blockeditor-settings-knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--blockeditor-pop-bg); transition: transform var(--blockeditor-fade); }
-.blockeditor-settings-switch[aria-checked="true"] .blockeditor-settings-knob { transform: translateX(12px); }
-.blockeditor-settings-note { margin: 4px 0 2px; color: var(--blockeditor-pop-muted); font-size: 11px; line-height: 1.4; }
 .blockeditor-menu-title { padding: 4px 10px 6px; color: var(--blockeditor-pop-muted); font-size: 12px; }
 .blockeditor-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 4px 10px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .blockeditor-menu-item[aria-selected="true"], .blockeditor-menu-item.is-active, .blockeditor-menu-item:hover { background: var(--blockeditor-pop-hover); }
@@ -323,7 +312,6 @@ ${INDENTS.map((n) => `:where(article[data-blockeditor], .blockeditor-editor) .bl
   .blockeditor-bubble { display: none; }
   .blockeditor-scrim { display: block; position: fixed; inset: 0; z-index: 4; background: var(--blockeditor-scrim); }
   .blockeditor-menu { position: fixed; left: 0; top: 0; width: var(--blockeditor-pop-width, min(280px, calc(100vw - 16px))); max-height: min(70vh, var(--blockeditor-pop-max, 70vh)); overflow-y: auto; transform: translate(var(--blockeditor-pop-x, 0px), var(--blockeditor-pop-y, 0px)); z-index: 5; }
-  .blockeditor-settings { position: fixed; left: 0; top: 0; transform: translate(var(--blockeditor-pop-x, 0px), var(--blockeditor-pop-y, 0px)); z-index: 5; }
   .blockeditor-menu-item { min-height: 48px; font-size: 16px; }
   .blockeditor-link { position: fixed; left: 0; right: 0; top: auto; bottom: 0; max-width: none; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); border-radius: 0; border-width: 1px 0 0; }
   .blockeditor-link-input { min-width: 0; height: 44px; font-size: 16px; }
