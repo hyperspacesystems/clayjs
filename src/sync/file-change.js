@@ -77,15 +77,17 @@ function apply({ path, stamp }) {
     return;
   }
   if (!isCode(path)) return;
+  const app = (el) => el.getAttribute("type") !== "module" && ownsAdoptedScript(el);
+  // ClayJS's own code: lib/runtime-swap.js compares it with what this tab booted.
+  if (isRuntimeFile(path) && !matched.some(app)) return void import("../lib/runtime-swap.js").then((m) => m.noticed(path, emit), () => emit({ path, kind: "stale" }));
   if (!matched.length) {
-    // A module may import it, and the browser keeps imported modules by URL: the page's
-    // own module code, or ClayJS's, whose loader imports the files under its folder.
+    // A module may import it, and the browser keeps imported modules by URL.
     const modules = [...document.querySelectorAll('script[type="module"]')].some((s) => !s.src || sameOrigin(s));
-    if (modules || isRuntimeFile(path)) emit({ path, kind: "stale" });
+    if (modules) emit({ path, kind: "stale" });
     return;
   }
   for (const el of matched) {
-    if (el.getAttribute("type") !== "module" && ownsAdoptedScript(el)) reloadScript(el, path, stamp);
+    if (app(el)) reloadScript(el, path, stamp);
     else emit({ path, kind: "stale" });
   }
 }

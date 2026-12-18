@@ -8,6 +8,7 @@
 - The menu's **Theme** row (`clay.look`) shows a choice track when a page has 2 to 4 looks, and keeps the **Theme:** stepper for 5 or more.
 - **Appearance**, **Theme** and a Block editor's checklist switches sit together in one menu section below **Download a copy** and **Version history…** (and below **Make your own copy** in `visitor-menu`).
 - A server checkpoint now renders a page whose only live stores are plain `clay="live"` stores (no block editor), without a DOM, so hosts that call `renderCheckpoint` for every dirty room start saving those pages too.
+- Live sync compares a changed ClayJS file with the build an open tab booted: a change to code the page never loads shows nothing, and a change to code it runs still shows the reload notice.
 
 ### Added
 - A shared sheet's save chip says "Cannot save, site storage full" or "Cannot save, file too large" when the host sends the room an `unsaved` notice (`{ to: '*', k: 'unsaved', code: 'quota' | 'too-large' }`), until the next save lands. `room.status.refused` holds the code.
@@ -19,6 +20,7 @@
 - A page whose `<head>` carries `<meta name="color-scheme" content="light dark">` follows the computer and gets an **Appearance** choice row (**Light**, **Dark** or **System**) in the page menu (`menu` and `visitor-menu`), saved as `data-theme` on `<html>`. Every colour in the Block editor's `light-1` theme is a `light-dark()` pair; pages without the tag show no **Appearance** row.
 - A page's own button can open the ClayJS menu (`menu` or `visitor-menu`) with `clay.menu.attach(button, { below })`.
 - Menu items can draw a track of radio options that keeps the menu open on pick, with `choice: { value, options, choose }` in `clay.menu.addItem`.
+- `npm run watch -- --outdir <folder>` rebuilds ClayJS into a folder on every change under `src/` and keeps the earlier files, so an open page keeps loading the files it booted with. Each file's record in `m/manifest.json` carries `code` (a hash of its code) and, for the Block editor's own chunks, `own`.
 
 ### Fixed
 - Block editor: work from an earlier session that the page already holds, or that holds no text, no longer opens the Recover work panel, and review rows can be dismissed.

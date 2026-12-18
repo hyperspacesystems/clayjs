@@ -83,6 +83,7 @@
     "prepublishOnly": "testbox run",
     "dev": "node tests/stub-server.mjs",
     "build": "npm run build:bevel && npm run build:skins && npm run build:share-image && node build.js",
+    "watch": "node scripts/watch.mjs",
     "propagate:foundation": "node scripts/propagate-foundation.mjs",
     "check:foundation": "node scripts/propagate-foundation.mjs --check",
     "deploy": "node scripts/check-copy-markers.mjs && node build.js && wrangler deploy && git rev-parse HEAD > .deploy",

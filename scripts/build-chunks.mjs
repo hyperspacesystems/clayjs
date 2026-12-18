@@ -5,10 +5,11 @@
 // static imports, so a bootstrap and the loader can preload a closure in one round trip.
 import * as esbuild from "esbuild";
 import { createHash } from "node:crypto";
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { BOOT_IMPORTS, EDIT_BOOT_IMPORTS, EDITOR_BOOT_IMPORTS } from "../src/lib/boot-imports.js";
+import { ownedModules, SWAPS } from "./ownership.mjs";
 
 export const BOOT_PREFIX = ["core/draft-mode.js", "core/is-edit-mode.js", "lib/region-policy.js"];
 // Chunks an edit boot fetches through a dynamic import, which no static closure sees:
@@ -20,6 +21,10 @@ export const EDIT_DYNAMIC_IMPORTS = ["sync/live-sync-edit.js", "sync/conflicts-e
 // The one build entry that carries the always-wave core (src/reader-core.js).
 const READER_CORE = "reader-core.js";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+// A file's code without the names of the chunks it imports: a file renamed only because a
+// chunk it names got a new hash keeps the same `code` (src/lib/runtime-swap.js).
+const CHUNK_NAME = /(["'])(?:\.\.?\/)+[\w./-]*?-[A-Z0-9]{8}\.js\1/g;
+const codeOf = (text) => sha256(text.replace(CHUNK_NAME, '"#"')).slice(0, 16);
 
 export async function satelliteTargets(root) {
   const out = {};
@@ -32,8 +37,10 @@ export async function satelliteTargets(root) {
   return out;
 }
 
-export async function emitChunks({ root, outdir, plugins = [] }) {
-  const { MODULES, CORE_WAVES, PLUGIN_PATHS } = await import(pathToFileURL(path.join(root, "src/loader-logic.js")).href);
+// What one build of the runtime entries needs: the loader's tables, the package, and the
+// logical paths esbuild builds.
+async function chunkPlan(root) {
+  const { MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF } = await import(pathToFileURL(path.join(root, "src/loader-logic.js")).href);
   const { version, name: pkgName } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   const satellites = await satelliteTargets(root);
   const bootImports = Object.values(BOOT_IMPORTS).flat();
@@ -50,8 +57,11 @@ export async function emitChunks({ root, outdir, plugins = [] }) {
     ...EDIT_BOOT_IMPORTS,
     ...EDITOR_BOOT_IMPORTS,
   ])];
-  await rm(outdir, { recursive: true, force: true });
-  const result = await esbuild.build({
+  return { MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, version, pkgName, satellites, coreExports, logical };
+}
+
+function chunkOptions({ coreExports, logical }, { root, outdir, plugins }) {
+  return {
     absWorkingDir: root,
     entryPoints: logical.map((p) => `src/${p}`),
     outbase: "src",
@@ -68,7 +78,49 @@ export async function emitChunks({ root, outdir, plugins = [] }) {
     logLevel: "warning",
     logOverride: { "commonjs-variable-in-esm": "silent" },
     plugins: [readerCorePlugin(coreExports), recoveryControlsPlugin(), ...plugins],
-  });
+  };
+}
+
+export async function emitChunks({ root, outdir, plugins = [], keep = false }) {
+  const plan = await chunkPlan(root);
+  // A watch build keeps the files it wrote before: a tab running an earlier build still
+  // lazy imports them, and the manifest keeps their records.
+  const kept = keep ? await keptFiles(outdir) : {};
+  if (!keep) await rm(outdir, { recursive: true, force: true });
+  const result = await esbuild.build(chunkOptions(plan, { root, outdir, plugins }));
+  return finishChunks(plan, result, { root, outdir, kept });
+}
+
+// The watch build's esbuild context (scripts/watch.mjs): the same build, rebuilt on demand,
+// keeping earlier files.
+export async function chunkContext({ root, outdir, plugins = [] }) {
+  const plan = await chunkPlan(root);
+  const context = await esbuild.context(chunkOptions(plan, { root, outdir, plugins }));
+  return {
+    async rebuild() {
+      const kept = await keptFiles(outdir);
+      return finishChunks(plan, await context.rebuild(), { root, outdir, kept });
+    },
+    dispose: () => context.dispose(),
+  };
+}
+
+// The records of an earlier build's files still on disk, from the manifest it wrote.
+async function keptFiles(outdir) {
+  let old;
+  try {
+    old = JSON.parse(await readFile(path.join(outdir, "manifest.json"), "utf8"));
+  } catch {
+    return {};
+  }
+  const kept = {};
+  for (const [file, record] of Object.entries(old.files ?? {})) {
+    if (await access(path.join(outdir, file)).then(() => true, () => false)) kept[file] = record;
+  }
+  return kept;
+}
+
+async function finishChunks({ MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, version, pkgName, satellites, coreExports }, result, { root, outdir, kept }) {
   const rel = (p) => path.relative(outdir, path.resolve(root, p)).split(path.sep).join("/");
   const entries = {};
   const files = {};
@@ -77,12 +129,42 @@ export async function emitChunks({ root, outdir, plugins = [] }) {
     const bytes = await readFile(path.resolve(root, out));
     files[file] = {
       sha256: sha256(bytes),
+      ...(file.endsWith(".js") ? { code: codeOf(bytes.toString("utf8")) } : {}),
       bytes: bytes.length,
       contentType: file.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/plain; charset=utf-8",
       imports: (meta.imports ?? []).filter((i) => i.kind === "import-statement" && !i.external).map((i) => rel(i.path)),
       dynamicImports: (meta.imports ?? []).filter((i) => i.kind === "dynamic-import" && !i.external).map((i) => rel(i.path)),
     };
     if (meta.entryPoint) entries[meta.entryPoint.replace(/^src\//, "")] = file;
+  }
+  // The modules each swappable plugin alone reaches (scripts/ownership.mjs): a chunk made
+  // only of them is that plugin's (`own`), and an open tab may run a new copy of it.
+  const roots = ["loader.js", READER_CORE, ...Object.keys(MODULES), ...Object.values(satellites)].map((p) => `src/${p}`);
+  const owners = Object.entries(SWAPS).map(([name, paths]) => [name, ownedModules(result.metafile.inputs, roots, paths.map((p) => `src/${p}`))]);
+  const glue = [];
+  for (const [out, meta] of Object.entries(result.metafile.outputs)) {
+    const file = rel(out);
+    const inputs = Object.keys(meta.inputs);
+    if (!inputs.length) {
+      glue.push(file);
+      continue;
+    }
+    const owner = owners.find(([, owned]) => inputs.every((m) => owned.has(m)));
+    if (owner) files[file].own = owner[0];
+  }
+  // A chunk with no modules of its own (esbuild's re-export glue) holds no state: it is a
+  // plugin's when every file that imports it is that plugin's.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const file of glue) {
+      if (files[file].own) continue;
+      const by = Object.values(files).filter((f) => f.imports.includes(file) || f.dynamicImports.includes(file));
+      const own = by[0]?.own;
+      if (own && by.every((f) => f.own === own)) {
+        files[file].own = own;
+        changed = true;
+      }
+    }
   }
   // Every always-wave logical path names the aggregate's one file, so the loader, the
   // bootstraps and the meter treat five entries as one request.
@@ -132,11 +214,20 @@ export async function emitChunks({ root, outdir, plugins = [] }) {
   const editRuntime = `manifest-edit-${sha256(editCode).slice(0, 8).toUpperCase()}.js`;
   for (const [name, body] of [[runtime, code], [editRuntime, editCode]]) {
     await writeFile(path.join(outdir, name), body);
-    files[name] = { sha256: sha256(body), bytes: Buffer.byteLength(body), contentType: "text/javascript; charset=utf-8", imports: [], dynamicImports: [] };
+    files[name] = { sha256: sha256(body), code: codeOf(body), bytes: Buffer.byteLength(body), contentType: "text/javascript; charset=utf-8", imports: [], dynamicImports: [] };
   }
   const build = sha256(Object.keys(files).sort().map((f) => `${f} ${files[f].sha256}`).join("\n"));
-  const manifest = { schema: 1, package: pkgName, version, build, runtime, edit: editRuntime, entries, files };
-  await writeFile(path.join(outdir, "manifest.json"), `${JSON.stringify(manifest, null, 1)}\n`);
+  // A watch build's earlier files stay listed while they stay on disk.
+  for (const [file, record] of Object.entries(kept)) files[file] ??= record;
+  // What a tab needs to find the paths it runs or can switch to from clay.plugins
+  // (src/lib/runtime-swap.js): each plugin's paths, with its reader half's.
+  const pathsOf = (spec) => [spec?.path, spec?.ownerPath].filter(Boolean);
+  const plugins = Object.fromEntries(Object.entries(PLUGIN_PATHS).map(([name, spec]) => [name, [...pathsOf(spec), ...pathsOf(PLUGIN_PATHS[READER_HALF[name]])]]));
+  const manifest = { schema: 1, package: pkgName, version, build, runtime, edit: editRuntime, entries, files, satellites, swap: SWAPS, plugins, core: [...CORE_WAVES.always, ...CORE_WAVES.editOnly] };
+  // Written whole or not at all: an open tab may read it the moment a watch build ends.
+  const target = path.join(outdir, "manifest.json");
+  await writeFile(`${target}.tmp`, `${JSON.stringify(manifest, null, 1)}\n`);
+  await rename(`${target}.tmp`, target);
   return { manifest, metafile: result.metafile, satellites };
 }
 

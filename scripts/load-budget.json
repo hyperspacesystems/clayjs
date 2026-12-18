@@ -74,8 +74,8 @@
     },
     "kanban-local.html": {
       "view": { "requests": 48, "depth": 3, "brotli": 123904, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } },
-      "edit": { "requests": 88, "depth": 3, "brotli": 257024, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } },
-      "draft": { "requests": 77, "depth": 3, "brotli": 240640, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } }
+      "edit": { "requests": 88, "depth": 3, "brotli": 258048, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } },
+      "draft": { "requests": 77, "depth": 3, "brotli": 241664, "css": { "requests": 1, "depth": 1 }, "fonts": { "requests": 0, "depth": 0 } }
     },
     "sheet.html": {
       "view": { "requests": 34, "depth": 3, "brotli": 188416, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },

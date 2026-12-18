@@ -9,6 +9,16 @@ import { onFileChanged } from "../../src/sync/file-change.js";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const DEBOUNCED = 350;
+const realFetch = globalThis.fetch;
+
+// Polls until a condition holds, for effects that land after an async step.
+async function waitFor(condition, ms = 2000) {
+  const end = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > end) throw new Error("waitFor: timed out");
+    await wait(10);
+  }
+}
 let changes, apps, listening;
 
 const app = (label, log) => (a) => {
@@ -32,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete globalThis[Symbol.for("clay.runtimeBase")];
+  globalThis.fetch = realFetch;
   listening.abort();
   jest.restoreAllMocks();
 });
@@ -153,6 +164,87 @@ test("a changed ClayJS file the loader imported is reported stale, since no tag 
   globalThis[Symbol.for("clay.runtimeBase")] = `${location.origin}/vendor/clayjs`;
   onFileChanged({ kind: "file-changed", path: "/vendor/clayjs/src/page/editor.js", change: "change", stamp: "1" });
   onFileChanged({ kind: "file-changed", path: "/vendor/clayjs-copy/src/page/editor.js", change: "change", stamp: "1" });
+  await waitFor(() => changes.length);
   await wait(DEBOUNCED);
   expect(changes).toEqual(["stale /vendor/clayjs/src/page/editor.js"]);
+});
+
+test("an app script still reloads in place when ClayJS sits at the site root", async () => {
+  globalThis[Symbol.for("clay.runtimeBase")] = location.origin;
+  await running([]);
+  onFileChanged({ kind: "file-changed", path: "/app.js", change: "change", stamp: "9" });
+  await wait(DEBOUNCED);
+  expect(copyOf("/app.js")).not.toBeNull();
+  expect(changes).toEqual(["swapping /app.js"]);
+});
+
+test("a burst of ClayJS file notices makes one check and one notice", async () => {
+  globalThis[Symbol.for("clay.runtimeBase")] = `${location.origin}/vendor/clayjs`;
+  for (const file of ["m/c-AAAA2222.js", "m/page/editor-BBBB3333.js", "clay.js"]) {
+    onFileChanged({ kind: "file-changed", path: `/vendor/clayjs/${file}`, change: "add", stamp: "1" });
+  }
+  await waitFor(() => changes.length);
+  await wait(DEBOUNCED);
+  expect(changes).toEqual(["stale /vendor/clayjs/clay.js"]);
+});
+
+// A built ClayJS folder as a watch build leaves it: the tab booted the A files, and the
+// manifest on disk names the B ones and keeps the A records.
+function builtRuntime({ liveCode = "V", plugins = ["live"] } = {}) {
+  globalThis[Symbol.for("clay.runtimeBase")] = `${location.origin}/vendor/clayjs`;
+  window.clay.plugins = plugins;
+  window.clay.editPlugins = plugins;
+  window.clay.__runtime = Promise.resolve({
+    chunks: true,
+    dir: `${location.origin}/vendor/clayjs/m/`,
+    manifest: { entries: { "loader.js": "loader-A.js", "plugins/live.js": "plugins/live-A.js", "plugins/page.js": "plugins/page-A.js", "sheet/sheet.js": "sheet/sheet-A.js" } },
+    edit: null,
+    loadEditHints: null,
+  });
+  const record = (code, more = {}) => ({ code, imports: [], dynamicImports: [], ...more });
+  const next = {
+    swap: { "clay:blockeditor": ["plugins/page.js"] },
+    plugins: { live: ["plugins/live.js"], blockeditor: ["plugins/page.js"], sheet: ["sheet/sheet.js"] },
+    core: [],
+    entries: { "loader.js": "loader-B.js", "plugins/live.js": "plugins/live-B.js", "plugins/page.js": "plugins/page-B.js", "sheet/sheet.js": "sheet/sheet-B.js" },
+    files: {
+      "loader-A.js": record("L", { dynamicImports: ["plugins/live-A.js", "plugins/page-A.js", "sheet/sheet-A.js"] }),
+      "loader-B.js": record("L", { dynamicImports: ["plugins/live-B.js", "plugins/page-B.js", "sheet/sheet-B.js"] }),
+      "plugins/live-A.js": record("V"),
+      "plugins/live-B.js": record(liveCode),
+      "plugins/page-A.js": record("P1", { own: "clay:blockeditor" }),
+      "plugins/page-B.js": record("P2", { own: "clay:blockeditor" }),
+      "sheet/sheet-A.js": record("S1"),
+      "sheet/sheet-B.js": record("S2"),
+    },
+  };
+  const calls = [];
+  globalThis.fetch = jest.fn(async (url, init) => {
+    calls.push([String(url), init?.cache]);
+    return { ok: true, json: async () => next };
+  });
+  return calls;
+}
+
+test("a built ClayJS change to code this page does not run shows nothing", async () => {
+  const calls = builtRuntime();
+  onFileChanged({ kind: "file-changed", path: "/vendor/clayjs/clay.js", change: "change", stamp: "1" });
+  await waitFor(() => calls.length);
+  await wait(20);
+  expect(calls).toEqual([[`${location.origin}/vendor/clayjs/m/manifest.json`, "no-store"]]);
+  expect(changes).toEqual([]);
+});
+
+test("a built ClayJS change to shared code this page runs asks for a reload", async () => {
+  builtRuntime({ liveCode: "V2" });
+  onFileChanged({ kind: "file-changed", path: "/vendor/clayjs/clay.js", change: "change", stamp: "1" });
+  await waitFor(() => changes.length);
+  expect(changes).toEqual(["stale /vendor/clayjs/clay.js"]);
+});
+
+test("a built Block editor change asks a page running the Block editor to reload until the swap lands", async () => {
+  builtRuntime({ plugins: ["live", "blockeditor"] });
+  onFileChanged({ kind: "file-changed", path: "/vendor/clayjs/clay.js", change: "change", stamp: "1" });
+  await waitFor(() => changes.length);
+  expect(changes).toEqual(["stale /vendor/clayjs/clay.js"]);
 });

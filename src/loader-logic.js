@@ -235,7 +235,7 @@ const DISPLACES = { blockeditor: ["richclay"] };
 
 // An editor whose readers need a half of their own: a page in view mode that asks for
 // the editor loads the reader half instead (the editor is edit only).
-const READER_HALF = { blockeditor: "blockeditor-view", sheet: "sheet-view" };
+export const READER_HALF = { blockeditor: "blockeditor-view", sheet: "sheet-view" };
 
 // No first paint or keystroke waits for these. source keeps the file's bytes outside
 // the edited parts stable; a save before it installs is the ordinary full serialization.
