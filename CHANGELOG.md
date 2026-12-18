@@ -4,11 +4,25 @@
 
 ### Changed
 - The analytics regional exclusion no longer covers Great Britain time zones, so UK visits are counted.
+- The Block editor's toolbar gear opens the page menu, and the Block editor's menus sit 8 px below the toolbar with the toolbar's border.
+- The menu's **Theme** row (`clay.look`) shows a choice track when a page has 2 to 4 looks, and keeps the **Theme:** stepper for 5 or more.
+- **Appearance**, **Theme** and a Block editor's checklist switches sit together in one menu section below **Download a copy** and **Version history…** (and below **Make your own copy** in `visitor-menu`).
+- A server checkpoint now renders a page whose only live stores are plain `clay="live"` stores (no block editor), without a DOM, so hosts that call `renderCheckpoint` for every dirty room start saving those pages too.
 
 ### Added
+- A shared sheet's save chip says "Cannot save, site storage full" or "Cannot save, file too large" when the host sends the room an `unsaved` notice (`{ to: '*', k: 'unsaved', code: 'quota' | 'too-large' }`), until the next save lands. `room.status.refused` holds the code.
+- Server rooms take `createRooms({ newGeneration })` to name each block editor page generation, `renderCheckpoint` and `readBack` take a `balanceFragment` parser, and `@panphora/clayjs/server/rooms` exports `buildCandidate`.
+- `writeYValue(value, { expectedRevision, blocks })` writes a whole Block editor page as an ordered list of blocks: a listed id keeps its block, a block with no id is new, and a block left out is removed. Typing in blocks the write leaves alone merges in; typing in a block it moves at the same moment is kept as a recoverable change.
 - `ephemeral:children` keeps an element's child nodes in this tab: the element saves, syncs and moves with its record, and the file always holds it empty. Drawing inside it is never saved, synced, undone or counted as a change.
 - A page opened straight from disk (`file://`) can be edited: edit mode, the demo and derive plugins work there, and the no-host notice explains how to keep changes.
 - Bundles sapjs with saving at rest: `effect=` runs on the saved copy with rest values, every clock saves as null, and `now('day')`, `me()` and `people()` are new sources.
+- A page whose `<head>` carries `<meta name="color-scheme" content="light dark">` follows the computer and gets an **Appearance** choice row (**Light**, **Dark** or **System**) in the page menu (`menu` and `visitor-menu`), saved as `data-theme` on `<html>`. Every colour in the Block editor's `light-1` theme is a `light-dark()` pair; pages without the tag show no **Appearance** row.
+- A page's own button can open the ClayJS menu (`menu` or `visitor-menu`) with `clay.menu.attach(button, { below })`.
+- Menu items can draw a track of radio options that keeps the menu open on pick, with `choice: { value, options, choose }` in `clay.menu.addItem`.
+
+### Fixed
+- Block editor: work from an earlier session that the page already holds, or that holds no text, no longer opens the Recover work panel, and review rows can be dismissed.
+- Highlight, code and warning colours in the Block editor's `light-1` theme no longer turn dark on a light page when the computer is in dark mode.
 
 ## [1.33.0] - 2026-12-11
 
