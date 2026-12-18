@@ -37,8 +37,8 @@
   },
   "sheet.html": {
     "view": { "requests": 47, "depth": 22, "brotli": 256000, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
-    "edit": { "requests": 130, "depth": 48, "brotli": 614400, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
-    "draft": { "requests": 108, "depth": 42, "brotli": 542720, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } }
+    "edit": { "requests": 130, "depth": 48, "brotli": 615424, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
+    "draft": { "requests": 108, "depth": 42, "brotli": 543744, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } }
   },
   "built": {
     "document.html": {

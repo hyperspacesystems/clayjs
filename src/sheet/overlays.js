@@ -17,6 +17,11 @@ const REF_COLORS = [
   { border: "light-dark(#9A4E1C, #D8844F)", fill: "light-dark(#F6E6DA, #2E1F16)" },
 ];
 
+// The letters, the row numbers and the corner are pinned by the browser (position: sticky),
+// as the frozen rows are, so a fast scroll never carries them away before the next draw.
+// The layer spans the table, which is as far as they can travel; each strip starts where
+// the table puts it and sticks at the scroll area's edge. Frozen columns' letters and frozen
+// rows' numbers sit in a strip inside, pinned where the frozen cells are.
 const OVERLAY_CSS = `
 .sheet-overlays {
   position: absolute;
@@ -24,6 +29,9 @@ const OVERLAY_CSS = `
   left: 0;
   width: 0;
   height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  pointer-events: none;
   overflow: visible;
   z-index: 8;
   font-family: ${FONT_MONO};
@@ -42,6 +50,46 @@ const OVERLAY_CSS = `
 .sheet-overlays, .sheet-overlays * {
   box-sizing: border-box;
 }
+.sheet-overlays > * {
+  grid-area: 1 / 1;
+}
+.sheet-cols-band, .sheet-rows-band, .sheet-frozen-band {
+  position: relative;
+  pointer-events: none;
+}
+.sheet-overlays[data-pin] :is(.sheet-cols-band, .sheet-rows-band, .sheet-frozen-band, .sheet-corner) {
+  position: sticky;
+}
+.sheet-cols-band {
+  top: 0;
+  align-self: start;
+  height: ${HEADER_H}px;
+  z-index: 6;
+}
+.sheet-rows-band {
+  left: 0;
+  justify-self: start;
+  width: ${GUTTER_W}px;
+  z-index: 6;
+}
+.sheet-frozen-band {
+  z-index: 7;
+}
+.sheet-frozen-band[hidden] {
+  display: none;
+}
+.sheet-cols-band > .sheet-frozen-band {
+  height: ${HEADER_H}px;
+}
+.sheet-rows-band > .sheet-frozen-band {
+  width: ${GUTTER_W}px;
+}
+.sheet-overlays[data-pin] .sheet-cols-band > .sheet-frozen-band {
+  left: ${GUTTER_W}px;
+}
+.sheet-overlays[data-pin] .sheet-rows-band > .sheet-frozen-band {
+  top: ${HEADER_H}px;
+}
 .sheet-corner, .sheet-col-hdr, .sheet-row-hdr {
   position: absolute;
   display: flex;
@@ -55,11 +103,19 @@ const OVERLAY_CSS = `
   line-height: 1;
   user-select: none;
   cursor: pointer;
+  pointer-events: auto;
   border-right: 1px solid var(--sheet-line-2);
   border-bottom: 1px solid var(--sheet-line-2);
   z-index: 6;
 }
 .sheet-corner {
+  position: relative;
+  top: 0;
+  left: 0;
+  align-self: start;
+  justify-self: start;
+  width: ${GUTTER_W}px;
+  height: ${HEADER_H}px;
   z-index: 7;
 }
 .sheet-corner[hidden], .sheet-col-hdr[hidden], .sheet-row-hdr[hidden] {
@@ -437,6 +493,11 @@ export function createOverlays(
   }
 
   const colsLayer = doc.createElement("div");
+  colsLayer.className = "sheet-cols-band";
+  const frozenCols = doc.createElement("div");
+  frozenCols.className = "sheet-frozen-band";
+  colsLayer.append(frozenCols);
+  const colHdrs = [];
   colsLayer.addEventListener("mousedown", (e) => {
     if (e.button !== undefined && e.button !== 0) return;
     const gripCol = gripOf(e, "data-col-resize", "data-col", true);
@@ -470,6 +531,11 @@ export function createOverlays(
   });
 
   const rowsLayer = doc.createElement("div");
+  rowsLayer.className = "sheet-rows-band";
+  const frozenRows = doc.createElement("div");
+  frozenRows.className = "sheet-frozen-band";
+  rowsLayer.append(frozenRows);
+  const rowHdrs = [];
   rowsLayer.addEventListener("mousedown", (e) => {
     if (e.button !== undefined && e.button !== 0) return;
     const gripRow = gripOf(e, "data-row-resize", "data-row", false);
@@ -518,14 +584,14 @@ export function createOverlays(
   winObj.addEventListener("mousemove", onWinMouseMove);
   winObj.addEventListener("mouseup", onWinMouseUp);
 
-  const unhideLayer = doc.createElement("div");
-  unhideLayer.className = "sheet-unhide-layer";
-  unhideLayer.addEventListener("mousedown", (e) => {
+  // Unhide arrows sit in the strips beside the letters and numbers they belong to.
+  const unhideBtns = [];
+  root.addEventListener("mousedown", (e) => {
     if (!e.target?.closest?.("[data-unhide]")) return;
     e.preventDefault();
     e.stopPropagation();
   });
-  unhideLayer.addEventListener("click", (e) => {
+  root.addEventListener("click", (e) => {
     const btn = e.target?.closest?.("[data-unhide]");
     if (!btn) return;
     e.preventDefault();
@@ -631,7 +697,7 @@ export function createOverlays(
   live.setAttribute("aria-live", "polite");
   live.setAttribute("aria-atomic", "true");
 
-  root.append(corner, colsLayer, rowsLayer, unhideLayer, conflictLayer, refsLayer, filterLayer, moreLayer, selFill, activeRing, fillPreview, cutMark, fillHandle, startHandle, endHandle, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
+  root.append(corner, colsLayer, rowsLayer, conflictLayer, refsLayer, filterLayer, moreLayer, selFill, activeRing, fillPreview, cutMark, fillHandle, startHandle, endHandle, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
 
   const ui = mountEditorUI({
     name: "sheet-overlays",
@@ -670,7 +736,7 @@ export function createOverlays(
     cols: '<svg viewBox="0 0 10 10" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2L1 5l3 3M6 2l3 3-3 3"/></svg>',
   };
 
-  function drawUnhideArrows(table, metrics, visRows, headTop, gutterLeft, origin) {
+  function drawUnhideArrows(table, metrics, visRows, origin) {
     const size = winObj.matchMedia?.("(pointer: coarse)")?.matches ? 24 : 14;
     const marks = [];
     const cols = table.querySelectorAll(":scope > colgroup > col");
@@ -681,10 +747,14 @@ export function createOverlays(
       c = run.last;
       const after = run.last + 1 < cols.length;
       if (!after && run.first === 0) continue;
-      const cb = metrics.cellBox(0, after ? run.last + 1 : run.first - 1);
-      if (cb.clip.left > 0) continue;
+      const edge = after ? run.last + 1 : run.first - 1;
+      if (metrics.cellBox(0, edge).clip.left > 0) continue;
+      const cb = metrics.scrolledBox(0, edge);
+      const frozen = edge < metrics.pinCols;
       const x = after ? cb.left : cb.left + cb.width;
-      marks.push({ axis: "cols", run, box: { left: x - size / 2, top: headTop + (HEADER_H - size) / 2, width: size, height: size } });
+      const strip = frozen ? frozenCols : colsLayer;
+      const from = { left: frozen ? metrics.origin.left : origin.left, top: 0 };
+      marks.push({ axis: "cols", run, strip, from, box: { left: x - size / 2, top: (HEADER_H - size) / 2, width: size, height: size } });
     }
     const rows = table.rows;
     const rowHidden = (r) => Boolean(rows[r]?.hidden);
@@ -697,20 +767,23 @@ export function createOverlays(
       const after = run.last + 1 < rows.length;
       const line = after ? run.last + 1 : run.first - 1;
       if (line < 0 || !shown.has(line)) continue;
-      const rb = metrics.cellBox(line, 0);
-      if (rb.clip.top > 0) continue;
+      if (metrics.cellBox(line, 0).clip.top > 0) continue;
+      const rb = metrics.scrolledBox(line, 0);
+      const frozen = metrics.pinRows && line < metrics.headRows;
       const y = after ? rb.top : rb.top + rb.height;
-      marks.push({ axis: "rows", run, box: { left: gutterLeft + GUTTER_W - size - 2, top: y - size / 2, width: size, height: size } });
+      const strip = frozen ? frozenRows : rowsLayer;
+      const from = { left: 0, top: frozen ? metrics.origin.top : origin.top };
+      marks.push({ axis: "rows", run, strip, from, box: { left: GUTTER_W - size - 2, top: y - size / 2, width: size, height: size } });
     }
-    while (unhideLayer.children.length > marks.length) unhideLayer.lastElementChild.remove();
-    marks.forEach(({ axis, run, box }, idx) => {
-      let el = unhideLayer.children[idx];
+    while (unhideBtns.length > marks.length) unhideBtns.pop().remove();
+    marks.forEach(({ axis, run, strip, from, box }, idx) => {
+      let el = unhideBtns[idx];
       if (!el) {
-        el = doc.createElement("button");
+        el = unhideBtns[idx] = doc.createElement("button");
         el.type = "button";
         el.className = "sheet-unhide-btn";
-        unhideLayer.append(el);
       }
+      if (el.parentElement !== strip) strip.append(el);
       if (el.getAttribute("data-unhide") !== axis) el.innerHTML = ARROWS[axis];
       const label = `Unhide ${spanLabel(axis, run.first, run.last)}`;
       el.setAttribute("data-unhide", axis);
@@ -718,7 +791,7 @@ export function createOverlays(
       el.setAttribute("data-last", String(run.last));
       el.setAttribute("aria-label", label);
       el.title = label;
-      placeBox(el, origin, box);
+      placeBox(el, from, box);
     });
   }
 
@@ -743,9 +816,9 @@ export function createOverlays(
   }) {
     lastState = { table, win, view, box, whole, editing };
     if (!table || !view || view.rows.length === 0 || view.cols.length === 0) {
-      colsLayer.textContent = "";
-      rowsLayer.textContent = "";
-      unhideLayer.textContent = "";
+      for (const el of colHdrs.splice(0)) el.remove();
+      for (const el of rowHdrs.splice(0)) el.remove();
+      for (const el of unhideBtns.splice(0)) el.remove();
       conflictLayer.textContent = "";
       refsLayer.textContent = "";
       filterLayer.textContent = "";
@@ -766,57 +839,75 @@ export function createOverlays(
 
     const origin = root.getBoundingClientRect();
     const metrics = tableMetrics(table, win);
-    const firstCell = metrics.cellBox(0, 0);
     const selBoxes = box ? [box, ...more] : [];
-    // Column letters stay at the top of the scroll area and row numbers at its left, as in Sheets.
-    const pinBox = pin ? pin.getBoundingClientRect() : null;
-    const headTop = pinBox ? Math.max(firstCell.top - HEADER_H, pinBox.top + (pin.clientTop || 0)) : firstCell.top - HEADER_H;
-    const gutterLeft = pinBox ? Math.max(firstCell.left - GUTTER_W, pinBox.left + (pin.clientLeft || 0)) : firstCell.left - GUTTER_W;
+    // Column letters stay at the top of the scroll area and row numbers at its left, as in
+    // Sheets; a sheet the page itself scrolls has no scroll area, and they scroll with it.
+    root.toggleAttribute("data-pin", Boolean(pin));
 
+    // The layer spans the table, in the scroll area's own coordinates (origin is its top left).
+    const tableTop = metrics.origin.top - origin.top;
+    const tableLeft = metrics.origin.left - origin.left;
+    root.style.width = `${Math.max(0, tableLeft + metrics.width)}px`;
+    root.style.height = `${Math.max(0, tableTop + metrics.totalHeight)}px`;
+    colsLayer.style.marginTop = `${tableTop - HEADER_H}px`;
+    rowsLayer.style.marginLeft = `${tableLeft - GUTTER_W}px`;
     corner.hidden = false;
-    placeBox(corner, origin, {
-      left: gutterLeft,
-      top: headTop,
-      width: GUTTER_W,
-      height: HEADER_H,
-    });
+    corner.style.marginTop = colsLayer.style.marginTop;
+    corner.style.marginLeft = rowsLayer.style.marginLeft;
 
-    while (colsLayer.children.length > view.cols.length) colsLayer.lastElementChild.remove();
+    const pinCols = metrics.pinCols;
+    frozenCols.hidden = pinCols === 0;
+    if (pinCols > 0) {
+      const last = metrics.scrolledBox(0, pinCols - 1);
+      frozenCols.style.marginLeft = `${tableLeft}px`;
+      frozenCols.style.width = `${last.left + last.width - metrics.origin.left}px`;
+    }
+    while (colHdrs.length > view.cols.length) colHdrs.pop().remove();
     for (let c = 0; c < view.cols.length; c++) {
-      let el = colsLayer.children[c];
+      let el = colHdrs[c];
       if (!el) {
-        el = doc.createElement("div");
+        el = colHdrs[c] = doc.createElement("div");
         el.className = "sheet-col-hdr";
-        colsLayer.append(el);
       }
-      const cb = metrics.cellBox(0, c);
+      const frozen = c < pinCols;
+      const strip = frozen ? frozenCols : colsLayer;
+      if (el.parentElement !== strip) strip.append(el);
+      const cb = metrics.scrolledBox(0, c);
       el.hidden = cb.width === 0;
       el.setAttribute("data-col", String(c));
       el.setAttribute("data-active", selBoxes.some((b) => c >= b.left && c <= b.right) ? "true" : "false");
       setHeaderContent(el, colName(c), "sheet-col-grip", "data-col-resize", c);
-      placeBox(el, origin, { left: cb.left, top: headTop, width: cb.width, height: HEADER_H, clip: { left: cb.clip?.left ?? 0, top: 0 } });
+      placeBox(el, { left: frozen ? metrics.origin.left : origin.left, top: 0 }, { left: cb.left, top: 0, width: cb.width, height: HEADER_H });
     }
 
+    const pinRows = metrics.pinRows;
+    frozenRows.hidden = !pinRows;
+    if (pinRows) {
+      frozenRows.style.marginTop = `${tableTop}px`;
+      frozenRows.style.height = `${metrics.headHeight}px`;
+    }
     const visRows = metrics.visibleRows(view.rows.length);
-    while (rowsLayer.children.length > visRows.length) rowsLayer.lastElementChild.remove();
+    while (rowHdrs.length > visRows.length) rowHdrs.pop().remove();
     visRows.forEach((r, idx) => {
-      let el = rowsLayer.children[idx];
+      let el = rowHdrs[idx];
       if (!el) {
-        el = doc.createElement("div");
+        el = rowHdrs[idx] = doc.createElement("div");
         el.className = "sheet-row-hdr";
-        rowsLayer.append(el);
       }
-      const rb = metrics.cellBox(r, 0);
+      const frozen = pinRows && r < metrics.headRows;
+      const strip = frozen ? frozenRows : rowsLayer;
+      if (el.parentElement !== strip) strip.append(el);
+      const rb = metrics.scrolledBox(r, 0);
       el.hidden = rb.height === 0;
       el.setAttribute("data-row", String(r));
       const rowBox = selBoxes.find((b) => r >= b.top && r <= b.bottom);
       el.setAttribute("data-active", rowBox ? "true" : "false");
       el.setAttribute("data-active-next", rowBox && r < rowBox.bottom ? "true" : "false");
       setHeaderContent(el, String(r + 1), "sheet-row-grip", "data-row-resize", r);
-      placeBox(el, origin, { left: gutterLeft, top: rb.top, width: GUTTER_W, height: rb.height, clip: { left: 0, top: rb.clip?.top ?? 0 } });
+      placeBox(el, { left: 0, top: frozen ? metrics.origin.top : origin.top }, { left: 0, top: rb.top, width: GUTTER_W, height: rb.height });
     });
 
-    drawUnhideArrows(table, metrics, visRows, headTop, gutterLeft, origin);
+    drawUnhideArrows(table, metrics, visRows, origin);
 
     const visibleConflicts = conflicts.filter((item) => item.tab === shownTab);
     while (conflictLayer.children.length > visibleConflicts.length) conflictLayer.lastElementChild.remove();

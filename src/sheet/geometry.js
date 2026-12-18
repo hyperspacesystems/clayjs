@@ -222,7 +222,22 @@ export function tableMetrics(table, win) {
     return br === -1 ? null : { r: br + headRows, c };
   }
 
-  return { cellBox, scrolledBox, spanBox, visibleRows, cellAt, width: geom.width, totalHeight: headHeight + geom.total() };
+  // `origin`: the table's top left on screen where it scrolled to, which the overlay layer
+  // places its pinned strips from; `pinRows` and `pinCols` say what the row window pins.
+  return {
+    cellBox,
+    scrolledBox,
+    spanBox,
+    visibleRows,
+    cellAt,
+    width: geom.width,
+    totalHeight: headHeight + geom.total(),
+    headRows,
+    headHeight,
+    pinRows,
+    pinCols,
+    origin: { top: tBox.top, left: tBox.left },
+  };
 }
 
 // Rows this viewer filtered out, per table: a view of the sheet, never saved and never shared.

@@ -24,25 +24,40 @@ function makeTable() {
   return table;
 }
 
-test("column letters and row numbers stay pinned to the scroll box while scrolled", () => {
+// The letters and row numbers are pinned by the browser (position: sticky), not moved by
+// each redraw, so a fast scroll can't carry them off before the next draw (jsdom has no
+// layout, so this checks the structure the sticky rules hang on).
+test("column letters and row numbers sit in strips that stick to the scroll area", () => {
   document.body.innerHTML = '<div id="wb"></div><div id="pin"></div>';
   const workbook = document.getElementById("wb");
   const pin = document.getElementById("pin");
-  pin.getBoundingClientRect = () => ({ top: 100, left: 50, right: 450, bottom: 360, width: 400, height: 260 });
   const overlays = createOverlays(workbook, {});
   overlays.root.getBoundingClientRect = () => ({ top: 0, left: 0, right: 400, bottom: 260, width: 400, height: 260 });
   const table = makeTable();
   const view = { rows: ["r0", "r1", "r2"], cols: ["c0", "c1", "c2"] };
 
   overlays.render({ table, win: null, view, box: null, pin });
+  const root = overlays.shadow.querySelector(".sheet-overlays");
+  const cols = overlays.shadow.querySelector(".sheet-cols-band");
+  const rows = overlays.shadow.querySelector(".sheet-rows-band");
   const col = overlays.shadow.querySelector(".sheet-col-hdr");
   const row = overlays.shadow.querySelector(".sheet-row-hdr");
-  expect(col.style.top).toBe("100px");
-  expect(row.style.left).toBe("50px");
+  expect(root.hasAttribute("data-pin")).toBe(true);
+  expect(col.parentElement).toBe(cols);
+  expect(row.parentElement).toBe(rows);
+  // Each strip starts where the table puts it; the browser holds it at the edge from there.
+  expect(cols.style.marginTop).toBe("-424px");
+  expect(rows.style.marginLeft).toBe("-192px");
+  expect(col.style.top).toBe("0px");
+  expect(col.style.left).toBe("-150px");
+  expect(row.style.left).toBe("0px");
+  expect(row.style.top).toBe("-400px");
+  expect(root.style.width).toBe("150px");
 
+  // A sheet the page itself scrolls has no scroll area: the strips scroll with the table.
   overlays.render({ table, win: null, view, box: null });
-  expect(overlays.shadow.querySelector(".sheet-col-hdr").style.top).toBe("-424px");
-  expect(overlays.shadow.querySelector(".sheet-row-hdr").style.left).toBe("-192px");
+  expect(root.hasAttribute("data-pin")).toBe(false);
+  expect(cols.style.marginTop).toBe("-424px");
 
   overlays.dispose();
 });
