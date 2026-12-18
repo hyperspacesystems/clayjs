@@ -247,9 +247,11 @@ const blocksOrEmpty = (bytes) => {
 /**
  * Text this capsule typed that the page does not hold anywhere.
  *
- * A capsule a review would show is worth showing only for that text: a block it typed
- * into whose words appear in no block of the page today. Anything that cannot be read is
- * treated as holding text, so a capsule is only ever dropped on evidence.
+ * A capsule a review would show is worth showing only for that text: a string it typed
+ * into a block that the same block of the page no longer contains, and that no block of
+ * the page shows whole. Words that only turn up inside another block's text are not held.
+ * Anything that cannot be read is treated as holding text, so a capsule is only ever
+ * dropped on evidence.
  *
  * @param {{capsule: Object, batches?: Array<Object>}} entry
  * @param {{state: Object}} current
@@ -269,19 +271,20 @@ export function holdsUnsavedText(entry, current) {
   }
   if (!rebuilt || !now) return true;
   const before = blocksOrEmpty(parts.base);
-  const held = Object.values(now).flatMap((block) => blockStrings(block));
+  const held = new Set(Object.values(now).flatMap((block) => blockStrings(block)));
   return Object.entries(rebuilt).some(([id, block]) => {
     const was = blockStrings(before[id]);
+    const same = blockStrings(now[id]);
     return blockStrings(block).some((text) => {
       if (was.some((old) => text === old || onlyDeleted(text, old))) return false;
-      return !held.some((kept) => kept.includes(text));
+      return !same.some((kept) => kept.includes(text)) && !held.has(text);
     });
   });
 }
 
 // Every string a person can type into a block: its text, table cells, board card titles,
 // column names, captions. Structural keys are left out, so a move alone is never typing.
-const STRUCTURAL = new Set(["pos", "parent", "t", "id", "baseId"]);
+const STRUCTURAL = new Set(["pos", "parent", "t", "id", "baseId", "m", "col", "align"]);
 function blockStrings(block, out = []) {
   if (typeof block === "string") {
     if (block) out.push(block);

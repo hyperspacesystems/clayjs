@@ -332,6 +332,25 @@ test("a journal whose typing the page already shows is dropped and removed", asy
   tab.binding.dispose();
 });
 
+test("a journal whose typing only turns up inside another block is kept", async () => {
+  const { records, text } = await crashWith("abc");
+  const [p] = text.split("|");
+
+  const tab = openTab({
+    service: fakeService({ writer: "w-2", records }),
+    clientID: 6,
+    value: valueOf([{ id: "r", text: `quoted: ${p}, and more` }]),
+    generation: "generation-2",
+  });
+  await tab.ready();
+  const outcome = await replayInto({ journal: tab.binding.journal, state: tab.store.value, into: tab.binding.ydoc });
+
+  expect(outcome.dropped).toEqual([]);
+  expect(outcome.review.map((entry) => entry.code)).toEqual(["foreign-generation"]);
+  expect(oldJournal(records)).not.toEqual([]);
+  tab.binding.dispose();
+});
+
 test("a journal that only deleted text is dropped and removed", async () => {
   const records = new Map();
   const crashed = openTab({ service: fakeService({ writer: "w-1", records }), clientID: 5 });

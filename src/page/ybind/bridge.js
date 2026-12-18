@@ -402,6 +402,7 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
       changed = true;
       if (t.origin === LOCAL) local = true;
       else if (t.origin === um) own = true;
+      if (!t.local) lastRemoteAt = Date.now();
     }
     if (!changed) { saved = null; return; }
     if (!view) { bumpRecovery(); carry.received(transactions); return; }
@@ -409,6 +410,7 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
     render(own);
     carry.received(transactions);
   };
+  let lastRemoteAt = 0;
   const portMove = (tr, move) => {
     const result = moveBlocks({ pd, view, um, origins, render, walked: currentWalk() }, move);
     if (result.status !== "moved") {
@@ -459,6 +461,8 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
     get walk() { return w; },
     get recoverable() { return recoveryState().recoverable; },
     get notices() { return recoveryState().notices; },
+    // When the last change from another tab or a page write arrived (0 before any).
+    get lastRemoteAt() { return lastRemoteAt; },
     subscribeRecovery(listener) {
       if (typeof listener !== "function") throw new TypeError("subscribeRecovery needs a listener");
       recoveryListeners.add(listener);

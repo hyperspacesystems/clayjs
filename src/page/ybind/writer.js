@@ -100,9 +100,7 @@ export function runAttributes(pd, ctx, want) {
     if (want[n] !== undefined && sameValue(want[n], v)) kept.add(n);
   }
   for (const [n, w] of Object.entries(want)) if (!kept.has(n)) changes[`${n}~${mintOp(pd)}`] = w;
-  const base = baseAttributes(ctx, want);
-  if (!Object.keys(changes).length && !base.opaque) return undefined;
-  return { ...base.attrs, ...changes };
+  return { ...baseAttributes(ctx, want).attrs, ...changes };
 }
 
 export const CHUNK_CHARS = 2000;

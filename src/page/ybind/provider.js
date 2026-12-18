@@ -58,9 +58,18 @@ function strictEntries(value) {
   return entriesOf(value.y);
 }
 
+// The top 1/256 of Yjs client ids belongs to writers that catch a page up with an outside
+// edit. A tab or a page write that draws one moves below it, so typing at the end of a block
+// stays there when an outside edit adds a block right after it.
+export const OUTSIDE_CLIENTS = 0xff000000;
+export function ownClient(doc) {
+  if (doc.clientID >= OUTSIDE_CLIENTS) doc.clientID -= 0x80000000;
+  return doc;
+}
+
 export function docFromValue(value, { strict = false } = {}) {
   const entries = strict ? strictEntries(value) : entriesOf(value.y);
-  const d = new Y.Doc();
+  const d = ownClient(new Y.Doc());
   try {
     for (const [key, value] of entries) {
       const text = strict ? value.replace(/[\t\n\f\r ]/g, "") : value;

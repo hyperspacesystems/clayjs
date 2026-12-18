@@ -1,0 +1,44 @@
+import { load } from 'cheerio';
+import { merge3, mergeJson } from 'hyper-morph';
+import { catchUpPage } from '../../page/ybind/catch-up.js';
+import { articleOf } from './page-rebase.js';
+import { inert } from './page-state.js';
+import { inspectPage } from './page-admission.js';
+import { serializeLive } from './live-data-ops.js';
+
+// The stored page tag with a new value. live-at and live-by name the room write that made
+// the old text, so the new text carries neither, as a tab's own save does.
+function retag(tag, value) {
+  const node = load(tag, { sourceCodeLocationInfo: true })('script[merge="blockeditor"]').get(0);
+  const { startTag, attrs = {} } = node.sourceCodeLocation;
+  let open = tag.slice(startTag.startOffset, startTag.endOffset);
+  const stamps = Object.entries(attrs).filter(([name]) => name === 'live-at' || name === 'live-by').map(([, at]) => at).sort((a, b) => b.startOffset - a.startOffset);
+  for (const at of stamps) {
+    const from = at.startOffset - startTag.startOffset;
+    open = open.slice(0, /\s/.test(open[from - 1]) ? from - 1 : from) + open.slice(at.endOffset - startTag.startOffset);
+  }
+  return `${open}${serializeLive(value)}</script>`;
+}
+
+// One outside edit of a page file, as the host sees it: tag is the stored page tag exactly
+// as the host holds it, html the file on disk. The answer says what the host does next.
+export function catchUpFile({ tag, html, createDocument, clientID }) {
+  const doc = createDocument();
+  const found = articleOf(html, doc);
+  if (!found) {
+    const count = load(html)('article[data-blockeditor]').toArray().filter((node) => !inert(node)).length;
+    if (!count) return { kind: 'unmanaged' };
+    return { kind: 'pending', code: count > 1 ? 'ambiguous-article' : 'unclosed-article' };
+  }
+  const page = typeof tag === 'string' ? inspectPage(tag) : { kind: 'none' };
+  if (page.kind !== 'yjs') return { kind: 'fresh', code: 'invalid-state' };
+  try {
+    const out = catchUpPage(page.tags[0][1], found.article, { doc, merge3, mergeJson, clientID });
+    if (!out.update) return { kind: 'unchanged' };
+    return { kind: 'edited', tag: retag(tag, out.value), update: out.update, rung: out.rung };
+  } catch (error) {
+    if (!error?.code) throw error;
+    if (error.code === 'empty-state') return { kind: 'fresh', code: error.code };
+    return { kind: 'pending', code: error.code, message: error.message };
+  }
+}

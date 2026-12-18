@@ -82,6 +82,7 @@ export function createRecoverList({ binding, mount, ownTokens = [], onRestored =
   const ui = mountEditorUI({ name: "blockeditor-recover", content, css: [STYLES], parent: mount });
 
   let snapshot = { recoverable: [], notices: [] };
+  const shownNotices = new Set();
   let target = null;
   let noticeSignature = "";
 
@@ -148,7 +149,12 @@ export function createRecoverList({ binding, mount, ownTokens = [], onRestored =
   const showNotices = (notices) => {
     const signature = notices.map((notice) => `${notice.source}\u0000${notice.revision}`).join("\n");
     if (signature === noticeSignature) return;
+    const fresh = notices.filter((notice) => !shownNotices.has(`${notice.source}\u0000${notice.revision}`));
     noticeSignature = signature;
+    for (const notice of fresh) shownNotices.add(`${notice.source}\u0000${notice.revision}`);
+    // How soon after another tab's change or a page write typing was kept aside, so a
+    // browser pass can tell whether Claude's page writes cause it.
+    if (fresh.length && binding.lastRemoteAt) console.info(`[blockeditor] typed text kept aside ${Date.now() - binding.lastRemoteAt} ms after a change from another tab or a page write`);
     if (!notices.length) { dismissPersistent(NOTICE_TEXT); return; }
     toastPersistent(NOTICE_TEXT, "warning", {
       actions: [

@@ -15,8 +15,9 @@ function inlineOf(item, doc) {
 // data-ids. It gets that block's id back, so the rest of the merge sees the edit
 // rather than a deletion and an insertion. Scans base in order, from after the
 // base item matched to the previous incoming item, and points the children of a
-// block that got its id back at that id. Returns copies.
-function restoreIds(base, incoming) {
+// block that got its id back at that id. An id in keep was written on purpose and is
+// never renamed. Returns copies.
+function restoreIds(base, incoming, keep = new Set()) {
   const index = new Map(base.map((x, n) => [x.id, n]));
   const used = new Set(incoming.map((x) => x.id));
   const renamed = new Map();
@@ -27,6 +28,7 @@ function restoreIds(base, incoming) {
       from = at + 1;
       return x;
     }
+    if (keep.has(x.id)) return x;
     const content = { c: x.c ?? "", m: x.m ?? null };
     for (let k = from; k < base.length; k++) {
       const y = base[k];
@@ -49,9 +51,9 @@ function restoreIds(base, incoming) {
 // conflicts: merge3 on it would flatten them.
 // merge3 and mergeJson are passed in: the browser has the vendored
 // HyperMorph, the server the hyper-morph package.
-export function mergePageModels(base, current, incoming, { doc, merge3, mergeJson }) {
+export function mergePageModels(base, current, incoming, { doc, merge3, mergeJson, keepIds }) {
   const conflicts = [];
-  const inc = restoreIds(base, incoming);
+  const inc = restoreIds(base, incoming, keepIds);
   const b = new Map(base.map((x) => [x.id, x]));
   const c = new Map(current.map((x) => [x.id, x]));
   const i = new Map(inc.map((x) => [x.id, x]));

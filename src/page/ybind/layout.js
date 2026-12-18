@@ -23,7 +23,11 @@ export const isHigh = (u) => u >= 0xd800 && u <= 0xdbff;
 export const isLow = (u) => u >= 0xdc00 && u <= 0xdfff;
 
 let opCounter = 0;
-export const mintOp = (pd) => `${pd.ydoc.clientID.toString(36)}-${(opCounter++).toString(36)}`;
+export const mintOp = (pd) => (pd.ops ? `${pd.ops.prefix}.${(pd.ops.n++).toString(36)}` : `${pd.ydoc.clientID.toString(36)}-${(opCounter++).toString(36)}`);
+export function countOps(pd) {
+  pd.ops = { prefix: `${pd.ydoc.clientID.toString(36)}-${Y.getState(pd.ydoc.store, pd.ydoc.clientID).toString(36)}`, n: 0 };
+  return pd;
+}
 let idCounter = 0;
 export const mintId = (pd) => `b${pd.ydoc.clientID.toString(36)}${(idCounter++).toString(36)}`;
 
