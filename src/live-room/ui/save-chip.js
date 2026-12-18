@@ -6,6 +6,13 @@ import { style } from "../../lib/hostile-css.js";
 
 const CLOSING_MARKS = new Set(["taken", "saved", "kept", "misfit"]);
 
+// Why the host could not write the room's edits into the file (status.refused, from the host's
+// `unsaved` notice). The edits stay in the room, so the chip says why instead of "Shared, saving…".
+const REFUSED_TEXT = {
+  quota: "Cannot save, site storage full",
+  "too-large": "Cannot save, file too large",
+};
+
 function fallbackOpenConflicts(room) {
   const closed = new Set();
   const open = new Set();
@@ -79,6 +86,7 @@ function classifyStatus(room) {
       : fallbackOpenConflicts(room);
   const restoring = Boolean(status.restoring);
   const error = status.error ?? null;
+  const refused = typeof status.refused === "string" ? status.refused : null;
   const attention = recoveryAttention(room);
 
   const isSaved =
@@ -92,6 +100,7 @@ function classifyStatus(room) {
     conflicts === 0 &&
     !attention &&
     !restoring &&
+    !refused &&
     !error;
 
   if (mode === "unavailable") {
@@ -114,6 +123,17 @@ function classifyStatus(room) {
       buttonLabel: `${unstored} ${noun} not stored`,
       buttonKind: "unstored",
       mono: true,
+    };
+  }
+
+  if (refused) {
+    return {
+      key: "refused",
+      tone: "ox",
+      text: REFUSED_TEXT[refused] ?? "Cannot save here",
+      buttonLabel: null,
+      buttonKind: null,
+      mono: false,
     };
   }
 

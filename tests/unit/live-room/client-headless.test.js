@@ -229,3 +229,27 @@ test("flush saves at once instead of waiting for the idle pause", async () => {
   expect(await ana.flush()).toEqual({ [typed.id]: "saved" });
   expect(w.cell("r1", "c1")).toBe("now");
 }, 3000);
+
+// Bug it catches: a tab that keeps saying "Shared, saving…" while the host cannot write the room's
+// edits into the file (the site is full), or keeps the notice after a save lands.
+test("a host notice that the room's edits are unsaved shows on the status until a save lands", async () => {
+  const w = world();
+  let hear = null;
+  const subscribe = (page, clientId, listener) => {
+    const stop = w.host.subscribe(page, clientId, listener);
+    hear = listener;
+    return stop;
+  };
+  const ana = createRoomClient({ page: "doc", codec: tiny, clientId: "ana", fetch: w.host.fetch, subscribe, limits: labLimits(), idleMs: 5, maxMs: 20, waitMs: 20 });
+  open.push(ana);
+  await ana.ready;
+  expect(ana.status.refused).toBe(null);
+  const changes = [];
+  ana.subscribe((event) => changes.push(event.type));
+  hear({ type: "room", gen: ana.status.generation, at: -1, frame: { to: "*", k: "unsaved", code: "quota" } });
+  await until(() => ana.status.refused === "quota");
+  expect(changes).toContain("change");
+  const typed = ana.submit(set("r1", "c1", "ana"));
+  expect(await ana.flush()).toEqual({ [typed.id]: "saved" });
+  expect(ana.status.refused).toBe(null);
+});

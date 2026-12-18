@@ -72,6 +72,7 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
   let failure = null;
   let saveError = null;
   let saveFails = 0;
+  let refused = null;
   let unsubscribe = () => {};
   const restoring = new Set();
   const lostFrames = new Set();
@@ -218,6 +219,7 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
       spaceMarks += 1;
       saveFails = 0;
       saveError = null;
+      refused = null;
     }
     // A copy this tab stored starts its restore job once the tab is attached (plan 09 section 3.2),
     // oldest first, each copy once per page load.
@@ -410,6 +412,9 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
     pump(async () => {
       if (event.type === "room" && event.frame.to !== undefined) {
         if (event.frame.k === "full") tab.throttled = true;
+        // The host could not write the room's edits into the file (the site is full, say): they stay
+        // in the room, and the chip says why until a save lands.
+        if (event.frame.k === "unsaved") refused = typeof event.frame.code === "string" ? event.frame.code : "unsaved";
         if (event.frame.k === "space") {
           spaceMarks += 1;
           retry(env, tab);
@@ -529,6 +534,7 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
         restoring: Boolean(tab.job),
         pendingMarks: tab.marks.length,
         conflicts: openConflicts(tab.notices, store),
+        refused,
         error: failure ?? saveError,
       };
     },

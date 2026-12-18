@@ -269,6 +269,8 @@ describe("createSaveChip", () => {
       [{ pending: 2 }, "2 local edits"],
       [{ mode: "file", pending: 1 }, "1 local edit, saving"],
       [{ unsaved: 3 }, "Shared, saving"],
+      [{ unsaved: 3, refused: "quota" }, "Cannot save, site storage full"],
+      [{ unsaved: 3, refused: "too-large" }, "Cannot save, file too large"],
       [{ unknownSave: true }, "Checking save"],
       [{ unstored: 1 }, "1 copy not stored"],
       [{ pendingMarks: 1 }, "Recording decision"],
