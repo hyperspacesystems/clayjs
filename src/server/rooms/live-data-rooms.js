@@ -197,7 +197,7 @@ export class PersistentReservationError extends Error {
   }
 }
 
-export function createRooms({ now = Date.now, newEpoch = randomUUID, liveBytes = LIVE_LIMITS.liveBytes, compaction = null, others = null } = {}) {
+export function createRooms({ now = Date.now, newEpoch = randomUUID, newGeneration = randomUUID, liveBytes = LIVE_LIMITS.liveBytes, compaction = null, others = null } = {}) {
   const hostLimits = compaction ? Object.freeze({ ...COMPACTION, ...(typeof compaction === 'object' ? compaction : {}) }) : null;
   const jobs = new WeakMap();
   let onDue = () => {};
@@ -241,7 +241,7 @@ export function createRooms({ now = Date.now, newEpoch = randomUUID, liveBytes =
     lastSentAt: new Map(),
     seen: new Map(),
     emptySince: null,
-    ...(inspectPage(html).kind === 'yjs' && { blockeditorTransition: makePageTransition() }),
+    ...(inspectPage(html).kind === 'yjs' && { blockeditorTransition: makePageTransition({ id: newGeneration() }) }),
     compaction: hostMode(inspectPage(html).kind === 'yjs'),
   });
 
@@ -367,7 +367,7 @@ export function createRooms({ now = Date.now, newEpoch = randomUUID, liveBytes =
     let budget = 0;
     if (room) {
       const sourceReceipts = new Map([...receipts].map((key) => [key, room.lastN.get(key)]));
-      const transition = makePageTransition({ room, format: details.format, sources: names, receipts: sourceReceipts });
+      const transition = makePageTransition({ room, format: details.format, sources: names, receipts: sourceReceipts, id: newGeneration() });
       const others = [...room.stores].filter(([name]) => !PAGE.test(name));
       const stores = seedStores(html, {
         pageOnly: true,

@@ -112,6 +112,33 @@ function placements(html, capture) {
   return { article, tags, head, body, title, titleModes };
 }
 
+function storesOnly(html, capture) {
+  if (capture.stores.some((store) => PAGE.test(store.name))) return null;
+  const { article, tags } = inspect(html);
+  if (article || capture.stores.some((store) => !tags.get(store.name)?.sourceCodeLocation?.endTag ||
+    (attr(tags.get(store.name), 'clay') ?? '').split(/\s+/).includes('ephemeral'))) return { kind: 'refused', reason: 'invalid-document' };
+  return { kind: 'ok', tags };
+}
+
+function storeEdits(html, tags, capture) {
+  return capture.stores.flatMap((store) => {
+    const loc = tags.get(store.name).sourceCodeLocation;
+    return [
+      { start: loc.startTag.startOffset, end: loc.startTag.endOffset, text: startTag(html, tags.get(store.name), store) },
+      { start: loc.startTag.endOffset, end: loc.endTag.startOffset, text: store.text },
+    ];
+  });
+}
+
+function storesCurrent(html, tags, capture) {
+  return capture.stores.every((store) => {
+    const loc = tags.get(store.name).sourceCodeLocation;
+    try {
+      return canon(parseJsonRelaxed(html.slice(loc.startTag.endOffset, loc.endTag.startOffset))) === canon(store.value);
+    } catch { return false; }
+  });
+}
+
 function replace(html, edits) {
   return edits.sort((a, b) => b.start - a.start).reduce((out, edit) =>
     out.slice(0, edit.start) + edit.text + out.slice(edit.end), html);
@@ -159,8 +186,8 @@ function titleEdit(placement, title) {
 
 // Whether the room's blocks already carry everything the hand-edited article
 // changed since its tag was written: merging those changes in changes nothing.
-function holdsEdit(found, blocks, doc) {
-  const current = readBack(blocks, doc);
+function holdsEdit(found, blocks, doc, balanceFragment) {
+  const current = readBack(blocks, doc, "", { balanceFragment });
   const merged = mergePageModels(found.baseItems, current, found.parsed, { doc, merge3, mergeJson });
   return canon(merged.items) === canon(current);
 }
@@ -210,7 +237,9 @@ const holdsEnvelope = (html) => html.includes(`${OPAQUE}="`) || html.includes(`$
 
 // recovery: render the room's blocks even over an article it has not merged, for
 // a recovered copy of its edits (the file itself keeps the outside edit).
-export function renderCheckpoint(currentHtml, capture, { createDocument, recovery = false }) {
+export function renderCheckpoint(currentHtml, capture, { createDocument, balanceFragment = null, recovery = false }) {
+  const only = storesOnly(currentHtml, capture);
+  if (only) return only.kind === 'ok' ? { kind: 'ok', html: replace(currentHtml, storeEdits(currentHtml, only.tags, capture)), revision: null } : only;
   const placement = placements(currentHtml, capture);
   if (!placement || typeof createDocument !== 'function') return { kind: 'refused', reason: 'invalid-document' };
   const decoded = projection(capture);
@@ -231,9 +260,9 @@ export function renderCheckpoint(currentHtml, capture, { createDocument, recover
     const found = classifyFile(article, pageValues);
     // A tab that merged this article says so on the frame that carried the
     // merge; otherwise the blocks must show the edit.
-    if (!recovery && found.kind === 'adopt' && capture.adopted !== found.A && !holdsEdit(found, decoded.blocks, doc)) return { kind: 'refused', reason: 'needs-adoption' };
+    if (!recovery && found.kind === 'adopt' && capture.adopted !== found.A && !holdsEdit(found, decoded.blocks, doc, balanceFragment)) return { kind: 'refused', reason: 'needs-adoption' };
     const current = currentHtml.slice(articleLoc.startTag.endOffset, articleLoc.endTag.startOffset);
-    rendered = renderBlocks(decoded.blocks, { clean: fragmentCleaner(doc) });
+    rendered = renderBlocks(decoded.blocks, { clean: fragmentCleaner(doc, { balanceFragment }) });
     if (current !== rendered.html && holdsEnvelope(current)) return { kind: 'refused', reason: 'unknown-blockeditor-content' };
   }
   catch (error) {
@@ -241,12 +270,7 @@ export function renderCheckpoint(currentHtml, capture, { createDocument, recover
     throw error;
   }
   finally { doc.defaultView?.close?.(); }
-  const edits = [];
-  for (const store of capture.stores) {
-    const loc = placement.tags.get(store.name).sourceCodeLocation;
-    edits.push({ start: loc.startTag.startOffset, end: loc.startTag.endOffset, text: startTag(currentHtml, placement.tags.get(store.name), store) });
-    edits.push({ start: loc.startTag.endOffset, end: loc.endTag.startOffset, text: store.text });
-  }
+  const edits = storeEdits(currentHtml, placement.tags, capture);
   const articleLoc = placement.article.sourceCodeLocation;
   const articleOpen = currentHtml.slice(articleLoc.startTag.startOffset, articleLoc.startTag.endOffset);
   const rev = ` data-rev="${rendered.rev}"`;
@@ -263,6 +287,8 @@ export function renderCheckpoint(currentHtml, capture, { createDocument, recover
 }
 
 export function isCheckpointCurrent(currentHtml, capture) {
+  const only = storesOnly(currentHtml, capture);
+  if (only) return only.kind === 'ok' && storesCurrent(currentHtml, only.tags, capture);
   const placement = placements(currentHtml, capture);
   if (!placement) return false;
   const decoded = projection(capture);
@@ -272,11 +298,5 @@ export function isCheckpointCurrent(currentHtml, capture) {
   if (attr(placement.article, 'data-rev') !== rendered.rev ||
     currentHtml.slice(articleLoc.startTag.endOffset, articleLoc.endTag.startOffset) !== rendered.html) return false;
   if (!customTitleOf(placement.titleModes) && titleTextOf(placement.title) !== documentTitle(rendered.model, { currentTitle: titleTextOf(placement.title), keepWithoutHeading: true })) return false;
-  return capture.stores.every((store) => {
-    const node = placement.tags.get(store.name);
-    const loc = node.sourceCodeLocation;
-    try {
-      return canon(parseJsonRelaxed(currentHtml.slice(loc.startTag.endOffset, loc.endTag.startOffset))) === canon(store.value);
-    } catch { return false; }
-  });
+  return storesCurrent(currentHtml, placement.tags, capture);
 }

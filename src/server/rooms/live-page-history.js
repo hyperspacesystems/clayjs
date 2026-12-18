@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { cloneJson, serializeLive } from './live-data-ops.js';
 
-export function makePageTransition({ room = null, format = 'yjs', sources = [], receipts = new Map() } = {}) {
+export function makePageTransition({ room = null, format = 'yjs', sources = [], receipts = new Map(), id = randomUUID() } = {}) {
   const archived = new Map([...receipts].map(([key, receipt]) => [key, cloneJson(receipt)]));
   const history = [...(room?.blockeditorTransition?.history ?? [])];
   if (archived.size) history.push({
@@ -11,7 +11,7 @@ export function makePageTransition({ room = null, format = 'yjs', sources = [], 
     sources: [...sources],
     receipts: archived,
   });
-  const transition = { v: 2, id: randomUUID(), format, sources: [...sources], receipts: archived, history };
+  const transition = { v: 2, id, format, sources: [...sources], receipts: archived, history };
   transition.receiptCount = history.reduce((count, entry) => count + entry.receipts.size, 0);
   const entries = history.map(({ epoch, generation, receiptGeneration, sources, receipts }) =>
     [epoch, generation, receiptGeneration, sources, [...receipts]]);

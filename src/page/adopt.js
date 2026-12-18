@@ -216,12 +216,12 @@ export function adoptionTransaction(state, plan) {
 
 // Blocks as their article shows them, read back through render and parse, so
 // both sides of a comparison carry the same markup losses.
-export function readBack(blocks, doc, seed = "") {
+export function readBack(blocks, doc, seed = "", { balanceFragment = null } = {}) {
   const model = project(blocks);
   const known = new Map(model.map((i) => [i.id, i]));
   const fallbackOf = (id) => (typeof blocks[id]?.artifact?.fallbackHtml === "string" ? blocks[id].artifact.fallbackHtml : "");
   const rendered = doc.createElement("article");
-  rendered.innerHTML = renderModel(model, { fallbackOf, clean: fragmentCleaner(doc) });
+  rendered.innerHTML = renderModel(model, { fallbackOf, clean: fragmentCleaner(doc, { balanceFragment }) });
   return parseModel(rendered, { seed, known });
 }
 

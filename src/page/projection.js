@@ -592,11 +592,12 @@ const RAW = { preserved: (html) => html, fallback: (html) => html };
 // balanced, so they cannot swallow the blocks after them. A tool's fallback is
 // static markup (its code mounts from the store), so scripts, event handlers and
 // script URLs are removed from it; preserved markup is kept as authored.
-export function fragmentCleaner(doc) {
+export function fragmentCleaner(doc, { balanceFragment = null } = {}) {
   const balance = (html, strip) => {
     if (!html) return "";
+    if (!strip && balanceFragment) return balanceFragment(html);
     const t = doc.createElement("template");
-    t.innerHTML = html;
+    t.innerHTML = balanceFragment ? balanceFragment(html) : html;
     if (strip) {
       for (const el of t.content.querySelectorAll("script")) el.remove();
       for (const el of t.content.querySelectorAll("*")) {
@@ -605,7 +606,7 @@ export function fragmentCleaner(doc) {
         }
       }
     }
-    return t.innerHTML;
+    return balanceFragment ? balanceFragment(t.innerHTML) : t.innerHTML;
   };
   return { preserved: (html) => balance(html, false), fallback: (html) => balance(html, true) };
 }

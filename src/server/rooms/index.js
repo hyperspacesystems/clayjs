@@ -65,6 +65,6 @@ export { LIVE_LIMITS, REFUSED_MS, COMPACTOR, createRooms, roomIsDirty, Persisten
 
 export { createOrderedRooms } from './ordered-room.js';
 
-export { COMPACTION, ROOM_ERROR_STATUS } from '../../live/page-compaction.js';
+export { COMPACTION, ROOM_ERROR_STATUS, buildCandidate } from '../../live/page-compaction.js';
 
 export { createPageCompactor, pageCompactionWorkerUrl } from './page-compactor.js';
