@@ -1,4 +1,5 @@
 import * as Y from "../../vendor/yjs.vendor.js";
+import { deleteFlow } from "./layout.js";
 
 export const ORIGINS_ORIGIN = "blockeditor-origins";
 export const UNDO_OVERLAP_ORIGIN = "blockeditor-undo-overlap-repair";
@@ -319,7 +320,7 @@ const repairOverlaps = (pd, dests) => {
   }
   for (let i = ranges.length - 1; i >= 0; i--) {
     const [from, to] = ranges[i];
-    if (to > from) pd.flow.delete(from, to - from);
+    if (to > from) deleteFlow(pd, from, to - from);
   }
 };
 

@@ -222,7 +222,7 @@ export function writeBlocks(pd, entries) {
   if (!regions.length) return;
   regions.sort((a, b) => b.ta - a.ta || b.rank - a.rank);
   const ctx = writerContext(pd, w, oldTokens);
-  pd.ydoc.transact(() => { for (const region of regions) applyRegion(ctx, region.ta, region.om, region.nm); });
+  pd.ydoc.transact(() => { for (const region of regions) applyRegion(ctx, region.ta, region.om, region.nm, null, { keepLetters: region.rank === 1 }); });
 }
 
 function writeChanges(pd, edits) {
@@ -251,7 +251,7 @@ function writeChanges(pd, edits) {
       const old = locations.get(edit.id), next = after.get(edit.id);
       const start = oldIndex[old.offset + 1], end = oldIndex[old.offset + old.node.nodeSize - 1];
       const nextStart = newIndex[next.offset + 1], nextEnd = newIndex[next.offset + next.node.nodeSize - 1];
-      applyRegion(ctx, start, oldTokens.slice(start, end), newTokens.slice(nextStart, nextEnd));
+      applyRegion(ctx, start, oldTokens.slice(start, end), newTokens.slice(nextStart, nextEnd), null, { keepLetters: true });
     }
     for (const edit of edits) {
       const { id, current, next, attrs } = edit;

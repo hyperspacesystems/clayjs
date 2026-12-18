@@ -31,6 +31,16 @@ export function countOps(pd) {
 let idCounter = 0;
 export const mintId = (pd) => `b${pd.ydoc.clientID.toString(36)}${(idCounter++).toString(36)}`;
 
+// Yjs starts a text delete at its nearest search marker as if no format were open there, so a
+// delete that ends at a format's closing item can drop that item and spread the format past it.
+// With the markers off, the delete walks from the start and reads every format on the way.
+export function deleteFlow(pd, at, length) {
+  const markers = pd.flow._searchMarker;
+  pd.flow._searchMarker = null;
+  try { pd.flow.delete(at, length); }
+  finally { if (markers) { markers.length = 0; pd.flow._searchMarker = markers; } }
+}
+
 export function createPageDoc(ydoc = new Y.Doc()) {
   return { ydoc, flow: ydoc.getText("flow"), attrs: ydoc.getMap("attrs"), gone: ydoc.getMap("gone"), boardFields: ydoc.getMap("boardFields"), tableFields: ydoc.getMap("tableFields"), origins: ydoc.getMap("origins") };
 }

@@ -76,7 +76,7 @@ function outsideEdit(article, next) {
 }
 
 // Typing as a tab types it: an insert into the page's flow at the end of one block, from the
-// tab's own client.
+// tab's own client, carrying the formats in effect where it lands as the tab's writer does.
 function typeInto(value, next, clientID) {
   const leaves = [...render(value).querySelectorAll("p[data-id], h1[data-id], h2[data-id], h3[data-id]")].filter((el) => !el.querySelector("[data-id]") && el.textContent.trim());
   if (!leaves.length) return null;
@@ -89,15 +89,16 @@ function typeInto(value, next, clientID) {
     let at = 0;
     let inside = false;
     let end = null;
+    let formats = {};
     for (const op of flow.toDelta()) {
-      if (typeof op.insert === "string") { at += op.insert.length; continue; }
+      if (typeof op.insert === "string") { at += op.insert.length; if (inside && end === null) formats = op.attributes ?? {}; continue; }
       if (inside && end === null) end = at;
       if (op.insert?.b === id) inside = true;
       at += 1;
     }
     if (inside && end === null) end = at;
     if (end === null) return null;
-    flow.insert(end, " typed");
+    flow.insert(end, " typed", { ...formats });
     return { id, update: Y.encodeStateAsUpdateV2(doc, before), text: blocksFromYValue(yValueOf(doc))[id]?.c };
   } finally { doc.destroy(); }
 }

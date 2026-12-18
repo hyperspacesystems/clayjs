@@ -1,5 +1,5 @@
 import * as Y from "../../vendor/yjs.vendor.js";
-import { LOCAL, REMOTE_META, idKey, mintOp } from "./layout.js";
+import { LOCAL, REMOTE_META, idKey, mintOp, deleteFlow } from "./layout.js";
 import { state as pmState } from "../../vendor/prosemirror.vendor.js";
 import { walk } from "./walk.js";
 import { docOf } from "./doc.js";
@@ -461,7 +461,7 @@ function carryAcross({ pd, origins, walked, placed }, owned, homes, flip = null,
       if (!run) return;
       const fold = folds.get(run.owner);
       const sizes = fold ? new Map([...tr.deleteSet.clients].map(([client, ranges]) => [client, ranges.length])) : null;
-      pd.flow.delete(run.from, run.to - run.from);
+      deleteFlow(pd, run.from, run.to - run.from);
       if (fold) for (const [client, ranges] of tr.deleteSet.clients) for (const { clock, len } of ranges.slice(sizes.get(client) ?? 0)) {
         const struct = Y.getItem(pd.ydoc.store, { client, clock });
         if (struct instanceof Y.Item) struct.keep = true;
@@ -622,7 +622,7 @@ const reseat = (pd, origins, walked, placed) => {
         }
         at += it.length;
       }
-      for (let i = units.length - 1; i >= 0; i--) pd.flow.delete(units[i].at, 1);
+      for (let i = units.length - 1; i >= 0; i--) deleteFlow(pd, units[i].at, 1);
       let cursor = 0;
       for (let it = pd.flow._start; it && it !== edge; it = it.right) if (!it.deleted && it.countable) cursor += it.length;
       const start = cursor;

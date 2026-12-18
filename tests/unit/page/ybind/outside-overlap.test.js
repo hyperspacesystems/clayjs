@@ -156,3 +156,49 @@ test("the same outside edit asks for the same version, and a second tab's typing
   expect(keys[3]).not.toBe(keys[0]);
 });
 
+
+
+// An outside edit that only changes format keeps every letter: typing beside or inside the
+// formatted words stays where it was typed, and nothing goes to version history.
+function outsideHtml(saved, html) {
+  const article = render(saved);
+  article.querySelector('[data-id="p"]').innerHTML = html;
+  const out = catchUpPage(saved, article, engine);
+  const key = Object.keys(out.value.y).find((k) => !(k in saved.y));
+  return { key, update: out.update, value: out.value };
+}
+
+const SENTENCE = [{ id: "h", t: "heading", text: "Notes" }, { id: "p", t: "paragraph", text: "the quick fox jumps over the dog" }];
+
+test.each([
+  ["the whole sentence bold, typing at its end", (t) => t.replace("the quick fox", 32, 32, " today"), "<strong>the quick fox jumps over the dog</strong>", "the quick fox jumps over the dog today"],
+  ["the whole sentence italic, typing in its middle", (t) => t.replace("the quick fox", 9, 9, " brown"), "<em>the quick fox jumps over the dog</em>", "the quick brown fox jumps over the dog"],
+  ["only the last word bold, typing after it", (t) => t.replace("the quick fox", 32, 32, " today"), "the quick fox jumps over the <strong>dog</strong>", "the quick fox jumps over the dog today"],
+  ["a link around the first words, typing inside it", (t) => t.replace("the quick fox", 9, 9, " brown"), '<a href="https://example.test/">the quick fox</a> jumps over the dog', "the quick brown fox jumps over the dog"],
+])("%s", async (_, type, html, expected) => {
+  const saved = seedValue(SENTENCE);
+  const t = tab(saved);
+  type(t);
+  const edit = outsideHtml(saved, html);
+  const { kept, keep } = keeper();
+  await receive(t, edit, { keep, held: saved });
+  expect(t.text()).toBe(expected);
+  expect(kept).toEqual([]);
+  expect(render(edit.value).querySelector('[data-id="p"]').innerHTML).toBe(html);
+  expect(render(yValueOf(t.ydoc)).querySelector('[data-id="p"]').innerHTML).toMatch(/<(strong|em|a)\b/);
+});
+
+test("an outside edit that bolds the sentence and removes another block keeps the typing where it was typed", async () => {
+  const saved = seedValue(SENTENCE);
+  const t = tab(saved);
+  t.replace("the quick fox", 32, 32, " today");
+  const article = render(saved);
+  article.querySelector('[data-id="p"]').innerHTML = "<strong>the quick fox jumps over the dog</strong>";
+  article.querySelector('[data-id="h"]').remove();
+  const out = catchUpPage(saved, article, engine);
+  const key = Object.keys(out.value.y).find((k) => !(k in saved.y));
+  const { kept, keep } = keeper();
+  await receive(t, { key, update: out.update, value: out.value }, { keep, held: saved });
+  expect(t.text()).toBe("the quick fox jumps over the dog today");
+  expect(kept).toEqual([]);
+});

@@ -1,6 +1,6 @@
 import * as Y from "../../vendor/yjs.vendor.js";
 import { schema } from "../schema.js";
-import { attrKeys, defaultOf, sameJson, idKey, isHigh, isLow, mintOp } from "./layout.js";
+import { attrKeys, defaultOf, sameJson, idKey, isHigh, isLow, mintOp, deleteFlow } from "./layout.js";
 import { markName, isCancel } from "./marks.js";
 import { sameTok } from "./tokens.js";
 import { removeKey, attrKey, textDeleteKey, recoveredSource } from "./recovery.js";
@@ -198,7 +198,7 @@ export function deletePieces(pd, map, ranges, ctx = null) {
       const [a, b] = spans[q];
       if (b <= a) continue;
       if (ctx) recordTextDeletes(pd, ctx, a, b);
-      pd.flow.delete(a, b - a);
+      deleteFlow(pd, a, b - a);
     }
   }
 }
@@ -215,16 +215,43 @@ function nextDistinct(pd, sourceKey, blockId) {
   return null;
 }
 
-export function applyRegion(ctx, ta, oldToks, newToks, oldSurvives = null) {
+const sameText = (a, b) => (a.k === "c" ? b.k === "c" && a.ch === b.ch : sameTok(a, b));
+
+function restyle(ctx, ta, oldToks, newToks, from, to, shift) {
+  let i = from;
+  while (i < to) {
+    const o = oldToks[i], n = newToks[i + shift];
+    if (o.k !== "c" || o.mk === n.mk) { i++; continue; }
+    let j = i + 1;
+    while (j < to && oldToks[j].k === "c" && oldToks[j].mk === o.mk && newToks[j + shift].mk === n.mk) j++;
+    for (const name of new Set([...Object.keys(o.ma ?? {}), ...Object.keys(n.ma ?? {})])) {
+      const was = o.ma?.[name], now = n.ma?.[name];
+      if (sameJson(was, now)) continue;
+      if (was !== undefined) ctx.tx(() => markRange(ctx, ta + i, ta + j, name, null, ctx.bt));
+      if (now !== undefined) ctx.tx(() => markRange(ctx, ta + i, ta + j, name, now, ctx.bt));
+    }
+    i = j;
+  }
+}
+
+export function applyRegion(ctx, ta, oldToks, newToks, oldSurvives = null, { keepLetters = false } = {}) {
   const { pd, map, bt } = ctx;
   const survives = (j) => oldSurvives === null || oldSurvives[j];
+  const breaksOf = (toks) => toks.filter((t) => t.k === "b");
+  const ob = breaksOf(oldToks), nb = breaksOf(newToks);
+  const inBlock = keepLetters && ob.length === nb.length && ob.every((t, i) => sameTok(t, nb[i]));
+  const same = inBlock ? sameText : sameTok;
   let p = 0;
-  while (p < oldToks.length && p < newToks.length && sameTok(oldToks[p], newToks[p]) && survives(p)) p++;
+  while (p < oldToks.length && p < newToks.length && same(oldToks[p], newToks[p]) && survives(p)) p++;
   let s = 0;
-  while (s < oldToks.length - p && s < newToks.length - p && sameTok(oldToks[oldToks.length - 1 - s], newToks[newToks.length - 1 - s]) && survives(oldToks.length - 1 - s)) s++;
+  while (s < oldToks.length - p && s < newToks.length - p && same(oldToks[oldToks.length - 1 - s], newToks[newToks.length - 1 - s]) && survives(oldToks.length - 1 - s)) s++;
   const charAt = (t) => (t && t.k === "c" ? t.ch.charCodeAt(0) : -1);
   if (p > 0 && isHigh(charAt(oldToks[p - 1])) && (isLow(charAt(oldToks[p])) || isLow(charAt(newToks[p])))) p--;
   if (s > 0 && isLow(charAt(oldToks[oldToks.length - s])) && (isHigh(charAt(oldToks[oldToks.length - s - 1])) || isHigh(charAt(newToks[newToks.length - s - 1])))) s--;
+  if (inBlock) {
+    restyle(ctx, ta, oldToks, newToks, 0, p, 0);
+    restyle(ctx, ta, oldToks, newToks, oldToks.length - s, oldToks.length, newToks.length - oldToks.length);
+  }
   const om = oldToks.slice(p, oldToks.length - s), nm = newToks.slice(p, newToks.length - s);
   const start = ta + p;
   const end = start + om.length;

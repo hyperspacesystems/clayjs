@@ -208,3 +208,12 @@ test("a table row copied above its original, id and all, and edited, lands and t
 test("a page state with no blocks is refused with a code the host can act on", () => {
   expect(() => catchUpPage({ v: 1, g: 0, y: {} }, edited(() => {}), engine)).toThrow(expect.objectContaining({ code: "empty-state" }));
 });
+
+test("a list item an outside edit bolded in place keeps the blocks after it plain when a later edit removes the list", () => {
+  const bolded = catchUpPage(STATE, edited((a) => { q(a, "l2").innerHTML = `<strong>${q(a, "l2").textContent}</strong>`; }), engine);
+  const removed = edited((a) => q(a, "l1").closest("ul").remove(), bolded.value);
+  const out = catchUpPage(bolded.value, removed, engine);
+  expect(out.rung).toBe(0);
+  expect(showsArticle(out.value, removed)).toBe(true);
+  expect(blocksFromYValue(out.value).l6.m).toBeUndefined();
+});
