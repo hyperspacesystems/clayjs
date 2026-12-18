@@ -1,6 +1,7 @@
 import { load } from 'cheerio';
 import { merge3, mergeJson } from 'hyper-morph';
 import { catchUpPage } from '../../page/ybind/catch-up.js';
+import { foldPage } from '../../page/ybind/fold.js';
 import { blocksFromPageValues } from '../../page/ybind/decode.js';
 import { fragmentCleaner, parseModel, project, renderModel, revOf } from '../../page/projection.js';
 import { blockeditorFormatFloor } from '../../core/page-format.js';
@@ -67,5 +68,20 @@ export function catchUpFile({ tag, html, createDocument, clientID }) {
     if (!error?.code) throw error;
     if (error.code === 'empty-state') return { kind: 'fresh', code: error.code };
     return { kind: 'pending', code: error.code, message: error.message };
+  }
+}
+
+// The stored page tag with its history folded into one update of the same page, when no tab
+// holds the history open. Every item gets a new id, so the folded tag is a new generation.
+export function foldFile({ tag, minBytes, keep, saves }) {
+  const page = typeof tag === 'string' ? inspectPage(tag) : { kind: 'none' };
+  if (page.kind !== 'yjs') return { kind: 'unchanged', code: 'invalid-state' };
+  try {
+    const out = foldPage(page.tags[0][1], { minBytes, keep, saves });
+    if (!out.value) return { kind: 'unchanged', code: out.code };
+    return { kind: 'folded', tag: retag(tag, out.value), before: out.before, after: out.after };
+  } catch (error) {
+    if (!error?.code) throw error;
+    return { kind: 'unchanged', code: error.code };
   }
 }

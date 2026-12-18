@@ -22,6 +22,8 @@ export function yValueOf(ydoc) {
   return { v: 1, g: 0, y: { seed: enc(Y.encodeStateAsUpdateV2(ydoc)) } };
 }
 
+export const foldCount = (value) => (Number.isSafeInteger(value?.g) && value.g >= 0 ? value.g : 0);
+
 export class YDecodeError extends Error {
   constructor(code, message) {
     super(message);
@@ -117,7 +119,7 @@ export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = 
   // A refusal took back writes of this tab's that later updates build on: until a reconcile
   // puts them back, nothing newer goes out.
   let refusedGap = false;
-  const generation = store.value.g;
+  const generation = foldCount(store.value);
   // Keys this tab wrote itself: the updates and offers the room has not confirmed yet.
   const own = new Set();
 
@@ -352,7 +354,7 @@ export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = 
   }
 
   function maybeCompact() {
-    if (stopped || !canCompact || store.value.g !== generation) return false;
+    if (stopped || !canCompact || foldCount(store.value) !== generation) return false;
     const auth = store.authoritative.y;
     if (fold) return finishFold(auth);
     const entries = entriesOf(auth);
@@ -418,7 +420,7 @@ export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = 
     }
     const ops = ev.source === "remote" && ev.frame ? ev.frame.ops : null;
     const plain = ops && ops.every((op) => op.path[0] === "y" && op.path.length === 2 && !PART_KEY.test(op.path[1]));
-    if (!plain && ev.cause !== "refused" && !sharesLineage(ev.next.y)) {
+    if (foldCount(ev.next) !== generation || (!plain && ev.cause !== "refused" && !sharesLineage(ev.next.y))) {
       stop("lineage");
       return;
     }

@@ -170,8 +170,8 @@ export function migrateHybridValues(values) {
 // A page's merge state rebuilt from its article alone. The client id comes from the content,
 // so every rebuild of the same article is byte-identical (two tabs converge) and rebuilds of
 // different articles never share Yjs item ids.
-export function seedClientId(blocks) {
-  const id = parseInt(hash64(`blockeditor-seed:v1:${canon(blocks)}`).slice(0, 8), 16) >>> 0;
+export function seedClientId(blocks, salt = "") {
+  const id = parseInt(hash64(`blockeditor-seed:v1:${salt}${canon(blocks)}`).slice(0, 8), 16) >>> 0;
   return id < 2 ? id + 2 : id;
 }
 

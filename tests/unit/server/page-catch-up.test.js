@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { articleEditedByHand, catchUpFile, composePage, outsideClient, splitPage } from "../../../src/server/rooms/index.js";
+import { articleEditedByHand, catchUpFile, composePage, foldFile, outsideClient, splitPage } from "../../../src/server/rooms/index.js";
 import { inspectPage } from "../../../src/server/rooms/page-admission.js";
 import { seedPageFromArticle } from "../../../src/page/ybind/migrate.js";
 import { blocksFromYValue } from "../../../src/page/ybind/decode.js";
@@ -96,4 +96,18 @@ test("a file an editor saved reads as untouched, and a hand edit of its article 
   expect(articleEditedByHand(saved, createDocument)).toBe(false);
   expect(articleEditedByHand(saved.replace("Second block", "Second block, by hand"), createDocument)).toBe(true);
   expect(articleEditedByHand("<!doctype html><p>no article</p>", createDocument)).toBe(false);
+});
+
+test("a long stored history folds into a tag of the same page in a new generation", () => {
+  let tag = TAG;
+  for (let i = 0; i < 30; i++) tag = catchUp(file(ARTICLE.replace("Hello world", `Hello world ${i}`)), tag).tag;
+  const stamped = tagOf(inspectPage(tag).tags[0][1]);
+  const out = foldFile({ tag: stamped, minBytes: 0 });
+  expect(out.kind).toBe("folded");
+  expect(out.after).toBeLessThan(out.before / 2);
+  expect(out.tag).not.toContain("live-at");
+  expect(inspectPage(out.tag).tags[0][1].g).toBe(1);
+  expect(blocksFromYValue(inspectPage(out.tag).tags[0][1])).toEqual(blocksFromYValue(inspectPage(tag).tags[0][1]));
+  expect(foldFile({ tag: stamped })).toEqual({ kind: "unchanged", code: "small" });
+  expect(foldFile({ tag: "<script>not a page tag</script>", minBytes: 0 })).toEqual({ kind: "unchanged", code: "invalid-state" });
 });
