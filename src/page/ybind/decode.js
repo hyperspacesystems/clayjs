@@ -61,6 +61,20 @@ const inFlow = (pd, key) => {
   try { item = Y.getItem(pd.ydoc.store, id); } catch { return false; }
   return item instanceof Y.Item && item.parent === pd.flow && item.id.clock <= id.clock && id.clock < item.id.clock + item.length;
 };
+// A concurrent insert inside the deleted text splits the run it was written against, so the
+// record's span may cover several items: every one of them must still be flow text.
+const spansFlow = (pd, { client, clock, length }) => {
+  let kind = null;
+  for (let at = clock; at < clock + length;) {
+    let item;
+    try { item = Y.getItem(pd.ydoc.store, { client, clock: at }); } catch { return false; }
+    if (!(item instanceof Y.Item) || item.parent !== pd.flow) return false;
+    if (kind !== null && item.content.constructor !== kind) return false;
+    kind = item.content.constructor;
+    at = item.id.clock + item.length;
+  }
+  return true;
+};
 const coverSource = (cover) => cover.charCodeAt(0) === 91 ? JSON.parse(cover)[1] : cover;
 function validateRecovery(pd) {
   let intents;
@@ -71,10 +85,7 @@ function validateRecovery(pd) {
     throw error;
   }
   for (const record of intents.textDeletes) {
-    const item = Y.getItem(pd.ydoc.store, { client: record.client, clock: record.clock });
-    if (!(item instanceof Y.Item) || item.parent !== pd.flow || item.id.clock > record.clock || record.clock + record.length > item.id.clock + item.length) {
-      throw new YDecodeError("invalid-content", `Invalid text-delete record: ${record.key}`);
-    }
+    if (!spansFlow(pd, record)) throw new YDecodeError("invalid-content", `Invalid text-delete record: ${record.key}`);
   }
   const invalid = (message) => { throw new YDecodeError("invalid-content", message); };
   for (const removal of intents.removals) {
