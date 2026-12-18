@@ -18,6 +18,7 @@ import { schema } from "./schema.js";
 import { keysBetween, newId, nodeFromBlock } from "./model.js";
 import { downloadStored } from "../core/conflict-download.js";
 import {
+  forgetCapsule,
   imeEntries,
   openImeShadow,
   pageCopyChannel,
@@ -26,7 +27,7 @@ import {
   recoverAsCopy,
 } from "./ybind/recovery-replay.js";
 
-export const REVIEW_TEXT = "Work from an earlier session could not be put back. Read it, download it, or recover it as a copy.";
+export const REVIEW_TEXT = "Work from an earlier session could not be put back. Read it, download it, recover it as a copy, or dismiss it.";
 
 // The control and its panel sit in one shadow root inside the page shell, so the page's
 // CSS cannot restyle them. The page's --blockeditor-* tokens still reach them, and they keep
@@ -289,6 +290,26 @@ export function createRecoveryReview({
     }
   }
 
+  // Dismiss a review row: the person decided this work is not needed, so its capsule and
+  // batches leave the store and the row leaves the panel.
+  async function discard(row) {
+    const channel = getJournal()?.channel ?? null;
+    if (!row || !channel) return { ok: false, code: "unavailable" };
+    if (busy.has(row.id)) return { ok: false, code: "busy" };
+    busy.add(row.id);
+    failure = null;
+    draw();
+    try {
+      const receipt = await forgetCapsule(channel, { capsule: row.capsule, batches: row.batches ?? [] });
+      if (receipt.ok) rows = rows.filter((entry) => entry.id !== row.id);
+      else failure = "That work could not be dismissed. It is still here.";
+      return receipt;
+    } finally {
+      busy.delete(row.id);
+      if (!destroyed) update({ rows, refreshText: false });
+    }
+  }
+
   async function dismiss(row) {
     if (!row || !shadow) return { ok: false, code: "unavailable" };
     const record = journaled.find((entry) => entry.id === row.id);
@@ -332,7 +353,11 @@ export function createRecoveryReview({
       meta.textContent = `${row.message}${copied.has(row.id) ? " · Recovered as a copy" : ""}`;
       const action = rowButton("Recover as a copy", () => recover(row));
       action.disabled = busy.has(row.id) || copied.has(row.id);
-      item.append(meta, preview(doc, row.text || "(no text)"), action);
+      const drop = rowButton("Dismiss", () => discard(row));
+      drop.disabled = busy.has(row.id);
+      const actions = el(doc, "div", "");
+      actions.append(action, drop);
+      item.append(meta, preview(doc, row.text || "(no text)"), actions);
       panel.append(item);
     }
     for (const row of journaled) {
@@ -447,6 +472,7 @@ export function createRecoveryReview({
     close,
     download,
     recover,
+    discard,
     dismiss,
     refresh,
     watch,

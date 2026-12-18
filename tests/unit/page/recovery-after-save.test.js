@@ -145,7 +145,9 @@ test("a journal whose save reached the file after its tab stopped listening asks
   const next = openTab({ factory, writerId: "w-2", value: landed, clientID: 6 });
   const context = await next.journal.context();
   const outcome = replayJournals({ records: listed, current: { context, state: next.store.value }, into: next.binding.ydoc });
-  expect(outcome).toEqual({ replayed: [], review: [] });
+  expect(outcome.replayed).toEqual([]);
+  expect(outcome.review).toEqual([]);
+  expect(outcome.dropped).toHaveLength(1);
 
   // The same journal on the page before that save still needs review.
   const before = openTab({ factory, writerId: "w-3", value: { v: 1, g: 0, y: { ...seedValue([{ id: "p", text: "other" }]).y } }, clientID: 7 });

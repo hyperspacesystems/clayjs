@@ -17,6 +17,11 @@ import { createYPageBinding } from "../../../src/page/ybind/binding.js";
 import { blocksFromYValue } from "../../../src/page/ybind/decode.js";
 import { docFromBlocks } from "../../../src/page/model.js";
 import { canonicalPageBytes } from "../../../src/page/ybind/recovery-proof.js";
+import * as projection from "../../../src/page/projection.js";
+import { migrateHybridValues, seedPageFromArticle } from "../../../src/page/ybind/migrate.js";
+import { dec, entriesOf } from "../../../src/page/ybind/provider.js";
+import { readYValue, writeYValue } from "../../../src/page/ybind/external.js";
+import { RECORD } from "./fixtures/all-kinds.js";
 import {
   copyState,
   coversText,
@@ -31,11 +36,13 @@ import {
   pageJournalContext,
   reconstructPage,
   recoverAsCopy,
+  replayInto,
   replayJournals,
 } from "../../../src/page/ybind/recovery-replay.js";
 import { copyBlocks, createRecoveryReview, insertCopy } from "../../../src/page/recovery-ui.js";
 
 Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true, writable: true });
+if (typeof globalThis.structuredClone !== "function") globalThis.structuredClone = (value) => JSON.parse(JSON.stringify(value));
 
 const AUTHORITY = { host: "https://fixture.test", documentId: "doc-1", principalId: "acct-1" };
 
@@ -297,6 +304,106 @@ test("a newer external file goes to review instead of being merged", async () =>
   const rows = describeReview(outcome.review);
   expect(rows[0].text).toBe(text.split("|").join("\n"));
   expect(rows[0].capsule).toBeTruthy();
+  tab.binding.dispose();
+});
+
+// A journal is worth a review only for typing the page does not show. One whose words
+// survived an outside rewrite, or that only deleted, is dropped and leaves the store.
+const oldJournal = (records) => [...records.values()].filter((record) => record.writerId === "w-1");
+
+test("a journal whose typing the page already shows is dropped and removed", async () => {
+  const { records, text } = await crashWith("abc");
+  const [p, q] = text.split("|");
+
+  // The file was rewritten outside the editor and kept the words this tab typed.
+  const tab = openTab({
+    service: fakeService({ writer: "w-2", records }),
+    clientID: 6,
+    value: valueOf([{ id: "p", text: p }, { id: "q", text: q }, { id: "r", text: "added elsewhere" }]),
+    generation: "generation-2",
+  });
+  await tab.ready();
+  const outcome = await replayInto({ journal: tab.binding.journal, state: tab.store.value, into: tab.binding.ydoc });
+
+  expect(outcome.review).toEqual([]);
+  expect(outcome.dropped).toHaveLength(1);
+  expect(oldJournal(records)).toEqual([]);
+  expect(textOfValue(tab.store.value)).toBe(`${p}|${q}|added elsewhere`);
+  tab.binding.dispose();
+});
+
+test("a journal that only deleted text is dropped and removed", async () => {
+  const records = new Map();
+  const crashed = openTab({ service: fakeService({ writer: "w-1", records }), clientID: 5 });
+  await crashed.ready();
+  crashed.binding.ydoc.getText("flow").delete(2, 1);
+  await crashed.settled();
+  expect(crashed.binding.journal.records()).toHaveLength(1);
+
+  const tab = openTab({
+    service: fakeService({ writer: "w-2", records }),
+    clientID: 6,
+    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
+    generation: "generation-2",
+  });
+  await tab.ready();
+  const outcome = await replayInto({ journal: tab.binding.journal, state: tab.store.value, into: tab.binding.ydoc });
+
+  expect(outcome.review).toEqual([]);
+  expect(oldJournal(records)).toEqual([]);
+  tab.binding.dispose();
+});
+
+// Typing is not only paragraph text: a card title the page does not show keeps its journal.
+test("a journal whose only edit is a board card title stays for review", async () => {
+  const seeded = blocksFromYValue(migrateHybridValues([RECORD]));
+  const items = projection.project(seeded);
+  const article = document.createElement("article");
+  article.setAttribute("data-blockeditor", "");
+  article.innerHTML = projection.renderModel(items, { fallbackOf: (id) => seeded[id]?.artifact?.fallbackHtml ?? "", clean: projection.fragmentCleaner(document) });
+  article.setAttribute("data-rev", projection.revOf(items));
+  const all = seedPageFromArticle(article);
+  const boardId = Object.keys(blocksFromYValue(all)).find((id) => blocksFromYValue(all)[id].t === "board");
+  const cards = JSON.parse(JSON.stringify(blocksFromYValue(all)[boardId].cards));
+  const cardId = Object.keys(cards)[0];
+  cards[cardId].title = "A title typed in a crashed tab";
+  const edited = await writeYValue(all, { expectedRevision: (await readYValue(all)).revision, changes: [{ id: boardId, attrs: { cards } }] });
+
+  const old = await pageJournalContext({ authority: AUTHORITY, base: canonicalPageBytes(all) });
+  const replacement = world();
+  const current = { context: await pageJournalContext({ authority: AUTHORITY, generation: "generation-2", base: canonicalPageBytes(replacement) }), state: replacement };
+  const capsule = { kind: "binary", id: "old", revision: 1, context: old, payload: { base: canonicalPageBytes(all), dependencies: new Uint8Array(0), owned: Y.mergeUpdatesV2(entriesOf(edited.updates).map(([, text]) => dec(text))) } };
+  const into = new Y.Doc();
+  const outcome = replayJournals({ records: [capsule], current, into });
+  into.destroy();
+
+  expect(outcome.dropped).toEqual([]);
+  expect(outcome.review).toHaveLength(1);
+});
+
+test("Dismiss removes a review row and the work it named", async () => {
+  const { rows, crash } = await reviewOfCrashedPage();
+  const tab = openTab({
+    service: fakeService({ writer: "w-2", records: crash.records }),
+    clientID: 6,
+    value: valueOf([{ id: "r", text: "rewritten elsewhere" }]),
+    generation: "generation-2",
+  });
+  await tab.ready();
+  const mount = document.createElement("div");
+  document.body.append(mount);
+  const review = createRecoveryReview({ mount, getJournal: () => tab.binding.journal, service: tab.service });
+  review.update({ rows });
+  expect(review.count).toBe(1);
+  expect(oldJournal(crash.records).length).toBeGreaterThan(0);
+
+  const receipt = await review.discard(rows[0]);
+
+  expect(receipt.ok).toBe(true);
+  expect(review.count).toBe(0);
+  expect(oldJournal(crash.records)).toEqual([]);
+  review.destroy();
+  mount.remove();
   tab.binding.dispose();
 });
 

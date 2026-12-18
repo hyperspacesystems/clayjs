@@ -135,10 +135,10 @@ export function admitCapsule({ capsule, batches = [], current } = {}) {
   if (!parts.context?.authority) fail("missing-identity", "A capsule with no authority is never replayed");
   if (!current?.context?.authority) fail("missing-identity", "Replay needs the page's own authority");
   if (!sameAuthority(parts.context.authority, current.context.authority)) fail("foreign-authority", "This journal belongs to another document or account");
+  if (!parts.owned.length) fail("nothing-owned", "This capsule owns no local work");
   if (!sameLineage(parts.context.lineage, current.context.lineage)) fail("foreign-generation", "This journal belongs to another generation of this page");
   const stateBytes = canonicalPageBytes(current.state);
   if (parts.base.length && !containsUpdate(stateBytes, parts.base)) fail("missing-base", "The page no longer contains the journal's base");
-  if (!parts.owned.length) fail("nothing-owned", "This capsule owns no local work");
   // The reconstructed page is what has to share this page's ancestry, base included:
   // this tab's own inserts carry its client alone, and never the page's.
   const rebuilt = merge([parts.base, parts.dependencies, parts.owned]);
@@ -194,9 +194,9 @@ export function applyCapsule(doc, parts) {
  *
  * Nothing is applied for a capsule that fails admission: a changed authority, a changed
  * generation, a base the page no longer contains or no shared ancestry is review, not a
- * merge. A capsule with no owned work has nothing to restore and is skipped silently, and
- * so is one from the generation before a save that already holds all its work: that save
- * reached the file after its tab stopped listening for the answer.
+ * merge. A capsule of this page that holds no typed text the page lacks is dropped and
+ * removed from the store: one with no owned work, one a later save already holds, and one
+ * whose typing the page already shows, however its bytes were rebuilt.
  *
  * @param {{records?: Array<Object>, current: {context: Object, state: Object}, into: Object}} options
  * @returns {{replayed: Array<Object>, review: Array<Object>}}
@@ -210,22 +210,132 @@ function alreadyHeld(entry, current) {
   }
 }
 
+// Refusals of this page's own journals: the work may still matter, so whether it does is
+// read from its text rather than from its bytes.
+const SAME_PAGE = new Set(["foreign-generation", "missing-base", "foreign-lineage"]);
+
+// Does an update insert any text? Read from its own structs, so it needs no base: a
+// journal of deletions, splits or format changes inserts none.
+function insertsText(update) {
+  try {
+    const { structs } = Y.decodeUpdateV2(update);
+    return structs.some(({ content }) => {
+      if (typeof content?.str === "string") return content.str.length > 0;
+      if (Array.isArray(content?.arr)) return content.arr.some((value) => typeof value === "string" && value.length > 0);
+      return false;
+    });
+  } catch {
+    return true;
+  }
+}
+
+// Is `text` what deleting from `before` leaves? Then nothing in it was typed.
+function onlyDeleted(text, before) {
+  let at = 0;
+  for (const char of before) if (char === text[at]) at += 1;
+  return at === text.length;
+}
+
+const blocksOrEmpty = (bytes) => {
+  try {
+    return bytes.length ? blocksFromYValue({ v: 1, g: 0, y: { seed: toBase64(bytes) } }) ?? {} : {};
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * Text this capsule typed that the page does not hold anywhere.
+ *
+ * A capsule a review would show is worth showing only for that text: a block it typed
+ * into whose words appear in no block of the page today. Anything that cannot be read is
+ * treated as holding text, so a capsule is only ever dropped on evidence.
+ *
+ * @param {{capsule: Object, batches?: Array<Object>}} entry
+ * @param {{state: Object}} current
+ * @returns {boolean}
+ */
+export function holdsUnsavedText(entry, current) {
+  let parts;
+  let rebuilt;
+  let now;
+  try {
+    parts = accumulateCapsule({ capsule: entry.capsule, batches: entry.batches });
+    if (!parts.owned.length || !insertsText(parts.owned)) return false;
+    rebuilt = reconstructPage({ capsule: entry.capsule, batches: entry.batches });
+    now = blocksFromYValue(current.state);
+  } catch {
+    return true;
+  }
+  if (!rebuilt || !now) return true;
+  const before = blocksOrEmpty(parts.base);
+  const held = Object.values(now).flatMap((block) => blockStrings(block));
+  return Object.entries(rebuilt).some(([id, block]) => {
+    const was = blockStrings(before[id]);
+    return blockStrings(block).some((text) => {
+      if (was.some((old) => text === old || onlyDeleted(text, old))) return false;
+      return !held.some((kept) => kept.includes(text));
+    });
+  });
+}
+
+// Every string a person can type into a block: its text, table cells, board card titles,
+// column names, captions. Structural keys are left out, so a move alone is never typing.
+const STRUCTURAL = new Set(["pos", "parent", "t", "id", "baseId"]);
+function blockStrings(block, out = []) {
+  if (typeof block === "string") {
+    if (block) out.push(block);
+  } else if (Array.isArray(block)) {
+    for (const item of block) blockStrings(item, out);
+  } else if (block && typeof block === "object") {
+    for (const [key, value] of Object.entries(block)) if (!STRUCTURAL.has(key)) blockStrings(value, out);
+  }
+  return out;
+}
+
+/**
+ * Remove one capsule and its batches from the store, batches first: a removal cut short
+ * leaves the capsule, never batches no capsule names.
+ *
+ * @param {Object} channel - the `page.yjs` channel api
+ * @param {{capsule: Object, batches?: Array<Object>}} entry
+ * @returns {Promise<{ok: boolean}>}
+ */
+export async function forgetCapsule(channel, { capsule, batches = [] } = {}) {
+  if (!channel || !capsule) return { ok: false, code: "unavailable" };
+  let ok = true;
+  for (const record of [...batches, capsule]) {
+    try {
+      const receipt = await channel.dismiss(record.id, { revision: record.revision });
+      if (!receipt?.ok && receipt?.code !== "missing") ok = false;
+    } catch {
+      ok = false;
+    }
+  }
+  return { ok };
+}
+
 export function replayJournals({ records = [], current, into } = {}) {
   const replayed = [];
   const review = [];
+  const dropped = [];
   for (const entry of capsulesOf(records)) {
     let parts;
     try {
       parts = admitCapsule({ capsule: entry.capsule, batches: entry.batches, current });
     } catch (error) {
-      if (error?.code === "nothing-owned" || (error?.code === "foreign-generation" && alreadyHeld(entry, current))) continue;
+      const code = error?.code;
+      if (code === "nothing-owned" || (SAME_PAGE.has(code) && (alreadyHeld(entry, current) || !holdsUnsavedText(entry, current)))) {
+        dropped.push(entry);
+        continue;
+      }
       review.push({ capsule: entry.capsule, batches: entry.batches, code: error?.code ?? "invalid-capsule", message: error?.message ?? "This journal cannot be replayed" });
       continue;
     }
     applyCapsule(into, parts);
     replayed.push({ id: entry.capsule.id, revision: parts.revision, owned: parts.owned.length });
   }
-  return { replayed, review };
+  return { replayed, review, dropped };
 }
 
 /**
@@ -691,7 +801,12 @@ export async function replayInto({ journal, state, into } = {}) {
   if (!context) return { replayed: [], review: [] };
   const listed = await journal.channel.list();
   if (!listed?.ok) return { replayed: [], review: [] };
-  return replayJournals({ records: listed.records, current: { context, state }, into });
+  const outcome = replayJournals({ records: listed.records, current: { context, state }, into });
+  for (const entry of outcome.dropped) await forgetCapsule(journal.channel, entry);
+  if (outcome.review.length) {
+    console.info("[blockeditor] recovery kept journals for review", outcome.review.map((entry) => ({ code: entry.code, revision: entry.capsule?.revision ?? 0 })));
+  }
+  return outcome;
 }
 
 const posOf = (block) => (typeof block?.pos === "string" ? block.pos : "");
