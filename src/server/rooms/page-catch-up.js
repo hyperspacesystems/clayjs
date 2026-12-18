@@ -1,7 +1,10 @@
 import { load } from 'cheerio';
 import { merge3, mergeJson } from 'hyper-morph';
 import { catchUpPage } from '../../page/ybind/catch-up.js';
-import { articleOf } from './page-rebase.js';
+import { blocksFromPageValues } from '../../page/ybind/decode.js';
+import { fragmentCleaner, project, renderModel, revOf } from '../../page/projection.js';
+import { blockeditorFormatFloor } from '../../core/page-format.js';
+import { articleOf, stampPageRev } from './page-rebase.js';
 import { inert } from './page-state.js';
 import { inspectPage } from './page-admission.js';
 import { serializeLive } from './live-data-ops.js';
@@ -20,6 +23,21 @@ function retag(tag, value) {
   return `${open}${serializeLive(value)}</script>`;
 }
 
+// The file as a tab's save of value writes it (save-projection.js projectInto): the
+// article rendered from the page state and stamped with its revision, the rest kept.
+function savedFile(html, value, doc) {
+  const blocks = blocksFromPageValues([value]);
+  const model = project(blocks);
+  const fallbackOf = (id) => (typeof blocks[id]?.artifact?.fallbackHtml === 'string' ? blocks[id].artifact.fallbackHtml : '');
+  const [start, end] = articleOf(html, doc).inner;
+  // Through the document, as a tab's save serializes it (open="", &nbsp;), so a checkout
+  // of a tab-saved file comes back byte for byte.
+  const holder = doc.createElement('article');
+  holder.innerHTML = renderModel(model, { fallbackOf, clean: fragmentCleaner(doc) });
+  const body = html.slice(0, start) + holder.innerHTML + html.slice(end);
+  return stampPageRev(body, revOf(model), blockeditorFormatFloor(html));
+}
+
 // One outside edit of a page file, as the host sees it: tag is the stored page tag exactly
 // as the host holds it, html the file on disk. The answer says what the host does next.
 export function catchUpFile({ tag, html, createDocument, clientID }) {
@@ -35,7 +53,7 @@ export function catchUpFile({ tag, html, createDocument, clientID }) {
   try {
     const out = catchUpPage(page.tags[0][1], found.article, { doc, merge3, mergeJson, clientID });
     if (!out.update) return { kind: 'unchanged' };
-    return { kind: 'edited', tag: retag(tag, out.value), update: out.update, rung: out.rung };
+    return { kind: 'edited', tag: retag(tag, out.value), html: savedFile(html, out.value, doc), update: out.update, rung: out.rung };
   } catch (error) {
     if (!error?.code) throw error;
     if (error.code === 'empty-state') return { kind: 'fresh', code: error.code };

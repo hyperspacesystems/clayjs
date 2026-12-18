@@ -49,3 +49,44 @@ test("a stored state that cannot carry a history asks the host to start fresh fr
   expect(catchUp(file(ARTICLE), tagOf({ v: 1, g: 0, y: {} }))).toEqual({ kind: "fresh", code: "empty-state" });
   expect(catchUp(file(ARTICLE), "<script>not a page tag</script>")).toEqual({ kind: "fresh", code: "invalid-state" });
 });
+
+const articleOf = (html) => new JSDOM(html).window.document.querySelector("article");
+
+test("an outside edit comes back as the file a save of the new page state writes, ids stamped", () => {
+  const html = file(ARTICLE.replace('<p data-id="b">Second block</p>', '<p data-id="b">Second block</p>\n<p>Agent line</p>'));
+  const out = catchUp(html);
+  expect(out.kind).toBe("edited");
+  const saved = articleOf(out.html);
+  const added = [...saved.querySelectorAll("p")].find((p) => p.textContent === "Agent line");
+  const id = added.getAttribute("data-id");
+  expect(id).toBeTruthy();
+  expect(textOf(out.tag, id)).toBe("Agent line");
+  expect(saved.getAttribute("data-rev")).not.toBe("r1");
+  expect(out.html.slice(0, out.html.indexOf("<article"))).toBe(html.slice(0, html.indexOf("<article")));
+  expect(new JSDOM(out.html).window.document.querySelector("article").outerHTML).toBe(saved.outerHTML);
+  expect(catchUp(out.html, out.tag)).toEqual({ kind: "unchanged" });
+});
+
+test("a checkout of a file the page saved comes back byte for byte, with the later edit taken out", () => {
+  const first = catchUp(file(ARTICLE.replace("Hello world", "Hello saved world")));
+  const later = catchUp(first.html.replace("Second block", "Second block, edited later"), first.tag);
+  expect(textOf(later.tag, "b")).toBe("Second block, edited later");
+  const rollback = catchUp(first.html, later.tag);
+  expect(rollback.kind).toBe("edited");
+  expect(rollback.html).toBe(first.html);
+  expect(textOf(rollback.tag, "b")).toBe("Second block");
+  expect(textOf(rollback.tag, "a")).toBe("Hello saved world");
+});
+
+// The rollback fixture is serialized by a document, as a tab's save writes it, not by the
+// converter, so the test fails if the converter writes the article differently.
+test("a checkout of a tab-saved file with a non-breaking space comes back byte for byte", () => {
+  const first = catchUp(file(ARTICLE.replace("Hello world", "Hello\u00a0saved world")));
+  const from = first.html.indexOf("<article"), to = first.html.indexOf("</article>") + "</article>".length;
+  const tabSaved = first.html.slice(0, from) + articleOf(first.html).outerHTML + first.html.slice(to);
+  expect(tabSaved).toContain("&nbsp;");
+  const later = catchUp(tabSaved.replace("Second block", "Second block, edited later"), first.tag);
+  const rollback = catchUp(tabSaved, later.tag);
+  expect(rollback.kind).toBe("edited");
+  expect(rollback.html).toBe(tabSaved);
+});
