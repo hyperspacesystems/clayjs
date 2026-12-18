@@ -37,6 +37,19 @@ const decode = (p) => {
   }
 };
 
+// ClayJS's own files sit under the folder clay.js loaded from, which the loader keeps on
+// a global key. The loader imports them, so no tag on the page names them.
+function isRuntimeFile(path) {
+  const base = globalThis[Symbol.for("clay.runtimeBase")];
+  if (typeof base !== "string") return false;
+  try {
+    const url = new URL(base + "/", location.href);
+    return url.origin === location.origin && decode(path).startsWith(decode(url.pathname));
+  } catch {
+    return false;
+  }
+}
+
 /** Elements on the page whose URL is this path on this origin. */
 export function elementsFor(path) {
   const want = decode(path);
@@ -65,9 +78,10 @@ function apply({ path, stamp }) {
   }
   if (!isCode(path)) return;
   if (!matched.length) {
-    // A module may import it, and the browser keeps imported modules by URL.
+    // A module may import it, and the browser keeps imported modules by URL: the page's
+    // own module code, or ClayJS's, whose loader imports the files under its folder.
     const modules = [...document.querySelectorAll('script[type="module"]')].some((s) => !s.src || sameOrigin(s));
-    if (modules) emit({ path, kind: "stale" });
+    if (modules || isRuntimeFile(path)) emit({ path, kind: "stale" });
     return;
   }
   for (const el of matched) {

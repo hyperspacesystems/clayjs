@@ -31,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete globalThis[Symbol.for("clay.runtimeBase")];
   listening.abort();
   jest.restoreAllMocks();
 });
@@ -146,4 +147,12 @@ test("a page with module code reports a changed file it does not load directly a
   onFileChanged({ kind: "file-changed", path: "/helpers.js", change: "change", stamp: "1" });
   await wait(DEBOUNCED);
   expect(changes).toEqual(["stale /helpers.js"]);
+});
+
+test("a changed ClayJS file the loader imported is reported stale, since no tag on the page names it", async () => {
+  globalThis[Symbol.for("clay.runtimeBase")] = `${location.origin}/vendor/clayjs`;
+  onFileChanged({ kind: "file-changed", path: "/vendor/clayjs/src/page/editor.js", change: "change", stamp: "1" });
+  onFileChanged({ kind: "file-changed", path: "/vendor/clayjs-copy/src/page/editor.js", change: "change", stamp: "1" });
+  await wait(DEBOUNCED);
+  expect(changes).toEqual(["stale /vendor/clayjs/src/page/editor.js"]);
 });

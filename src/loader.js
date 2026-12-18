@@ -61,8 +61,9 @@ function templateSource() {
   return meta ? meta.getAttribute("content") : null;
 }
 
-// `base` has been unused since 1.1.0 (the loader imports through MODULES) and
-// stays anyway: /v1/clay.js and /v1/src/loader.js are cached independently, so
+// `base` has not located modules since 1.1.0 (the loader imports through MODULES).
+// It tells sync/file-change.js which files are ClayJS's own (on a global key, so
+// window.clay's members stay the same), and it stays in the call shape anyway: /v1/clay.js and /v1/src/loader.js are cached independently, so
 // for a while after a deploy a browser can pair either file with the other's
 // previous release. A call shape that differs between them leaves the page with
 // no clayjs at all. The optional arguments after the third come only from the chunked
@@ -70,6 +71,7 @@ function templateSource() {
 // ?editmode=true page fetched beside it, and the cached fetch of that supplement for
 // every other resolved edit or draft. Their absence means no preloading.
 export async function boot(base, params, readyResolve, manifest = null, supplement = null, loadEditHints = null) {
+  globalThis[Symbol.for("clay.runtimeBase")] = base;
   initTheme();
   const draftMode = await MODULES["core/draft-mode.js"]();
   draftMode.noteBootParams(params);
