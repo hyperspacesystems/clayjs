@@ -41,6 +41,17 @@ const EDITABLE = '[autosave],[persist],[editable],[contenteditable]:not([content
 let root = null;
 let ui = null;
 let checked = null;
+// While the Block editor's save chip shows a page that cannot be saved, or the copy opened
+// over it, the chip owns that corner and its Download copy: this card's "stored in browser"
+// is not true of a copy, which lives in the tab's memory only.
+let chipOwnsCorner = false;
+document.addEventListener("clay:blockeditor-save-state", (event) => {
+  chipOwnsCorner = event.detail?.state === "readonly" || event.detail?.state === "copy";
+  if (chipOwnsCorner && root) {
+    root.remove();
+    root = null;
+  }
+});
 
 // A page marked view-only says it is not for editing, so it gets nothing to say about saving.
 export function hasEditableParts(doc = document) {
@@ -237,7 +248,7 @@ export function check({ show }) {
     }
     if (offerHeld()) return true;
     // Held again by the time it would show (closed in another tab): it stays away.
-    watchUse(() => loadUi().then(() => { if (!root && !offerHeld()) build({ earlier: false }); }));
+    watchUse(() => loadUi().then(() => { if (!root && !chipOwnsCorner && !offerHeld()) build({ earlier: false }); }));
     return true;
   })();
   return checked;

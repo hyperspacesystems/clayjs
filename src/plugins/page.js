@@ -2029,6 +2029,12 @@ function begin(options = {}, { activate = true, context = null } = {}) {
         // as: there is nothing left to wait for.
         if (result.phase === "ready" || result.phase === "blocked" || result.phase === "error") clearLoadingStatus(inst);
         if (result.phase === "ready" && inst.copy) showAction(inst, "copy", null, "", { label: DOWNLOAD_LABEL, onClick: downloadPageCopy });
+        // A copy whose editor could not load (its code did not download) offers itself again,
+        // so the person keeps the page and a button to try once more.
+        if ((result.phase === "blocked" || result.phase === "error") && inst.copy) {
+          releaseCopy(inst);
+          offerCopy(inst, { ...options, copy: false });
+        }
         options.onPhase?.(result);
       },
     }),

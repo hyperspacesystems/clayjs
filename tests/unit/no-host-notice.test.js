@@ -221,3 +221,24 @@ test("a page a host answered for gets nothing, in the console or the page", asyn
   expect(console.info).not.toHaveBeenCalled();
   expect(card()).toBeNull();
 });
+
+test("the card stays away while the Block editor's save chip offers or holds a copy, and leaves if it was up", async () => {
+  settles("none");
+  const { check } = await load();
+  const targets = page();
+  const chipSays = (state) => document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state } }));
+
+  await check({ show: true });
+  use(targets, 10);
+  await flush();
+  expect(card()).not.toBe(null);
+  chipSays("copy");
+  expect(card()).toBe(null);
+
+  const fresh = await load();
+  chipSays("readonly");
+  await fresh.check({ show: true });
+  use(targets, 10);
+  await flush();
+  expect(card()).toBe(null);
+});
