@@ -1,7 +1,7 @@
 import * as Y from "../../vendor/yjs.vendor.js";
 import { NET, createPageDoc, walk, docOf } from "./core.js";
 import { createBridge, keepViewPos } from "./bridge.js";
-import { createYProvider, entriesOf, dec, ownClient } from "./provider.js";
+import { createYProvider, entriesOf, dec, ownClient, foldCount } from "./provider.js";
 import { createPageFileDebt } from "./file-debt.js";
 import { createOutsideOverlap } from "./outside-overlap.js";
 
@@ -186,7 +186,7 @@ export function createYPageBinding({ store, ydoc = new Y.Doc(), owed = null, onN
   // current walk, which is the winning-copy view a remote position is read in and a
   // local one is written from. The UI never reaches into the bridge itself.
   const awareness = {
-    generation: () => (Number.isSafeInteger(store.value?.g) && store.value.g >= 0 ? store.value.g : 0),
+    generation: () => foldCount(store.value),
     map: () => ({ pd, w: bridge.walk }),
   };
 
