@@ -204,17 +204,23 @@ const leaveSummaryDown = (st, dispatch, view) => {
   return true;
 };
 
-// Shift+Up and Shift+Down beside a block with no text (an image, a divider, a board):
-// left to the browser, the head jumps over that block into the next text block and the
-// page scrolls to it. Here the head goes to the edge of its own block first, and the
-// next press turns the selection into a block selection that takes the block with no
-// text. A selection shrinking back toward its anchor stays with the browser, because
-// endOfTextblock reads the selection's leading end, not its head.
-const extendPastAtom = (dir) => (st, dispatch, view) => {
+// Shift+arrows beside a block with no text (an image, a divider, a board): left to the
+// browser, the head jumps over that block into the next text block and the page
+// scrolls to it. Shift+Up and Shift+Down first take the head to the edge of its own
+// block; at the edge, the next Shift+arrow turns the selection into a block selection
+// that takes the block with no text. A selection shrinking back toward its anchor
+// stays with the browser, because endOfTextblock("up") and ("down") read the
+// selection's leading end, not its head. Right-to-left text keeps the browser's own
+// Shift+Left and Shift+Right.
+const extendPastAtom = (key) => (st, dispatch, view) => {
   const sel = st.selection;
-  if (!(sel instanceof TextSelection) || (dir > 0 ? sel.head < sel.anchor : sel.head > sel.anchor)) return false;
+  if (!(sel instanceof TextSelection) || !view) return false;
+  const vertical = key === "ArrowUp" || key === "ArrowDown";
+  const dir = key === "ArrowDown" || key === "ArrowRight" ? 1 : -1;
+  if (dir > 0 ? sel.head < sel.anchor : sel.head > sel.anchor) return false;
   const { $head } = sel;
-  if ($head.depth !== 1 || !view?.endOfTextblock(dir > 0 ? "down" : "up")) return false;
+  if ($head.depth !== 1 || (!vertical && isRtl(view, $head.before(1)))) return false;
+  if (!view.endOfTextblock(vertical ? (dir > 0 ? "down" : "up") : (dir > 0 ? "forward" : "backward"))) return false;
   const ents = outline(st.doc);
   const j = $head.index(0) + dir;
   if (j < 0 || j >= ents.length || ents[j].hidden || !ents[j].node.isAtom) return false;
@@ -224,6 +230,74 @@ const extendPastAtom = (dir) => (st, dispatch, view) => {
   return true;
 };
 
+const isRtl = (view, pos) => {
+  const dom = view.nodeDOM(pos);
+  return dom?.nodeType === 1 && dom.ownerDocument.defaultView.getComputedStyle(dom).direction === "rtl";
+};
+
+// ProseMirror scrolls a selected node into view whole (or to its top, when it is taller
+// than the window) and a block selection to its far end, so one arrow key into a tall
+// image moved the page by most of the image's height. A selection of whole blocks
+// scrolls the way a caret does instead: just far enough to show the slice of its
+// moving end's block nearest the window, EDGE_SLICE tall at most. A block that already
+// fills the window does not scroll, and a selection ending in a folded toggle's hidden
+// body scrolls to the toggle's line.
+const EDGE_SLICE = 160;
+const side = (v, s) => (typeof v === "number" ? v : v[s]);
+const windowBottom = (doc) => doc.defaultView?.visualViewport?.height ?? doc.documentElement.clientHeight;
+
+export function scrollToBlockEdge(view) {
+  const { doc, selection: sel } = view.state;
+  let at = null;
+  if (sel instanceof NodeSelection && sel.$from.depth === 0) at = sel.from;
+  else if (sel instanceof BlockSelection) {
+    const ents = outline(doc), { lo, hi } = sel.span(doc);
+    let i = sel.anchor <= sel.head ? hi : lo;
+    while (i > lo && ents[i].hidden) i--;
+    at = ents[i].at;
+  }
+  const dom = at === null ? null : view.nodeDOM(at);
+  if (dom?.nodeType !== 1) return false;
+  const box = dom.getBoundingClientRect(), slice = Math.min(box.height, EDGE_SLICE);
+  const threshold = view.someProp("scrollThreshold") || 0;
+  if (box.top >= side(threshold, "top")) scrollRectIntoView(view, { top: box.top, bottom: box.top + slice });
+  else if (box.bottom <= windowBottom(view.dom.ownerDocument) - side(threshold, "bottom")) scrollRectIntoView(view, { top: box.bottom - slice, bottom: box.bottom });
+  return true;
+}
+
+// ProseMirror's scrollRectIntoView, which it does not export, on the vertical axis:
+// each ancestor that can scroll moves just enough to bring the rect inside
+// scrollThreshold, leaving scrollMargin, up to the window or a fixed or sticky box.
+function scrollRectIntoView(view, rect) {
+  const threshold = view.someProp("scrollThreshold") || 0, margin = view.someProp("scrollMargin") || 5;
+  const doc = view.dom.ownerDocument, win = doc.defaultView;
+  for (let el = view.dom; el;) {
+    if (el.nodeType !== 1) { el = up(el); continue; }
+    const atTop = el === doc.body;
+    if (atTop || el.scrollHeight > el.clientHeight) {
+      const box = atTop ? null : el.getBoundingClientRect();
+      const top = atTop ? 0 : box.top, bottom = atTop ? windowBottom(doc) : box.top + el.clientHeight * (box.height / el.offsetHeight || 1);
+      let move = 0;
+      if (rect.top < top + side(threshold, "top")) move = -(top - rect.top + side(margin, "top"));
+      else if (rect.bottom > bottom - side(threshold, "bottom")) move = rect.bottom - rect.top > bottom - top ? rect.top + side(margin, "top") - top : rect.bottom - bottom + side(margin, "bottom");
+      if (move && atTop) win.scrollBy(0, move);
+      else if (move) {
+        const before = el.scrollTop;
+        el.scrollTop += move;
+        rect = { top: rect.top - (el.scrollTop - before), bottom: rect.bottom - (el.scrollTop - before) };
+      }
+    }
+    const position = atTop ? "fixed" : win.getComputedStyle(el).position;
+    if (position === "fixed" || position === "sticky") break;
+    el = position === "absolute" ? el.offsetParent : up(el);
+  }
+}
+
+const up = (node) => {
+  const parent = node.assignedSlot || node.parentNode;
+  return parent?.nodeType === 11 ? parent.host : parent;
+};
+
 const only = (cmd) => (st, d, v) => st.selection instanceof BlockSelection && cmd(st, d, v);
 
 export const blockSelKeys = {
@@ -231,8 +305,10 @@ export const blockSelKeys = {
   Enter: only(exitToText),
   ArrowUp: stepBlock(-1),
   ArrowDown: stepBlock(1),
-  "Shift-ArrowUp": (st, d, v) => extendBlock(-1)(st, d) || extendPastAtom(-1)(st, d, v),
-  "Shift-ArrowDown": (st, d, v) => extendBlock(1)(st, d) || leaveSummaryDown(st, d, v) || extendPastAtom(1)(st, d, v),
+  "Shift-ArrowUp": (st, d, v) => extendBlock(-1)(st, d) || extendPastAtom("ArrowUp")(st, d, v),
+  "Shift-ArrowDown": (st, d, v) => extendBlock(1)(st, d) || leaveSummaryDown(st, d, v) || extendPastAtom("ArrowDown")(st, d, v),
+  "Shift-ArrowLeft": extendPastAtom("ArrowLeft"),
+  "Shift-ArrowRight": extendPastAtom("ArrowRight"),
   Backspace: deleteBlocks,
   "Alt-Backspace": deleteBlocks,
   "Ctrl-h": deleteBlocks,
@@ -260,6 +336,7 @@ export function blockSelectionPlugin() {
     props: {
       handleKeyDown: (view, event) => keys.props.handleKeyDown(view, event),
       handleTextInput: (view, from, to, text) => typeIntoBlocks(view, text),
+      handleScrollToSelection: scrollToBlockEdge,
       decorations(st) {
         const sel = st.selection;
         if (!(sel instanceof BlockSelection)) return null;

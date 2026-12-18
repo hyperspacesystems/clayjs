@@ -24,6 +24,10 @@
 - Block editor: work from an earlier session that the page already holds, or that holds no text, no longer opens the Recover work panel, and review rows can be dismissed.
 - Highlight, code and warning colours in the Block editor's `light-1` theme no longer turn dark on a light page when the computer is in dark mode.
 - Block editor: Shift+Down or Shift+Up beside an image, a divider or another block with no text no longer jumps the selection past it and scrolls the page away. The first press extends to the edge of the current block, and the next selects whole blocks through the image.
+- Block editor: Shift+Right at the end of a block, or Shift+Left at its start, beside an image or another block with no text selects both blocks instead of jumping past the image and scrolling the page away.
+- Block editor: an arrow key that selects a tall image, or a block selection that grows into one, scrolls the page only until the image's near edge shows, not by most of the image's height.
+- Block editor: Enter or Escape in an image caption leaves the image selected. The next key used to act at the caret's old place, which could be far up the page, and scrolled there. Typing after Enter now starts a new line below the image.
+- Block editor: Up and Down in the insert and slash menus scroll the menu's list to keep the highlighted row in view, and the list starts at the top each time the menu opens or its filter changes.
 
 ## [1.33.0] - 2026-12-11
 

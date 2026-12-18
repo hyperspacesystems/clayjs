@@ -250,6 +250,45 @@ describe("rows and aria", () => {
     for (const name of ["aria-haspopup", "aria-controls", "aria-activedescendant"]) expect(view.dom.hasAttribute(name)).toBe(false);
   });
 
+  test("Up and Down scroll the menu's own list to keep the highlighted row in view", () => {
+    const view = open([["e", "paragraph", ""]]);
+    type(view, "/");
+    const list = menu(view);
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 340 });
+    const proto = HTMLElement.prototype;
+    const saved = ["offsetTop", "offsetHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(proto, name)]);
+    // Rows 36px tall below the list's 6px padding.
+    Object.defineProperty(proto, "offsetTop", { configurable: true, get() { return this.dataset?.index ? 6 + 36 * Number(this.dataset.index) : 0; } });
+    Object.defineProperty(proto, "offsetHeight", { configurable: true, get() { return this.dataset?.index ? 36 : 0; } });
+    try {
+      for (let i = 0; i < 12; i++) key(view, "ArrowDown");
+      expect(list.scrollTop).toBe(6 + 36 * 13 - 340);
+      for (let i = 0; i < 10; i++) key(view, "ArrowUp");
+      expect(list.scrollTop).toBe(6 + 36 * 2);
+      key(view, "ArrowUp");
+      key(view, "ArrowUp");
+      expect(list.scrollTop).toBe(0);
+      for (let i = 0; i < 12; i++) key(view, "ArrowDown");
+      expect(list.scrollTop).toBeGreaterThan(0);
+      type(view, "e");
+      expect(list.scrollTop).toBe(0);
+      key(view, "Escape");
+      const plus = view.dom.parentElement.querySelector(".blockeditor-plus");
+      plus.click();
+      for (let i = 0; i < 12; i++) key(view, "ArrowDown");
+      expect(list.scrollTop).toBeGreaterThan(0);
+      key(view, "Escape");
+      plus.click();
+      expect(isOpen(view)).toBe(true);
+      expect(list.scrollTop).toBe(0);
+    } finally {
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(proto, name, descriptor);
+        else delete proto[name];
+      }
+    }
+  });
+
   test("with no match there is no active descendant", () => {
     const view = open([["e", "paragraph", ""]]);
     type(view, "/zq");

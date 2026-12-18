@@ -1,3 +1,4 @@
+import { jest } from "@jest/globals";
 import { state as pmState, history } from "../../../src/vendor/prosemirror.vendor.js";
 import * as B from "../../../src/page/blocks.js";
 import * as S from "../../../src/page/blocksel.js";
@@ -331,7 +332,7 @@ describe("Shift+Down from a closed toggle's summary", () => {
   });
 });
 
-describe("Shift+Up and Shift+Down beside a block with no text", () => {
+describe("Shift+arrows beside a block with no text", () => {
   const BELOW = [["p", "paragraph", "Para"], ["img", "image", "", { src: "/a.png" }], ["h", "heading", "Next", { level: 2 }]];
   const ABOVE = [["h", "heading", "Top", { level: 2 }], ["img", "image", "", { src: "/a.png" }], ["p", "paragraph", "Para"]];
   const shift = (v, k) => key(v, k, { shiftKey: true });
@@ -370,6 +371,82 @@ describe("Shift+Up and Shift+Down beside a block with no text", () => {
     const shrinking = onEdgeLine(BELOW);
     select(shrinking, posOf(shrinking, "h", true), posOf(shrinking, "p"));
     expect(shift(shrinking, "ArrowDown")).toBe(false);
+  });
+
+  test("Shift+Right at the end of a block and Shift+Left at its start select it with the image beside it", () => {
+    const right = editor(BELOW);
+    select(right, posOf(right, "p"), posOf(right, "p", true));
+    expect(shift(right, "ArrowRight")).toBe(true);
+    expect(right.state.selection).toBeInstanceOf(BlockSelection);
+    expect(spanIds(right.state)).toEqual(["p", "img"]);
+    const left = editor(ABOVE);
+    select(left, posOf(left, "p", true), posOf(left, "p"));
+    expect(shift(left, "ArrowLeft")).toBe(true);
+    expect(spanIds(left.state)).toEqual(["img", "p"]);
+  });
+
+  test("Shift+Right inside a block, or in right-to-left text, is left to the browser", () => {
+    const mid = editor(BELOW);
+    select(mid, posOf(mid, "p"), posOf(mid, "p") + 2);
+    expect(shift(mid, "ArrowRight")).toBe(false);
+    const rtl = editor(BELOW);
+    rtl.nodeDOM(0).style.direction = "rtl";
+    select(rtl, posOf(rtl, "p"), posOf(rtl, "p", true));
+    expect(shift(rtl, "ArrowRight")).toBe(false);
+  });
+});
+
+describe("scrolling to a selection of whole blocks", () => {
+  const TALL = [["p", "paragraph", "Para"], ["img", "image", "", { src: "/a.png" }], ["z", "paragraph", "Z"]];
+  let scrolls;
+  beforeEach(() => {
+    scrolls = [];
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 1000 });
+    jest.spyOn(window, "scrollBy").mockImplementation((x, y) => { scrolls.push(y); });
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete document.documentElement.clientHeight;
+  });
+  // The image's box in a 1000px window; ProseMirror scrolls 96px clear of the bottom and 16px of the top.
+  const withImage = (top, height, selection) => {
+    const v = editor(TALL);
+    const imageAt = posOf(v, "img") - 1;
+    v.nodeDOM(imageAt).getBoundingClientRect = () => ({ top, bottom: top + height, height, left: 0, right: 600, width: 600 });
+    v.dispatch(v.state.tr.setSelection(selection(v.state, imageAt)));
+    return v;
+  };
+  const scroll = (v) => v.someProp("handleScrollToSelection", (f) => f(v));
+
+  test("a tall image selected below the caret scrolls only until its top shows, not its whole height", () => {
+    const node = withImage(808, 700, (s, at) => NodeSelection.create(s.doc, at));
+    expect(scroll(node)).toBe(true);
+    const blocks = withImage(808, 700, (s) => S.selectBlocks(s.doc, 0, 1));
+    expect(scroll(blocks)).toBe(true);
+    expect(scrolls).toEqual([64, 64]);
+  });
+
+  test("a block selection extended up into a tall image above the window scrolls only until its bottom shows", () => {
+    const v = withImage(-1200, 1180, (s) => S.selectBlocks(s.doc, 2, 1));
+    expect(scroll(v)).toBe(true);
+    expect(scrolls).toEqual([-196]);
+  });
+
+  test("a block selection ending in a folded toggle's hidden body scrolls to the toggle's line", () => {
+    const v = editor([["p", "paragraph", "Para"], ["t", "toggle", "T", { open: false }], ["b", "paragraph", "body", { parent: "t" }], ["z", "paragraph", "Z"]]);
+    v.nodeDOM(posOf(v, "t") - 1).getBoundingClientRect = () => ({ top: 900, bottom: 930, height: 30, left: 0, right: 600, width: 600 });
+    v.dispatch(v.state.tr.setSelection(S.selectBlocks(v.state.doc, 0, 1)));
+    expect(v.state.selection.span(v.state.doc)).toEqual({ lo: 0, hi: 2 });
+    expect(scroll(v)).toBe(true);
+    expect(scrolls).toEqual([26]);
+  });
+
+  test("an image that already fills the window does not scroll, and a caret keeps ProseMirror's own scroll", () => {
+    const v = withImage(-100, 1200, (s, at) => NodeSelection.create(s.doc, at));
+    expect(scroll(v)).toBe(true);
+    expect(scrolls).toEqual([]);
+    select(v, posOf(v, "z"));
+    expect(scroll(v)).toBeFalsy();
   });
 });
 

@@ -4,7 +4,7 @@
 // drop, insert or upload.
 import { safeHref, safeFileHref } from "../address.js";
 import { view as pmView } from "../../vendor/prosemirror.vendor.js";
-import { asStep } from "../blocksel.js";
+import { asStep, selectBlocks } from "../blocksel.js";
 import { schema } from "../schema.js";
 import { announce } from "../announce.js";
 import { attrsFor, boundary, live, mediaKey, mediaParts, mediaRuntime, placeTr, removeTr, run, settle, update } from "../media.js";
@@ -157,8 +157,8 @@ export class ImageView {
     this.caption.dataset.placeholder = "Add a caption";
     this.caption.addEventListener("keydown", (e) => {
       if (e.isComposing || this.view.composing) return;
-      if (e.key === "Enter") { e.preventDefault(); this.commitCaption(); this.view.focus(); }
-      if (e.key === "Escape") { e.preventDefault(); this.caption.textContent = this.node.attrs.caption; this.view.focus(); }
+      if (e.key === "Enter") { e.preventDefault(); this.commitCaption(); this.backToImage(); }
+      if (e.key === "Escape") { e.preventDefault(); this.caption.textContent = this.node.attrs.caption; this.backToImage(); }
     });
     this.caption.addEventListener("blur", () => this.commitCaption());
     this.caption.addEventListener("input", () => this.caption.toggleAttribute("data-empty", !this.caption.textContent));
@@ -183,6 +183,17 @@ export class ImageView {
     if (node.type !== this.node.type) return false;
     this.render(node);
     return true;
+  }
+
+  // The editor's own selection never follows a click into the caption, so handing the
+  // keyboard back left it wherever the caret was before: the next key acted there and the
+  // page scrolled to it. Enter and Escape select this image as a block instead, so the
+  // arrows move on from it and typing starts a new line below it.
+  backToImage() {
+    const pos = this.getPos(), st = this.view.state;
+    const sel = pos == null ? null : selectBlocks(st.doc, st.doc.resolve(pos).index(0), st.doc.resolve(pos).index(0));
+    if (sel) this.view.dispatch(st.tr.setSelection(sel));
+    this.view.focus();
   }
 
   setAlign(align) {

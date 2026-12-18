@@ -137,6 +137,24 @@ test("a document with an image boots with the media view part loaded", async () 
   expect(view.dom.querySelector("figure.blockeditor-image .blockeditor-image-caption").textContent).toBe("Front door");
 });
 
+test("Enter or Escape in a caption hands the keyboard back with the image selected, not to the caret's old place", async () => {
+  const { view } = open({ p: PARAGRAPH, img: IMAGE });
+  await until(() => view.dom.querySelector(".blockeditor-image-caption"), { what: "image view to mount" });
+  const caption = view.dom.querySelector(".blockeditor-image-caption");
+  const imageAt = view.state.doc.child(0).nodeSize;
+  for (const k of ["Enter", "Escape"]) {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+    caption.textContent = "Back door";
+    caption.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([imageAt, imageAt + view.state.doc.child(1).nodeSize]);
+  }
+  expect(view.state.doc.child(1).attrs.caption).toBe("Back door");
+  view.coordsAtPos = () => ({ left: 40, right: 48, top: 100, bottom: 120 });
+  view.someProp("handleTextInput", (f) => f(view, view.state.selection.from, view.state.selection.to, "x"));
+  expect([...Array(view.state.doc.childCount)].map((_, i) => view.state.doc.child(i).type.name)).toEqual(["paragraph", "image", "paragraph"]);
+  expect(view.state.doc.child(2).textContent).toBe("x");
+});
+
 test("a document with a file boots with the media view part loaded", async () => {
   const { view, calls } = open({ p: PARAGRAPH, doc: FILE });
   expect(calls).toEqual(["media"]);

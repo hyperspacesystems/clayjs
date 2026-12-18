@@ -615,6 +615,7 @@ class Chrome {
     } else this.view.dom.setAttribute("aria-haspopup", "menu");
     this.view.dom.setAttribute("aria-controls", this.menuId);
     this.renderMenu();
+    this.revealActive();
   }
 
   closeMenu() {
@@ -737,6 +738,16 @@ class Chrome {
     if (!slash) this.menuEl.querySelectorAll("button")[m.active]?.focus({ preventScroll: true });
   }
 
+  // The menu scrolls its own list, never the page, to keep the row Up and Down land on
+  // in view: a slash menu keeps the keyboard in the editor, and the other menus focus
+  // their rows without scrolling.
+  revealActive() {
+    const list = this.menuEl, row = list.querySelector(".blockeditor-menu-item.is-active");
+    if (!row || this.menu.active === 0) list.scrollTop = 0;
+    else if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+  }
+
   pick(i) {
     const m = this.menu;
     const item = m?.items[i];
@@ -803,6 +814,7 @@ class Chrome {
       if (m.items.length) {
         m.active = (m.active + (event.key === "ArrowDown" ? 1 : -1) + m.items.length) % m.items.length;
         this.renderMenu();
+        this.revealActive();
       }
       return true;
     }
@@ -838,6 +850,7 @@ class Chrome {
     m.active = 0;
     if (/\s$/.test(m.query) && !this.menuItems(m).length) return this.closeMenu();
     this.renderMenu();
+    this.revealActive();
   }
 
   scheduleLayout() {
