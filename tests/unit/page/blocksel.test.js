@@ -331,6 +331,48 @@ describe("Shift+Down from a closed toggle's summary", () => {
   });
 });
 
+describe("Shift+Up and Shift+Down beside a block with no text", () => {
+  const BELOW = [["p", "paragraph", "Para"], ["img", "image", "", { src: "/a.png" }], ["h", "heading", "Next", { level: 2 }]];
+  const ABOVE = [["h", "heading", "Top", { level: 2 }], ["img", "image", "", { src: "/a.png" }], ["p", "paragraph", "Para"]];
+  const shift = (v, k) => key(v, k, { shiftKey: true });
+  const onEdgeLine = (spec) => { const v = editor(spec); v.endOfTextblock = () => true; return v; };
+
+  test("Shift+Down goes to the end of the block, then selects it with the image instead of jumping past it", () => {
+    const v = onEdgeLine(BELOW);
+    select(v, posOf(v, "p"));
+    expect(shift(v, "ArrowDown")).toBe(true);
+    expect(v.state.selection).toBeInstanceOf(TextSelection);
+    expect([v.state.selection.anchor, v.state.selection.head]).toEqual([posOf(v, "p"), posOf(v, "p", true)]);
+    expect(shift(v, "ArrowDown")).toBe(true);
+    expect(v.state.selection).toBeInstanceOf(BlockSelection);
+    expect(spanIds(v.state)).toEqual(["p", "img"]);
+  });
+
+  test("Shift+Up goes to the start of the block, then selects it with the image above", () => {
+    const v = onEdgeLine(ABOVE);
+    select(v, posOf(v, "p", true));
+    expect(shift(v, "ArrowUp")).toBe(true);
+    expect([v.state.selection.anchor, v.state.selection.head]).toEqual([posOf(v, "p", true), posOf(v, "p")]);
+    expect(shift(v, "ArrowUp")).toBe(true);
+    expect(v.state.selection).toBeInstanceOf(BlockSelection);
+    expect(spanIds(v.state)).toEqual(["img", "p"]);
+    expect(v.state.selection.head).toBeLessThan(v.state.selection.anchor);
+  });
+
+  test("a text block next, a caret above the last line, or a selection shrinking toward its anchor is left to the browser", () => {
+    const text = onEdgeLine(FLAT);
+    select(text, posOf(text, "a"));
+    expect(shift(text, "ArrowDown")).toBe(false);
+    const midBlock = editor(BELOW);
+    midBlock.endOfTextblock = () => false;
+    select(midBlock, posOf(midBlock, "p"));
+    expect(shift(midBlock, "ArrowDown")).toBe(false);
+    const shrinking = onEdgeLine(BELOW);
+    select(shrinking, posOf(shrinking, "h", true), posOf(shrinking, "p"));
+    expect(shift(shrinking, "ArrowDown")).toBe(false);
+  });
+});
+
 describe("review regressions", () => {
   test("F1 appended remote children clear whole-subtree selection and its bookmark", () => {
     const v = editor([["t", "toggle", "T", { open: true }], ["b", "paragraph", "B", { parent: "t" }], ["z", "paragraph", "Z"]]);

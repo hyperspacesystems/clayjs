@@ -204,6 +204,26 @@ const leaveSummaryDown = (st, dispatch, view) => {
   return true;
 };
 
+// Shift+Up and Shift+Down beside a block with no text (an image, a divider, a board):
+// left to the browser, the head jumps over that block into the next text block and the
+// page scrolls to it. Here the head goes to the edge of its own block first, and the
+// next press turns the selection into a block selection that takes the block with no
+// text. A selection shrinking back toward its anchor stays with the browser, because
+// endOfTextblock reads the selection's leading end, not its head.
+const extendPastAtom = (dir) => (st, dispatch, view) => {
+  const sel = st.selection;
+  if (!(sel instanceof TextSelection) || (dir > 0 ? sel.head < sel.anchor : sel.head > sel.anchor)) return false;
+  const { $head } = sel;
+  if ($head.depth !== 1 || !view?.endOfTextblock(dir > 0 ? "down" : "up")) return false;
+  const ents = outline(st.doc);
+  const j = $head.index(0) + dir;
+  if (j < 0 || j >= ents.length || ents[j].hidden || !ents[j].node.isAtom) return false;
+  const edge = dir > 0 ? $head.end() : $head.start();
+  const next = $head.pos === edge ? selectBlocks(st.doc, sel.$anchor.index(0), j, ents) : TextSelection.create(st.doc, sel.anchor, edge);
+  if (dispatch) dispatch(st.tr.setSelection(next).scrollIntoView());
+  return true;
+};
+
 const only = (cmd) => (st, d, v) => st.selection instanceof BlockSelection && cmd(st, d, v);
 
 export const blockSelKeys = {
@@ -211,8 +231,8 @@ export const blockSelKeys = {
   Enter: only(exitToText),
   ArrowUp: stepBlock(-1),
   ArrowDown: stepBlock(1),
-  "Shift-ArrowUp": extendBlock(-1),
-  "Shift-ArrowDown": (st, d, v) => extendBlock(1)(st, d) || leaveSummaryDown(st, d, v),
+  "Shift-ArrowUp": (st, d, v) => extendBlock(-1)(st, d) || extendPastAtom(-1)(st, d, v),
+  "Shift-ArrowDown": (st, d, v) => extendBlock(1)(st, d) || leaveSummaryDown(st, d, v) || extendPastAtom(1)(st, d, v),
   Backspace: deleteBlocks,
   "Alt-Backspace": deleteBlocks,
   "Ctrl-h": deleteBlocks,

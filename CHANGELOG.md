@@ -23,6 +23,7 @@
 ### Fixed
 - Block editor: work from an earlier session that the page already holds, or that holds no text, no longer opens the Recover work panel, and review rows can be dismissed.
 - Highlight, code and warning colours in the Block editor's `light-1` theme no longer turn dark on a light page when the computer is in dark mode.
+- Block editor: Shift+Down or Shift+Up beside an image, a divider or another block with no text no longer jumps the selection past it and scrolls the page away. The first press extends to the edge of the current block, and the next selects whole blocks through the image.
 
 ## [1.33.0] - 2026-12-11
 
