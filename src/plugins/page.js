@@ -241,6 +241,19 @@ function pageReplaced(html, savedRev, mergeTagless = false) {
   return articles[0].getAttribute("data-rev") !== savedRev;
 }
 
+// A file the room already gave this tab: the page write that produced it went through the
+// room, so the file's data-rev is the rev of a page state this tab has held, not a replacement.
+function deliveredRev(inst, html) {
+  if (!pageCode || !inst.deliveredValues) return false;
+  let rev;
+  try { rev = new DOMParser().parseFromString(html, "text/html").querySelector(ARTICLE_SEL)?.getAttribute("data-rev"); } catch { return false; }
+  if (!rev) return false;
+  return [inst.store?.value, inst.store?.authoritative, ...inst.deliveredValues].some((value) => {
+    if (!value) return false;
+    try { return pageCode.renderFromTags([JSON.stringify(value)]).rev === rev; } catch { return false; }
+  });
+}
+
 function savedRevOf(inst) {
   if (!inst.store || !pageCode) return inst.savedRev;
   try { return pageCode.renderFromTags([JSON.stringify(inst.store.value)]).rev; } catch { return inst.savedRev; }
@@ -1199,6 +1212,13 @@ export function createSteps(inst, options) {
       return { ok: false, reason: "stale-store" };
     }
     inst.store = store;
+    inst.deliveredValues = [];
+    const offDelivered = store.onRebase((event) => {
+      if (!event.next) return;
+      inst.deliveredValues.push(event.next);
+      if (inst.deliveredValues.length > 20) inst.deliveredValues.shift();
+    });
+    addDisposer(inst, () => offDelivered?.());
 
     let flushFailed = false;
     let registered = null;
@@ -1288,6 +1308,7 @@ function mountAndAttach(inst, source, loaded) {
     listen(inst, "clay:sync-applied", (event) => {
       if (inst.replaced) return;
       if (!pageReplaced(event.detail?.html, inst.savedRev, inst.mergeTagless)) return;
+      if (deliveredRev(inst, event.detail.html)) return;
       showReplaced(inst);
     });
 

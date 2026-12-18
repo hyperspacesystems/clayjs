@@ -193,6 +193,27 @@ test("with rooms (live-data), a tagless incoming document with a new article rev
   expect(global.fetch).not.toHaveBeenCalled();
 });
 
+test("a tagless incoming file whose article rev is a page state this tab already holds is not a replacement", async () => {
+  // A page write through the room (HTML Clay's page API) reaches the tab as room updates,
+  // and the file it writes comes back as a disk sync with that page's new rev.
+  const value = seedValue(BLOCKS);
+  const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true });
+
+  await page.ready;
+  page.view.dispatch(page.view.state.tr.insertText("!", 6));
+  await flushAsync();
+  const held = storeOf("blockeditor").value;
+  expect(blocksFromYValue(held).h.c).toBe("Notes!");
+
+  document.dispatchEvent(new CustomEvent("clay:sync-applied", {
+    detail: { source: "disk", html: docOf("", pageHtml(held)) },
+  }));
+  await flushAsync();
+
+  expect(toastText()).toBe("");
+  expect(page.view.editable).toBe(true);
+});
+
 test("a tagless incoming document with the same article rev is an outside edit elsewhere: editing continues", async () => {
   const value = seedValue(BLOCKS);
   const html = pageHtml(value);
