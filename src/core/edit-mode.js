@@ -38,8 +38,9 @@ const fetchController = () => (controller ||= import("./mode-lifecycle.js").catc
 // fetched by the first switch and never by the declaration itself.
 let liveSwitch = null;
 
+// A code swap (lib/runtime-swap.js) repoints the Block editor's entries in this handle.
 export const noteLiveSwitch = (boot) => {
-  liveSwitch = boot;
+  liveSwitch = globalThis[Symbol.for("clay.liveSwitch")] = boot;
 };
 
 export async function activateInitialMode() {

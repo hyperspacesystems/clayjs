@@ -10,13 +10,19 @@ const saveAcceptedHooks = [];
  * where nothing reached a host.
  *
  * @param {Function} callback - Receives the accepted HTML string
+ * @returns {Function} Stops calling it
  */
 export function onSaveAccepted(callback) {
   saveAcceptedHooks.push(callback);
+  return () => {
+    const at = saveAcceptedHooks.indexOf(callback);
+    if (at !== -1) saveAcceptedHooks.splice(at, 1);
+  };
 }
 
 export function notifySaveAccepted(html, captureId, artifact = null, siteData = null) {
-  for (const hook of saveAcceptedHooks) {
+  // A copy: a hook may stop itself while they run.
+  for (const hook of [...saveAcceptedHooks]) {
     try {
       const accepted = {
         captureId: captureId ?? null,

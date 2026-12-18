@@ -130,8 +130,9 @@ test("carries the core, every plugin and every satellite", () => {
   // (about 13 KB) and other sessions' uncommitted work in the same tree (about 10 KB)
   // (2026-12-17, 10,218,365 measured locally), then to 10.26 MB for Quiet sync's outside edits
   // and the Block editor code swap's build check and second-copy guard (2026-12-18,
-  // 10,243,572 measured on the box).
-  expect(bundle.length).toBeLessThan(10_255_000);
+  // 10,243,572 measured on the box), then to 10.262 MB for the Block editor code swap's
+  // slot (2026-12-18, 10,256,276 measured locally).
+  expect(bundle.length).toBeLessThan(10_262_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

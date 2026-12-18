@@ -78,8 +78,15 @@ function unreadablePage(value) {
 // pageCode, which the boot has awaited before the room's state reaches them.
 let pageCode = null;
 let pageCodeLoading = null;
+// A copy a code swap imports (lib/runtime-swap.js) stays inert until copy.start below.
+const importedBySwap = globalThis[Symbol.for("clay.swap.importing")] === "clay:blockeditor";
 function pageCodeReady() {
-  pageCodeLoading ??= import("../page/boot-pack.js").then((pack) => (pageCode = pack));
+  // A live copy takes the page's saves with its code even when a module of that code first
+  // ran for a swap, which left the projection to copy.start.
+  pageCodeLoading ??= import("../page/boot-pack.js").then((pack) => {
+    if (!importedBySwap) pack.takeSaves();
+    return (pageCode = pack);
+  });
   return pageCodeLoading;
 }
 
@@ -1542,7 +1549,8 @@ function mountAndAttach(inst, source, loaded) {
     // their fetch already landed or is still on the wire; the saved article stays and
     // input stays off until they are in.
     featuresReady = Promise.allSettled(loaded.featureIds.map((id) => features.ensure(id)));
-    scrollToHashBlock(view);
+    // A code swap puts the person back where they were instead.
+    if (inst.context?.reason !== "code-changed") scrollToHashBlock(view);
     inst.recover = loaded.code.createRecoverList({
       binding,
       mount: view.dom.closest(".blockeditor-shell") ?? article,
@@ -1760,8 +1768,10 @@ function mountAndAttach(inst, source, loaded) {
     return true;
   }
 
+  // A tab whose saves stopped stays read-only: a refused exit or code swap gives back only
+  // what it took.
   function resumeInput(inst) {
-    if (!inst.inputOpen) return false;
+    if (!inst.inputOpen || inst.replaced || inst.savesHeld) return false;
     setEditorActive?.(inst.view, true);
     return true;
   }
@@ -1866,12 +1876,18 @@ function sessionLease(inst, { held = true } = {}) {
       if (!held) return;
       releaseSessionHold(inst);
       activateInput(inst);
+      returnToPlace(inst);
     },
-    quiesce() {
+    quiesce(detail) {
       // A composition in flight is not this session's to cut: the exit is refused, and
       // the text stays where the person is typing it.
       if (inst.view?.composing) {
         throw Object.assign(new Error("clayjs: a composition is still in progress"), { code: "composition" });
+      }
+      if (detail?.reason === "code-changed") {
+        refuseCodeSwap(inst);
+        // Holding input takes the focus away, so it is noted first.
+        inst.hadFocus = !!inst.view?.hasFocus();
       }
       inst.steps?.closeInput?.(inst);
       // Scheduled autosaves stop here; the buffers, the selection and the exit's own
@@ -1889,7 +1905,8 @@ function sessionLease(inst, { held = true } = {}) {
       }
       inst.steps?.resumeInput?.(inst);
     },
-    dispose() {
+    dispose(detail) {
+      if (detail?.carry) keepPlace(inst, detail.carry);
       releaseSessionHold(inst);
       if (inst.autosaveSuspended) {
         inst.autosaveSuspended = false;
@@ -1898,6 +1915,44 @@ function sessionLease(inst, { held = true } = {}) {
       endSession(inst);
     },
   };
+}
+
+// A code swap (lib/runtime-swap.js) waits out anything the person would lose or have to
+// start again: an upload in flight or waiting on their choice (a failed one has nothing
+// left to wait for), an AI proposal on screen, an open dialog, or typing in a field outside
+// the editor's text (a card's title, a link's address), which keeps it only once the field
+// commits. A tab whose saves stopped keeps its own way out (leaveForNewFile) and never swaps.
+function refuseCodeSwap(inst) {
+  if (inst.replaced || inst.savesHeld) {
+    throw Object.assign(new Error("clayjs: this tab's saves are stopped, so its code does not swap"), { code: "locked" });
+  }
+  const view = inst.view;
+  if (previewShown(view?.state) || view?.dom.querySelector('.blockeditor-upload:not([data-state="error"])') || document.querySelector("dialog[open]") || typingOutside(view)) {
+    throw Object.assign(new Error("clayjs: the editor is waiting on an upload, a proposal, a dialog or a field"), { code: "pending-input" });
+  }
+}
+
+const UNTYPED = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"]);
+
+// A window the person left has already blurred the field, which committed it.
+function typingOutside(view) {
+  const active = document.activeElement;
+  if (!active || !document.hasFocus() || view?.dom.contains(active)) return false;
+  return active.isContentEditable === true || active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && !UNTYPED.has(active.type));
+}
+
+// Where the person is, carried to the next copy of this code (page/swap-place.js), which
+// puts it back once its own editor takes input.
+function keepPlace(inst, carry) {
+  if (inst.view && !inst.view.isDestroyed && pageCode) carry.place = { ...pageCode.placeOf(inst.view), focused: inst.hadFocus ?? false };
+}
+
+function returnToPlace(inst) {
+  const carry = inst.context?.carry;
+  if (!carry?.place) return;
+  const place = carry.place;
+  carry.place = null;
+  if (inst.view && !inst.view.isDestroyed) pageCode?.returnToPlace(inst.view, place);
 }
 
 // What the coordinator holds between the commit that enters edit and the one that
@@ -1951,40 +2006,63 @@ export function pageParticipant(options = {}) {
   };
 }
 
-export { pageParticipant as modeParticipant };
+// One participant per copy of this code, so the lifecycle and a code swap name the same
+// session (lib/app-versions.js keeps it as the swap slot's session).
+let participant = null;
+export const modeParticipant = (options) => (participant ??= pageParticipant(options));
+
+// clay.blockeditor stays the object the page got at boot. After a code swap
+// (lib/runtime-swap.js) this key names the object of the copy that runs now, and an older
+// copy's object answers for that one.
+const CURRENT = Symbol.for("clay.blockeditor.current");
+const newer = () => {
+  const current = globalThis[CURRENT];
+  return current && current !== page ? current : null;
+};
+let readyNow = null;
 
 export const page = {
-  ready: null,
-  install,
+  get ready() {
+    return newer() ? newer().ready : readyNow;
+  },
+  set ready(value) {
+    readyNow = value;
+  },
+  install(options) {
+    return newer() ? newer().install(options) : install(options);
+  },
   get status() {
-    return active?.result ?? ended;
+    return newer() ? newer().status : (active?.result ?? ended);
   },
   flush(options = {}) {
+    if (newer()) return newer().flush(options);
     const inst = active;
     if (!inst || !inst.flush) return Promise.resolve({ ok: false, code: "disposed" });
     return inst.flush(options);
   },
-  dispose,
+  dispose() {
+    return newer() ? newer().dispose() : dispose();
+  },
   get view() {
-    return active?.view ?? null;
+    return newer() ? newer().view : (active?.view ?? null);
   },
   // The page's chosen-area AI, read by ai-edit at use time: null until the editor is up.
   get ai() {
-    return active?.pageAi ?? null;
+    return newer() ? newer().ai : (active?.pageAi ?? null);
   },
   // The document's history, for the Claygoo menu: null until its editor is up.
   get history() {
+    if (newer()) return newer().history;
     return active ? pageHistory(active) : null;
   },
   // The document's settings, for the panel that switches them.
   get settings() {
-    return active?.settings ?? null;
+    return newer() ? newer().settings : (active?.settings ?? null);
   },
 };
 
-// A copy that a code swap imports (lib/runtime-swap.js) waits for copy.start: two copies
+// A copy that a code swap imports (importedBySwap, above) waits for copy.start: two copies
 // would each install, and each answer every accepted save and every other tab's draft.
-const importedBySwap = globalThis[Symbol.for("clay.swap.importing")] === "clay:blockeditor";
 let listening = null;
 
 function listenAsCopy() {
@@ -2034,7 +2112,11 @@ function listenAsCopy() {
 export const copy = {
   start() {
     listenAsCopy();
-    return pageCodeReady().then((pack) => pack.takeSaves());
+    const started = listening;
+    // A copy retired before its code arrived (a swap that fell back) leaves saves alone.
+    return pageCodeReady().then((pack) => {
+      if (listening === started) pack.takeSaves();
+    });
   },
   retire() {
     listening?.abort();

@@ -24,4 +24,5 @@ export { createHistoryBridge } from "./history-intent.js";
 export { createRecoverList, focusBlock } from "./recover.js";
 export { observeDocumentTitle } from "./document-title-runtime.js";
 export { createFeatureLoader } from "../lib/editor-feature-loader.js";
+export { placeOf, returnToPlace } from "./swap-place.js";
 import("./editor.js").catch(() => null);

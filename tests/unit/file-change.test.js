@@ -200,6 +200,9 @@ function builtRuntime({ liveCode = "V", plugins = ["live"] } = {}) {
     manifest: { entries: { "loader.js": "loader-A.js", "plugins/live.js": "plugins/live-A.js", "plugins/page.js": "plugins/page-A.js", "sheet/sheet.js": "sheet/sheet-A.js" } },
     edit: null,
     loadEditHints: null,
+    load: async (file) => {
+      throw new Error(`${file} is not on this test host`);
+    },
   });
   const record = (code, more = {}) => ({ code, imports: [], dynamicImports: [], ...more });
   const next = {
@@ -242,9 +245,28 @@ test("a built ClayJS change to shared code this page runs asks for a reload", as
   expect(changes).toEqual(["stale /vendor/clayjs/clay.js"]);
 });
 
-test("a built Block editor change asks a page running the Block editor to reload until the swap lands", async () => {
+// Before any swap lands: lib/runtime-swap.js keeps the files a page runs for the page's life.
+test("a Block editor change whose running copy cannot be reached asks for a reload", async () => {
   builtRuntime({ plugins: ["live", "blockeditor"] });
-  onFileChanged({ kind: "file-changed", path: "/vendor/clayjs/clay.js", change: "change", stamp: "1" });
-  await waitFor(() => changes.length);
+  // The page runs an editor, but its booted file is not there to hand the swap.
+  window.clay.blockeditor = {};
+  const logged = [];
+  const error = jest.spyOn(console, "error").mockImplementation((message) => logged.push(String(message)));
+  try {
+    onFileChanged({ kind: "file-changed", path: "/vendor/clayjs/clay.js", change: "change", stamp: "1" });
+    await waitFor(() => changes.length);
+  } finally {
+    error.mockRestore();
+    delete window.clay.blockeditor;
+  }
   expect(changes).toEqual(["stale /vendor/clayjs/clay.js"]);
+  expect(logged.join("\n")).toContain("could not load");
+});
+
+test("a built Block editor change on a page that runs no Block editor asks for no reload", async () => {
+  const calls = builtRuntime({ plugins: ["live", "blockeditor"] });
+  onFileChanged({ kind: "file-changed", path: "/vendor/clayjs/clay.js", change: "change", stamp: "1" });
+  await waitFor(() => calls.length);
+  await wait(20);
+  expect(changes).toEqual([]);
 });

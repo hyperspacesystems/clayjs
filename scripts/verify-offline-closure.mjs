@@ -19,6 +19,7 @@ const NONLITERAL = {
   "import(dir + M.manifest)": "a bootstrap loads the chunk manifest it embeds the name of",
   "import(dir + M.edit)": "a bootstrap loads the edit supplement of the manifest it embeds the name of",
   "import(R.dir + file)": "a bootstrap imports a chunk the manifest names",
+  "import(dir + file)": "a bootstrap imports a chunk a code swap names, from the folder it booted from",
   'import(R.dir + R.manifest.entries["loader.js"])': "clay.js imports the loader chunk the manifest names",
 };
 const TREE_FALLBACK = /^import\(__clayChunks\.tree \+ "\/(src\/[^"]+)"\)$/;

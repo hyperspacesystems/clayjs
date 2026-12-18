@@ -337,6 +337,18 @@ async function enter(handle = null) {
   return { ok: true, mode: current(), changed: before !== current() };
 }
 
+// The context the boot's own sessions are adopted with: the lease starts nothing and takes
+// over what the imports already started.
+const initialContext = () => ({
+  generation,
+  destination: modeState().destination,
+  signal: undefined,
+  represented: null,
+  reader: null,
+  initial: true,
+  isCurrent: () => true,
+});
+
 // The sessions this tab's explicit initial edit already started, taken as leases over what
 // the imports did rather than started again: a lease that starts nothing, quiesces and
 // disposes the running session. A path that cannot be adopted leaves the caller its flush
@@ -359,26 +371,23 @@ async function adoptInitial(handle) {
     participants.push(participant);
   }
   participants.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const adopted = [];
-  const context = {
-    generation,
-    destination: modeState().destination,
-    signal: undefined,
-    represented: null,
-    reader: null,
-    initial: true,
-    isCurrent: () => true,
-  };
+  const pairs = [];
+  const context = initialContext();
   for (const participant of participants) {
+    // A code swap (lib/app-versions.js) already holds a lease for this id.
+    if ([...leaseOf.keys()].some(({ id }) => id === participant.id)) continue;
     let lease = null;
     try {
       lease = await participant.prepare(context);
     } catch {
       return null;
     }
-    if (lease) adopted.push(lease);
+    if (lease) pairs.push([participant, lease]);
   }
-  return adopted;
+  // Only a whole adoption is kept: a code swap after a refused exit quiesces and disposes
+  // these by their participant, and a failed one leaves the next exit to adopt them all.
+  for (const [participant, lease] of pairs) leaseOf.set(participant, lease);
+  return pairs.map(([, lease]) => lease);
 }
 
 // The bytes and stamp of this session's last accepted save, or null for a session that
@@ -648,7 +657,7 @@ export function disposeParticipants(participants, detail) {
 // session or the save baseline. The roster takes it, so the next entry prepares it again,
 // and its lease is recorded before `enable`, so an exit that follows disposes it. The
 // caller holds the transition slot; the deadline bounds the preparation.
-export async function joinParticipant(participant, reason = "load") {
+export async function joinParticipant(participant, reason = "load", extra = {}) {
   if (current() === "view") return { ok: false, code: "not-editing" };
   const holder = roster.find(({ id }) => id === participant.id);
   if (holder && holder !== participant) {
@@ -666,6 +675,7 @@ export async function joinParticipant(participant, reason = "load") {
     reader: null,
     initial: false,
     reason,
+    ...extra,
     isCurrent: () => joined === generation && !abort.signal.aborted && current() !== "view" && roster.includes(participant),
   };
   let lease = null;
@@ -715,4 +725,49 @@ export async function joinParticipant(participant, reason = "load") {
     return { ok: false, code: err?.code || "load-failed", message: err?.message };
   }
   return { ok: true };
+}
+
+// ---- ClayJS's own code swapped in place (lib/app-versions.js, lib/runtime-swap.js) ----
+
+// The boot's own session for one participant, adopted ahead of the first exit: a code swap
+// needs a lease it can quiesce and dispose. The exit's adoption skips an id that holds one.
+export async function adoptParticipant(participant) {
+  if (current() === "view" || !initialSession || adoptedInitial || leaseOf.has(participant)) return;
+  const lease = await participant.prepare(initialContext());
+  if (!lease) return;
+  if (!roster.includes(participant)) roster.push(participant);
+  leases.push(lease);
+  leaseOf.set(participant, lease);
+}
+
+export function resumeParticipants(participants) {
+  for (const participant of participants) {
+    try {
+      leaseOf.get(participant)?.resume?.();
+    } catch {}
+  }
+}
+
+// The exit's save barrier, for a code swap whose editor keeps typing in its room: it saves
+// before the editor closes, so every way the swap can fail loses nothing.
+export async function saveBarrier() {
+  const transition = await import("./mode-transition.js");
+  const operation = transition.claimOperation("mode");
+  if (!operation) return { ok: false, code: "busy" };
+  try {
+    return await transition.runSaveBarrier({ operation, timeoutMs: DEADLINE_MS });
+  } finally {
+    transition.releaseOperation(operation);
+  }
+}
+
+// Resolves at the next save the host accepts: a code swap whose save failed asks again then.
+export async function nextAcceptedSave() {
+  const { onSaveAccepted } = await import("./save-accepted.js");
+  await new Promise((resolve) => {
+    const stop = onSaveAccepted(() => {
+      stop();
+      resolve();
+    });
+  });
 }

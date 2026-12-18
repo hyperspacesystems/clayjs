@@ -6,7 +6,23 @@
 // - null: nothing this page runs or can still load changed.
 // The build records each file's owner (`own`) and its code without chunk names (`code`)
 // in manifest.json, and a watch build keeps the records of earlier builds' files, so the
-// files this tab booted with can still be looked up.
+// files this tab booted with can still be looked up. A swap then hands the page from the
+// copy it runs to the new one through an app version slot (lib/app-versions.js).
+const OWNER = "clay:blockeditor";
+const PAGE = "plugins/page.js";
+const VIEW = "plugins/page-view.js";
+const IMPORTING = Symbol.for("clay.swap.importing");
+const CURRENT = Symbol.for("clay.blockeditor.current");
+// The loader's mode switch handle (core/edit-mode.js), set only on a page that switches
+// mode in place.
+const liveSwitch = () => globalThis[Symbol.for("clay.liveSwitch")] ?? null;
+// The file names this tab runs: the ones it booted with until a swap lands.
+let running = null;
+// Every file a swap runs is a chunk in the folder this tab booted from, imported by the
+// chunked bootstrap's own `load` (scripts/build-chunks.mjs), so no module here computes
+// an import. Only a page booted from chunks gets this far: check() answers "stale" for
+// any other, the standalone bundle included.
+let load = null;
 
 /**
  * The logical paths a page runs or can still switch to, from its plugin names
@@ -91,12 +107,12 @@ export async function check() {
   } catch {
     return { kind: "stale" };
   }
-  const edit = booted.edit ?? (await booted.loadEditHints?.().catch(() => null)) ?? null;
-  const names = { ...booted.manifest.entries, ...edit?.entries };
+  const edit = running ? null : booted.edit ?? (await booted.loadEditHints?.().catch(() => null)) ?? null;
+  const names = running ?? { ...booted.manifest.entries, ...edit?.entries };
   const plan = pagePlan(next, window.clay.plugins, window.clay.editPlugins);
   const roots = [...plan.roots, ...satelliteRoots(next.satellites, booted.dir)];
   const swapRoots = plan.swapRoots.filter((path) => names[path]);
-  return { ...verdict({ booted: names, next, roots, swapRoots, optional: plan.optional }), running: swapRoots.filter((path) => plan.running.includes(path)) };
+  return { ...verdict({ booted: names, next, roots, swapRoots, optional: plan.optional }), names, next, load: booted.load };
 }
 
 // file-change.js already waited for each path to go quiet; this joins the paths of one build.
@@ -109,12 +125,153 @@ export function noticed(path, emit) {
   timer = setTimeout(() => changed(path, emit), DEBOUNCE_MS);
 }
 
-// A page running changed shared code reloads to get it. Until the swap lands, so does a
-// page running a changed swappable plugin.
+// A page running changed shared code reloads to get it; a page running the Block editor
+// swaps it in place.
 async function changed(path, emit) {
   const outcome = await check().catch((err) => {
     console.warn("clayjs: could not compare ClayJS's files with the ones this page runs:", err);
     return { kind: "stale" };
   });
-  if (outcome.kind === "stale" || (outcome.kind === "swap" && outcome.running.length)) emit({ path, kind: "stale" });
+  if (outcome.kind === "stale") return emit({ path, kind: "stale" });
+  if (outcome.kind !== "swap") return;
+  try {
+    await swapIn(outcome);
+  } catch (err) {
+    console.error("clayjs: the Block editor's new code could not load, so this page keeps the code it runs:", err);
+    emit({ path, kind: "stale" });
+  }
+}
+
+const reading = () => window.clay?.isEditMode !== true;
+const article = () => document.querySelector("article[data-blockeditor]");
+const openDetails = () => [...(article()?.querySelectorAll("details") ?? [])].map((el) => el.open);
+
+function reopenDetails(states) {
+  const all = [...(article()?.querySelectorAll("details") ?? [])];
+  if (states?.length === all.length) all.forEach((el, i) => { el.open = states[i]; });
+}
+
+// The loader's entry for one half names this copy, so the next mode switch loads and
+// starts it. A page that never switches mode in place has no handle and loads nothing
+// later.
+function point(path, file, mod = null) {
+  const handle = liveSwitch();
+  if (!handle) return;
+  handle.modules[path] = () => load(file);
+  if (mod) handle.loaded[path] = mod;
+  else delete handle.loaded[path];
+}
+
+/**
+ * Each half of the Block editor is a slot of its own (lib/app-versions.js), so a change
+ * to one half leaves the other running. `adopted`: the copy already runs, so only what
+ * stopping it must undo is registered; keepOld runs the old copy again as a plain start.
+ * - The editor half (plugins/page.js) takes the page's saves, its edit session and
+ *   clay.blockeditor, which keeps answering for the copy that runs now.
+ * - The reader half (plugins/page-view.js) paints the article in view, from the file the
+ *   last copy painted, with the same <details> open.
+ */
+function editorVersion(mod, name) {
+  return (app, adopted = false) => {
+    if (!adopted) {
+      point(PAGE, name, mod);
+      running[PAGE] = name;
+      globalThis[CURRENT] = mod.page;
+      mod.copy.start().catch((err) => console.error("clayjs: the Block editor's code could not take over saving:", err));
+      if (liveSwitch() || !reading()) app.editSession(null, { participant: mod.modeParticipant() });
+    }
+    app.cleanup(() => mod.copy.retire());
+  };
+}
+
+function readerVersion(mod, name) {
+  return (app, adopted = false) => {
+    if (!adopted) {
+      point(VIEW, name, mod);
+      running[VIEW] = name;
+      if (reading()) {
+        mod.start({ sync: app.memory.follows ?? false, represented: app.memory.represented ?? null });
+        reopenDetails(app.memory.details);
+      }
+    }
+    app.cleanup(() => {
+      if (!reading()) return;
+      // A reader that has not taken a file yet holds a receipt with no bytes, which the next
+      // one could not paint: it starts from the served article instead.
+      const represented = mod.represented();
+      app.memory.represented = typeof represented?.bytes === "string" && represented.bytes ? represented : null;
+      // The next reader follows the lane this one follows: the page's plugin list still names
+      // sync after an exit stopped its lane.
+      app.memory.follows = mod.follows();
+      app.memory.details = openDetails();
+      mod.stop();
+    });
+  };
+}
+
+// The new files a half reaches that this tab never ran.
+function freshFrom(next, roots, fresh) {
+  const seen = new Set();
+  const stack = roots.map((path) => next.entries[path]);
+  while (stack.length) {
+    const file = stack.pop();
+    if (seen.has(file) || !next.files[file]?.own) continue;
+    seen.add(file);
+    stack.push(...(next.files[file].imports ?? []), ...(next.files[file].dynamicImports ?? []));
+  }
+  return fresh.filter((file) => seen.has(file));
+}
+
+async function swapIn({ names, next, fresh, load: chunk }) {
+  load = chunk;
+  const handle = liveSwitch();
+  running ??= { ...names };
+  // A change anywhere below a half renames its entry file, whose name carries the hashes
+  // of everything it imports.
+  const changed = [PAGE, VIEW].filter((path) => next.entries[path] && next.entries[path] !== names[path]);
+  // The running copy of each changed half: the loader's module, which the browser also
+  // hands back for the same file.
+  const held = async (path) => {
+    if (handle) return handle.loaded[path] ?? null;
+    const runs = path === PAGE ? !!window.clay.blockeditor : reading();
+    return runs && names[path] ? load(names[path]) : null;
+  };
+  // Mode switches wait from here: an entry still loading the old copy finishes first, so its
+  // copy is the one swapped, and none loads a file while the new ones import.
+  const pick = async () => {
+    const halves = [];
+    for (const path of changed) {
+      const old = await held(path);
+      // A half this tab never loaded starts as the new copy whenever the page needs it.
+      if (!old) {
+        point(path, next.entries[path]);
+        running[path] = next.entries[path];
+      } else halves.push({ path, old });
+    }
+    if (!halves.length) return halves;
+    // Every new file the swapped halves reach runs now, before the old copies stop, with
+    // the flag that keeps a copy inert until its slot starts it, so a file that fails to
+    // load leaves the old copy running.
+    globalThis[IMPORTING] = OWNER;
+    try {
+      for (const file of freshFrom(next, halves.map(({ path }) => path), fresh)) await load(file);
+    } finally {
+      delete globalThis[IMPORTING];
+    }
+    return halves;
+  };
+  const halves = handle || !reading() ? await (await import("../core/mode-lifecycle.js")).holdTransitions(pick) : await pick();
+  if (!halves.length) return;
+  const { adoptRuntime, startRuntime } = await import("./app-versions.js");
+  for (const { path, old } of halves) {
+    const name = next.entries[path];
+    const mod = await load(name);
+    if (path === PAGE) {
+      adoptRuntime(OWNER, editorVersion(old, names[PAGE]), [old.modeParticipant()]);
+      await startRuntime(OWNER, editorVersion(mod, name));
+    } else {
+      adoptRuntime(`${OWNER}-view`, readerVersion(old, names[VIEW]));
+      await startRuntime(`${OWNER}-view`, readerVersion(mod, name));
+    }
+  }
 }

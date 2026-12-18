@@ -121,6 +121,18 @@ export function prepareHandoff(options) {
   return reader.prepareHandoff(options);
 }
 
+// The file the running reader paints, so a code swap (lib/runtime-swap.js) starts the next
+// copy on it without asking the host.
+export function represented() {
+  return reader?.represented ?? null;
+}
+
+// Whether the running reader follows generic sync's saved lane or its own stream: a code
+// swap starts the next copy the same way.
+export function follows() {
+  return following;
+}
+
 export function stop() {
   cancelled = true;
   if (!following) settle?.(null);

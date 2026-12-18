@@ -354,7 +354,9 @@ function bootstrapSource(payload) {
         }
         return hints;
       }
-      return { chunks: true, dir: dir, manifest: manifest, edit: edit, loadEditHints: loadEditHints };
+      // A code swap (src/lib/runtime-swap.js) imports the chunks a watch build adds here.
+      function load(file) { return import(dir + file); }
+      return { chunks: true, dir: dir, manifest: manifest, edit: edit, loadEditHints: loadEditHints, load: load };
     }, function (err) {
       console.warn("clayjs: the bundled runtime did not load, loading the module tree instead:", err);
       return { chunks: false, tree: tree };

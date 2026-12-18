@@ -123,17 +123,19 @@ function makeVersion(slot, fn, script) {
     editSession: {
       value(open, options = {}) {
         adopt();
-        if (typeof open !== "function") throw new TypeError(`${label(slot.name)}: app.editSession needs the function that opens the app's editor`);
+        if (typeof open !== "function" && !(slot.internal && options.participant)) throw new TypeError(`${label(slot.name)}: app.editSession needs the function that opens the app's editor`);
         if (version.stopped) return;
-        const id = options.id ?? (slot.name || "app");
-        const order = options.order ?? APP_SESSION_ORDER;
-        if (typeof id !== "string" || !id || id.startsWith("clay:")) throw new TypeError(`${label(slot.name)}: app.editSession needs an id that is a non-empty string not starting with "clay:"`);
+        const id = options.participant?.id ?? options.id ?? (slot.name || "app");
+        const order = options.participant?.order ?? options.order ?? APP_SESSION_ORDER;
+        if (typeof id !== "string" || !id || (!slot.internal && id.startsWith("clay:"))) throw new TypeError(`${label(slot.name)}: app.editSession needs an id that is a non-empty string not starting with "clay:"`);
         if (!Number.isFinite(order)) throw new TypeError(`${label(slot.name)}: app.editSession's order must be a number`);
         const holder = claimed.get(id);
         if (holder && !holder.stopped) throw new TypeError(`${label(slot.name)}: another edit session already uses the id "${id}". Give each app its own name, or pass { id }.`);
         claimed.set(id, version);
         // A version that stopped never opens its editor, even for an entry that collected it first.
-        const participant = { id, order, prepare: (context) => (version.stopped ? null : open(context)) };
+        // ClayJS's own editor hands its participant over, so the lifecycle and the slot hold
+        // the same object.
+        const participant = slot.internal && options.participant ? options.participant : { id, order, prepare: (context) => (version.stopped ? null : open(context)) };
         version.sessions.push(participant);
         if (version.attached) attachOne(version, participant, version.reason);
       },
@@ -157,7 +159,7 @@ function stop(version, reason = "code-changed") {
   // The editor closes first, in the state a mode exit leaves it in: its lease is disposed
   // while the rest of the version still runs, and its id is free for the next version.
   if (version.sessions.length) {
-    releaseModeParticipants(version.sessions, { reason });
+    releaseModeParticipants(version.sessions, { reason, carry: version.slot.internal ? version.slot.memory : undefined });
     for (const { id } of version.sessions) if (claimed.get(id) === version) claimed.delete(id);
   }
   version.controller.abort();
@@ -176,7 +178,7 @@ function moduleScriptOf() {
 function begin(slot, fn, script) {
   const version = makeVersion(slot, fn, script);
   slot.current = version;
-  slot.script = script ?? slot.script ?? moduleScriptOf();
+  slot.script = script ?? slot.script ?? (slot.internal ? null : moduleScriptOf());
   slot.next = null;
   const starting = (globalThis[STARTING] ??= []);
   starting.push(version.controller.signal);
@@ -213,6 +215,7 @@ function first(slot, fn, script) {
 }
 
 function noteRapid(slot) {
+  if (slot.internal) return;
   const now = Date.now();
   slot.swapTimes = slot.swapTimes.filter((t) => now - t < RAPID_MS);
   slot.swapTimes.push(now);
@@ -223,7 +226,8 @@ function noteRapid(slot) {
 }
 
 function savedWriteWatch(slot) {
-  if (window.clay?.isEditMode !== true || slot.warnedWrite) return () => {};
+  // ClayJS's own editor writes the article as it mounts, on purpose.
+  if (slot.internal || window.clay?.isEditMode !== true || slot.warnedWrite) return () => {};
   const observer = new MutationObserver(() => {});
   observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
   return () => {
@@ -571,7 +575,8 @@ async function attachOne(version, participant, reason, held = false) {
       return { ok: true };
     }
     const lc = await loadLifecycle();
-    const join = () => (version.stopped ? { ok: false, code: "stopped" } : lc.joinParticipant(participant, reason));
+    const extra = version.slot.internal ? { carry: version.slot.memory } : undefined;
+    const join = () => (version.stopped ? { ok: false, code: "stopped" } : lc.joinParticipant(participant, reason, extra));
     const answer = await (held ? join() : lc.holdTransitions(join));
     // The session ended while this waited for the slot: the page is in view, so register.
     if (answer.code === "not-editing") return attachOne(version, participant, reason, held);
@@ -610,9 +615,23 @@ async function swapInSession(slot, fn, script, reason, turn) {
       paused(() => swap(slot, fn, script, reason));
       return { ok: true };
     }
+    // ClayJS's own editor: a tab that booted in edit holds its session outside any lease.
+    if (slot.internal) for (const participant of old.sessions) await lc.adoptParticipant(participant);
     const quiet = await lc.quiesceParticipants(old.sessions, { reason });
-    if (quiet.ok === false) return { waiting: true };
-    const focused = focusSnapshot(old, true);
+    // A tab whose saves stopped has its own way out, and never swaps.
+    if (quiet.ok === false) return quiet.code === "locked" ? { ok: false } : { waiting: true };
+    if (slot.internal) {
+      const saved = await lc.saveBarrier();
+      if (!saved.ok) {
+        lc.resumeParticipants(old.sessions);
+        // A save the host refused or never answered, or work waiting on its person, does not
+        // change at the next pause: the swap asks again once a save lands, so the editor does
+        // not close every second.
+        return { waiting: true, untilSaved: saved.code !== "busy" };
+      }
+    }
+    // ClayJS's own editor puts the caret and the scroll back itself (plugins/page.js).
+    const focused = slot.internal ? null : focusSnapshot(old, true);
     noteRapid(slot);
     const done = savedWriteWatch(slot);
     let started;
@@ -643,7 +662,10 @@ async function swapInSession(slot, fn, script, reason, turn) {
     }
     return { ok: true };
   });
-  if (answer?.waiting) later(slot, turn, () => whenQuiet(slot, () => swapInSession(slot, fn, script, reason, turn)));
+  if (!answer?.waiting) return;
+  const again = () => whenQuiet(slot, () => swapInSession(slot, fn, script, reason, turn));
+  if (answer.untilSaved) lc.nextAcceptedSave().then(() => { if (slot.turn === turn && slot.current) again(); });
+  else later(slot, turn, again);
 }
 
 // The app's script left the page while its editor is open: the editor is asked to let go
@@ -662,6 +684,30 @@ async function removeInSession(slot, version, turn) {
     return { ok: true };
   });
   if (answer?.waiting) later(slot, turn, () => removeInSession(slot, version, turn));
+}
+
+/**
+ * ClayJS's own code as a slot (lib/runtime-swap.js). The copy the page booted with is
+ * already running, so it is adopted rather than started: `fn(app, true)` only registers
+ * what stopping it must undo, and keepOld runs `fn` again as a plain start. `sessions`
+ * are the participants whose leases the lifecycle already holds for it.
+ */
+export function adoptRuntime(name, fn, sessions = []) {
+  const slot = slotFor(name);
+  if (slot.current) return;
+  slot.internal = true;
+  const version = makeVersion(slot, fn, null);
+  slot.current = version;
+  fn(version.app, true);
+  Object.assign(version, { adopted: true, attached: true, reason: "load", joined: Promise.resolve({ ok: true }) });
+  version.sessions.push(...sessions);
+}
+
+/** The next copy of ClayJS's own code, swapped in like an app's next version. */
+export function startRuntime(name, fn) {
+  trackGestures();
+  const call = { slot: slotFor(name), fn, script: null, reload: true, reason: "code-changed" };
+  return Promise.resolve().then(() => paused(() => handle(call)));
 }
 
 function slotFor(name) {

@@ -21,6 +21,7 @@
 - A page's own button can open the ClayJS menu (`menu` or `visitor-menu`) with `clay.menu.attach(button, { below })`.
 - Menu items can draw a track of radio options that keeps the menu open on pick, with `choice: { value, options, choose }` in `clay.menu.addItem`.
 - `npm run watch -- --outdir <folder>` rebuilds ClayJS into a folder on every change under `src/` and keeps the earlier files, so an open page keeps loading the files it booted with. Each file's record in `m/manifest.json` carries `code` (a hash of its code) and, for the Block editor's own chunks, `own`.
+- A watch build's new Block editor code runs in an open tab without a reload. An editing tab saves, closes the editor and opens it again on the new code, with the caret and scroll where they were; a reading tab draws the article again with the new reader. The swap waits while an upload, an AI proposal, a dialog or a text field beside the editor is in use, and a tab keeps the code it runs when the new code cannot start. `clay.blockeditor` stays the same object and answers for the code that runs now.
 
 ### Fixed
 - Block editor: a checklist's due-date or owner panel closes with the editor instead of staying on the page.
