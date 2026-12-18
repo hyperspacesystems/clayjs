@@ -3,6 +3,7 @@ import { MENU_SAFETY, SHELL_BASE, SHELL_FLOATING, MENU_SKIN, MENU_TOUCH, MENU_SU
 import { activeLook, labelOf, looks, nameOf, paintLook } from "./looks.js";
 import { followLook } from "../../ui/page-colour.js";
 import { keys } from "./preferences.js";
+import { attachAppearance } from "./appearance.js";
 
 // The page's looks for a visitor: painted and readable through clay.variants, with no row to switch them.
 function publishLooks() {
@@ -92,14 +93,14 @@ function attachBar({ addItem, removeItem }) {
 }
 
 // A visitor's menu holds exactly New blank document (when the page has an api rules tag), Undo, Redo,
-// Download copy and Make your own copy (David, Nov 11 and Nov 19):
-// no theme row, no page items, no Start over. While Hyperclay's trial bar is closed it also holds
-// Host and share online and Show draft bar (David, Nov 11, sheet hosts review), and Earlier
-// drafts when this page has recovery copies (David, Nov 13).
+// Download copy and Make your own copy (David, Nov 11 and Nov 19), and Appearance on a page that
+// offers dark mode (David, Dec 17): no theme row, no page items, no Start over. While Hyperclay's
+// trial bar is closed it also holds Host and share online and Show draft bar (David, Nov 11, sheet
+// hosts review), and Earlier drafts when this page has recovery copies (David, Nov 13).
 export function start() {
   if (document.querySelector('clay-editor-ui[data-clay-ui="menu"]')) return;
-  const shell = createShell({ sections: [["clay.new", "clay.duplicate", "clay.previous"], ["clay.undo"], null], icon: GEAR, label: "Settings" });
-  const { root, embedded, skin, addItem, removeItem, open, close, note, goo, beforeOpen } = shell;
+  const shell = createShell({ sections: [["clay.new", "clay.duplicate", "clay.previous"], ["clay.undo"], null, ["clay.appearance", "blockeditor.assignees", "blockeditor.dates"]], icon: GEAR, label: "Settings" });
+  const { root, embedded, skin, addItem, removeItem, open, close, note, goo, beforeOpen, attach } = shell;
   shell.mount(embedded ? [MENU_SAFETY, SHELL_BASE, skin ?? MENU_SKIN, MENU_TOUCH] : [MENU_SAFETY, SHELL_BASE, SHELL_FLOATING, MENU_SKIN, MENU_TOUCH]);
   if (!skin) followLook(root, root.querySelector(".clay-menu"), MENU_SURFACE);
   let recoveryMenu;
@@ -121,6 +122,7 @@ export function start() {
   addItem({ id: "clay.download", label: "Download copy", run: () => window.clay.visitorDrafts.download() });
   addItem({ id: "clay.copy", label: "Make your own copy", href: copyUrl() });
   attachBar({ addItem, removeItem });
-  window.clay.menu = { addItem, removeItem, open, close, note, embedded, button: goo };
+  attachAppearance({ addItem, removeItem, write: (change) => { change(); window.clay?.save?.soon?.(); } });
+  window.clay.menu = { addItem, removeItem, open, close, note, embedded, button: goo, attach };
   document.dispatchEvent(new CustomEvent("clay:menu-ready"));
 }

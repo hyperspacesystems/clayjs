@@ -297,3 +297,7 @@ article[data-blockeditor] figure[data-type="chart"] > svg { display: block; widt
     height: 28px;
   }
 }
+
+/* This theme has no dark palette, so the page stays light whatever the computer or the
+   document's Appearance setting says. */
+:root { color-scheme: light; }

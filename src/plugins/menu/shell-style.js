@@ -109,6 +109,14 @@ export const SHELL_C = `/* Popovers: the menu, the people panel, the status note
 .clay-menu-stepper-value { min-width: 5.5em; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .clay-menu-list .clay-menu-stepper [role="menuitem"] { flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 36px; min-height: 36px; padding: 0; color: var(--bevel-ink); }
 .clay-menu-stepper svg { display: block; width: 16px; height: 16px; fill: currentColor; }
+/* A choice: its label over a track of options, the chosen one raised out of the track. */
+.clay-menu-choice { display: grid; gap: 6px; padding: 6px 9px 8px; }
+.clay-menu-choice-label { font-weight: 500; line-height: 1.3; color: var(--clay-menu-text, var(--bevel-ink)); }
+.clay-menu-choices { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: calc(var(--clay-menu-item-radius, 0px) + 2px); background: var(--clay-menu-hover-bg, var(--bevel-sunk)); }
+.clay-menu-list .clay-menu-choices [role="menuitemradio"] { flex: 1 1 auto; justify-content: center; width: auto; min-height: 26px; padding: 0 8px; font: inherit; font-weight: 500; line-height: 1.2; white-space: nowrap; color: var(--clay-menu-muted, var(--bevel-ink-2)); }
+.clay-menu-list .clay-menu-choices [role="menuitemradio"]:hover:not([aria-checked="true"]) { background: none; color: var(--clay-menu-text, var(--bevel-ink)); }
+.clay-menu-list .clay-menu-choices [role="menuitemradio"][aria-checked="true"] { background: var(--clay-menu-bg, var(--bevel-surface)); color: var(--clay-menu-text, var(--bevel-ink)); box-shadow: 0 0 0 1px var(--clay-menu-hr, var(--bevel-line)); }
+.clay-menu-list .clay-menu-choices [role="menuitemradio"]:focus-visible { outline: 2px solid var(--bevel-brass); outline-offset: 1px; }
 
 `;
 

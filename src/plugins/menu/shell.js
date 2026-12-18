@@ -9,6 +9,7 @@ const ARROW_NEXT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256
 const FILES_ICON = '<svg xmlns="http://www.w3.org/2000/svg" class="clay-menu-nested-icon" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M213.66,66.34l-40-40A8,8,0,0,0,168,24H88A16,16,0,0,0,72,40V56H56A16,16,0,0,0,40,72V216a16,16,0,0,0,16,16H168a16,16,0,0,0,16-16V200h16a16,16,0,0,0,16-16V72A8,8,0,0,0,213.66,66.34ZM168,216H56V72h76.69L168,107.31v84.53c0,.06,0,.11,0,.16s0,.1,0,.16V216Zm32-32H184V104a8,8,0,0,0-2.34-5.66l-40-40A8,8,0,0,0,136,56H88V40h76.69L200,75.31Zm-56-32a8,8,0,0,1-8,8H88a8,8,0,0,1,0-16h48A8,8,0,0,1,144,152Zm0,32a8,8,0,0,1-8,8H88a8,8,0,0,1,0-16h48A8,8,0,0,1,144,184Z"/></svg>';
 export const TRACK = '<span class="clay-menu-track" aria-hidden="true"><span class="clay-menu-thumb"></span></span>';
 const NOTE_MS = 6000;
+let choiceCount = 0;
 
 // The first [clay-menu-slot] on the page holds the menu. With none, it floats in a corner.
 function findSlot() {
@@ -50,11 +51,16 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
     `<div class="clay-menu-list" part="list" role="menu" aria-label="${label}" hidden></div>` +
     `<div class="clay-menu-note" part="note" role="status" hidden></div>`;
 
+  const capsule = root.querySelector(".clay-menu");
   const goo = root.querySelector(".clay-menu-goo");
   const list = root.querySelector(".clay-menu-list");
   const noteEl = root.querySelector(".clay-menu-note");
   const items = new Map();
   const beforeOpen = [];
+  // The button that opens the list: the menu's own, or one the page hands over with attach(),
+  // with the bar that button sits in.
+  let opener = goo;
+  let edge = null;
 
   if (embedded) {
     const icon = slot.querySelector("template[clay-menu-icon]");
@@ -68,15 +74,21 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
   }
 
   // Embedded, the list opens in the top layer, so a header's overflow cannot clip it.
-  const topLayer = embedded && typeof list.showPopover === "function";
+  let topLayer = embedded && typeof list.showPopover === "function";
   if (topLayer) list.setAttribute("popover", "manual");
 
+  // The list's right edge sits on its button's, 8px below it, and it flips above when the
+  // window has no room below. An attached button's bar sets the gap instead, so the list
+  // clears the whole toolbar; a hidden button (a phone's toolbar folds the gear away)
+  // leaves the bar to place it.
   function placeList() {
-    const anchor = goo.getBoundingClientRect();
+    const own = opener.getBoundingClientRect();
+    const bar = edge ? edge.getBoundingClientRect() : own;
+    const anchor = own.width ? own : bar;
     const { offsetWidth: width, offsetHeight: height } = list;
     const left = Math.max(EDGE_GAP, Math.min(anchor.right - width, window.innerWidth - width - EDGE_GAP));
-    const below = anchor.bottom + EDGE_GAP;
-    const top = below + height > window.innerHeight - EDGE_GAP ? Math.max(EDGE_GAP, anchor.top - height - EDGE_GAP) : below;
+    const below = bar.bottom + EDGE_GAP;
+    const top = below + height > window.innerHeight - EDGE_GAP ? Math.max(EDGE_GAP, bar.top - height - EDGE_GAP) : below;
     list.style.left = `${Math.round(left)}px`;
     list.style.top = `${Math.round(top)}px`;
   }
@@ -87,7 +99,7 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
 
   function setExpanded(open) {
     list.hidden = !open;
-    goo.setAttribute("aria-expanded", open ? "true" : "false");
+    opener.setAttribute("aria-expanded", open ? "true" : "false");
     if (!topLayer) return;
     if (open) {
       list.showPopover();
@@ -162,7 +174,7 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
     button.addEventListener("click", () => {
       if (item.disabled) return;
       if (!item.toggle && !item.keepOpen) close();
-      if (item.run) item.run({ anchor: goo });
+      if (item.run) item.run({ anchor: opener });
     });
     return button;
   }
@@ -184,8 +196,52 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
       return pair;
     }
     if (item.stepper) return stepperRow(item);
+    if (item.choice) return choiceRow(item);
     if (item.dismiss) return dismissibleRow(item);
     return itemButton(item);
+  }
+
+  // A label over a row of options with one chosen, such as Light, Dark and System. The menu
+  // stays open so each option can be tried, and an option reads its callback from the stored
+  // item when pressed, as the stepper's arrows do.
+  function choiceRow(item) {
+    const row = document.createElement("div");
+    row.className = "clay-menu-choice";
+    row.setAttribute("part", "choice");
+    row.setAttribute("role", "group");
+    row.dataset.menuId = item.id;
+    const name = document.createElement("span");
+    name.className = "clay-menu-choice-label";
+    name.setAttribute("part", "choice-label");
+    name.id = `clay-menu-choice-${++choiceCount}`;
+    name.textContent = item.label;
+    row.setAttribute("aria-labelledby", name.id);
+    const options = document.createElement("div");
+    options.className = "clay-menu-choices";
+    options.setAttribute("part", "choices");
+    for (const option of item.choice.options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "menuitemradio");
+      button.setAttribute("part", "choice-option");
+      button.setAttribute("aria-checked", option.value === item.choice.value ? "true" : "false");
+      button.dataset.menuId = `${item.id}.${option.value}`;
+      button.dataset.value = option.value;
+      button.textContent = option.label;
+      button.addEventListener("click", () => pick(item.id, option.value));
+      options.append(button);
+    }
+    row.append(name, options);
+    return row;
+  }
+
+  function pick(id, value) {
+    const item = items.get(id);
+    if (!item?.choice || item.choice.value === value) return;
+    item.choice.value = value;
+    const row = [...list.querySelectorAll(".clay-menu-choice")].find((node) => node.dataset.menuId === id);
+    for (const button of row ? row.querySelectorAll('[role="menuitemradio"]') : []) button.setAttribute("aria-checked", button.dataset.value === value ? "true" : "false");
+    item.choice.choose?.(value);
   }
 
   // The item, then a small Dismiss right after its last word. An x at the row's end read as the
@@ -324,7 +380,7 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
     keepOpen: Boolean(keepOpen),
   });
 
-  function addItem({ id, label, run, badge, keys, disabled, text, pair, href, section, quiet, nested, dismiss, toggle, checked, keepOpen, stepper } = {}) {
+  function addItem({ id, label, run, badge, keys, disabled, text, pair, href, section, quiet, nested, dismiss, toggle, checked, keepOpen, stepper, choice } = {}) {
     if (!id) return null;
     const item = clean({ id, label, run, badge, keys, disabled, href, keepOpen });
     if (section === "start" || section === "end") item.section = section;
@@ -350,6 +406,10 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
         return id;
       }
     }
+    if (choice) {
+      const options = (Array.isArray(choice.options) ? choice.options : []).map((option) => ({ value: String(option?.value ?? ""), label: String(option?.label ?? option?.value ?? "") }));
+      item.choice = { value: String(choice.value ?? ""), options, choose: typeof choice.choose === "function" ? choice.choose : null };
+    }
     if (text) item.text = true;
     if (Array.isArray(pair)) item.pair = pair.map(clean);
     if (toggle) {
@@ -368,6 +428,11 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
 
   function note(text) {
     if (!text) return;
+    // An attached menu has no dock on screen to hang the note from, so it is a toast.
+    if (opener !== goo) {
+      import("../../ui/toast-lazy.js").then((m) => m.default(text)).catch(() => {});
+      return;
+    }
     noteEl.textContent = text;
     noteEl.hidden = false;
     clearTimeout(noteTimer);
@@ -385,15 +450,55 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
   });
 
   document.addEventListener("click", (event) => {
-    if (isOpen() && !event.composedPath().includes(root)) close();
+    const path = event.composedPath();
+    if (isOpen() && !path.includes(root) && !path.includes(opener)) close();
   });
+
+  // A page's own button can open the menu in place of the menu's: a toolbar's gear, say. The
+  // menu's button goes away, the list hangs from the page's button and keeps its gap from
+  // `below`, the bar that button sits in, and attach(null) brings the menu's button back.
+  function onOpenerClick(event) {
+    if (isOpen()) close();
+    else {
+      open();
+      if (event.detail === 0) focusItem(0);
+    }
+  }
+
+  function attach(button, { below = null } = {}) {
+    close();
+    if (opener !== goo) {
+      opener.removeEventListener("click", onOpenerClick);
+      opener.setAttribute("aria-expanded", "false");
+    }
+    opener = button || goo;
+    edge = button ? below : null;
+    capsule.hidden = opener !== goo;
+    if (opener === goo) return;
+    if (!topLayer && typeof list.showPopover === "function") {
+      list.setAttribute("popover", "manual");
+      topLayer = true;
+    }
+    follow();
+    opener.setAttribute("aria-haspopup", "menu");
+    opener.setAttribute("aria-expanded", "false");
+    opener.addEventListener("click", onOpenerClick);
+  }
+
+  let following = false;
+  function follow() {
+    if (following) return;
+    following = true;
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", () => { if (topLayer && isOpen()) placeList(); }, { capture: true, passive: true });
+  }
 
   root.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       if (!isOpen()) return;
       event.preventDefault();
       close();
-      goo.focus();
+      opener.focus();
       return;
     }
     if (event.target === goo && (event.key === "Enter" || event.key === " ")) {
@@ -411,9 +516,16 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
       event.target.click();
       return;
     }
+    const now = focusedEl();
+    if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && now?.getAttribute("role") === "menuitemradio") {
+      const peers = [...now.parentElement.querySelectorAll('[role="menuitemradio"]')];
+      event.preventDefault();
+      peers[(peers.indexOf(now) + (event.key === "ArrowRight" ? 1 : -1) + peers.length) % peers.length].focus();
+      return;
+    }
     const all = buttons();
     if (!all.length) return;
-    const at = all.indexOf(focusedEl());
+    const at = all.indexOf(now);
     if (event.key === "ArrowDown") {
       event.preventDefault();
       focusItem(at < 0 ? 0 : at + 1);
@@ -425,12 +537,9 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
 
   function mount(css) {
     const ui = mountEditorUI({ name: "menu", content: root, css, parent: slot || document.body, attributes: { "clay-mode-toggle": "" } });
-    if (embedded) {
-      window.addEventListener("resize", close);
-      window.addEventListener("scroll", () => { if (topLayer && isOpen()) placeList(); }, { capture: true, passive: true });
-    }
+    if (embedded) follow();
     return ui;
   }
 
-  return { root, goo, list, slot, embedded, skin, items, addItem, removeItem, render, open, close, isOpen, note, beforeOpen, focusedEl, mount };
+  return { root, goo, list, slot, embedded, skin, items, addItem, removeItem, render, open, close, isOpen, note, beforeOpen, focusedEl, mount, attach, opener: () => opener };
 }

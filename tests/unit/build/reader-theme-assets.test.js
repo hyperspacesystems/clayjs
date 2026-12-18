@@ -175,7 +175,7 @@ test("content.css and the Light 1 rules are compiled in their existing order", a
   expect(css.indexOf(content.trimEnd())).toBeGreaterThan(css.indexOf("@font-face"));
   // @layer blockeditor survives, once, around content.css rather than flattened away.
   expect(css.match(/@layer blockeditor \{/g)).toHaveLength(1);
-  for (const declaration of ["--blockeditor-bg: #F7F6F2;", "--blockeditor-font: Inter,", "--blockeditor-font-display: Newsreader,", "--blockeditor-measure: 632px;", "--blockeditor-accent: #2F5E9E;"]) {
+  for (const declaration of ["--blockeditor-bg: light-dark(#F7F6F2, #1A1A18);", "--blockeditor-font: Inter,", "--blockeditor-font-display: Newsreader,", "--blockeditor-measure: 632px;", "--blockeditor-accent: light-dark(#2F5E9E, #8DB0E6);"]) {
     expect(css).toContain(declaration);
   }
 });

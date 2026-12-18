@@ -8,7 +8,8 @@ import { MENU_BASE, MENU_FLOATING, MENU_SKIN, MENU_TOUCH, MENU_SURFACE } from ".
 import { attachPlacement } from "./menu/placement.js";
 import { attachActions } from "./menu/actions.js";
 import { attachPeople } from "./menu/people.js";
-import { attachVariants } from "./menu/variants.js";
+import { attachVariants, writeHead } from "./menu/variants.js";
+import { attachAppearance } from "./menu/appearance.js";
 import { attachDomItems } from "./menu/dom-items.js";
 import { followLook } from "../ui/page-colour.js";
 import { createShell, TRACK } from "./menu/shell.js";
@@ -24,13 +25,15 @@ const GRIP =
 // registered first. Any other id goes in its own section above the footer, in the
 // order it was added.
 // An item may also ask for the first or the last section with `section: "start" | "end"`.
+// Appearance and Theme sit together below the actions (David, 2026-12-17), with a Block
+// editor's two checklist switches: the file's own settings, in one group.
 const SECTIONS = [
   ["clay.new", "clay.duplicate", "clay.previous"],
   ["clay.undo", "clay.cms", "clay.ai", "clay.code"],
-  ["clay.look", "clay.look.use"],
   ["seo", "clay.share", "clay.people"],
   ["clay.download", "clay.export", "clay.reveal", "clay.app"],
   ["clay.versions"],
+  ["clay.appearance", "clay.look", "clay.look.use", "blockeditor.assignees", "blockeditor.dates"],
   null,
   ["clay.mode"],
   ["upgrade"],
@@ -53,7 +56,7 @@ function mount() {
       `</button>` +
       `<span class="clay-menu-divider" aria-hidden="true"></span>`,
   });
-  const { root, goo, slot, embedded, skin, addItem, removeItem, open, close, note: showNote, beforeOpen, focusedEl, mount: mountShell } = shell;
+  const { root, goo, slot, embedded, skin, addItem, removeItem, open, close, note: showNote, beforeOpen, focusedEl, mount: mountShell, attach, opener } = shell;
   const hideSwitch = embedded && slot.hasAttribute("no-edit-switch");
   const grip = root.querySelector(".clay-menu-grip");
   const edit = root.querySelector(".clay-menu-edit");
@@ -192,7 +195,7 @@ function mount() {
   }
   if (!skin) followLook(root, root.querySelector(".clay-menu"), MENU_SURFACE);
 
-  const openSeo = () => import("./menu/seo.js").then((m) => m.open({ returnFocus: goo }));
+  const openSeo = () => import("./menu/seo.js").then((m) => m.open({ returnFocus: opener() }));
 
   actions = attachActions({ addItem, removeItem, note: showNote, currentMode });
   if (document.querySelector('script[type="application/json"][clay-new-document]')) {
@@ -201,6 +204,8 @@ function mount() {
   people = attachPeople({ root, capsule: root.querySelector(".clay-menu"), addItem, removeItem, closeMenu: close, note: showNote });
   attachVariants({ root, capsule: root.querySelector(".clay-menu"), addItem, removeItem, note: showNote, currentMode });
   attachDomItems({ addItem, removeItem, beforeOpen });
+  // In view mode a choice is this tab's preview, like the look's.
+  attachAppearance({ addItem, removeItem, write: (change) => (currentMode() === "edit" ? writeHead("Change the page appearance", change) : change()) });
 
   if (SEO_ITEM) {
     addItem({
@@ -221,7 +226,7 @@ function mount() {
   followCapability = applyHidden;
   if (currentMode() !== "edit") import("../core/host-permission.js").then((m) => m.checkHostPermission()).catch(() => {});
 
-  window.clay.menu = { addItem, removeItem, open, close, note: showNote, embedded, button: goo };
+  window.clay.menu = { addItem, removeItem, open, close, note: showNote, embedded, button: goo, attach };
   document.dispatchEvent(new CustomEvent("clay:menu-ready"));
 }
 

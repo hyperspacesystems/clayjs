@@ -68,3 +68,31 @@ test.each(themeNames)('%s styles the saved article and preserves editor content 
     .replaceAll(':where(article[data-blockeditor], .blockeditor-shell)', '.blockeditor-shell');
   expect(editorStyles(oldEditorCss, oldSelectors)).toEqual(editorStyles(PAGE_EDITOR_CSS, withoutLayer(content) + '\n' + withoutImports(css)));
 });
+
+test("light-1 pairs every colour with the editor's dark palette, so the page's color-scheme picks one", () => {
+  const dom = new JSDOM(readerHtml);
+  const doc = dom.window.document;
+  addCss(doc, withoutLayer(content) + '\n' + withoutImports(theme('light-1')));
+  const article = dom.window.getComputedStyle(doc.querySelector('article[data-blockeditor]'));
+  const chart = dom.window.getComputedStyle(doc.querySelector('figure[data-type="chart"]'));
+  const token = (style, name) => style.getPropertyValue(name).trim();
+  expect(token(article, '--blockeditor-bg')).toBe('light-dark(#F7F6F2, #1A1A18)');
+  expect(token(article, '--blockeditor-ink')).toBe('light-dark(#23221F, #E7E4DC)');
+  expect(token(article, '--blockeditor-link')).toBe('light-dark(#164583, #8DB0E6)');
+  expect(token(article, '--blockeditor-color-red')).toBe('light-dark(#9E3B2F, #E08A7A)');
+  expect(token(article, '--blockeditor-pop-shadow')).toBe('0 1px 2px light-dark(rgba(35, 34, 31, 0.05), rgba(10, 10, 9, 0.3)), 0 8px 24px light-dark(rgba(35, 34, 31, 0.07), rgba(10, 10, 9, 0.35))');
+  expect(token(chart, '--chart-text')).toBe('light-dark(#23221F, #E7E4DC)');
+  dom.window.close();
+});
+
+test("light-1 pins the scheme only for a document set to Light or Dark, and never turns dark on its own", () => {
+  const css = theme('light-1');
+  expect(css).toContain(':root[data-theme="light"] { color-scheme: light; }');
+  expect(css).toContain(':root[data-theme="dark"] { color-scheme: dark; }');
+  expect(css).not.toMatch(/:root\s*\{\s*color-scheme/);
+  expect(css).not.toMatch(/prefers-color-scheme/);
+});
+
+test.each(['light-2', 'light-3', 'light-4'])('%s has no dark palette and keeps the page light', (name) => {
+  expect(theme(name)).toContain(':root { color-scheme: light; }');
+});

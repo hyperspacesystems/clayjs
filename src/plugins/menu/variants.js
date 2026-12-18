@@ -10,6 +10,8 @@ import { OFF, labelOf, looks, nameOf, paintLook, recordLook } from "./looks.js";
 export { looks };
 
 const RECEIPT = "variants-choose";
+// Up to four looks show as a choice, like Appearance; more keep the arrows (David, 2026-12-17).
+const CHOICE_MAX = 4;
 const CHOOSE_LABEL = "Change the page look";
 const KEEP_LABEL = "Keep one page look";
 
@@ -39,7 +41,7 @@ function savedName() {
 // `<head>` changes are undo entries only inside a commit; outside one the history skips
 // them and Cmd+Z takes back an earlier edit instead. A page without autosave saves its
 // markup only when asked, so the choice is saved here.
-function writeHead(label, change) {
+export function writeHead(label, change) {
   const undo = window.clay && window.clay.undo;
   if (undo && typeof undo.commit === "function") undo.commit(label, change);
   else change();
@@ -242,10 +244,21 @@ export function attachVariants({ root, capsule, addItem, removeItem, note, curre
     if (embedded || phone) {
       if (pill) pill.hidden = true;
       const name = shown();
-      // "Theme: Dusk" and two arrows. While editing, each step is the choice and saves like any
-      // edit: no confirm, no Keep row (David, Nov 11). On phone width, a floating dock folds its
-      // theme pill into this menu row so the dock never overflows the screen.
-      if (wantsRow || phone) {
+      // Theme, as a choice of looks or "Theme: Dusk" with two arrows. While editing, each pick
+      // is the choice and saves like any edit: no confirm, no Keep row (David, Nov 11). On
+      // phone width, a floating dock folds its theme pill into this menu row so the dock never
+      // overflows the screen.
+      if ((wantsRow || phone) && all.length <= CHOICE_MAX) {
+        addItem({
+          id: "clay.look",
+          label: "Theme",
+          choice: {
+            value: name,
+            options: all.map((value) => ({ value, label: labelFor(value) })),
+            choose: (value) => (isEdit() ? choose(value) : preview(value)),
+          },
+        });
+      } else if (wantsRow || phone) {
         addItem({
           id: "clay.look",
           stepper: {

@@ -58,13 +58,16 @@ function cleanDocument(doc) {
 }
 
 // The keys a blank copy empties. `site` holds what the host keeps for every page of a site
-// (core/site-edits.js), `html@look` is the chosen theme its variant styles follow, a codec rule has no blank the engine knows, and the starting values
-// tag's `keep` attribute names keys whose values the new document carries over as they are.
+// (core/site-edits.js), `html@look` and `html@data-theme` are the chosen look and colour
+// scheme, which a new copy keeps, a codec rule has no blank the engine knows, and the starting
+// values tag's `keep` attribute names keys whose values the new document carries over as they are.
+const KEPT_RULES = new Set(["html@look", "html@data-theme"]);
+
 function writableRules(rules, doc) {
   const keep = new Set((doc.querySelector(STARTING)?.getAttribute("keep") || "").split(/\s+/).filter(Boolean));
   const active = {};
   for (const [key, rule] of Object.entries(rules)) {
-    if (key === "site" || rule === "html@look" || keep.has(key) || engine.codecOf(rule)) continue;
+    if (key === "site" || KEPT_RULES.has(rule) || keep.has(key) || engine.codecOf(rule)) continue;
     active[key] = rule;
   }
   return active;

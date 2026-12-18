@@ -22,7 +22,7 @@ function clearRoot() {
   for (const name of Array.from(root.attributes, (attribute) => attribute.name)) root.removeAttribute(name);
 }
 
-async function boot({ cookie = true, draft = false, edit = false, body = BODY, introBottom = null } = {}) {
+async function boot({ cookie = true, draft = false, edit = false, body = BODY, head = "", introBottom = null } = {}) {
   jest.resetModules();
   sessionStorage.clear();
   localStorage.clear();
@@ -33,7 +33,7 @@ async function boot({ cookie = true, draft = false, edit = false, body = BODY, i
   clearRoot();
   if (draft) document.documentElement.setAttribute("visitor-drafts", "draft-slot-1");
   window.history.replaceState({}, "", edit ? `${SLOT}?editmode=true` : SLOT);
-  document.head.innerHTML = draft ? RULES : "";
+  document.head.innerHTML = (draft ? RULES : "") + head;
   document.body.innerHTML = body;
   const intro = document.querySelector(".clay-intro");
   if (intro && introBottom != null) {
@@ -393,7 +393,7 @@ describe("embedded in a clay-menu-slot", () => {
     expect(anchor).toBe($(".clay-menu-goo", "menu"));
   });
 
-  test("built-in New and Undo items sit above custom section='start' items and above Theme:", async () => {
+  test("built-in New and Undo items sit above custom section='start' items, and Theme sits below the actions", async () => {
     await boot({ edit: true, body: page("", "clay-menu-looks") });
     window.clay.menu.addItem({ id: "journal.focus", label: "Focus", section: "start" });
     window.clay.menu.addItem({ id: "clay.new", label: "New journal" });
@@ -404,7 +404,7 @@ describe("embedded in a clay-menu-slot", () => {
     expect(ids.indexOf("clay.new")).toBe(0);
     expect(ids.indexOf("clay.undo")).toBe(1);
     expect(ids.indexOf("journal.focus")).toBe(2);
-    expect(ids.indexOf("clay.look")).toBe(3);
+    expect(ids.indexOf("clay.look")).toBeGreaterThan(ids.indexOf("clay.download"));
   });
 
   test("clay-menu-allow and clay-menu-deny filter visible menu items", async () => {
@@ -470,4 +470,114 @@ describe("embedded in a clay-menu-slot", () => {
     expect(html).not.toContain("clay-editor-ui");
     expect(window.clay.hasUnsavedChanges()).toBe(false);
   });
+  test("attach hands the menu to a page's own button, and attach(null) gives it back", async () => {
+    await boot({ edit: true, body: page() });
+    const bar = document.createElement("div");
+    const gear = document.createElement("button");
+    bar.append(gear);
+    document.body.append(bar);
+    let anchor = null;
+    window.clay.menu.addItem({ id: "first", label: "First", run: (context) => { anchor = context.anchor; } });
+    window.clay.menu.attach(gear, { below: bar });
+    expect(menuRoot().hidden).toBe(true);
+    expect(gear.getAttribute("aria-haspopup")).toBe("menu");
+    expect(gear.getAttribute("aria-expanded")).toBe("false");
+
+    click(gear);
+    expect(listOf().hidden).toBe(false);
+    expect(gear.getAttribute("aria-expanded")).toBe("true");
+    click(gear);
+    expect(listOf().hidden).toBe(true);
+
+    click(gear);
+    click(document.body);
+    expect(listOf().hidden).toBe(true);
+
+    click(gear);
+    listOf().querySelector('[data-menu-id="first"]').click();
+    expect(anchor).toBe(gear);
+
+    gear.click();
+    expect(active()).toBe(itemButtons()[0]);
+    press(active(), "Escape");
+    expect(listOf().hidden).toBe(true);
+    expect(document.activeElement).toBe(gear);
+
+    window.clay.menu.attach(null);
+    expect(menuRoot().hidden).toBe(false);
+    expect(gear.getAttribute("aria-expanded")).toBe("false");
+    click(gear);
+    expect(listOf().hidden).toBe(true);
+    click(gooOf());
+    expect(listOf().hidden).toBe(false);
+  });
+
+  test("a choice row marks one option, and a pick calls back and leaves the menu open", async () => {
+    await boot({ edit: true, body: page() });
+    const picked = [];
+    window.clay.menu.addItem({
+      id: "app.size",
+      label: "Size",
+      choice: { value: "m", options: [{ value: "s", label: "Small" }, { value: "m", label: "Medium" }, { value: "l", label: "Large" }], choose: (value) => picked.push(value) },
+    });
+    window.clay.menu.open();
+    const row = listOf().querySelector('[data-menu-id="app.size"]');
+    expect(row.getAttribute("role")).toBe("group");
+    expect(row.querySelector('[part~="choice-label"]').textContent).toBe("Size");
+    expect(row.getAttribute("aria-labelledby")).toBe(row.querySelector('[part~="choice-label"]').id);
+    const option = (value) => listOf().querySelector(`[data-menu-id="app.size.${value}"]`);
+    expect([...row.querySelectorAll('[role="menuitemradio"]')].map((node) => [node.textContent, node.getAttribute("aria-checked")])).toEqual([["Small", "false"], ["Medium", "true"], ["Large", "false"]]);
+
+    option("l").click();
+    expect(picked).toEqual(["l"]);
+    expect(listOf().hidden).toBe(false);
+    expect(option("l").getAttribute("aria-checked")).toBe("true");
+    expect(option("m").getAttribute("aria-checked")).toBe("false");
+    option("l").click();
+    expect(picked).toEqual(["l"]);
+
+    option("l").focus();
+    press(option("l"), "ArrowRight");
+    expect(active()).toBe(option("s"));
+    press(option("s"), "ArrowLeft");
+    expect(active()).toBe(option("l"));
+  });
+
+  test("a page that offers both colour schemes gets Appearance beside Theme, saved as data-theme", async () => {
+    await boot({ edit: true, body: page("", "clay-menu-looks"), head: '<meta name="color-scheme" content="light dark">' });
+    window.clay.menu.addItem({ id: "clay.look", stepper: { label: "Theme:", value: "Ruled", prev: () => {}, next: () => {} } });
+    window.clay.menu.open();
+    const row = listOf().querySelector('[data-menu-id="clay.appearance"]');
+    expect(row.querySelector('[part~="choice-label"]').textContent).toBe("Appearance");
+    expect(row.nextElementSibling.dataset.menuId).toBe("clay.look");
+    const ids = [...listOf().children].map((node) => node.dataset.menuId).filter(Boolean);
+    expect(ids.indexOf("clay.appearance")).toBeGreaterThan(ids.indexOf("clay.download"));
+    const option = (value) => listOf().querySelector(`[data-menu-id="clay.appearance.${value}"]`);
+    expect(option("system").getAttribute("aria-checked")).toBe("true");
+    const tabRules = () => [...document.head.querySelectorAll('style[clay="editor-ui"]')].map((style) => style.textContent).join("\n");
+    expect(tabRules()).toContain(':root[data-theme="dark"] { color-scheme: dark; }');
+
+    option("dark").click();
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(option("dark").getAttribute("aria-checked")).toBe("true");
+    option("light").click();
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    option("system").click();
+    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+    expect(listOf().hidden).toBe(false);
+
+    // A visitor's draft is restored after the menu drew: the row follows the restored root.
+    document.documentElement.setAttribute("data-theme", "dark");
+    document.dispatchEvent(new CustomEvent("clay:drafts-restored"));
+    expect(option("dark").getAttribute("aria-checked")).toBe("true");
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  test("a page without the colour scheme tag has no Appearance row", async () => {
+    await boot({ edit: true, body: page() });
+    window.clay.menu.open();
+    expect(listOf().querySelector('[data-menu-id="clay.appearance"]')).toBeNull();
+    expect([...document.head.querySelectorAll("style")].map((style) => style.textContent).join("\n")).not.toContain("data-theme");
+  });
+
 });

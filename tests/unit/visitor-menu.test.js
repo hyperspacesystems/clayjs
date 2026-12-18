@@ -127,6 +127,19 @@ test("the list holds Download copy and Make your own copy, and nothing the owner
   }
 });
 
+// A Block editor draft ends on the file's own settings: Appearance on a page that offers dark
+// mode, then the two checklist switches, in one group after the copies (David, Dec 17).
+test("Appearance and a Block editor's switches sit together after the copies", async () => {
+  await boot();
+  document.head.insertAdjacentHTML("beforeend", '<meta name="color-scheme" content="light dark">');
+  window.clay.menu.addItem({ id: "blockeditor.dates", label: "Checklist due dates", toggle: true, checked: true, run() {} });
+  document.dispatchEvent(new CustomEvent("clay:sync-applied"));
+  window.clay.menu.addItem({ id: "blockeditor.assignees", label: "Checklist assignees", toggle: true, checked: true, run() {} });
+  click(gooOf());
+  const rows = [...listOf().children].map((node) => (node.getAttribute("part") === "separator" ? "|" : node.dataset.menuId)).filter(Boolean);
+  expect(rows.slice(rows.indexOf("clay.download"))).toEqual(["clay.download", "clay.copy", "|", "clay.appearance", "blockeditor.assignees", "blockeditor.dates"]);
+});
+
 test("Make your own copy links to this document's copy page on the host", async () => {
   await boot();
   click(gooOf());

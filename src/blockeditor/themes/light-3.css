@@ -128,3 +128,7 @@ article[data-blockeditor] figure[data-type="chart"] > svg { display: block; widt
   .blockeditor-shell .blockeditor-menu-title { padding: 0 10px 11px; font-size: 12px; }
   .blockeditor-shell .blockeditor-menu-item { gap: 14px; min-height: 46px; padding: 10px 12px; font-size: 14px; }
 }
+
+/* This theme has no dark palette, so the page stays light whatever the computer or the
+   document's Appearance setting says. */
+:root { color-scheme: light; }

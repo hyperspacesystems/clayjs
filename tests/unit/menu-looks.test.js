@@ -4,7 +4,7 @@ import { hostOf, $, $$ } from "./helpers/editor-ui.js";
 // Scenario: a person's chosen look must survive a reload, a second tab, a download and an
 // upgrade, so `html[look]` is the record that travels and each block's `media` is what
 // paints with no script. A document that asks for the menu row with `clay-menu-looks` gets
-// a stepper for owners and visitors. `clay.variants` answers either way, because a page's
+// a Theme choice, or arrows from five looks up. `clay.variants` answers either way, because a page's
 // own control calls it, and every entry carries a `clay-variant-label`.
 
 const SLOT = "/notes.html";
@@ -19,8 +19,8 @@ const RULES = (look = true) =>
 
 const LABELS = { A: "Ruled", B: "Folio", C: "Studio" };
 
-const LOOKS = (active = "A", labelled = false) =>
-  ["A", "B", "C"]
+const LOOKS = (active = "A", labelled = false, names = ["A", "B", "C"]) =>
+  names
     .map(
       (name) =>
         `<style clay-variant="${name}"${labelled ? ` clay-variant-label="${LABELS[name]}"` : ""}${
@@ -28,6 +28,8 @@ const LOOKS = (active = "A", labelled = false) =>
         }>body { --look: ${name}; }</style>`,
     )
     .join("");
+
+const FIVE = (active = "A") => LOOKS(active, false, ["A", "B", "C", "D", "E"]);
 
 const flush = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
@@ -99,6 +101,10 @@ const valueOf = () => $(".clay-menu-stepper-value", "menu");
 const pillOf = () => $(".clay-variants", "menu");
 const rowItemOf = () => $('[data-menu-id="clay.look"]', "menu");
 const useItemOf = () => $('[role="menuitem"][data-menu-id="clay.look.use"]', "menu");
+const choiceOf = () => $('[part~="choice"]', "menu");
+const optionOf = (name) => $(`[data-menu-id="clay.look.${name}"]`, "menu");
+const chosenOf = () => $('[role="menuitemradio"][data-menu-id^="clay.look."][aria-checked="true"]', "menu");
+const optionTexts = () => $$('[role="menuitemradio"][data-menu-id^="clay.look."]', "menu").map((node) => node.textContent);
 const keepItemOf = () => $('[role="menuitem"][data-menu-id="clay.variants.keep"]', "menu");
 const dialog = () => document.querySelector("[data-clay-modal]");
 const dialogButton = (label) => [...(dialog()?.querySelectorAll("button") ?? [])].find((button) => button.textContent === label);
@@ -107,14 +113,15 @@ function click(el) {
   el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 }
 
-test("an embedded owner that asks with clay-menu-looks gets the row and no pill", async () => {
+test("an embedded owner that asks with clay-menu-looks gets a Theme choice and no pill", async () => {
   await boot({ edit: true, body: ROW_BODY });
   window.clay.menu.open();
 
-  expect(rowOf()).not.toBeNull();
-  expect(rowItemOf()).not.toBeNull();
-  expect(valueOf().textContent).toBe("Variant A");
-  expect(rowOf().textContent).toContain("Theme:");
+  expect(rowItemOf()).toBe(choiceOf());
+  expect(choiceOf().querySelector('[part~="choice-label"]').textContent).toBe("Theme");
+  expect(optionTexts()).toEqual(["Variant A", "Variant B", "Variant C"]);
+  expect(chosenOf().textContent).toBe("Variant A");
+  expect(rowOf()).toBeNull();
   expect(keepItemOf()).toBeNull();
   expect(pillOf()).toBeNull();
   expect(listOf().hidden).toBe(false);
@@ -149,14 +156,28 @@ test("an embedded visitor without clay-menu-looks gets no row and no pill, and c
   expect(window.clay.variants.list().map((entry) => entry.name)).toEqual(["A", "B", "C"]);
 });
 
-test("an owner's arrows step both ways with wraparound and leave the menu open", async () => {
+test("an owner's pick in the Theme choice is the saved look and leaves the menu open", async () => {
   await boot({ edit: true, body: ROW_BODY });
   window.clay.menu.open();
 
+  click(optionOf("C"));
+  await flush();
+  expect(chosenOf().textContent).toBe("Variant C");
+  expect(mediaOf("C")).toBe(null);
+  expect(mediaOf("A")).toBe("not all");
+  expect(listOf().hidden).toBe(false);
+});
+
+test("five looks or more keep the arrows, which step both ways with wraparound", async () => {
+  await boot({ edit: true, body: ROW_BODY, looks: FIVE() });
+  window.clay.menu.open();
+
+  expect(choiceOf()).toBeNull();
+  expect(rowOf().textContent).toContain("Theme:");
   click(stepsOf()[0]);
   await flush();
-  expect(valueOf().textContent).toBe("Variant C");
-  expect(mediaOf("C")).toBe(null);
+  expect(valueOf().textContent).toBe("Variant E");
+  expect(mediaOf("E")).toBe(null);
   expect(mediaOf("A")).toBe("not all");
   expect(listOf().hidden).toBe(false);
 
@@ -167,11 +188,12 @@ test("an owner's arrows step both ways with wraparound and leave the menu open",
   expect(listOf().hidden).toBe(false);
 });
 
-test("a clay-variant-label reads where the row would say Variant A", async () => {
+test("a clay-variant-label reads where the choice would say Variant A", async () => {
   await boot({ edit: true, body: ROW_BODY, looks: LOOKS("A", true) });
   window.clay.menu.open();
 
-  expect(valueOf().textContent).toBe("Ruled");
+  expect(chosenOf().textContent).toBe("Ruled");
+  expect(optionTexts()).toEqual(["Ruled", "Folio", "Studio"]);
   expect(keepItemOf()).toBeNull();
 });
 
@@ -306,11 +328,11 @@ test("clay:drafts-restored paints a new html[look] and takes the hint away", asy
   expect(window.clay.variants.shown).toBe("C");
 });
 
-test("an owner's view-mode step previews this tab and offers Use this look", async () => {
+test("an owner's view-mode pick previews this tab and offers Use this look", async () => {
   await boot({ body: ROW_BODY });
 
   expect(useItemOf()).toBeNull();
-  click(stepsOf()[1]);
+  click(optionOf("B"));
   await flush();
 
   expect(useItemOf()).not.toBeNull();
@@ -319,16 +341,15 @@ test("an owner's view-mode step previews this tab and offers Use this look", asy
   expect(look()).toBe(null);
 });
 
-test("on phone width, a floating dock folds its theme pill into the menu's Theme: stepper row", async () => {
+test("on phone width, a floating dock folds its theme pill into the menu's Theme choice", async () => {
   const realMatchMedia = window.matchMedia;
   window.matchMedia = jest.fn(() => ({ matches: true, addEventListener: jest.fn(), removeEventListener: jest.fn() }));
   try {
     await boot({ edit: true, body: PLAIN, looks: LOOKS("A", true) });
     window.clay.menu.open();
 
-    expect(rowOf()).not.toBeNull();
-    expect(rowItemOf()).not.toBeNull();
-    expect(valueOf().textContent).toBe("Ruled");
+    expect(rowItemOf()).toBe(choiceOf());
+    expect(chosenOf().textContent).toBe("Ruled");
     expect(pillOf()).toBeNull();
   } finally {
     window.matchMedia = realMatchMedia;

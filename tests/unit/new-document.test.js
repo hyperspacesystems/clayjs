@@ -202,6 +202,18 @@ test("a paid-only region stays for the host to judge, and copy content still goe
 });
 
 // The theme's variant styles follow <html look>, so a blank copy keeps the chosen theme whole.
+test("the chosen colour scheme stays", async () => {
+  document.documentElement.setAttribute("data-theme", "dark");
+  document.head.innerHTML = `<script type="application/json" data-rules-name="api" data-rules-version="1">${JSON.stringify({ title: "h1", theme: "html@data-theme" })}</script>`;
+  try {
+    const doc = parse(await build());
+    expect(doc.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(doc.querySelector("h1").textContent).toBe("");
+  } finally {
+    document.documentElement.removeAttribute("data-theme");
+  }
+});
+
 test("the chosen theme stays", async () => {
   document.documentElement.setAttribute("look", "dusk");
   document.head.innerHTML = `<script type="application/json" data-rules-name="api" data-rules-version="1">${JSON.stringify({ title: "h1", look: "html@look" })}</script>`;

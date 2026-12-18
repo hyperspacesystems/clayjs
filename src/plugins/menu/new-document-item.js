@@ -29,11 +29,14 @@ function startingValues(doc = document) {
   return {};
 }
 
+// The chosen look and colour scheme stay in a new copy, as in core/new-document.js.
+const KEPT_RULES = new Set(["html@look", "html@data-theme"]);
+
 function writableRules(rules, doc = document) {
   const keep = new Set((doc.querySelector(STARTING)?.getAttribute("keep") || "").split(/\s+/).filter(Boolean));
   const active = {};
   for (const [key, rule] of Object.entries(rules || {})) {
-    if (key === "site" || rule === "html@look" || keep.has(key) || engine.codecOf(rule)) continue;
+    if (key === "site" || KEPT_RULES.has(rule) || keep.has(key) || engine.codecOf(rule)) continue;
     active[key] = rule;
   }
   return active;
