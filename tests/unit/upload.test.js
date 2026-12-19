@@ -131,6 +131,82 @@ test("a file over the announced cap is refused before it is sent", async () => {
   expect(sent).toHaveLength(0);
 });
 
+// A host with a part lane (Hyperterrarium) announces it in the upload block. A file
+// larger than one part is begun with its SHA-256, sent as raw parts, and finished on
+// the upload route; a host without the block (hyperclay.com) keeps the one request.
+const PARTED = { upload: { allowed: true, access: "document", maxBytes: 4, parts: { maxBytes: 100, partBytes: 4 } } };
+
+async function requestAt(sent, index) {
+  for (let i = 0; i < 200 && sent.length <= index; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  if (sent.length <= index) throw new Error("request " + index + " was never sent");
+  return sent[index];
+}
+
+const sizeOf = (body) => body.size ?? body.length;
+const counted = (seed, size) => new File([Uint8Array.from({ length: size }, (_, n) => (n + seed) % 251)], "movie.mp4", { type: "video/mp4" });
+
+test("a host with a part lane gets a large file as begin, raw parts and a finish, with progress over the whole file", async () => {
+  const { webcrypto } = await import("node:crypto");
+  if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+  const upload = await load({ document: PARTED });
+  const sent = installXhr();
+  const seen = [];
+  const big = counted(1, 10);
+
+  const promise = upload(big, { onProgress: (p) => seen.push(p.loaded) });
+  const begin = await requestAt(sent, 0);
+  expect([begin.method, new URL(begin.url).pathname]).toEqual(["POST", "/_/upload/parts"]);
+  const asked = JSON.parse(begin.body);
+  const bytes = Uint8Array.from({ length: 10 }, (_, n) => (n + 1) % 251);
+  expect(asked).toEqual({ size: 10, sha256: Buffer.from(await webcrypto.subtle.digest("SHA-256", bytes)).toString("hex") });
+  respond(begin, { body: { uploadId: "u".repeat(32), partSize: 4, parts: 3 } });
+  for (const [index, length] of [[1, 4], [2, 4], [3, 2]]) {
+    const part = await requestAt(sent, index);
+    expect([part.method, new URL(part.url).pathname, sizeOf(part.body)]).toEqual(["PUT", "/_/upload/parts/" + "u".repeat(32) + "/" + index, length]);
+    part._progress({ lengthComputable: true, loaded: length, total: length });
+    respond(part, { body: { uploadId: "u".repeat(32), part: index } });
+  }
+  const finish = await requestAt(sent, 4);
+  expect([finish.method, new URL(finish.url).pathname, JSON.parse(finish.body)]).toEqual(["POST", "/_/upload", { fileName: "movie.mp4", uploadId: "u".repeat(32) }]);
+  respond(finish);
+  const res = await promise;
+  expect(res.ok).toBe(true);
+  expect(res.uploads[0].url).toBe("assets-x/a-1.png");
+  expect(seen).toEqual([4, 8, 10]);
+});
+
+test("the part lane's cap is the one checked, and a host without it keeps the single request", async () => {
+  const { webcrypto } = await import("node:crypto");
+  if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+  let upload = await load({ document: PARTED });
+  let sent = installXhr();
+  const over = await upload(counted(2, 101));
+  expect([over.code, sent.length]).toEqual(["too-large", 0]);
+
+  upload = await load({ document: { upload: { allowed: true, access: "document", maxBytes: 100 } } });
+  sent = installXhr();
+  const promise = upload(counted(3, 10));
+  const one = await requestAt(sent, 0);
+  expect([new URL(one.url).pathname, one.body instanceof FormData]).toEqual(["/_/upload", true]);
+  respond(one);
+  expect((await promise).ok).toBe(true);
+});
+
+test("a refused part ends the upload with the host's code and sends nothing after it", async () => {
+  const { webcrypto } = await import("node:crypto");
+  if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+  const upload = await load({ document: PARTED });
+  const sent = installXhr();
+  const promise = upload(counted(4, 10));
+  respond(await requestAt(sent, 0), { body: { uploadId: "v".repeat(32), partSize: 4, parts: 3 } });
+  respond(await requestAt(sent, 1), { body: { part: 1 } });
+  respond(await requestAt(sent, 2), { status: 404, body: { msg: "gone", code: "upload-not-found" } });
+  const res = await promise;
+  expect([res.ok, res.code, res.msg]).toEqual([false, "upload-not-found", "gone"]);
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent).toHaveLength(3);
+});
+
 test("the host's own code is what a caller branches on", async () => {
   const cases = [
     [402, { code: "payment-required", msg: "Add a plan" }, "payment-required"],
