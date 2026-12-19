@@ -1,14 +1,12 @@
 globalThis.ClipboardEvent ??= class ClipboardEvent extends Event {};
 
 import { jest } from "@jest/globals";
-import { $$ } from "../helpers/editor-ui.js";
 import * as Y from "../../../src/vendor/yjs.vendor.js";
 import { identityPlugin } from "../../../src/page/model.js";
 import { state as pmState, view as pmView } from "../../../src/vendor/prosemirror.vendor.js";
 import { createPageDoc, createBridge, keepViewPos, seedFrom, docOf, walk, authorKey } from "../../../src/page/ybind/index.js";
 import { NET } from "../../../src/page/ybind/layout.js";
-import { moveBlock } from "../../../src/page/blocks.js";
-import { createRecoverList, NOTICE_TEXT } from "../../../src/page/recover.js";
+import { createRecoverList, REPLACED_NOTE, REPLACED_META, DOWNLOAD_LABEL, DISMISS_LABEL } from "../../../src/page/recover.js";
 import { deepActiveElement } from "../../../src/dom/active-element.js";
 
 const run = (text, displaced, author = null) => ({ kind: "text", text, displaced, baseline: !displaced, author });
@@ -33,7 +31,6 @@ const mountList = (options) => {
   const root = mount.querySelector('clay-editor-ui[data-clay-ui="blockeditor-recover"]').shadowRoot;
   return { mount, list, button: root.querySelector(".blockeditor-recover"), panel: root.querySelector(".blockeditor-recover-panel") };
 };
-const toasts = () => $$("[data-clay-toast]", "toasts").filter((el) => el.textContent.includes(NOTICE_TEXT));
 const buttonIn = (root, label) => [...root.querySelectorAll("button")].find((b) => b.textContent === label);
 
 afterEach(() => {
@@ -95,37 +92,6 @@ test("Escape closes the panel and returns focus to the button", () => {
   expect(deepActiveElement()).toBe(button);
 });
 
-// The toast stack arrives on the first toast, so the toast below is waited for
-// rather than assumed to be there in the same tick.
-const flush = async () => {
-  for (let i = 0; i < 50; i++) await Promise.resolve();
-};
-const untilToasts = async (count) => {
-  for (let i = 0; i < 50 && toasts().length !== count; i++) await flush();
-};
-
-test("a personal notice shows one toast; Review opens the record and Dismiss dismisses every notice", async () => {
-  jest.useFakeTimers();
-  const binding = fakeBinding();
-  const { panel } = mountList({ binding });
-  const recs = [record("1.4", [run("x", true)]), record("2.9", [run("y", true)])];
-  const notices = [{ kind: "recovered-change", source: "2.9", revision: "rev-2.9" }, { kind: "recovered-change", source: "1.4", revision: "rev-1.4" }];
-  binding.push({ recoverable: recs, notices });
-  binding.push({ recoverable: recs, notices });
-  await untilToasts(1);
-  expect(toasts()).toHaveLength(1);
-  buttonIn(toasts()[0], "Review").click();
-  expect(panel.hidden).toBe(false);
-  expect(panel.querySelector(".is-target").dataset.source).toBe("2.9");
-  expect(deepActiveElement()).toBe(panel.querySelector('[data-source="2.9"] button'));
-  buttonIn(toasts()[0], "Dismiss").click();
-  expect(binding.dismiss.mock.calls).toEqual([["2.9", "rev-2.9"], ["1.4", "rev-1.4"]]);
-  binding.push({ recoverable: recs, notices: [] });
-  await flush();
-  jest.advanceTimersByTime(600);
-  expect(toasts()).toHaveLength(0);
-});
-
 test("destroy unsubscribes and removes the button and panel", () => {
   const binding = fakeBinding();
   const { mount, list } = mountList({ binding });
@@ -136,7 +102,7 @@ test("destroy unsubscribes and removes the button and panel", () => {
   expect(mount.querySelector('clay-editor-ui[data-clay-ui="blockeditor-recover"]')).toBeNull();
 });
 
-test("with a real binding, a peer's text kept aside by a Move is listed and Restore brings it back", () => {
+test("with a real binding, a peer's text kept aside by a block delete is listed and Restore brings it back", () => {
   const seed = createPageDoc(new Y.Doc());
   seed.ydoc.clientID = 1;
   seedFrom(seed, [{ id: "p", text: "ALPHA" }, { id: "q", text: "bravo" }, { id: "r", text: "OMEGA" }]);
@@ -161,8 +127,9 @@ test("with a real binding, a peer's text kept aside by a Move is listed and Rest
     t.view.state.doc.forEach((node, pos) => { if (node.attrs.id === id) at = pos + 1 + offset; });
     t.view.dispatch(t.view.state.tr.setSelection(pmState.TextSelection.create(t.view.state.doc, at)));
   };
-  caretIn(a, "q", 0);
-  moveBlock(1)(a.view.state, a.view.dispatch);
+  let from = null, to = null;
+  a.view.state.doc.forEach((node, pos) => { if (node.attrs.id === "q") { from = pos; to = pos + node.nodeSize; } });
+  a.view.dispatch(a.view.state.tr.delete(from, to));
   caretIn(b, "q", 2);
   b.view.dispatch(b.view.state.tr.insertText("Z"));
   Y.applyUpdateV2(a.pd.ydoc, Y.encodeStateAsUpdateV2(b.pd.ydoc), NET);
@@ -181,4 +148,208 @@ test("with a real binding, a peer's text kept aside by a Move is listed and Rest
   expect(texts.some((text) => text.includes("Z"))).toBe(true);
   expect(button.hidden).toBe(true);
   for (const t of [a, b]) { t.view.destroy(); t.bridge.dispose(); t.mount.remove(); }
+});
+
+// A source of kept copies, as the page wires it: rows come and go, and each action is the source's.
+function fakeCopies() {
+  let listener = null;
+  return {
+    rows: [],
+    refresh: jest.fn(),
+    dismiss: jest.fn(async () => {}),
+    download: jest.fn(() => true),
+    subscribe(fn) { listener = fn; fn(this.rows); return () => { listener = null; }; },
+    push(rows) { this.rows = rows; listener?.(rows); },
+    get listening() { return listener !== null; },
+  };
+}
+const copyRow = (id, blocks, html = null) => ({ id, revision: 1, at: Date.UTC(2026, 11, 18, 14, 2), reason: "changed-outside", blocks, html });
+
+test("kept copies count beside moved typing, and a row offers Download only with the earlier file, and Dismiss", async () => {
+  const binding = fakeBinding();
+  const copies = fakeCopies();
+  const { list, button, panel } = mountList({ binding, view: { editable: false, isDestroyed: false } });
+  list.attachCopies(copies);
+  binding.push({ recoverable: [record("1.4", [run("x", true)])], notices: [] });
+  copies.push([copyRow("c1", [{ id: "p", text: "typed before the change", after: null }], "<!DOCTYPE html><html></html>"), copyRow("c2", [{ id: "q", text: "second", after: "p" }])]);
+  expect(button.textContent).toBe("Recover changes (3)");
+  button.click();
+  expect(copies.refresh).toHaveBeenCalled();
+  expect([...panel.querySelectorAll(".blockeditor-recover-note")].map((note) => note.textContent)).toContain(REPLACED_NOTE);
+  const rows = [...panel.querySelectorAll("[data-copy]")];
+  expect(rows).toHaveLength(2);
+  expect(rows[0].querySelector(".blockeditor-recover-meta").textContent.startsWith(REPLACED_META)).toBe(true);
+  expect(rows[0].querySelector(".blockeditor-recover-text").textContent).toBe("typed before the change");
+  expect(buttonIn(rows[0], "Restore")).toBeUndefined();
+  expect(buttonIn(rows[1], DOWNLOAD_LABEL)).toBeUndefined();
+  buttonIn(rows[0], DOWNLOAD_LABEL).click();
+  expect(copies.download).toHaveBeenCalledWith(copies.rows[0]);
+  buttonIn(rows[1], DISMISS_LABEL).click();
+  expect(copies.dismiss).toHaveBeenCalledWith(copies.rows[1]);
+  copies.push([]);
+  expect(button.textContent).toBe("Recover changes (1)");
+});
+
+test("Restore puts kept words back after their old neighbour, or at the end, as one step Undo takes out", async () => {
+  const seed = createPageDoc(new Y.Doc());
+  seed.ydoc.clientID = 1;
+  seedFrom(seed, [{ id: "p", text: "ALPHA" }, { id: "q", text: "bravo" }]);
+  const doc = new Y.Doc();
+  doc.clientID = 300;
+  Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(seed.ydoc));
+  const pd = createPageDoc(doc);
+  pd.origins.set(authorKey(300), "tok-a");
+  const bridge = createBridge({ pd, captureTimeout: 0, authorToken: "tok-a" });
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = new pmView.EditorView(host, {
+    state: pmState.EditorState.create({ doc: keepViewPos(docOf(pd, walk(pd))), plugins: [identityPlugin()] }),
+    dispatchTransaction: (tr) => bridge.dispatch(tr),
+  });
+  bridge.attach(view);
+  const texts = () => { const out = []; view.state.doc.forEach((node) => out.push(node.textContent)); return out; };
+  const copies = fakeCopies();
+  const { list, button, panel } = mountList({ binding: fakeBinding(), view });
+  list.attachCopies(copies);
+  copies.push([copyRow("c1", [
+    { id: "gone", text: "lost one\nlost two", after: "p" },
+    { id: "x", text: "after the lost block", after: "gone" },
+    { id: "y", text: "neighbour deleted", after: "nowhere" },
+  ])]);
+  button.click();
+  const restore = buttonIn(panel.querySelector("[data-copy]"), "Restore");
+  restore.click();
+  restore.click();
+  await Promise.resolve();
+  expect(texts()).toEqual(["ALPHA", "lost one", "lost two", "after the lost block", "bravo", "neighbour deleted"]);
+  expect(copies.dismiss).toHaveBeenCalledTimes(1);
+  bridge.undo();
+  expect(texts()).toEqual(["ALPHA", "bravo"]);
+  view.destroy();
+  bridge.dispose();
+  host.remove();
+});
+
+// Kept words whose block opened the page go back at the top, not the end.
+test("Restore puts kept words whose block opened the page back at the top", async () => {
+  const seed = createPageDoc(new Y.Doc());
+  seed.ydoc.clientID = 1;
+  seedFrom(seed, [{ id: "p", text: "ALPHA" }, { id: "q", text: "bravo" }]);
+  const doc = new Y.Doc();
+  doc.clientID = 302;
+  Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(seed.ydoc));
+  const pd = createPageDoc(doc);
+  pd.origins.set(authorKey(302), "tok-a");
+  const bridge = createBridge({ pd, captureTimeout: 0, authorToken: "tok-a" });
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = new pmView.EditorView(host, {
+    state: pmState.EditorState.create({ doc: keepViewPos(docOf(pd, walk(pd))), plugins: [identityPlugin()] }),
+    dispatchTransaction: (tr) => bridge.dispatch(tr),
+  });
+  bridge.attach(view);
+  const texts = () => { const out = []; view.state.doc.forEach((node) => out.push(node.textContent)); return out; };
+  const copies = fakeCopies();
+  const { list, button, panel } = mountList({ binding: fakeBinding(), view });
+  list.attachCopies(copies);
+  copies.push([copyRow("c1", [{ id: "first", text: "opening words", after: null }])]);
+  button.click();
+  buttonIn(panel.querySelector("[data-copy]"), "Restore").click();
+  await Promise.resolve();
+  expect(texts()).toEqual(["opening words", "ALPHA", "bravo"]);
+  view.destroy();
+  bridge.dispose();
+  host.remove();
+});
+
+// A panel that draws the row again while Restore is still running must not run it twice.
+test("Restore that finishes after its row is drawn again cannot run a second time", async () => {
+  const seed = createPageDoc(new Y.Doc());
+  seed.ydoc.clientID = 1;
+  seedFrom(seed, [{ id: "p", text: "ALPHA" }, { id: "q", text: "bravo" }]);
+  const doc = new Y.Doc();
+  doc.clientID = 303;
+  Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(seed.ydoc));
+  const pd = createPageDoc(doc);
+  pd.origins.set(authorKey(303), "tok-a");
+  const bridge = createBridge({ pd, captureTimeout: 0, authorToken: "tok-a" });
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = new pmView.EditorView(host, {
+    state: pmState.EditorState.create({ doc: keepViewPos(docOf(pd, walk(pd))), plugins: [identityPlugin()] }),
+    dispatchTransaction: (tr) => bridge.dispatch(tr),
+  });
+  bridge.attach(view);
+  const texts = () => { const out = []; view.state.doc.forEach((node) => out.push(node.textContent)); return out; };
+  const copies = fakeCopies();
+  let release = null;
+  copies.dismiss = jest.fn(() => new Promise((resolve) => { release = resolve; }));
+  const { list, button, panel } = mountList({ binding: fakeBinding(), view });
+  list.attachCopies(copies);
+  const row = copyRow("c1", [{ id: "kept", text: "kept words", after: "p" }]);
+  copies.push([row]);
+  button.click();
+  buttonIn(panel.querySelector("[data-copy]"), "Restore").click();
+  copies.push([row]);
+  buttonIn(panel.querySelector("[data-copy]"), "Restore").click();
+  release();
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(texts()).toEqual(["ALPHA", "kept words", "bravo"]);
+  expect(copies.dismiss).toHaveBeenCalledTimes(1);
+  view.destroy();
+  bridge.dispose();
+  host.remove();
+});
+
+// A panel left open when the editor stops (the page changed outside it) must not put words
+// into a read-only editor and then throw away the only copy of them.
+test("Restore does nothing once the editor has stopped, and the copy stays", async () => {
+  const seed = createPageDoc(new Y.Doc());
+  seed.ydoc.clientID = 1;
+  seedFrom(seed, [{ id: "p", text: "ALPHA" }]);
+  const doc = new Y.Doc();
+  doc.clientID = 301;
+  Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(seed.ydoc));
+  const pd = createPageDoc(doc);
+  pd.origins.set(authorKey(301), "tok-a");
+  const bridge = createBridge({ pd, captureTimeout: 0, authorToken: "tok-a" });
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = new pmView.EditorView(host, {
+    state: pmState.EditorState.create({ doc: keepViewPos(docOf(pd, walk(pd))), plugins: [identityPlugin()] }),
+    dispatchTransaction: (tr) => bridge.dispatch(tr),
+  });
+  bridge.attach(view);
+  const texts = () => { const out = []; view.state.doc.forEach((node) => out.push(node.textContent)); return out; };
+  const copies = fakeCopies();
+  const { list, button, panel } = mountList({ binding: fakeBinding(), view });
+  list.attachCopies(copies);
+  copies.push([copyRow("c1", [{ id: "gone", text: "kept words", after: "p" }])]);
+  button.click();
+  const restore = buttonIn(panel.querySelector("[data-copy]"), "Restore");
+  view.setProps({ editable: () => false });
+  view.setProps({ dispatchTransaction: (tr) => view.updateState(view.state.apply(tr)) });
+  restore.click();
+  await Promise.resolve();
+  expect(texts()).toEqual(["ALPHA"]);
+  expect(copies.dismiss).not.toHaveBeenCalled();
+  view.destroy();
+  bridge.dispose();
+  host.remove();
+});
+
+test("the control and its panel stand above the save chip while it shows", async () => {
+  const copies = fakeCopies();
+  const { list, mount } = mountList({ binding: fakeBinding() });
+  list.attachCopies(copies);
+  copies.push([copyRow("c1", [{ id: "p", text: "words", after: null }])]);
+  const root = mount.querySelector('clay-editor-ui[data-clay-ui="blockeditor-recover"]').shadowRoot.querySelector(".blockeditor-recover-root");
+  const lift = () => root.style.getPropertyValue("--blockeditor-recover-lift");
+  expect(lift()).toBe("0px");
+  const chip = document.body.appendChild(document.createElement("div"));
+  chip.setAttribute("data-clay-indicator", "");
+  chip.getBoundingClientRect = () => ({ height: 32 });
+  chip.dataset.state = "reload";
+  await Promise.resolve();
+  expect(lift()).toBe("40px");
+  delete chip.dataset.state;
+  await Promise.resolve();
+  expect(lift()).toBe("0px");
+  chip.remove();
 });

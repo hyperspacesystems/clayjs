@@ -8,13 +8,16 @@
  * tab never makes a second one. A host that names no route keeps nothing, and the caller
  * keeps its own copy.
  *
- * Loaded with the page journal, only where a page can journal.
+ * Loaded with the page journal, only where a page can journal. The browser copy that keeps
+ * replaced words when the host keeps no version (replaced-copies.js) arrives with it.
  */
 
 import { hostMeta } from "../core/host-meta.js";
 import { captureRecoveryPage } from "../core/snapshot.js";
 import { serializeLive } from "../live/ops.js";
 import { ARTICLE, pageTags, renderFromTags } from "./save-projection.js";
+
+export { REPLACED_CHANNEL, replacedChannel, replacedBlocks, keepCopy, readCopies, createCopySource } from "./replaced-copies.js";
 
 /**
  * Where this host keeps a version the page hands it, or null.
@@ -38,10 +41,11 @@ export async function hostKeepVersionHref() {
  * @param {string} options.label - what the version is called in the list
  * @param {string} options.key - the same key gets the same version back
  * @param {?string} options.href - from hostKeepVersionHref()
+ * @param {?AbortSignal} [options.signal] - aborts the request, body included
  * @param {Function} [options.fetch]
  * @returns {Promise<{ok: true, version: string}|{ok: false, code: string}>}
  */
-export async function keepVersion({ html, label = "", key, href, fetch: doFetch = globalThis.fetch } = {}) {
+export async function keepVersion({ html, label = "", key, href, signal = null, fetch: doFetch = globalThis.fetch } = {}) {
   if (typeof html !== "string" || !html || typeof key !== "string" || !key) return { ok: false, code: "invalid" };
   if (typeof href !== "string" || !href) return { ok: false, code: "no-keep-version" };
   if (typeof doFetch !== "function") return { ok: false, code: "unavailable" };
@@ -62,6 +66,7 @@ export async function keepVersion({ html, label = "", key, href, fetch: doFetch 
       body: JSON.stringify({ html, label: typeof label === "string" ? label : "", key }),
       cache: "no-store",
       redirect: "manual",
+      ...(signal && { signal }),
     });
   } catch {
     return { ok: false, code: "unavailable" };
@@ -73,7 +78,7 @@ export async function keepVersion({ html, label = "", key, href, fetch: doFetch 
   try {
     body = JSON.parse(await res.text());
   } catch {
-    return { ok: false, code: "invalid-answer" };
+    return { ok: false, code: signal?.aborted ? "unavailable" : "invalid-answer" };
   }
   if (body?.ok !== true || typeof body.version !== "string" || !body.version) return { ok: false, code: "invalid-answer" };
   return { ok: true, version: body.version };
