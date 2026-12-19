@@ -1297,6 +1297,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     },
     onCaretChange: () => fnHelp?.update(),
     onNotice: (msg) => chrome.showNotice(msg),
+    onStepPast: (kind) => replayStep(kind),
     refuseValue: ({ tab, row, col }, text) => {
       const moved = rowChangedUnder;
       rowChangedUnder = null;
@@ -1361,11 +1362,13 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (r === -1 || c === -1) return;
     const rest = tool.suggest(typed, tool.columnValues(view, r, c));
     if (!rest) return;
-    // Inserted as typing, so the field's own undo can take the suggestion back.
+    // The suggestion is an undo step of its own, so ⌘Z takes it back and keeps the typing.
+    editor.breakStep();
     suggesting = true;
     const typedIn = field.ownerDocument.execCommand?.("insertText", false, rest) === true;
     suggesting = false;
     if (!typedIn) editor.replaceRange(typed.length, typed.length, rest);
+    editor.breakStep();
     field.setSelectionRange(typed.length, typed.length + rest.length);
   }
   for (const field of [editor.textarea, chrome.formulaInput]) field.addEventListener("input", suggestRest);
@@ -1419,11 +1422,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     );
     chrome.setButtonPressed("merge", mState.isSingleMerge);
 
-    chrome.registerCommand("undo", canEdit && canUndo() ? () => replayStep("undo") : null);
+    // While a cell is open, Undo and Redo step through its typing (a phone has no ⌘Z).
+    chrome.registerCommand("undo", editor.editing ? () => editor.undo() : canEdit && canUndo() ? () => replayStep("undo") : null);
     chrome.registerCommand("paint-format", canEdit ? togglePaintFormat : null);
     chrome.registerDoubleCommand("paint-format", canEdit ? keepPaintFormat : null);
     chrome.setButtonPressed("paint-format", Boolean(paintFmt));
-    chrome.registerCommand("redo", canEdit && canRedo() ? () => replayStep("redo") : null);
+    chrome.registerCommand("redo", editor.editing ? (editor.canRedo ? () => editor.redo() : null) : canEdit && canRedo() ? () => replayStep("redo") : null);
     for (const id of LAZY_TOOLBAR_IDS) {
       const ok = canEdit && (id !== "merge" || mState.canAct);
       chrome.registerCommand(id, ok ? () => runLazy(cmdTool, (b) => ensureCommands(b).actions.runToolbarCommand(id)) : null);
@@ -2545,10 +2549,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         clearRanges();
         break;
       case "undo":
-        replayStep("undo");
+        if (editor.editing) editor.undo();
+        else replayStep("undo");
         break;
       case "redo":
-        replayStep("redo");
+        if (editor.editing) editor.redo();
+        else replayStep("redo");
         break;
       case "fillDown":
         triggerFillShortcut("down");

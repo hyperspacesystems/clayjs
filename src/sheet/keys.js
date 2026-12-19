@@ -41,6 +41,9 @@ export function keyIntent(event, { platform = "", editing = false, picking = fal
     if (arrow && picking && plain) return { type: "pick", dr: arrow.dr, dc: arrow.dc, extend: shift };
     if (arrow && quick && plain && !shift) return { type: "commit", dr: arrow.dr, dc: arrow.dc, arrow: true };
     if (isSemicolon(event) && mod && !alt) return { type: "insertNow", time: shift };
+    // Undo and redo inside the open cell first (the editor's own steps), then the sheet's.
+    if ((key === "z" || key === "Z") && mod && !alt) return shift ? { type: "redo" } : { type: "undo" };
+    if ((key === "y" || key === "Y") && mod && !alt && !shift) return { type: "redo" };
     return null;
   }
 

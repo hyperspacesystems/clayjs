@@ -139,7 +139,7 @@ describe("sheet keyboard map", () => {
 
   // Bug: ready-mode undo and redo went to the page or the textarea instead of the sheet's history,
   // or Ctrl+Shift+V pasted a formula instead of values.
-  test("maps ready-mode undo, redo and values-only, and leaves the keys native while editing", () => {
+  test("maps undo, redo and values-only; while editing, undo and redo go to the open cell", () => {
     expect(keyIntent({ key: "z", metaKey: true }, { platform: "MacIntel", editing: false })).toEqual({ type: "undo" });
     expect(keyIntent({ key: "z", ctrlKey: true }, { platform: "Win32", editing: false })).toEqual({ type: "undo" });
     expect(keyIntent({ key: "Z", metaKey: true, shiftKey: true }, { platform: "MacIntel", editing: false })).toEqual({ type: "redo" });
@@ -148,9 +148,9 @@ describe("sheet keyboard map", () => {
     expect(keyIntent({ key: "V", metaKey: true, shiftKey: true }, { platform: "MacIntel", editing: false })).toEqual({ type: "pasteValues" });
     expect(keyIntent({ key: "V", ctrlKey: true, shiftKey: true }, { platform: "Win32", editing: false })).toEqual({ type: "pasteValues" });
 
-    expect(keyIntent({ key: "z", metaKey: true }, { platform: "MacIntel", editing: true })).toBeNull();
-    expect(keyIntent({ key: "Z", metaKey: true, shiftKey: true }, { platform: "MacIntel", editing: true })).toBeNull();
-    expect(keyIntent({ key: "y", ctrlKey: true }, { platform: "Win32", editing: true })).toBeNull();
+    expect(keyIntent({ key: "z", metaKey: true }, { platform: "MacIntel", editing: true })).toEqual({ type: "undo" });
+    expect(keyIntent({ key: "Z", metaKey: true, shiftKey: true }, { platform: "MacIntel", editing: true })).toEqual({ type: "redo" });
+    expect(keyIntent({ key: "y", ctrlKey: true }, { platform: "Win32", editing: true })).toEqual({ type: "redo" });
     expect(keyIntent({ key: "V", metaKey: true, shiftKey: true }, { platform: "MacIntel", editing: true })).toBeNull();
 
     expect(keyIntent({ key: "c", metaKey: true }, { platform: "MacIntel", editing: false })).toBeNull();

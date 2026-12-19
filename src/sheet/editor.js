@@ -82,6 +82,7 @@ export function createEditor({
   onClearNotice,
   getCellFont,
   getRegion,
+  onStepPast,
 }) {
   const theme = resolveTheme({ live: true });
   // The edited cell's font, last in the editor's part, so a page theme's font does not replace it.
@@ -104,6 +105,70 @@ export function createEditor({
   let activeField = textarea;
   let pickState = null;
   let syncing = false;
+
+  // The open edit's own undo history. The browser's undo for the box forgets everything when
+  // the sheet sets its text (a picked reference, F4, ⌥Enter) and knows nothing of the cell's
+  // value before a typed edit, so ⌘Z here steps through these states instead. The first is
+  // the text the edit opened with; a run of typing or deleting within a second is one step.
+  // `key` says what a later change may merge into a state; null merges nothing.
+  const MERGE_MS = 1000;
+  let states = [];
+  let at = 0;
+  let quickOpen = false;
+
+  function remember(key = null) {
+    if (!editing) return;
+    const top = states[at];
+    if (top && top.text === buffer) return;
+    const now = Date.now();
+    const state = { text: buffer, caret: caretOf(activeField), key, time: now };
+    states.length = at + 1;
+    if (top && key !== null && top.key === key && now - top.time < MERGE_MS) states[at] = state;
+    else at = states.push(state) - 1;
+  }
+
+  const inputKey = (event) => {
+    const type = event?.inputType ?? "";
+    if (type === "insertText" || type === "insertCompositionText") return "type";
+    if (type.startsWith("delete")) return type;
+    return null;
+  };
+
+  function restore(state) {
+    pickState = null;
+    syncFields(state.text, state.caret);
+    activeField.focus();
+    onStateChange?.();
+  }
+
+  // Back one step; at the edit's first state the edit is cancelled, so the cell shows what it
+  // held before. An edit that changed nothing hands ⌘Z on to the sheet's own undo.
+  function undo() {
+    if (!editing) return false;
+    if (at > 0) {
+      at -= 1;
+      restore(states[at]);
+      return true;
+    }
+    const unchanged = !quickOpen && buffer === states[0]?.text;
+    cancel();
+    if (unchanged) onStepPast?.("undo");
+    return true;
+  }
+
+  function redo() {
+    if (!editing) return false;
+    if (at < states.length - 1) {
+      at += 1;
+      restore(states[at]);
+      return true;
+    }
+    if (states.length === 1 && !quickOpen && buffer === states[0].text) {
+      cancel();
+      onStepPast?.("redo");
+    }
+    return true;
+  }
 
   // Editing writes in the cell's own font, size, weight and style, so the text keeps its shape.
   function applyTextareaLook() {
@@ -159,6 +224,11 @@ export function createEditor({
     activeField = focusField;
     applyTextareaLook();
     syncFields(initialText, caret);
+    // An edit opened by typing starts from the typed text, and more typing joins it, so one ⌘Z
+    // gives the cell back its old value.
+    quickOpen = typed;
+    states = [{ text: initialText, caret, key: typed ? "type" : null, time: Date.now() }];
+    at = 0;
     onStateChange?.();
   }
 
@@ -170,6 +240,9 @@ export function createEditor({
     target = null;
     pickState = null;
     buffer = "";
+    states = [];
+    at = 0;
+    quickOpen = false;
     applyTextareaLook();
     syncing = true;
     try {
@@ -243,6 +316,7 @@ export function createEditor({
     pickState = { start, end: nextEnd, tab, anchor: a, focus: f };
     syncFields(nextText, nextEnd);
     activeField.focus();
+    remember(`pick:${start}`);
     onStateChange?.();
     return true;
   }
@@ -317,6 +391,7 @@ export function createEditor({
     const nextText = `${buffer.slice(0, start)}\n${buffer.slice(end)}`;
     pickState = null;
     syncFields(nextText, start + 1);
+    remember();
     onStateChange?.();
   }
 
@@ -328,6 +403,7 @@ export function createEditor({
       pickState = { ...pickState, end: cycled.end };
     }
     syncFields(cycled.text, cycled.caret);
+    remember();
     onStateChange?.();
     return true;
   }
@@ -341,6 +417,7 @@ export function createEditor({
     pickState = null;
     syncFields(nextText, nextCaret);
     activeField.focus();
+    remember();
     onStateChange?.();
     return true;
   }
@@ -428,7 +505,7 @@ export function createEditor({
     });
   }
 
-  textarea.addEventListener("input", () => {
+  textarea.addEventListener("input", (event) => {
     if (syncing) return;
     activeField = textarea;
     pickState = null;
@@ -437,10 +514,11 @@ export function createEditor({
       return;
     }
     syncFields(textarea.value);
+    remember(inputKey(event));
     onStateChange?.();
   });
 
-  formulaInput.addEventListener("input", () => {
+  formulaInput.addEventListener("input", (event) => {
     if (syncing) return;
     activeField = formulaInput;
     pickState = null;
@@ -449,8 +527,20 @@ export function createEditor({
       return;
     }
     syncFields(formulaInput.value);
+    remember(inputKey(event));
     onStateChange?.();
   });
+
+  // The browser's own Undo and Redo (its Edit menu, the box's right-click menu) take the same
+  // steps as ⌘Z.
+  for (const field of [textarea, formulaInput]) {
+    field.addEventListener("beforeinput", (event) => {
+      if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return;
+      event.preventDefault();
+      if (event.inputType === "historyUndo") undo();
+      else redo();
+    });
+  }
 
   applyTextareaLook();
 
@@ -497,6 +587,16 @@ export function createEditor({
     commit,
     commitWith,
     cancel,
+    undo,
+    redo,
+    get canRedo() {
+      return editing && at < states.length - 1;
+    },
+    // The next change starts a step of its own, and later typing does not join it (an
+    // autocomplete suggestion is one step).
+    breakStep() {
+      if (states[at]) states[at].key = null;
+    },
     refreshReady,
     // A coworker's move or range sort carried the open editor's cell elsewhere: the editor goes
     // with it and keeps its text and caret.

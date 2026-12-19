@@ -648,10 +648,13 @@ test("copy B2:C3, paste at E5, then undo empties it and redo pastes it again", a
 });
 
 // Bug: the sheet undid a cell while the person was undoing typing inside the editor.
-test("Ctrl+Z in edit mode is not prevented and leaves the sheet alone", async () => {
+// Bug (David, 2026-12-18): once the typing was undone, ⌘Z did nothing more until the person
+// left the cell; typing over a cell could not be undone back to the cell's old value.
+test("Ctrl+Z in edit mode undoes the typing, then gives the cell back, then the sheet's steps", async () => {
   const { Sap, ui, inst } = await start(SLICE_BOOK());
   const textarea = inst.editor.textarea;
   const grid = Sap.grid(tableOf("s1"));
+  const first = grid.input("A1");
 
   typeInto(textarea, "42");
   press(textarea, "Enter");
@@ -661,15 +664,18 @@ test("Ctrl+Z in edit mode is not prevented and leaves the sheet alone", async ()
   typeInto(textarea, "99");
   expect(inst.editor.editing).toBe(true);
 
-  const undoKey = new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, composed: true, cancelable: true });
-  textarea.dispatchEvent(undoKey);
-
-  expect(undoKey.defaultPrevented).toBe(false);
+  const undoKey = () => {
+    const ev = new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, composed: true, cancelable: true });
+    textarea.dispatchEvent(ev);
+    return ev;
+  };
+  expect(undoKey().defaultPrevented).toBe(true);
+  expect(inst.editor.editing).toBe(false);
   expect(grid.get("A1")).toBe(42);
-  expect(textarea.value).toBe("99");
+  expect(inst.chrome.formulaInput.value).toBe("42");
 
-  press(textarea, "Escape");
-  expect(grid.get("A1")).toBe(42);
+  undoKey();
+  expect(grid.input("A1")).toBe(first);
 
   ui.dispose();
 });
