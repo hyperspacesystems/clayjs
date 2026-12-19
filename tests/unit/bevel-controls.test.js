@@ -349,6 +349,22 @@ test("icon: the glyph is pinned against a page that resets and repaints", () => 
   }
 });
 
+test("pin: repeating the values already pinned leaves the style untouched", () => {
+  const b = bevelButton("Go");
+  document.body.append(b);
+  b.pin({ left: "40px", display: "none" });
+  const seen = new MutationObserver(() => {});
+  seen.observe(b, { attributes: true, attributeFilter: ["style"] });
+  b.pin({ left: "40px", display: "none" });
+  setShown(b, false, "inline-flex");
+  expect(seen.takeRecords()).toHaveLength(0);
+  b.pin({ left: "41px" });
+  expect(seen.takeRecords().length).toBeGreaterThan(0);
+  expect(b.style.getPropertyValue("left")).toBe("41px");
+  seen.disconnect();
+  b.remove();
+});
+
 test("pin: a pinned declaration outlives hover, press, focus and blur rebuilds", () => {
   const b = bevelButton("Go", { extra: ["position:fixed"] });
   document.body.append(b);

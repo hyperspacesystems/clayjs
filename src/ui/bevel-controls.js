@@ -199,8 +199,13 @@ export function bevelButton(label, { variant = 'default', small = false, onClick
   // Declarations that must outlive every state rebuild: where a floating button sits,
   // whether it shows. Written anywhere else, they would be rebuilt away on the next hover.
   b.pin = (props) => {
-    for (const [prop, value] of Object.entries(props)) pinned.set(prop, value);
-    applyState();
+    let changed = false;
+    for (const [prop, value] of Object.entries(props)) {
+      if (pinned.get(prop) === value) continue;
+      pinned.set(prop, value);
+      changed = true;
+    }
+    if (changed) applyState();
   };
 
   applyState();
