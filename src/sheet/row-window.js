@@ -447,9 +447,10 @@ export function createRowWindow(table, {
     },
     // Where the frozen cells are pinned on screen now, in client coordinates: the top of the
     // first frozen row, the left of the first frozen column, and which axes are pinned.
+    // `stickTop` and `stickLeft` are their sticky offsets inside the scroll area.
     pins() {
       const p = port();
-      return { rows: pane.rows, cols: pane.cols, top: p.top + pane.top, left: p.left + pane.left, height: pane.height, width: pane.width, count: pane.count };
+      return { rows: pane.rows, cols: pane.cols, top: p.top + pane.top, left: p.left + pane.left, stickTop: pane.top, stickLeft: pane.left, height: pane.height, width: pane.width, count: pane.count };
     },
     // Where cell (r, c) is on screen, in client coordinates, from the geometry: the rows the
     // window hides have no layout, so a box is never measured from the DOM. The table's top is

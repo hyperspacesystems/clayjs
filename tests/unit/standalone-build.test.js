@@ -136,8 +136,11 @@ test("carries the core, every plugin and every satellite", () => {
   // 10.274 MB for Quiet sync's "Edit a copy" and save chip states (2026-12-18, 10,271,033
   // measured locally), then to 10.290 MB for the Block editor swap's gaps fix and its hand-back
   // after a failed swap (about 3.5 KB, 10,274,529 measured on the box) and other sessions'
-  // uncommitted work in the same tree (about 11 KB) (2026-12-18, 10,285,298 measured locally).
-  expect(bundle.length).toBeLessThan(10_290_000);
+  // uncommitted work in the same tree (about 11 KB) (2026-12-18, 10,285,298 measured locally),
+  // then to 10.320 MB for the Block editor's browser recovery and browser copies, its keys beside
+  // images and the lazy upload lane (10,309,258 measured locally at afc2aca5) and Sheet's marks
+  // pinned with its frozen cells (about 4.2 KB) (2026-12-18, 10,313,431 measured locally).
+  expect(bundle.length).toBeLessThan(10_320_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

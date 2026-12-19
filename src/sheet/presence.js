@@ -24,15 +24,6 @@ export const NAME_MS = 2000;
 const MAX_DOTS = 3;
 
 const CSS = `
-.sheet-presence-layer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 0;
-  height: 0;
-  overflow: visible;
-  pointer-events: none;
-}
 .sheet-presence-box {
   position: absolute;
   pointer-events: none;
@@ -43,7 +34,7 @@ const CSS = `
 .sheet-presence-box[data-editing="true"] {
   background: color-mix(in srgb, var(--sheet-presence-color) 18%, transparent);
 }
-.sheet-presence-layer[data-phone="true"] > .sheet-presence-box {
+.sheet-presence-box[data-phone="true"] {
   background: none;
 }
 .sheet-presence-name {
@@ -97,7 +88,8 @@ const inside = (box, x, y) => x >= box.left && x < box.left + box.width && y >= 
 const keyOf = (target) => (target ? `${target.tab}|${target.anchor}|${target.head}|${target.edit ? 1 : 0}` : "");
 
 export function createGridPresence({ ui, first, store = presenceStore, max = MAX_SHOWN, win = window, clock = () => Date.now() }) {
-  let layer = null;
+  let marks = null;
+  let marksOf = null;
   let sent = null;
   let disposed = false;
   const moved = new Map();
@@ -111,20 +103,28 @@ export function createGridPresence({ ui, first, store = presenceStore, max = MAX
     return workbook ? ui.of(workbook) : null;
   };
 
-  function layerIn(overlays) {
-    if (layer?.parentNode === overlays.root) return layer;
-    layer?.remove();
-    const doc = overlays.root.ownerDocument;
+  // A cursor is drawn in the overlays' panes, under this person's own marks: a cursor across
+  // the frozen edge is a piece per pane, and only its top left piece carries the name.
+  function marksIn(overlays) {
+    if (marksOf === overlays) return marks;
+    marks?.draw([]);
     if (!overlays.shadow.querySelector("style[data-sheet-presence]")) {
-      const style = doc.createElement("style");
+      const style = overlays.root.ownerDocument.createElement("style");
       style.setAttribute("data-sheet-presence", "");
       style.textContent = CSS;
       overlays.shadow.prepend(style);
     }
-    layer = doc.createElement("div");
-    layer.className = "sheet-presence-layer";
-    overlays.root.prepend(layer);
-    return layer;
+    marks = overlays.marks("sheet-presence-box", {
+      first: true,
+      init(el) {
+        el.setAttribute("aria-hidden", "true");
+        const name = el.ownerDocument.createElement("span");
+        name.className = "sheet-presence-name";
+        el.append(name);
+      },
+    });
+    marksOf = overlays;
+    return marks;
   }
 
   function publish(inst) {
@@ -187,55 +187,51 @@ export function createGridPresence({ ui, first, store = presenceStore, max = MAX
   // A flag shows for 2 seconds after its coworker moves, and while the pointer is over the cursor.
   // At phone width it shows only for 2 seconds after a tap on the cursor.
   function paintNames(inst = instance()) {
-    if (disposed || !layer || !inst) return;
+    if (disposed || !marks || !inst) return;
     const now = clock();
     const phone = inst.chrome?.layout?.() === "phone";
-    if (layer.getAttribute("data-phone") !== String(phone)) layer.setAttribute("data-phone", String(phone));
     hovered = !phone && pointer ? (drawn.find(({ box }) => inside(box, pointer.x, pointer.y))?.id ?? null) : null;
     let wake = Infinity;
-    drawn.forEach(({ id }, i) => {
+    const named = new Set();
+    for (const { id } of drawn) {
       const since = phone ? (tapped?.id === id ? now - tapped.at : Infinity) : now - (moved.get(id)?.at ?? -Infinity);
       if (since < NAME_MS) wake = Math.min(wake, NAME_MS - since);
-      const mark = layer.children[i];
-      const named = since < NAME_MS || id === hovered ? "true" : "false";
-      if (mark && mark.getAttribute("data-named") !== named) mark.setAttribute("data-named", named);
-    });
+      if (since < NAME_MS || id === hovered) named.add(id);
+    }
+    for (const mark of marks.elements()) {
+      const flag = mark.hasAttribute("data-flag") && named.has(mark.getAttribute("data-cursor")) ? "true" : "false";
+      if (mark.getAttribute("data-named") !== flag) mark.setAttribute("data-named", flag);
+      if (mark.getAttribute("data-phone") !== String(phone)) mark.setAttribute("data-phone", String(phone));
+    }
     win.clearTimeout(timer);
     timer = wake === Infinity ? 0 : win.setTimeout(() => paintNames(), wake);
   }
 
   function draw(inst) {
-    const into = layerIn(inst.overlays);
+    const into = marksIn(inst.overlays);
     const tab = inst.tabs.activeId;
     const cursors = peerCursors(store.getSnapshot());
     track(cursors);
     paintDots(inst, cursors);
     const placed = cursors
       .filter((cursor) => cursor.target.tab === tab)
-      .map((cursor) => ({ cursor, box: inst.cellsBox(tab, cursor.target.anchor, cursor.target.head) }))
-      .filter(({ box }) => box)
+      .map((cursor) => ({ cursor, span: inst.cellsSpan(tab, cursor.target.anchor, cursor.target.head) }))
+      .filter(({ span }) => span)
       .sort((a, b) => lastMove(b.cursor) - lastMove(a.cursor))
       .slice(0, max);
-    let shown = 0;
-    for (const { cursor, box } of placed) {
-      let mark = into.children[shown];
-      if (!mark) {
-        mark = into.ownerDocument.createElement("div");
-        mark.className = "sheet-presence-box";
-        mark.setAttribute("aria-hidden", "true");
-        const name = into.ownerDocument.createElement("span");
-        name.className = "sheet-presence-name";
-        mark.append(name);
-        into.append(mark);
-      }
-      shown += 1;
-      mark.style.setProperty("--sheet-presence-color", cursor.color);
-      mark.setAttribute("data-editing", cursor.target.edit ? "true" : "false");
-      if (mark.firstChild.textContent !== cursor.name) mark.firstChild.textContent = cursor.name;
-      inst.overlays.place(mark, box);
-    }
-    while (into.children.length > shown) into.lastElementChild.remove();
-    drawn = placed.map(({ cursor, box }) => ({ id: cursor.id, box }));
+    into.draw(
+      placed.map(({ cursor, span }) => ({
+        span: [span.top, span.left, span.bottom, span.right],
+        apply(mark, piece) {
+          mark.style.setProperty("--sheet-presence-color", cursor.color);
+          mark.setAttribute("data-editing", cursor.target.edit ? "true" : "false");
+          mark.setAttribute("data-cursor", cursor.id);
+          mark.toggleAttribute("data-flag", piece.edges.top && piece.edges.left);
+          if (mark.firstChild.textContent !== cursor.name) mark.firstChild.textContent = cursor.name;
+        },
+      })),
+    );
+    drawn = placed.map(({ cursor }) => ({ id: cursor.id, box: inst.cellsBox(tab, cursor.target.anchor, cursor.target.head) }));
     paintNames(inst);
   }
 
@@ -288,8 +284,9 @@ export function createGridPresence({ ui, first, store = presenceStore, max = MAX
       win.removeEventListener("pointerdown", onPointerDown, true);
       win.clearTimeout(timer);
       for (const dots of instance()?.chrome?.tabStrip?.querySelectorAll("[data-presence-dots]") ?? []) dots.remove();
-      layer?.remove();
-      layer = null;
+      marks?.draw([]);
+      marks = null;
+      marksOf = null;
       store.setTarget(null);
       store.releaseTarget();
     },

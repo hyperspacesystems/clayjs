@@ -22,6 +22,14 @@ const REF_COLORS = [
 // The layer spans the table, which is as far as they can travel; each strip starts where
 // the table puts it and sticks at the scroll area's edge. Frozen columns' letters and frozen
 // rows' numbers sit in a strip inside, pinned where the frozen cells are.
+//
+// Marks on cells (the selection, references, the cut, coworkers) are drawn the same way, in
+// four panes laid over the table as its frozen cells are: the frozen rows' pane, the frozen
+// columns', their corner, and the rest. A frozen pane sticks at its frozen cells' own offsets,
+// so a mark on a frozen cell never trails it. The layer itself starts no stacking context, so
+// the panes share the frozen cells' (z-index 2 to 4, from panes.js): the rest's pane (1) sits
+// under them and a mark that scrolls beneath them is hidden by the cells, with no cut redrawn
+// per frame. Everything else rides in the top layer (8), above the cells, as before.
 const OVERLAY_CSS = `
 .sheet-overlays {
   position: absolute;
@@ -33,7 +41,6 @@ const OVERLAY_CSS = `
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   pointer-events: none;
   overflow: visible;
-  z-index: 8;
   font-family: ${FONT_MONO};
   font-variant-numeric: tabular-nums;
   color-scheme: inherit;
@@ -50,8 +57,42 @@ const OVERLAY_CSS = `
 .sheet-overlays, .sheet-overlays * {
   box-sizing: border-box;
 }
-.sheet-overlays > * {
+.sheet-overlays > *, .sheet-top-layer > * {
   grid-area: 1 / 1;
+}
+.sheet-top-layer {
+  position: relative;
+  z-index: 8;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  pointer-events: none;
+}
+.sheet-pane {
+  position: relative;
+  pointer-events: none;
+  z-index: 1;
+}
+.sheet-pane[hidden] {
+  display: none;
+}
+.sheet-pane[data-pane="left"] {
+  position: sticky;
+  justify-self: start;
+  z-index: 2;
+}
+.sheet-pane[data-pane="top"] {
+  position: sticky;
+  align-self: start;
+  z-index: 3;
+}
+.sheet-pane[data-pane="corner"] {
+  position: sticky;
+  align-self: start;
+  justify-self: start;
+  z-index: 4;
+}
+.sheet-marks {
+  display: contents;
 }
 .sheet-cols-band, .sheet-rows-band, .sheet-frozen-band {
   position: relative;
@@ -233,7 +274,9 @@ const OVERLAY_CSS = `
   z-index: 9;
 }
 .sheet-link-chip {
-  position: absolute;
+  position: relative;
+  align-self: start;
+  justify-self: start;
   z-index: 7;
   display: inline-flex;
   align-items: center;
@@ -261,7 +304,9 @@ const OVERLAY_CSS = `
   cursor: pointer;
 }
 .sheet-editor-slot {
-  position: absolute;
+  position: relative;
+  align-self: start;
+  justify-self: start;
   z-index: 6;
   pointer-events: none;
 }
@@ -325,6 +370,67 @@ export function placeBox(el, origin, box) {
   el.style.height = `${box.height}px`;
   const cut = box.clip && (box.clip.left > 0 || box.clip.top > 0) ? `inset(${box.clip.top}px 0 0 ${box.clip.left}px)` : "";
   if ((el.style.clipPath ?? "") !== cut) el.style.clipPath = cut;
+}
+
+const PANES = ["body", "left", "top", "corner"];
+const AT_ORIGIN = { left: 0, top: 0 };
+const holdsRows = (pane) => pane === "top" || pane === "corner";
+const holdsCols = (pane) => pane === "left" || pane === "corner";
+
+// The pane that draws cell (r, c).
+export function paneOf(metrics, r, c) {
+  const row = metrics.pinRows && r < metrics.headRows;
+  const col = c < metrics.pinCols;
+  return row ? (col ? "corner" : "top") : col ? "left" : "body";
+}
+
+// A span's box inside a pane, from where its cells sit with nothing pinned: a frozen pane
+// starts where the table does on its frozen axis, the rest's where the layer does.
+export function spanIn(metrics, origin, pane, [r0, c0, r1, c1]) {
+  const a = metrics.scrolledBox(r0, c0);
+  const b = metrics.scrolledBox(r1, c1);
+  const left = holdsCols(pane) ? metrics.origin.left : origin.left;
+  const top = holdsRows(pane) ? metrics.origin.top : origin.top;
+  return { left: a.left - left, top: a.top - top, width: Math.max(0, b.left + b.width - a.left), height: Math.max(0, b.top + b.height - a.top) };
+}
+
+// A span cut at the frozen edges: one piece per pane it reaches, each with the span's own
+// edges it draws (a piece is open along the frozen edge it was cut at).
+export function piecesOf(metrics, origin, [r0, c0, r1, c1]) {
+  const split = (a, b, at) => [a < at ? [a, Math.min(b, at - 1)] : null, b >= at ? [Math.max(a, at), b] : null].filter(Boolean);
+  const pieces = [];
+  for (const [top, bottom] of split(r0, r1, metrics.pinRows ? metrics.headRows : 0)) {
+    for (const [left, right] of split(c0, c1, metrics.pinCols)) {
+      const pane = paneOf(metrics, top, left);
+      pieces.push({ pane, box: spanIn(metrics, origin, pane, [top, left, bottom, right]), edges: { top: top === r0, right: right === c1, bottom: bottom === r1, left: left === c0 } });
+    }
+  }
+  return pieces;
+}
+
+function setEdges(el, edges) {
+  for (const side of ["top", "right", "bottom", "left"]) {
+    const prop = `border-${side}-width`;
+    const value = edges[side] ? "" : "0px";
+    if (el.style.getPropertyValue(prop) !== value) el.style.setProperty(prop, value);
+  }
+}
+
+// Places an item of the top layer over a pane's box (`at`: the table's top left in the layer).
+// Over a frozen pane it sticks where the frozen cells do, so it moves no DOM node: the edit
+// box keeps its focus.
+function pinTo(el, metrics, pane, box, at) {
+  const rows = holdsRows(pane);
+  const cols = holdsCols(pane);
+  el.style.marginLeft = `${(cols ? at.left : 0) + box.left}px`;
+  el.style.marginTop = `${(rows ? at.top : 0) + box.top}px`;
+  if (box.width !== undefined) {
+    el.style.width = `${box.width}px`;
+    el.style.height = `${box.height}px`;
+  }
+  el.style.position = rows || cols ? "sticky" : "";
+  el.style.top = rows ? `${metrics.stick.top + box.top}px` : "";
+  el.style.left = cols ? `${metrics.stick.left + box.left}px` : "";
 }
 
 export function createOverlays(
@@ -599,34 +705,87 @@ export function createOverlays(
     onUnhide?.(btn.getAttribute("data-unhide"), Number(btn.getAttribute("data-first")), Number(btn.getAttribute("data-last")));
   });
 
-  const refsLayer = doc.createElement("div");
-  const conflictLayer = doc.createElement("div");
-  conflictLayer.className = "sheet-conflict-layer";
-  const filterLayer = doc.createElement("div");
-  filterLayer.className = "sheet-filter-layer";
-  const selFill = doc.createElement("div");
-  selFill.className = "sheet-sel-fill";
-  selFill.hidden = true;
-  const moreLayer = doc.createElement("div");
-  moreLayer.className = "sheet-more-layer";
+  const panes = {};
+  for (const name of PANES) {
+    panes[name] = doc.createElement("div");
+    panes[name].className = "sheet-pane";
+    panes[name].setAttribute("data-pane", name);
+  }
+  // The last render's measures, which every mark is placed from.
+  let current = null;
 
-  const activeRing = doc.createElement("div");
-  activeRing.className = "sheet-active-ring";
-  activeRing.hidden = true;
+  function layersIn(first) {
+    const layers = {};
+    for (const name of PANES) {
+      layers[name] = doc.createElement("div");
+      layers[name].className = "sheet-marks";
+      if (first) panes[name].prepend(layers[name]);
+      else panes[name].append(layers[name]);
+    }
+    return layers;
+  }
+
+  // A kind of mark, drawn over spans of cells: each span is a piece per pane it reaches.
+  function markSet(className, { tag = "div", init = null, first = false } = {}) {
+    const layers = layersIn(first);
+    return {
+      draw(entries) {
+        const counts = Object.fromEntries(PANES.map((name) => [name, 0]));
+        if (current) {
+          for (const { span, apply } of entries) {
+            for (const piece of piecesOf(current.metrics, current.origin, span)) {
+              const layer = layers[piece.pane];
+              let el = layer.children[counts[piece.pane]++];
+              if (!el) {
+                el = doc.createElement(tag);
+                el.className = className;
+                init?.(el);
+                layer.append(el);
+              }
+              placeBox(el, AT_ORIGIN, piece.box);
+              setEdges(el, piece.edges);
+              apply?.(el, piece);
+            }
+          }
+        }
+        for (const name of PANES) while (layers[name].children.length > counts[name]) layers[name].lastElementChild.remove();
+      },
+      elements: () => PANES.flatMap((name) => [...layers[name].children]),
+    };
+  }
+
+  const conflictMarks = markSet("sheet-conflict-box", { init: (el) => el.setAttribute("data-sheet-conflict", "") });
+  const refMarks = markSet("sheet-ref-box");
+  const filterMarks = markSet("sheet-filter-btn", {
+    tag: "button",
+    init(el) {
+      el.type = "button";
+      el.innerHTML =
+        '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18l-7 8v6l-4 2v-8Z"/></svg>';
+      el.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onFilterButton?.(Number(el.getAttribute("data-filter-col")), el);
+      });
+    },
+  });
+  const moreMarks = markSet("sheet-sel-fill", { init: (el) => el.setAttribute("data-more", "") });
+  const selMarks = markSet("sheet-sel-fill");
+  const ringMarks = markSet("sheet-active-ring");
+  const previewMarks = markSet("sheet-fill-preview", { init: (el) => el.setAttribute("data-fill-preview", "") });
+  const cutMarks = markSet("sheet-cut-mark", { init: (el) => el.setAttribute("data-cut-mark", "") });
+  const handleLayers = layersIn(false);
+  const moveTo = (el, pane) => {
+    if (el.parentElement !== handleLayers[pane]) handleLayers[pane].append(el);
+  };
 
   const resizeGuide = doc.createElement("div");
   resizeGuide.className = "sheet-resize-guide";
   resizeGuide.hidden = true;
-
-  const fillPreview = doc.createElement("div");
-  fillPreview.className = "sheet-fill-preview";
-  fillPreview.setAttribute("data-fill-preview", "");
-  fillPreview.hidden = true;
-
-  const cutMark = doc.createElement("div");
-  cutMark.className = "sheet-cut-mark";
-  cutMark.setAttribute("data-cut-mark", "");
-  cutMark.hidden = true;
 
   const fillHandle = doc.createElement("div");
   fillHandle.className = "sheet-fill-handle";
@@ -697,7 +856,13 @@ export function createOverlays(
   live.setAttribute("aria-live", "polite");
   live.setAttribute("aria-atomic", "true");
 
-  root.append(corner, colsLayer, rowsLayer, conflictLayer, refsLayer, filterLayer, moreLayer, selFill, activeRing, fillPreview, cutMark, fillHandle, startHandle, endHandle, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
+  moveTo(fillHandle, "body");
+  moveTo(startHandle, "body");
+  moveTo(endHandle, "body");
+  const topLayer = doc.createElement("div");
+  topLayer.className = "sheet-top-layer";
+  topLayer.append(corner, colsLayer, rowsLayer, chartRing, chartHandle, resizeGuide, linkChip, editorSlot, live);
+  root.append(...PANES.map((name) => panes[name]), topLayer);
 
   const ui = mountEditorUI({
     name: "sheet-overlays",
@@ -806,7 +971,7 @@ export function createOverlays(
     conflicts = [],
     shownTab = "",
     fillPreviewBox = null,
-    cutBox = null,
+    cutSpan = null,
     linkUrl = null,
     touch = false,
     filterButtons = [],
@@ -819,19 +984,13 @@ export function createOverlays(
       for (const el of colHdrs.splice(0)) el.remove();
       for (const el of rowHdrs.splice(0)) el.remove();
       for (const el of unhideBtns.splice(0)) el.remove();
-      conflictLayer.textContent = "";
-      refsLayer.textContent = "";
-      filterLayer.textContent = "";
-      moreLayer.textContent = "";
-      selFill.hidden = true;
-      activeRing.hidden = true;
+      current = null;
+      for (const set of [conflictMarks, refMarks, filterMarks, moreMarks, selMarks, ringMarks, previewMarks, cutMarks]) set.draw([]);
       fillHandle.hidden = true;
       startHandle.hidden = true;
       endHandle.hidden = true;
       chartRing.hidden = true;
       chartHandle.hidden = true;
-      fillPreview.hidden = true;
-      cutMark.hidden = true;
       linkChip.hidden = true;
       corner.hidden = true;
       return;
@@ -839,6 +998,7 @@ export function createOverlays(
 
     const origin = root.getBoundingClientRect();
     const metrics = tableMetrics(table, win);
+    current = { metrics, origin };
     const selBoxes = box ? [box, ...more] : [];
     // Column letters stay at the top of the scroll area and row numbers at its left, as in
     // Sheets; a sheet the page itself scrolls has no scroll area, and they scroll with it.
@@ -856,12 +1016,22 @@ export function createOverlays(
     corner.style.marginLeft = rowsLayer.style.marginLeft;
 
     const pinCols = metrics.pinCols;
+    const pinWidth = pinCols > 0 ? metrics.scrolledBox(0, pinCols - 1).left + metrics.scrolledBox(0, pinCols - 1).width - metrics.origin.left : 0;
     frozenCols.hidden = pinCols === 0;
     if (pinCols > 0) {
-      const last = metrics.scrolledBox(0, pinCols - 1);
       frozenCols.style.marginLeft = `${tableLeft}px`;
-      frozenCols.style.width = `${last.left + last.width - metrics.origin.left}px`;
+      frozenCols.style.width = `${pinWidth}px`;
     }
+    panes.top.hidden = !metrics.pinRows;
+    panes.left.hidden = pinCols === 0;
+    panes.corner.hidden = !metrics.pinRows || pinCols === 0;
+    for (const name of ["top", "corner"]) {
+      Object.assign(panes[name].style, { marginTop: `${tableTop}px`, height: `${metrics.headHeight}px`, top: `${metrics.stick.top}px` });
+    }
+    for (const name of ["left", "corner"]) {
+      Object.assign(panes[name].style, { marginLeft: `${tableLeft}px`, width: `${pinWidth}px`, left: `${metrics.stick.left}px` });
+    }
+    const at = { top: tableTop, left: tableLeft };
     while (colHdrs.length > view.cols.length) colHdrs.pop().remove();
     for (let c = 0; c < view.cols.length; c++) {
       let el = colHdrs[c];
@@ -909,78 +1079,52 @@ export function createOverlays(
 
     drawUnhideArrows(table, metrics, visRows, origin);
 
-    const visibleConflicts = conflicts.filter((item) => item.tab === shownTab);
-    while (conflictLayer.children.length > visibleConflicts.length) conflictLayer.lastElementChild.remove();
-    visibleConflicts.forEach((item, idx) => {
-      let el = conflictLayer.children[idx];
-      if (!el) {
-        el = doc.createElement("div");
-        el.className = "sheet-conflict-box";
-        el.setAttribute("data-sheet-conflict", "");
-        conflictLayer.append(el);
-      }
-      const r0 = Math.max(0, Math.min(view.rows.length - 1, item.r0 ?? 0));
-      const r1 = Math.max(0, Math.min(view.rows.length - 1, item.r1 ?? r0));
-      const c0 = Math.max(0, Math.min(view.cols.length - 1, item.c0 ?? 0));
-      const c1 = Math.max(0, Math.min(view.cols.length - 1, item.c1 ?? c0));
-      placeBox(el, origin, metrics.spanBox(r0, c0, r1, c1));
-    });
+    const clampSpan = (r0, c0, r1, c1) => {
+      const row = (r) => Math.max(0, Math.min(view.rows.length - 1, r));
+      const col = (c) => Math.max(0, Math.min(view.cols.length - 1, c));
+      return [row(r0), col(c0), row(r1), col(c1)];
+    };
+    conflictMarks.draw(
+      conflicts.filter((item) => item.tab === shownTab).map((item) => ({ span: clampSpan(item.r0 ?? 0, item.c0 ?? 0, item.r1 ?? item.r0 ?? 0, item.c1 ?? item.c0 ?? 0) })),
+    );
 
-    const visibleRefs = refs.filter((ref) => ref.tab === shownTab);
-    while (refsLayer.children.length > visibleRefs.length) refsLayer.lastElementChild.remove();
-    visibleRefs.forEach((ref, idx) => {
-      let el = refsLayer.children[idx];
-      if (!el) {
-        el = doc.createElement("div");
-        el.className = "sheet-ref-box";
-        refsLayer.append(el);
-      }
-      const r0 = Math.max(0, Math.min(view.rows.length - 1, ref.area.r0 ?? 0));
-      const r1 = Math.max(0, Math.min(view.rows.length - 1, ref.area.r1 ?? view.rows.length - 1));
-      const c0 = Math.max(0, Math.min(view.cols.length - 1, ref.area.c0 ?? 0));
-      const c1 = Math.max(0, Math.min(view.cols.length - 1, ref.area.c1 ?? view.cols.length - 1));
-      const palette = REF_COLORS[ref.colorIndex % REF_COLORS.length];
-      el.style.setProperty("--ref-border", palette.border);
-      el.style.setProperty("--ref-fill", palette.fill);
-      placeBox(el, origin, metrics.spanBox(r0, c0, r1, c1));
-    });
+    refMarks.draw(
+      refs
+        .filter((ref) => ref.tab === shownTab)
+        .map((ref) => {
+          const palette = REF_COLORS[ref.colorIndex % REF_COLORS.length];
+          return {
+            span: clampSpan(ref.area.r0 ?? 0, ref.area.c0 ?? 0, ref.area.r1 ?? view.rows.length - 1, ref.area.c1 ?? view.cols.length - 1),
+            apply(el) {
+              el.style.setProperty("--ref-border", palette.border);
+              el.style.setProperty("--ref-fill", palette.fill);
+            },
+          };
+        }),
+    );
 
     const buttonSize = winObj.matchMedia?.("(pointer: coarse)")?.matches ? 28 : 18;
-    while (filterLayer.children.length > filterButtons.length) filterLayer.lastElementChild.remove();
-    filterButtons.forEach((item, idx) => {
-      let el = filterLayer.children[idx];
-      if (!el) {
-        el = doc.createElement("button");
-        el.type = "button";
-        el.className = "sheet-filter-btn";
-        el.innerHTML =
-          '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18l-7 8v6l-4 2v-8Z"/></svg>';
-        el.addEventListener("mousedown", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        });
-        el.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          onFilterButton?.(Number(el.getAttribute("data-filter-col")), el);
-        });
-        filterLayer.append(el);
-      }
-      el.setAttribute("data-filter-col", String(item.c));
-      el.setAttribute("aria-label", `Filter column ${colName(item.c)}`);
-      el.setAttribute("data-active", item.active ? "true" : "false");
-      const cell = metrics.spanBox(item.r, item.c, item.r, item.c);
-      const visible = cell.width > 0 && cell.height > 0 && !(cell.clip?.left > 0) && !(cell.clip?.top > 0);
-      el.style.display = visible ? "" : "none";
-      if (visible) {
-        placeBox(el, origin, {
-          left: cell.left + cell.width - buttonSize - 3,
-          top: cell.top + (cell.height - buttonSize) / 2,
-          width: buttonSize,
-          height: buttonSize,
-        });
-      }
-    });
+    filterMarks.draw(
+      filterButtons
+        .filter((item) => {
+          const cell = metrics.scrolledBox(item.r, item.c);
+          return cell.width > 0 && cell.height > 0;
+        })
+        .map((item) => ({
+          span: [item.r, item.c, item.r, item.c],
+          apply(el, { box: cell }) {
+            el.setAttribute("data-filter-col", String(item.c));
+            el.setAttribute("aria-label", `Filter column ${colName(item.c)}`);
+            el.setAttribute("data-active", item.active ? "true" : "false");
+            placeBox(el, AT_ORIGIN, {
+              left: cell.left + cell.width - buttonSize - 3,
+              top: cell.top + (cell.height - buttonSize) / 2,
+              width: buttonSize,
+              height: buttonSize,
+            });
+          },
+        })),
+    );
 
     const hasChart = Boolean(chartBox && chartBox.width > 0 && chartBox.height > 0);
     chartRing.hidden = !hasChart;
@@ -995,31 +1139,24 @@ export function createOverlays(
       });
     }
 
-    cutMark.hidden = !cutBox;
-    if (cutBox) placeBox(cutMark, origin, cutBox);
+    cutMarks.draw(cutSpan ? [{ span: [cutSpan.top, cutSpan.left, cutSpan.bottom, cutSpan.right] }] : []);
 
     // The earlier ranges of a ⌘-click selection: a fill each, with no active cell.
     const shownMore = box ? more : [];
-    while (moreLayer.children.length > shownMore.length) moreLayer.lastElementChild.remove();
-    shownMore.forEach((item, idx) => {
-      let el = moreLayer.children[idx];
-      if (!el) {
-        el = doc.createElement("div");
-        el.className = "sheet-sel-fill";
-        moreLayer.append(el);
-      }
-      placeBox(el, origin, metrics.spanBox(item.top, item.left, item.bottom, item.right));
-    });
+    moreMarks.draw(shownMore.map((item) => ({ span: [item.top, item.left, item.bottom, item.right] })));
 
-    if (!box) {
-      selFill.hidden = true;
-      activeRing.hidden = true;
+    const hideSelection = () => {
+      selMarks.draw([]);
+      ringMarks.draw([]);
+      previewMarks.draw([]);
       fillHandle.hidden = true;
       startHandle.hidden = true;
       endHandle.hidden = true;
-      fillPreview.hidden = true;
       linkChip.hidden = true;
-      placeBox(editorSlot, origin, { left: origin.left, top: origin.top, width: 1, height: 1 });
+    };
+    if (!box) {
+      hideSelection();
+      pinTo(editorSlot, metrics, "body", { left: 0, top: 0, width: 1, height: 1 }, at);
       editorSlot.style.opacity = "0";
       editorSlot.style.pointerEvents = "none";
       return;
@@ -1027,64 +1164,41 @@ export function createOverlays(
     editorSlot.style.opacity = "";
     editorSlot.style.pointerEvents = "";
 
-    const activeBox = metrics.spanBox(
-      box.active.r,
-      box.active.c,
-      box.active.r + box.active.rows - 1,
-      box.active.c + box.active.cols - 1,
-    );
-    const wholeBox = metrics.spanBox(box.top, box.left, box.bottom, box.right);
-    const multi =
-      box.top !== box.active.r ||
-      box.left !== box.active.c ||
-      box.bottom !== box.active.r + box.active.rows - 1 ||
-      box.right !== box.active.c + box.active.cols - 1;
+    const activeSpan = [box.active.r, box.active.c, box.active.r + box.active.rows - 1, box.active.c + box.active.cols - 1];
+    const wholeSpan = [box.top, box.left, box.bottom, box.right];
+    const multi = activeSpan.some((n, i) => n !== wholeSpan[i]);
+    const editPane = paneOf(metrics, box.active.r, box.active.c);
+    const editBox = spanIn(metrics, origin, editPane, activeSpan);
+    pinTo(editorSlot, metrics, editPane, editBox, at);
+    if (hasChart) return hideSelection();
 
-    placeBox(editorSlot, origin, { ...activeBox, clip: null });
-    if (hasChart) {
-      selFill.hidden = true;
-      activeRing.hidden = true;
-      fillHandle.hidden = true;
-      startHandle.hidden = true;
-      endHandle.hidden = true;
-      fillPreview.hidden = true;
-      linkChip.hidden = true;
-      return;
-    }
+    selMarks.draw(multi || shownMore.length > 0 ? [{ span: wholeSpan }] : []);
+    ringMarks.draw([{ span: activeSpan, apply: (el) => el.setAttribute("data-editing", editing ? "true" : "false") }]);
 
-    selFill.hidden = !multi && shownMore.length === 0;
-    if (!selFill.hidden) placeBox(selFill, origin, wholeBox);
-
-    activeRing.hidden = false;
-    activeRing.setAttribute("data-editing", editing ? "true" : "false");
-    placeBox(activeRing, origin, activeBox);
-
-    // The fill handle sits on the selection's last cell: hidden with it under the frozen cells.
-    const lastBox = metrics.cellBox(box.bottom, box.right);
-    const lastHidden = lastBox.clip.left >= lastBox.width || lastBox.clip.top >= lastBox.height;
-    const showHandle = !editing && shownMore.length === 0 && whole !== "rows" && whole !== "cols" && wholeBox.width > 0 && wholeBox.height > 0 && !lastHidden;
+    // The fill handle sits on the selection's last cell, in that cell's pane, so frozen cells
+    // cover it with the cell when it scrolls under them.
+    const pieces = piecesOf(metrics, origin, wholeSpan);
+    const first = pieces.find((p) => p.edges.top && p.edges.left);
+    const last = pieces.find((p) => p.edges.bottom && p.edges.right);
+    const sized = pieces.some((p) => p.box.width > 0 && p.box.height > 0);
+    const showHandle = !editing && shownMore.length === 0 && whole !== "rows" && whole !== "cols" && sized;
     fillHandle.hidden = !showHandle || touch;
     startHandle.hidden = !showHandle || !touch;
     endHandle.hidden = !showHandle || !touch;
+    const lastRight = last.box.left + last.box.width;
+    const lastBottom = last.box.top + last.box.height;
     if (showHandle && !touch) {
-      placeBox(fillHandle, origin, {
-        left: wholeBox.left + wholeBox.width - 4,
-        top: wholeBox.top + wholeBox.height - 4,
-        width: 7,
-        height: 7,
-      });
+      moveTo(fillHandle, last.pane);
+      placeBox(fillHandle, AT_ORIGIN, { left: lastRight - 4, top: lastBottom - 4, width: 7, height: 7 });
     }
     if (showHandle && touch) {
-      placeBox(startHandle, origin, { left: wholeBox.left - 22, top: wholeBox.top - 22, width: 44, height: 44 });
-      placeBox(endHandle, origin, { left: wholeBox.left + wholeBox.width - 22, top: wholeBox.top + wholeBox.height - 22, width: 44, height: 44 });
+      moveTo(startHandle, first.pane);
+      moveTo(endHandle, last.pane);
+      placeBox(startHandle, AT_ORIGIN, { left: first.box.left - 22, top: first.box.top - 22, width: 44, height: 44 });
+      placeBox(endHandle, AT_ORIGIN, { left: lastRight - 22, top: lastBottom - 22, width: 44, height: 44 });
     }
 
-    if (fillPreviewBox) {
-      fillPreview.hidden = false;
-      placeBox(fillPreview, origin, metrics.spanBox(fillPreviewBox.top, fillPreviewBox.left, fillPreviewBox.bottom, fillPreviewBox.right));
-    } else {
-      fillPreview.hidden = true;
-    }
+    previewMarks.draw(fillPreviewBox ? [{ span: [fillPreviewBox.top, fillPreviewBox.left, fillPreviewBox.bottom, fillPreviewBox.right] }] : []);
 
     if (!editing && linkUrl) {
       const shownUrl = linkUrl.length > 60 ? `${linkUrl.slice(0, 59)}…` : linkUrl;
@@ -1092,13 +1206,19 @@ export function createOverlays(
       if (linkOpen.getAttribute("href") !== linkUrl) linkOpen.setAttribute("href", linkUrl);
       linkChip.hidden = false;
       // The chip stays inside the scroll box, so its Open button is never past the window's edge.
+      const activeBox = metrics.spanBox(...activeSpan);
       const view = ui.host.parentElement?.getBoundingClientRect();
       const left = view && view.width > 0 ? Math.max(view.left + 8, Math.min(activeBox.left, view.right - linkChip.offsetWidth - 8)) : activeBox.left;
-      linkChip.style.left = `${left - origin.left}px`;
-      linkChip.style.top = `${activeBox.top + activeBox.height + 4 - origin.top}px`;
+      pinTo(linkChip, metrics, editPane, { left: editBox.left + left - activeBox.left, top: editBox.top + editBox.height + 4 }, at);
     } else {
       linkChip.hidden = true;
     }
+  }
+
+  // Marks another module draws over cells (coworkers' cursors), in the same panes.
+  function marks(className, options) {
+    const set = markSet(className, options);
+    return { draw: set.draw, elements: set.elements };
   }
 
   const api = {
@@ -1108,14 +1228,12 @@ export function createOverlays(
     editorSlot,
     resizeGuide,
     fillHandle,
-    fillPreview,
-    cutMark,
     chartRing,
     chartHandle,
     linkChip,
     live,
     render,
-    place: (el, box) => placeBox(el, root.getBoundingClientRect(), box),
+    marks,
     announce(text) {
       if (live.textContent !== text) live.textContent = text;
     },

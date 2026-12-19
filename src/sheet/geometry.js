@@ -223,7 +223,8 @@ export function tableMetrics(table, win) {
   }
 
   // `origin`: the table's top left on screen where it scrolled to, which the overlay layer
-  // places its pinned strips from; `pinRows` and `pinCols` say what the row window pins.
+  // places its pinned strips from; `pinRows` and `pinCols` say what the row window pins, and
+  // `stick` the sticky offsets it pins them at.
   return {
     cellBox,
     scrolledBox,
@@ -237,6 +238,7 @@ export function tableMetrics(table, win) {
     pinRows,
     pinCols,
     origin: { top: tBox.top, left: tBox.left },
+    stick: { top: pins?.stickTop ?? 0, left: pins?.stickLeft ?? 0 },
   };
 }
 

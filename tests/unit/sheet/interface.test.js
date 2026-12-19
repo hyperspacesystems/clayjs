@@ -713,7 +713,7 @@ test("cut marks the cells and leaves them, the paste moves them in one step, and
   expect(cut.defaultPrevented).toBe(true);
   expect(cut.clipboardData.getData("text/plain")).toContain("3");
   expect(grid.get("B2")).toBe(3);
-  expect(inst.overlays.cutMark.hidden).toBe(false);
+  expect(inst.overlays.shadow.querySelector("[data-cut-mark]")).not.toBeNull();
 
   moveToE5(textarea);
   textarea.dispatchEvent(clipEvent("paste", { "text/html": cut.clipboardData.getData("text/html"), "text/plain": cut.clipboardData.getData("text/plain") }));
@@ -724,7 +724,7 @@ test("cut marks the cells and leaves them, the paste moves them in one step, and
     [5, 10],
   ]);
   expect(grid.input("F6")).toBe("=E6*2");
-  expect(inst.overlays.cutMark.hidden).toBe(true);
+  expect(inst.overlays.shadow.querySelector("[data-cut-mark]")).toBeNull();
 
   press(textarea, "z", { metaKey: true });
   expect(grid.get("B2")).toBe(3);
@@ -791,7 +791,7 @@ test("Escape ends the cut mark, and a later paste of that cut is a copy that lea
   const cut = clipEvent("cut");
   textarea.dispatchEvent(cut);
   press(textarea, "Escape");
-  expect(inst.overlays.cutMark.hidden).toBe(true);
+  expect(inst.overlays.shadow.querySelector("[data-cut-mark]")).toBeNull();
 
   moveToE5(textarea);
   textarea.dispatchEvent(clipEvent("paste", { "text/html": cut.clipboardData.getData("text/html"), "text/plain": cut.clipboardData.getData("text/plain") }));
@@ -2388,17 +2388,17 @@ test("c8b slice: drag fill B2:B3 to B6, double-click fill C2 formulas, find '4',
   expect(inst.chrome.nameBox.value).toBe("B2:B3");
 
   const fillHandle = inst.overlays.shadow.querySelector("[data-fill-handle]");
-  const fillPreview = inst.overlays.shadow.querySelector("[data-fill-preview]");
+  const fillPreview = () => inst.overlays.shadow.querySelector("[data-fill-preview]");
   expect(fillHandle.hidden).toBe(false);
 
   fillHandle.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 150, clientY: 70 }));
   await turn();
   rows()[5].children[1].dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 152, clientY: 160 }));
-  expect(fillPreview.hidden).toBe(false);
+  expect(fillPreview()).not.toBeNull();
   window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: 152, clientY: 160 }));
   await turn();
 
-  expect(fillPreview.hidden).toBe(true);
+  expect(fillPreview()).toBeNull();
   expect(budget().get("B2:B6")).toEqual([[1], [2], [3], [4], [5]]);
   expect(inst.chrome.nameBox.value).toBe("B2:B6");
 
@@ -2831,7 +2831,7 @@ test("link chip opens only http, https and mailto URLs or HYPERLINK string liter
   expect(chip.hidden).toBe(false);
   expect(chipUrl.textContent).toBe("http://example.org/guide");
   await frame();
-  expect(inst.overlays.shadow.querySelectorAll(".sheet-more-layer .sheet-sel-fill").length).toBe(2);
+  expect(inst.overlays.shadow.querySelectorAll(".sheet-sel-fill[data-more]").length).toBe(2);
   expect(openSpy).not.toHaveBeenCalled();
 
   // Unsafe schemes (javascript:, HYPERLINK("javascript:..."), data:) never show the chip and never open on Cmd+click.
@@ -2857,7 +2857,7 @@ test("the link chip stays inside the scroll box for a link cell near its right e
   Sap.grid(tableOf("s1")).set("A1", "https://example.com/");
   await frame();
   expect(chip.hidden).toBe(false);
-  expect(parseFloat(chip.style.left) + 200).toBeLessThanOrEqual(100 - 8 - inst.overlays.root.getBoundingClientRect().left);
+  expect(parseFloat(chip.style.marginLeft) + 200).toBeLessThanOrEqual(100 - 8 - inst.overlays.root.getBoundingClientRect().left);
   ui.dispose();
 });
 
@@ -6446,7 +6446,7 @@ test("⌘-click adds a range; bold and Delete reach every range in one undo step
   modClickCell(cellOf("s1", 2, 2));
   await frame();
   expect(inst.chrome.nameBox.textContent).toBe("C3");
-  expect(inst.overlays.shadow.querySelectorAll(".sheet-more-layer .sheet-sel-fill").length).toBe(1);
+  expect(inst.overlays.shadow.querySelectorAll(".sheet-sel-fill[data-more]").length).toBe(1);
 
   press(textarea, "b", { metaKey: true });
   await turn();
@@ -6471,7 +6471,7 @@ test("⌘-click adds a range; bold and Delete reach every range in one undo step
 
   press(textarea, "ArrowDown");
   await frame();
-  expect(inst.overlays.shadow.querySelectorAll(".sheet-more-layer .sheet-sel-fill").length).toBe(0);
+  expect(inst.overlays.shadow.querySelectorAll(".sheet-sel-fill[data-more]").length).toBe(0);
   ui.dispose();
 });
 

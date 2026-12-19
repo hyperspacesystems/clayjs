@@ -1585,7 +1585,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       conflicts: resolveConflictBoxes(),
       shownTab: shownId,
       fillPreviewBox: fillDrag?.tab === shownId ? fillDrag.targetBox : null,
-      cutBox: cutBoxOn(shownId, table),
+      cutSpan: cutSpanOn(shownId, table),
       linkUrl,
       touch: isTouch(),
       filterButtons,
@@ -1649,15 +1649,22 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (event.detail?.plugin === "menu") syncRegionItem();
   };
 
-  function cellsBox(tab, [anchorRow, anchorCol], [headRow, headCol]) {
+  // The cells a coworker's cursor covers on the shown tab, by index, or null when this person
+  // cannot see them; cellsBox is where they are on screen now.
+  function cellsSpan(tab, [anchorRow, anchorCol], [headRow, headCol]) {
     const table = tab === tabs.activeId ? tabTable(workbook, tab) : null;
     if (!table) return null;
     const view = viewOf(tab);
     if (![anchorRow, headRow].every((id) => view.rows.includes(id)) || ![anchorCol, headCol].every((id) => view.cols.includes(id))) return null;
     // A coworker on a row or column this person cannot see is not drawn.
     if (view.rowHidden(view.rows.indexOf(anchorRow)) || view.colHidden(view.cols.indexOf(anchorCol)) || filteredRows(table).has(anchorRow)) return null;
-    const box = selectionBox(view, { anchor: { row: anchorRow, col: anchorCol }, focus: { row: headRow, col: headCol } });
-    return box ? tableMetrics(table, windowOf(table)).spanBox(box.top, box.left, box.bottom, box.right) : null;
+    return selectionBox(view, { anchor: { row: anchorRow, col: anchorCol }, focus: { row: headRow, col: headCol } });
+  }
+
+  function cellsBox(tab, anchor, head) {
+    const box = cellsSpan(tab, anchor, head);
+    const table = box ? tabTable(workbook, tab) : null;
+    return table ? tableMetrics(table, windowOf(table)).spanBox(box.top, box.left, box.bottom, box.right) : null;
   }
 
   function revealFocus() {
@@ -2085,13 +2092,13 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     syncUI();
   }
 
-  function cutBoxOn(tabId, table) {
+  function cutSpanOn(tabId, table) {
     if (!cutTicket || cutTicket.tab !== tabId || !table) return null;
     const view = viewOf(tabId);
     const rs = cutTicket.rows.map((id) => view.rows.indexOf(id)).filter((r) => r >= 0);
     const cs = cutTicket.cols.map((id) => view.cols.indexOf(id)).filter((c) => c >= 0);
     if (rs.length === 0 || cs.length === 0) return null;
-    return tableMetrics(table, windowOf(table)).spanBox(Math.min(...rs), Math.min(...cs), Math.max(...rs), Math.max(...cs));
+    return { top: Math.min(...rs), left: Math.min(...cs), bottom: Math.max(...rs), right: Math.max(...cs) };
   }
 
   // The paste of the waiting cut is one move: the cells go with their formats, and formulas that
@@ -3618,6 +3625,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     reveal,
     setConflicts,
     follow,
+    cellsSpan,
     cellsBox,
     restart,
     dispose,
