@@ -2,40 +2,57 @@
 
 ## [Unreleased]
 
-### Changed
-- The analytics regional exclusion no longer covers Great Britain time zones, so UK visits are counted.
-- The Block editor's toolbar gear opens the page menu, and the Block editor's menus sit 8 px below the toolbar with the toolbar's border.
-- The menu's **Theme** row (`clay.look`) shows a choice track when a page has 2 to 4 looks, and keeps the **Theme:** stepper for 5 or more.
-- **Appearance**, **Theme** and a Block editor's checklist switches sit together in one menu section below **Download a copy** and **Version history…** (and below **Make your own copy** in `visitor-menu`).
-- A server checkpoint now renders a page whose only live stores are plain `clay="live"` stores (no block editor), without a DOM, so hosts that call `renderCheckpoint` for every dirty room start saving those pages too.
-- Live sync compares a changed ClayJS file with the build an open tab booted: a change to code the page never loads shows nothing, and a change to code it runs still shows the reload notice.
+## [1.34.0] - 2026-12-19
 
 ### Added
+- `editable="blocks"` edits a finished page in place one block at a time: clicking a block mounts an inline editor, Enter, Backspace, Delete and arrow keys make, join and move between blocks (keeping the caret's horizontal column into a block past the window's edge), and Escape selects a block's card or row.
+- In `editable="blocks"`, keys, the clipboard, the grip menu and drag duplicate, copy, paste, reorder and delete units whole, keeping `<div>` blocks, card links, unique SVG ids on copies and Outlook comments around email buttons intact.
+- In `editable="blocks"`, clicking an image opens a popover to replace and crop it to its old shape, edit its description or set a link, and dropping or pasting an image file replaces an image or inserts a new one (refusing HEIC, and saying what to do next when a crop fails).
+- In `editable="blocks"`, pasting paragraphs from a web page, Google Docs or a spreadsheet keeps links, bold, italics and words as separate blocks, and phones get a bar above the keyboard with Undo and block actions.
+- Sheet gets a new toolbar and a menu bar, coworkers' cursors, multi-range selection with Cmd+click, column autocomplete, a growing cell editor, date and link shortcuts, find options, and printing the current tab trimmed to its data.
+- Sheet adds a Region setting, array formulas on screen, Custom formula in conditional formatting, hidden rows and columns, row and column moves, tab colors, hidden tabs, tab drag reordering and Alt+Up and Alt+Down tab shortcuts.
+- Sheet adds paint format (which stays on), custom colors with a Recent row, border color and weight, font family, font size, vertical alignment, text rotation, and chart axis titles, data labels, legend placement and series colors.
+- `@panphora/clayjs/server/rooms` exports `articleEditedByHand`, `catchUpFile`, `catchUpPage`, `outsideClient` and `foldFile`, so a host can tell hand edits to `<article>` from editor writes, fold outside edits into the stored page history and receive the saved file serialized the way a tab saves it, and fold a long page history into one update while no tab has the page open.
+- A Block editor page that cannot be saved offers an editable browser copy, keeps the no-host card out of the save chip's corner, offers the copy again if its editor could not load, and shows save problems only in the save chip.
 - A shared sheet's save chip says "Cannot save, site storage full" or "Cannot save, file too large" when the host sends the room an `unsaved` notice (`{ to: '*', k: 'unsaved', code: 'quota' | 'too-large' }`), until the next save lands. `room.status.refused` holds the code.
 - Server rooms take `createRooms({ newGeneration })` to name each block editor page generation, `renderCheckpoint` and `readBack` take a `balanceFragment` parser, and `@panphora/clayjs/server/rooms` exports `buildCandidate`.
 - `writeYValue(value, { expectedRevision, blocks })` writes a whole Block editor page as an ordered list of blocks: a listed id keeps its block, a block with no id is new, and a block left out is removed. Typing in blocks the write leaves alone merges in; typing in a block it moves at the same moment is kept as a recoverable change.
 - `ephemeral:children` keeps an element's child nodes in this tab: the element saves, syncs and moves with its record, and the file always holds it empty. Drawing inside it is never saved, synced, undone or counted as a change.
 - A page opened straight from disk (`file://`) can be edited: edit mode, the demo and derive plugins work there, and the no-host notice explains how to keep changes.
 - Bundles sapjs with saving at rest: `effect=` runs on the saved copy with rest values, every clock saves as null, and `now('day')`, `me()` and `people()` are new sources.
-- A page whose `<head>` carries `<meta name="color-scheme" content="light dark">` follows the computer and gets an **Appearance** choice row (**Light**, **Dark** or **System**) in the page menu (`menu` and `visitor-menu`), saved as `data-theme` on `<html>`. Every colour in the Block editor's `light-1` theme is a `light-dark()` pair; pages without the tag show no **Appearance** row.
+- A page whose `<head>` carries `<meta name="color-scheme" content="light dark">` follows the computer and gets an Appearance choice row (Light, Dark or System) in the page menu (`menu` and `visitor-menu`), saved as `data-theme` on `<html>`. Every colour in the Block editor's `light-1` theme is a `light-dark()` pair; pages without the tag show no Appearance row.
 - A page's own button can open the ClayJS menu (`menu` or `visitor-menu`) with `clay.menu.attach(button, { below })`.
 - Menu items can draw a track of radio options that keeps the menu open on pick, with `choice: { value, options, choose }` in `clay.menu.addItem`.
 - `npm run watch -- --outdir <folder>` rebuilds ClayJS into a folder on every change under `src/` and keeps the earlier files, so an open page keeps loading the files it booted with. Each file's record in `m/manifest.json` carries `code` (a hash of its code) and, for the Block editor's own chunks, `own`.
 - A watch build's new Block editor code runs in an open tab without a reload. An editing tab saves and opens the new code's editor in place of the old one, with the caret, the scroll and the undo history where they were; the page stays in its room, other people keep seeing the caret, and the editor stays on screen in between. A reading tab draws the article again with the new reader. The swap waits while an upload, an AI proposal, a dialog or a text field beside the editor is in use, and a tab keeps the code it runs when the new code cannot start. `clay.blockeditor` stays the same object and answers for the code that runs now. A host that serves ClayJS's source files instead of a build can swap it the same way with `scripts/source-swap.mjs`, as the starter-templates dev server does.
 
+### Changed
+- Open Block editor tabs apply an outside edit in place, keep overwritten typing as a version, and let you put back or keep earlier typing inline without opening the Recover work panel.
+- Sheet uses one undo list for the workbook, records cut and paste as one move, keeps typing when a coworker saves the cell, commits an open cell on quit and mode switch, starts new tabs at 120 rows by 26 columns, carries tab looks, the region and hidden rows and columns in rooms and file mode, and follows the page's look and Light or Dark setting live on all sheet surfaces.
+- The `sortable` plugin fetches SortableJS only when a page has a sortable list, rather than on every entry into Edit, so `editable="blocks"` pages do not download it.
+- The analytics regional exclusion no longer covers Great Britain time zones, so UK visits are counted.
+- The Block editor's toolbar gear opens the page menu, and the Block editor's menus sit 8 px below the toolbar with the toolbar's border.
+- The menu's Theme row (`clay.look`) shows a choice track when a page has 2 to 4 looks, and keeps the Theme: stepper for 5 or more.
+- Appearance, Theme and a Block editor's checklist switches sit together in one menu section below Download a copy and Version history… (and below Make your own copy in `visitor-menu`).
+- A server checkpoint now renders a page whose only live stores are plain `clay="live"` stores (no block editor), without a DOM, so hosts that call `renderCheckpoint` for every dirty room start saving those pages too.
+- Live sync compares a changed ClayJS file with the build an open tab booted: a change to code the page never loads shows nothing, and a change to code it runs still shows the reload notice.
+
 ### Fixed
-- Block editor: a checklist's due-date or owner panel closes with the editor instead of staying on the page.
+- In Sheet, column letters, row numbers, the selection and other marks on frozen rows and columns stay put while scrolling.
+- In Sheet, Name box jumps keep typed keys and grow the tab when needed, Enter on the last row is one undo step, a rule panel's field notice clears when the panel is cancelled or closed, focus returns after a region change, and the formula bar centres its text at any font size.
+- In the Block editor, formatting changes keep their letters, deletes do not spread a format, and a deletion split by a concurrent insert no longer makes the page state undecodable.
+- In the Block editor, a checklist's due-date or owner panel closes with the editor instead of staying on the page.
 - An open Block editor tab no longer locks with "This page was changed outside the editor" when a page write through the room (HTML Clay's page API) saves the file: a file whose article rev is a page state the tab already holds is not a replacement.
-- Block editor: work from an earlier session that the page already holds, or that holds no text, no longer opens the Recover work panel, and review rows can be dismissed.
+- In the Block editor, work from an earlier session that the page already holds, or that holds no text, no longer opens the Recover work panel, and review rows can be dismissed.
 - Highlight, code and warning colours in the Block editor's `light-1` theme no longer turn dark on a light page when the computer is in dark mode.
-- Block editor: Shift+Down or Shift+Up beside an image, a divider or another block with no text no longer jumps the selection past it and scrolls the page away. The first press extends to the edge of the current block, and the next selects whole blocks through the image.
-- Block editor: Shift+Right at the end of a block, or Shift+Left at its start, beside an image or another block with no text selects both blocks instead of jumping past the image and scrolling the page away.
-- Block editor: an arrow key that selects a tall image, or a block selection that grows into one, scrolls the page only until the image's near edge shows, not by most of the image's height.
-- Block editor: Enter or Escape in an image caption leaves the image selected. The next key used to act at the caret's old place, which could be far up the page, and scrolled there. Typing after Enter now starts a new line below the image.
-- Block editor: Up and Down in the insert and slash menus scroll the menu's list to keep the highlighted row in view, and the list starts at the top each time the menu opens or its filter changes.
-- Block editor: Backspace at the start of a line right below an image or another block with no text, or Delete at the end of a line right above, selects the block first instead of deleting it. A second press deletes it.
-- Block editor: the empty "Add a caption" line under an image shows only when the image is clicked or while the caption is being typed. Selecting the image with the arrow keys no longer pushes the text below it down.
-- Block editor: shrinking a selection back with Shift+Down or Shift+Up on the line beside an image no longer drops the image or scrolls the page away. The moving end goes to that line's edge first, and the next press selects whole blocks and keeps the image.
+- In the Block editor, Shift+Down or Shift+Up beside an image, a divider or another block with no text no longer jumps the selection past it and scrolls the page away. The first press extends to the edge of the current block, and the next selects whole blocks through the image.
+- In the Block editor, Shift+Right at the end of a block, or Shift+Left at its start, beside an image or another block with no text selects both blocks instead of jumping past the image and scrolling the page away.
+- In the Block editor, an arrow key that selects a tall image, or a block selection that grows into one, scrolls the page only until the image's near edge shows, not by most of the image's height.
+- In the Block editor, Enter or Escape in an image caption leaves the image selected. The next key used to act at the caret's old place, which could be far up the page, and scrolled there. Typing after Enter now starts a new line below the image.
+- In the Block editor, Up and Down in the insert and slash menus scroll the menu's list to keep the highlighted row in view, and the list starts at the top each time the menu opens or its filter changes.
+- In the Block editor, Backspace at the start of a line right below an image or another block with no text, or Delete at the end of a line right above, selects the block first instead of deleting it. A second press deletes it.
+- In the Block editor, the empty "Add a caption" line under an image shows only when the image is clicked or while the caption is being typed. Selecting the image with the arrow keys no longer pushes the text below it down.
+- In the Block editor, shrinking a selection back with Shift+Down or Shift+Up on the line beside an image no longer drops the image or scrolls the page away. The moving end goes to that line's edge first, and the next press selects whole blocks and keeps the image.
 
 ## [1.33.0] - 2026-12-11
 
