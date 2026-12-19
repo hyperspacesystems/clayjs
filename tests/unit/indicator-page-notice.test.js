@@ -1,5 +1,6 @@
 import { jest } from "@jest/globals";
-import { expectHostileProof } from "./helpers/injected-ui.js";
+import { expectHostileProof, captureAsync, last } from "./helpers/injected-ui.js";
+import { TOKENS } from "../../src/ui/bevel.js";
 import { saveFeedback } from "../../src/core/save-feedback.js";
 
 // The block editor's save problems show in the corner chip and nowhere else, with the one
@@ -19,7 +20,7 @@ beforeAll(async () => {
 
 test.each([
   ["blocked", "Can't save here"],
-  ["unavailable", "Can't store changes: download a copy"],
+  ["unavailable", "Can't save changes"],
 ])("a page that cannot save (%s) says so in the chip, with Download copy", async (state, label) => {
   document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", {
     detail: { state, code: "unsupported-host", message: "", action: { label: "Download copy", onClick: () => {} } },
@@ -48,7 +49,7 @@ test("a page's save problem shows beside clay-ui's toasts, which keep the generi
 test("a retry that runs long says so, unless the chip already says the page is offline", async () => {
   blockeditorState("stalled");
   await drawn();
-  expect(chip().textContent).toBe("Saving, still in retry");
+  expect(chip().textContent).toBe("Saving, still retrying");
 
   document.dispatchEvent(new CustomEvent("clay:save-offline", { detail: {} }));
   await drawn();
@@ -76,10 +77,10 @@ test("a core save that is blocked still shows the chip: only the page editor has
 test("a page state with a button shows it, and only the button takes the pointer", async () => {
   const clicks = [];
   document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", {
-    detail: { state: "copy", code: null, message: "", action: { label: "Download copy", onClick: () => clicks.push("download") } },
+    detail: { state: "browser", code: null, message: "", action: { label: "Download copy", onClick: () => clicks.push("download") } },
   }));
   await drawn();
-  expect(chip().dataset.state).toBe("copy");
+  expect(chip().dataset.state).toBe("browser");
   expect(chip().style.opacity).toBe("1");
   const button = chip().querySelector("button");
   expect(button.textContent).toBe("Download copy");
@@ -94,7 +95,7 @@ test("a page state with a button shows it, and only the button takes the pointer
   window.matchMedia = (query) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   try {
     document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", {
-      detail: { state: "copy", code: null, message: "", action: { label: "Download copy", onClick: () => {} } },
+      detail: { state: "browser", code: null, message: "", action: { label: "Download copy", onClick: () => {} } },
     }));
     await drawn();
     expect(chip().querySelector("button").style.getPropertyValue("min-height")).toBe("44px");
@@ -111,11 +112,53 @@ test("a page state with a button shows it, and only the button takes the pointer
 test("a page state the editor's own notice explains draws no chip beside it", async () => {
   blockeditorState("stalled");
   await drawn();
-  expect(chip().textContent).toBe("Saving, still in retry");
+  expect(chip().textContent).toBe("Saving, still retrying");
   document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", {
     detail: { state: "blocked", code: "blockeditor-full", message: "full", noticed: true },
   }));
   await drawn();
   expect(chip().textContent).toBe("");
   expect(chip().style.opacity).toBe("0");
+});
+
+// A page changed again within half a minute: Reload stays in the chip, in the calm look, until
+// the page takes it down. A late save, a retry clock or another plugin's state never clears it.
+test("Reload after a second outside change stays in the chip until the page stands down", async () => {
+  const chipModule = await import("../../src/plugins/indicator-chip.js");
+  const clicks = [];
+  const calls = await captureAsync(async () => {
+    document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", {
+      detail: { state: "reload", code: null, message: "", action: { label: "Reload", onClick: () => clicks.push("reload") } },
+    }));
+    await drawn();
+  });
+  try {
+    expect(chip().dataset.state).toBe("reload");
+    expect(chip().firstChild.textContent).toBe("Page updated, reload to keep editing");
+    expect(last(calls, chip(), "background")).toBe(TOKENS.surface);
+    expect(chip().querySelector("button").textContent).toBe("Reload");
+    for (const toasts of [false, true]) {
+      saveFeedback.toasts = toasts;
+      for (const type of ["saved", "error", "offline", "blocked"]) document.dispatchEvent(new CustomEvent(`clay:save-${type}`, { detail: {} }));
+      blockeditorState("stalled");
+      document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state: "saved", code: null, message: "" } }));
+      document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state: "blocked", code: "blockeditor-full", message: "", noticed: true } }));
+      await drawn();
+      expect(chip().dataset.state).toBe("reload");
+      expect(chip().style.opacity).toBe("1");
+    }
+    chip().remove();
+    blockeditorState("stalled");
+    await drawn();
+    expect(chip().dataset.state).toBe("reload");
+    chip().querySelector("button").click();
+    expect(clicks).toEqual(["reload"]);
+  } finally {
+    saveFeedback.toasts = false;
+    chipModule.standDown();
+  }
+  expect(chip().dataset.state).toBeUndefined();
+  blockeditorState("blocked");
+  await drawn();
+  expect(chip().dataset.state).toBe("blocked");
 });

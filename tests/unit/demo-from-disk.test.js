@@ -28,11 +28,15 @@ function setFileTime(value) {
   Object.defineProperty(document, "lastModified", { configurable: true, get: () => value });
 }
 
-async function load({ base = undefined } = {}) {
+const LIVE_TAG = '<script type="application/json" merge="blockeditor" clay="live">';
+
+async function load({ base = undefined, live = undefined } = {}) {
   jest.resetModules();
   localStorage.clear();
+  document.head.innerHTML = `${LIVE_TAG}{"from":"file"}</script>`;
   document.body.innerHTML = '<p id="x">new</p>';
   localStorage.setItem(KEY, OLD_BODY);
+  if (live !== undefined) localStorage.setItem(KEY + ":live", live);
   if (base !== undefined) localStorage.setItem(KEY + ":base", base);
   setFileTime("01/02/2020 10:00:00");
   globalThis.Response ??= class { constructor(body, { status = 200 } = {}) { this.body = body; this.status = status; } };
@@ -63,4 +67,34 @@ test("a copy with no recorded file time restores over the page", async () => {
   expect(document.body.textContent).toContain("old");
   expect(localStorage.getItem(KEY + ":earlier")).toBeNull();
   expect(demo.movedAside()).toBe(false);
+});
+
+// A Block editor page keeps its whole page in a live tag in the head, which the body alone
+// does not hold: the browser's copy carries it, and it goes back before any plugin reads it.
+const headTag = () => document.head.querySelector('script[merge="blockeditor"]').textContent;
+
+test("a copy restores the page's head live tag with its body", async () => {
+  await load({ live: JSON.stringify({ blockeditor: '{"from":"browser"}' }) });
+  expect(headTag()).toBe('{"from":"browser"}');
+  expect(document.body.textContent).toContain("old");
+});
+
+test("a copy moved aside takes its head live tag with it, and the file's tag stays", async () => {
+  const live = JSON.stringify({ blockeditor: '{"from":"browser"}' });
+  await load({ base: "01/01/2020 10:00:00", live });
+  expect(headTag()).toBe('{"from":"file"}');
+  expect(localStorage.getItem(KEY + ":earlier:live")).toBe(live);
+  expect(localStorage.getItem(KEY + ":live")).toBeNull();
+});
+
+test("a save stores the capture's head live tag beside its body", async () => {
+  await load();
+  const capture = document.implementation.createHTMLDocument("");
+  capture.head.innerHTML = `${LIVE_TAG}{"from":"save"}</script>`;
+  capture.body.innerHTML = '<p id="x">saved</p>';
+  document.dispatchEvent(new CustomEvent("clay:snapshot-ready", { detail: { documentElement: capture.documentElement } }));
+  const response = await window.fetch("/_/save", { method: "POST", body: "" });
+  expect(response.status).toBe(200);
+  expect(localStorage.getItem(KEY)).toContain("saved");
+  expect(JSON.parse(localStorage.getItem(KEY + ":live"))).toEqual({ blockeditor: '{"from":"save"}' });
 });

@@ -222,7 +222,7 @@ test("a page a host answered for gets nothing, in the console or the page", asyn
   expect(card()).toBeNull();
 });
 
-test("the card stays away while the Block editor's save chip offers or holds a copy, and leaves if it was up", async () => {
+test("the card stays away while the Block editor's save chip says where the page is kept, and leaves if it was up", async () => {
   settles("none");
   const { check } = await load();
   const targets = page();
@@ -232,11 +232,11 @@ test("the card stays away while the Block editor's save chip offers or holds a c
   use(targets, 10);
   await flush();
   expect(card()).not.toBe(null);
-  chipSays("copy");
+  chipSays("browser");
   expect(card()).toBe(null);
 
   const fresh = await load();
-  chipSays("readonly");
+  chipSays("unavailable");
   await fresh.check({ show: true });
   use(targets, 10);
   await flush();

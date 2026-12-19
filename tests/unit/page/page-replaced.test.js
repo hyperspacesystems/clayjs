@@ -11,6 +11,12 @@ import { blocksFromYValue } from "../../../src/page/ybind/decode.js";
 import { renderFromTags } from "../../../src/page/save-projection.js";
 import { catchUpPage, outsideClient } from "../../../src/page/ybind/catch-up.js";
 import { HyperMorph } from "../../../src/vendor/hyper-morph.vendor.js";
+import { webcrypto } from "node:crypto";
+import { deserialize, serialize } from "node:v8";
+import { IDBFactory } from "fake-indexeddb";
+
+Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true, writable: true });
+globalThis.structuredClone ??= (value) => deserialize(serialize(value));
 
 /**
  * A page tab whose page was replaced. A host keeps the page editor's merge state
@@ -88,7 +94,7 @@ const roomState = (room) => ({
 
 let current = null;
 
-async function load({ html = pageHtml(), head = "", liveData = false, meta = { etag: "stamp-1" }, answer = () => ({ status: 200, body: { msg: "Saved", etag: "stamp-2" } }) } = {}) {
+async function load({ html = pageHtml(), head = "", liveData = false, meta = { etag: "stamp-1" }, recovery = null, answer = () => ({ status: 200, body: { msg: "Saved", etag: "stamp-2" } }) } = {}) {
   jest.resetModules();
   window.clayEditMode = true;
   document.documentElement.removeAttribute("documentetag");
@@ -151,6 +157,10 @@ async function load({ html = pageHtml(), head = "", liveData = false, meta = { e
 
   const { live, storeOf } = await import("../../../src/plugins/live.js");
   window.clay = { live };
+  if (recovery) {
+    const { createRecovery } = await import("../../../src/core/recovery.js");
+    window.clay.recovery = createRecovery({ indexedDB: recovery.factory, ...recovery.options });
+  }
   const { page, PAGE_FULL_MESSAGE } = await import("../../../src/plugins/page.js");
   current = page;
   return { page, PAGE_FULL_MESSAGE, storeOf, saves, sent, room };
@@ -460,6 +470,7 @@ test("a file with two page articles leaves the tab editing", async () => {
 
 const GENERATION = "0123456789abcdef0123456789abcdef";
 const STATE_HREF = "/_/blockeditor-state/t1";
+const KEEP_HREF = "/_/versions/keep";
 
 test("with a host generation, an outside edit arrives as the host's own update and keeps the tab's typing", async () => {
   const value = seedValue(BLOCKS);
@@ -599,19 +610,260 @@ test("a host-mode full page's download keeps the edit the room refused", async (
 });
 
 
-// A history that ends again within half a minute does not reload the tab a second time; the
-// tab says what happened and offers the reload instead of sitting read-only with no word.
-test("a second history end within half a minute shows the notice with a reload", async () => {
-  sessionStorage.setItem("clay:blockeditor-left", String(Date.now()));
-  const value = seedValue(BLOCKS);
-  const { page } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true });
-  await page.ready;
-  document.dispatchEvent(new CustomEvent("clay:sync-applied", {
-    detail: { source: "peer", html: docOf("", pageHtml(seedValue([{ id: "p", t: "paragraph", text: "Replaced" }]))) },
-  }));
-  await waitForToast("changed outside the editor");
-  expect(page.view.editable).toBe(false);
-  expect(toastActions()).toEqual(["Reload"]);
+// `window.location.reload()` counted instead of run.
+function reloads() {
+  const real = window.location;
+  const calls = [];
+  Object.defineProperty(window, "location", { value: { href: real.href, pathname: real.pathname, origin: real.origin, search: real.search, hash: real.hash, reload: () => calls.push(Date.now()) }, configurable: true });
+  return { calls, restore: () => Object.defineProperty(window, "location", { value: real, configurable: true }) };
+}
+const chip = () => document.querySelector("[data-clay-indicator]");
+const replaceFile = () => document.dispatchEvent(new CustomEvent("clay:sync-applied", {
+  detail: { source: "peer", html: docOf("", pageHtml(seedValue([{ id: "p", t: "paragraph", text: "Replaced" }]))) },
+}));
+const LEFT_KEY = "clay:blockeditor-left";
+const ONLY_DATE = ["hrtime", "nextTick", "performance", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame", "requestIdleCallback", "cancelIdleCallback", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"];
+
+// A history that ends again within half a minute does not reload the tab a second time: the
+// save chip says what happened and offers the reload, which runs once however often it is
+// pressed, and stays until the session goes, whatever save state arrives after it.
+test("a second history end within half a minute puts Reload in the save chip", async () => {
+  const T = Date.now();
+  jest.useFakeTimers({ now: T, doNotFake: ONLY_DATE });
+  sessionStorage.setItem(LEFT_KEY, String(T - 29_999));
+  const location = reloads();
+  try {
+    const value = seedValue(BLOCKS);
+    const { page } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true });
+    await page.ready;
+    replaceFile();
+    await until(() => chip()?.dataset.state === "reload", { what: "Reload in the chip" });
+    expect(page.view.editable).toBe(false);
+    expect(toastText()).toBe("");
+    document.dispatchEvent(new CustomEvent("clay:save-saved", { detail: { msg: "Saved" } }));
+    await flushAsync();
+    expect(chip().dataset.state).toBe("reload");
+    const button = chip().querySelector("button");
+    button.click();
+    button.click();
+    expect(location.calls).toHaveLength(1);
+    expect(sessionStorage.getItem(LEFT_KEY)).toBe(String(T - 29_999));
+    page.dispose();
+    await flushAsync();
+    expect(chip().dataset.state).toBeUndefined();
+  } finally {
+    location.restore();
+    jest.useRealTimers();
+  }
+});
+
+test("half a minute after the last reload, the tab reloads onto the new file by itself", async () => {
+  const T = Date.now();
+  jest.useFakeTimers({ now: T, doNotFake: ONLY_DATE });
+  sessionStorage.setItem(LEFT_KEY, String(T - 30_000));
+  const location = reloads();
+  try {
+    const value = seedValue(BLOCKS);
+    const { page } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true });
+    await page.ready;
+    replaceFile();
+    await until(() => location.calls.length === 1, { what: "the reload" });
+    expect(sessionStorage.getItem(LEFT_KEY)).toBe(String(T));
+    expect(chip()?.dataset.state).toBeUndefined();
+  } finally {
+    location.restore();
+    jest.useRealTimers();
+  }
+});
+
+// A browser with no session storage cannot remember the last reload, so it never reloads by itself.
+test("with no session storage the tab offers Reload instead of reloading over and over", async () => {
+  const storage = jest.spyOn(window, "sessionStorage", "get").mockReturnValue(undefined);
+  const location = reloads();
+  try {
+    const value = seedValue(BLOCKS);
+    const { page } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true });
+    await page.ready;
+    replaceFile();
+    await until(() => chip()?.dataset.state === "reload", { what: "Reload in the chip" });
+    expect(location.calls).toHaveLength(0);
+  } finally {
+    storage.mockRestore();
+    location.restore();
+  }
+});
+
+// On a host that keeps no versions, the typing no save wrote is kept in this browser: the tab
+// reloads onto the new file with no notice, and the next load lists the words in Recover,
+// where Restore puts them back as one step of the person's own Undo.
+test("on a host that keeps no versions, a history end keeps the typing in this browser and the next load restores it", async () => {
+  const factory = new IDBFactory();
+  const location = reloads();
+  try {
+    const value = seedValue(BLOCKS);
+    const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true, recovery: { factory, options: { writerId: "tab-a" } } });
+    await page.ready;
+    appendToPage(page.view, " ROOM ONLY");
+    await flushAsync();
+    const store = storeOf("blockeditor");
+    store.confirm(store.mark);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    replaceFile();
+    await until(() => location.calls.length === 1, { what: "the reload" });
+    expect(toastText()).toBe("");
+    page.dispose();
+
+    const replaced = seedValue([{ id: "p", t: "paragraph", text: "Replaced" }]);
+    const next = await load({ html: pageHtml(replaced), head: tagHtml(replaced), liveData: true, recovery: { factory, options: { writerId: "tab-b" } } });
+    await next.page.ready;
+    const root = () => document.querySelector('clay-editor-ui[data-clay-ui="blockeditor-recover"]')?.shadowRoot;
+    await until(() => root()?.querySelector(".blockeditor-recover")?.hidden === false, { what: "the Recover button" });
+    root().querySelector(".blockeditor-recover").click();
+    const row = root().querySelector("[data-copy]");
+    expect(row.querySelector(".blockeditor-recover-text").textContent).toBe("Hello ROOM ONLY");
+    [...row.querySelectorAll("button")].find((b) => b.textContent === "Restore").click();
+    const texts = () => { const out = []; next.page.view.state.doc.forEach((node) => out.push(node.textContent)); return out; };
+    expect(texts()).toEqual(["Replaced", "Hello ROOM ONLY"]);
+    await until(() => root().querySelector(".blockeditor-recover").hidden === true, { what: "the row dismissed" });
+    next.page.history.undo();
+    expect(texts()).toEqual(["Replaced"]);
+  } finally {
+    location.restore();
+  }
+});
+
+// Typing the room confirmed while an earlier save was in flight is not in the file that save
+// wrote: the history end after it still keeps that typing rather than reloading it away.
+test("a history end after a save that left later typing out keeps that typing in this browser", async () => {
+  const factory = new IDBFactory();
+  const location = reloads();
+  try {
+    const value = seedValue(BLOCKS);
+    const { page, storeOf, saves } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true, recovery: { factory, options: { writerId: "tab-a" } } });
+    await page.ready;
+    appendToPage(page.view, " ROOM ONLY");
+    await flushAsync();
+    const store = storeOf("blockeditor");
+    store.confirm(store.mark);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const save = await import("../../../src/core/save.js");
+    const result = await save.savePageForce();
+    expect(result.ok).toBe(true);
+    expect(saves).toHaveLength(1);
+    expect(saves[0].body).toContain("ROOM ONLY");
+    expect(saves[0].body).not.toContain("LATER TYPING");
+
+    // Typing the room confirm while the file still holds the earlier save.
+    appendToPage(page.view, " LATER TYPING");
+    await flushAsync();
+    store.confirm(store.mark);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    document.dispatchEvent(new CustomEvent("clay:save-saved", { detail: { msg: "Saved" } }));
+    await flushAsync();
+
+    replaceFile();
+    await until(() => location.calls.length === 1, { what: "the reload" });
+    expect(toastText()).toBe("");
+    page.dispose();
+
+    const replaced = seedValue([{ id: "p", t: "paragraph", text: "Replaced" }]);
+    const next = await load({ html: pageHtml(replaced), head: tagHtml(replaced), liveData: true, recovery: { factory, options: { writerId: "tab-b" } } });
+    await next.page.ready;
+    const root = () => document.querySelector('clay-editor-ui[data-clay-ui="blockeditor-recover"]')?.shadowRoot;
+    await until(() => root()?.querySelector(".blockeditor-recover")?.hidden === false, { what: "the Recover button" });
+    root().querySelector(".blockeditor-recover").click();
+    const row = root().querySelector("[data-copy]");
+    expect(row.querySelector(".blockeditor-recover-text").textContent).toContain("LATER TYPING");
+  } finally {
+    location.restore();
+  }
+});
+
+// A new file with no editor in it could never show Recover after a reload, so a tab whose
+// typing this browser kept stays open, read-only, with Recover and Reload in the save chip.
+test("when the new file has no editor, a tab whose typing this browser kept stays with Recover instead of reloading", async () => {
+  const factory = new IDBFactory();
+  const location = reloads();
+  try {
+    const value = seedValue(BLOCKS);
+    const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true, recovery: { factory, options: { writerId: "tab-a" } } });
+    await page.ready;
+    appendToPage(page.view, " ROOM ONLY");
+    await flushAsync();
+    const store = storeOf("blockeditor");
+    store.confirm(store.mark);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    document.dispatchEvent(new CustomEvent("clay:sync-applied", { detail: { source: "peer", html: docOf("", "<p>A plain page now</p>") } }));
+    await until(() => chip()?.dataset.state === "reload", { what: "Reload in the chip" });
+    expect(location.calls).toHaveLength(0);
+    expect(page.view.editable).toBe(false);
+    const root = () => document.querySelector('clay-editor-ui[data-clay-ui="blockeditor-recover"]')?.shadowRoot;
+    await until(() => root()?.querySelector(".blockeditor-recover")?.hidden === false, { what: "the Recover button" });
+    root().querySelector(".blockeditor-recover").click();
+    const row = root().querySelector("[data-copy]");
+    expect(row.querySelector(".blockeditor-recover-text").textContent).toBe("Hello ROOM ONLY");
+    expect([...row.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Restore");
+    expect([...row.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Download your copy");
+    page.dispose();
+  } finally {
+    location.restore();
+  }
+});
+
+// A browser that cannot keep the copy either (its storage budget is full) leaves the tab open,
+// read-only, with its copy to download, and leaving the page warns.
+test("when the browser cannot keep the copy, the tab stays with its copy to download and leaving warns", async () => {
+  const location = reloads();
+  try {
+    const value = seedValue(BLOCKS);
+    const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true, recovery: { factory: new IDBFactory(), options: { maxScopeBytes: 64 } } });
+    await page.ready;
+    appendToPage(page.view, " ROOM ONLY");
+    await flushAsync();
+    const store = storeOf("blockeditor");
+    store.confirm(store.mark);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    replaceFile();
+    await waitForToast("changed outside the editor");
+    expect(toastActions()).toEqual(["Reload", "Download your copy"]);
+    expect(location.calls).toHaveLength(0);
+    const { pendingIds } = await import("../../../src/lib/unsaved-state.js");
+    expect(pendingIds()).toContain("page:replaced");
+    expect(await readDownload(() => toastButton("Download your copy").click())).toContain("ROOM ONLY");
+  } finally {
+    location.restore();
+  }
+});
+
+// A version the person cannot open is no copy of theirs, and a browser that could not keep one
+// either leaves the tab holding its copy to download, instead of reloading it away.
+test("when the host keeps a version the person cannot open, the tab stays with its copy to download and leaving warns", async () => {
+  const location = reloads();
+  try {
+    const value = seedValue(BLOCKS);
+    const { page, storeOf, saves } = await load({
+      html: pageHtml(value),
+      head: tagHtml(value),
+      liveData: true,
+      meta: { etag: "stamp-1", keepVersion: { href: KEEP_HREF } },
+      recovery: { factory: new IDBFactory(), options: { maxScopeBytes: 64 } },
+      answer: (n, url) => (url.includes(KEEP_HREF) ? { status: 200, body: { ok: true, version: "v-1" } } : { status: 200, body: { msg: "Saved", etag: "stamp-2" } }),
+    });
+    await page.ready;
+    appendToPage(page.view, " ROOM ONLY");
+    await flushAsync();
+    const store = storeOf("blockeditor");
+    store.confirm(store.mark);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    replaceFile();
+    await waitForToast("changed outside the editor");
+    expect(saves.some((s) => s.url.includes(KEEP_HREF))).toBe(true);
+    expect(toastActions()).toEqual(["Reload", "Download your copy"]);
+    expect(location.calls).toHaveLength(0);
+    expect(await readDownload(() => toastButton("Download your copy").click())).toContain("ROOM ONLY");
+  } finally {
+    location.restore();
+  }
 });
 
 // On a host that keeps no versions, typing the room took but no save wrote is the tab's only

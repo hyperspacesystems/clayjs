@@ -69,9 +69,37 @@ const CHROME_SELECTOR = [
 
 let failNextSave = false;
 let snapshotBody = null;
+let snapshotLive = null;
+
+// A live store's tag in the head (a Block editor page keeps its whole page there) is page
+// content the body alone does not hold. Each one is stored by its merge name or id.
+const LIVE_KEY = KEY + ":live";
+const EARLIER_LIVE_KEY = KEY + ":earlier:live";
+const HEAD_LIVE = 'head script[clay~="live"]';
+const liveName = (tag) => tag.getAttribute("merge") || tag.id || null;
+
+function headLive(root) {
+  const out = {};
+  for (const tag of root.querySelectorAll(HEAD_LIVE)) {
+    const name = liveName(tag);
+    if (name) out[name] = tag.textContent;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function putHeadLive(stored) {
+  let live = null;
+  try { live = JSON.parse(stored); } catch { return; }
+  if (!live || typeof live !== "object") return;
+  for (const tag of document.querySelectorAll(HEAD_LIVE)) {
+    const name = liveName(tag);
+    if (name && typeof live[name] === "string") tag.textContent = live[name];
+  }
+}
 
 document.addEventListener("clay:snapshot-ready", (event) => {
   snapshotBody = ownedBytes(event.detail.documentElement.querySelector("body")?.outerHTML || "") || null;
+  snapshotLive = headLive(event.detail.documentElement);
 });
 
 function postedHtml(raw) {
@@ -110,6 +138,8 @@ window.fetch = (url, options = {}) => {
       doc.querySelectorAll(CHROME_SELECTOR).forEach((node) => node.remove());
       try {
         localStorage.setItem(KEY, doc.body.outerHTML);
+        if (snapshotLive) localStorage.setItem(LIVE_KEY, JSON.stringify(snapshotLive));
+        else localStorage.removeItem(LIVE_KEY);
       } catch {
         resolve(new Response(JSON.stringify({ msg: "Couldn't save in this browser (storage is full or blocked)", msgType: "error" }), {
           status: 507,
@@ -138,7 +168,11 @@ async function restore() {
     if (base && base !== document.lastModified) {
       try {
         localStorage.setItem(EARLIER_KEY, saved);
+        const live = localStorage.getItem(LIVE_KEY);
+        if (live) localStorage.setItem(EARLIER_LIVE_KEY, live);
+        else localStorage.removeItem(EARLIER_LIVE_KEY);
         localStorage.removeItem(KEY);
+        localStorage.removeItem(LIVE_KEY);
         localStorage.removeItem(BASE_KEY);
       } catch {}
       movedAside = true;
@@ -146,6 +180,10 @@ async function restore() {
       return;
     }
   }
+  try {
+    const live = localStorage.getItem(LIVE_KEY);
+    if (live) putHeadLive(live);
+  } catch {}
   const doc = new DOMParser().parseFromString(saved, "text/html");
 
   // The body was stored from an edit-mode page, so every [editable] in it carries
@@ -174,6 +212,7 @@ export const demo = {
   failNext() { failNextSave = true; },
   reset() {
     localStorage.removeItem(KEY);
+    localStorage.removeItem(LIVE_KEY);
     window.location.reload();
   },
   // True when this load moved an older browser copy aside because the file changed on disk.
@@ -193,6 +232,14 @@ export const demo = {
     const doc = new DOMParser().parseFromString(typeof current === "string" ? current : "", "text/html");
     const old = new DOMParser().parseFromString(body, "text/html");
     doc.body.replaceWith(doc.importNode(old.body, true));
+    let live = null;
+    try { live = JSON.parse(localStorage.getItem(EARLIER_LIVE_KEY) || "null"); } catch {}
+    if (live && typeof live === "object") {
+      for (const tag of doc.querySelectorAll(HEAD_LIVE)) {
+        const name = liveName(tag);
+        if (name && typeof live[name] === "string") tag.textContent = live[name];
+      }
+    }
     return downloadHtml({ html: "<!DOCTYPE html>\n" + doc.documentElement.outerHTML, name: documentName() + "-earlier.html" });
   },
 };

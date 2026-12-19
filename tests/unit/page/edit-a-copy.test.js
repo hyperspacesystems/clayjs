@@ -5,10 +5,10 @@ import { seedValue } from "../../../src/page/ybind/seed.js";
 import { blocksFromYValue } from "../../../src/page/ybind/decode.js";
 
 /**
- * A host that cannot save the page: the page stays as saved and the save chip offers a
- * copy, which is the editor over the same page with every save held, the leave-page
- * warning on, and a download in the chip. A picture in the copy goes inside the document.
- * No indicator plugin here, so the page draws the chip itself.
+ * A host that cannot save the page: the editor opens straight away over a copy in this tab,
+ * with every save held, the leave-page warning on, and "Can't save changes" with a download
+ * in the save chip. A picture in the copy goes inside the document. No indicator plugin
+ * here, so the page draws the chip itself.
  */
 
 await jest.unstable_mockModule("../../../src/core/host-meta.js", () => ({
@@ -55,8 +55,7 @@ const projection = await import("../../../src/page/save-projection.js");
 const { hasUnsavedState } = await import("../../../src/lib/unsaved-state.js");
 const { saveFeedback } = await import("../../../src/core/save-feedback.js");
 
-const EDIT_COPY = "Start editing";
-const COPY_HOLD = "Hit Download copy before you close out of this tab.";
+const COPY_HOLD = "This page is a copy its host cannot save; download it to keep the changes.";
 
 function setPage(blocks) {
   const value = seedValue(blocks);
@@ -91,9 +90,6 @@ async function openCopy() {
   setPage([{ id: "p", t: "paragraph", text: "Hello" }]);
   await page.install();
   await drawn();
-  chipButton().click();
-  await page.ready;
-  await drawn();
   return page.view;
 }
 
@@ -104,29 +100,22 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-test("a host that cannot save keeps the page as saved and offers a copy in the save chip, with no toast", async () => {
+test("a host that cannot save opens the editor at once, with Can't save changes and a download in the chip, and no toast", async () => {
   expect(saveFeedback.chip).toBe(false);
-  setPage([{ id: "p", t: "paragraph", text: "Hello" }]);
-  const before = document.querySelector("article[data-blockeditor]").outerHTML;
   const states = [];
   const onState = (event) => states.push(event.detail);
   document.addEventListener("clay:blockeditor-save-state", onState);
   try {
-    await page.install();
-    expect(page.view).toBe(null);
-    expect(document.querySelectorAll(".blockeditor-shell")).toHaveLength(0);
-    expect(document.querySelector("article[data-blockeditor]").outerHTML).toBe(before);
-    expect(states.map((detail) => detail.state)).toEqual(["readonly"]);
-    expect(states[0].action.label).toBe(EDIT_COPY);
-    expect(holds).toEqual([]);
-
-    await drawn();
-    expect(chip().dataset.state).toBe("readonly");
+    const view = await openCopy();
+    expect(view).toBeTruthy();
+    expect(view.editable).toBe(true);
+    expect(states.map((detail) => detail.state)).toEqual(["unavailable"]);
+    expect(states[0].action.label).toBe("Download copy");
+    expect(chip().dataset.state).toBe("unavailable");
+    expect(chip().textContent).toContain("Can't save changes");
     expect(chip().style.opacity).toBe("1");
-    expect(chipButton().textContent).toBe(EDIT_COPY);
     expect(chip().style.getPropertyValue("pointer-events")).toBe("none");
     expect(chipButton().style.getPropertyValue("pointer-events")).toBe("auto");
-
     await tick(300);
     expect(toasts()).toEqual([]);
   } finally {
@@ -134,12 +123,10 @@ test("a host that cannot save keeps the page as saved and offers a copy in the s
   }
 });
 
-test("Edit a copy opens the editor with every save held, the leave-page warning on and Download in the chip", async () => {
+test("the copy holds every save, keeps the leave-page warning on and downloads from the chip", async () => {
   const view = await openCopy();
-  expect(view).toBeTruthy();
-  expect(view.editable).toBe(true);
   expect(holds).toEqual([COPY_HOLD]);
-  expect(chip().dataset.state).toBe("copy");
+  expect(chip().dataset.state).toBe("unavailable");
   expect(chipButton().textContent).toBe("Download copy");
 
   view.dispatch(view.state.tr.insertText("!", 6));

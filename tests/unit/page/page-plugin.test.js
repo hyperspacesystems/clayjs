@@ -6,6 +6,10 @@ import { blocksFromYValue } from "../../../src/page/ybind/decode.js";
 import { FEATURES } from "../../../src/page/features/registry.js";
 import * as Y from "../../../src/vendor/yjs.vendor.js";
 import { docFromValue, enc } from "../../../src/page/ybind/provider.js";
+import { webcrypto } from "node:crypto";
+import { deserialize, serialize } from "node:v8";
+import { IDBFactory } from "fake-indexeddb";
+import { until } from "../../helpers/until.js";
 
 /**
  * The page plugin: installs the real editor over a strict Yjs page store through
@@ -17,9 +21,11 @@ let extensions = ["blockeditor"];
 // The per-document helper list the host offers this caller, which is how a new client
 // learns that blockeditor-tool can answer.
 let helpers = null;
+// The rest of the host's document block, for a test that needs a version route.
+let docMeta = null;
 
 await jest.unstable_mockModule("../../../src/core/host-meta.js", () => ({
-  hostMeta: async () => ({ spec: 1, extensions, document: helpers ? { helpers } : null }),
+  hostMeta: async () => ({ spec: 1, extensions, document: docMeta ?? (helpers ? { helpers } : null) }),
   hostSupports: async (name) => extensions.includes(name),
   hostMetaOutcome: () => "ok",
   querySaveOutcome: () => null,
@@ -58,6 +64,8 @@ await import("../../../src/plugins/indicator.js");
 const snapshot = await import("../../../src/core/snapshot.js");
 const projection = await import("../../../src/page/save-projection.js");
 const { hasUnsavedState, pendingIds } = await import("../../../src/lib/unsaved-state.js");
+const { createRecovery } = await import("../../../src/core/recovery.js");
+const { replacedChannel } = await import("../../../src/page/replaced-copies.js");
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const tagText = (doc) => JSON.parse(doc.querySelector('script[merge="blockeditor"]').textContent);
@@ -91,6 +99,7 @@ afterEach(() => {
   page.dispose();
   extensions = ["blockeditor"];
   helpers = null;
+  docMeta = null;
   document.head.innerHTML = "";
   document.body.innerHTML = "";
 });
@@ -153,21 +162,82 @@ test("an outside edit to words the tab also changed offers a download of the tab
   expect(actionLabels(toast)).toEqual(["Download your copy"]);
 });
 
-test("an unsupported host keeps the article untouched and offers a copy", async () => {
+// The same outside edit, in a browser that can keep the tab's words: they wait in Recover,
+// after the block they were typed in, and nothing interrupts the person.
+async function typeThenReplaceOutside() {
+  setPage([{ id: "p", t: "paragraph", text: "Hello world" }]);
+  await page.install();
+  const view = page.view;
+  view.dispatch(view.state.tr.insertText("!", view.state.doc.content.size - 1));
+  const value = seedValue([{ id: "p", t: "paragraph", text: "Hello world" }]);
+  const { html, rev } = projection.renderFromTags([JSON.stringify(value)]);
+  const file = new DOMParser().parseFromString(`<!DOCTYPE html><html><head>${tagHtml(value)}</head><body><article data-blockeditor="1" data-rev="${rev}">${html}</article></body></html>`, "text/html");
+  file.querySelector('[data-id="p"]').textContent = "Hello friend";
+  document.dispatchEvent(new CustomEvent("clay:sync-applied", { detail: { html: "<!DOCTYPE html>" + file.documentElement.outerHTML } }));
+}
+const keptCopies = async (channel) => (await channel.list()).records;
+const withBrowserCopies = async (run) => {
+  Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true, writable: true });
+  globalThis.structuredClone ??= (value) => deserialize(serialize(value));
+  const service = createRecovery({ indexedDB: new IDBFactory(), writerId: "tab-a" });
+  window.clay.recovery = service;
+  try {
+    await run(replacedChannel(service));
+  } finally {
+    delete window.clay.recovery;
+  }
+};
+const overwritten = () => toasts().some((t) => t.textContent.includes("Some changes you made were replaced"));
+
+test("with a browser to keep them, words an outside edit replaced go to Recover with no notice", async () => {
+  await withBrowserCopies(async (channel) => {
+    await typeThenReplaceOutside();
+    const [record] = await until(async () => { const records = await keptCopies(channel); return records.length ? records : null; }, { what: "the kept copy" });
+    expect(record.payload.blocks).toEqual([{ id: "p", t: "paragraph", text: "Hello world!", after: null }]);
+    expect(record.payload.html).toContain("Hello world!");
+    await tick(30);
+    expect(overwritten()).toBe(false);
+  });
+});
+
+// The browser's copy is insurance while the host is asked: once the host confirms a version
+// this person can open in its history, the copy goes.
+test("a host that confirms the version after the copy was kept retires the copy", async () => {
+  docMeta = { keepVersion: { href: "/_/keep-version" }, versions: true };
+  let answer;
+  const answered = new Promise((resolve) => { answer = resolve; });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = jest.fn(async () => {
+    await answered;
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, version: "v-1" }) };
+  });
+  try {
+    await withBrowserCopies(async (channel) => {
+      await typeThenReplaceOutside();
+      await until(async () => (await keptCopies(channel)).length === 1, { what: "the copy kept while the host answers" });
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      answer();
+      await until(async () => (await keptCopies(channel)).length === 0, { what: "the copy retired" });
+      expect(overwritten()).toBe(false);
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("an unsupported host opens the editor over a copy and says it can't save changes", async () => {
   extensions = [];
   setPage([{ id: "p", t: "paragraph", text: "Hello" }]);
-  const before = document.querySelector("article[data-blockeditor]").outerHTML;
   const states = [];
   const onState = (event) => states.push(event.detail);
   document.addEventListener("clay:blockeditor-save-state", onState);
 
   await page.install();
-  expect(page.view).toBe(null);
-  expect(document.querySelectorAll(".blockeditor-shell")).toHaveLength(0);
-  expect(document.querySelector("article[data-blockeditor]").outerHTML).toBe(before);
+  expect(page.view).toBeTruthy();
+  expect(page.view.editable).toBe(true);
   expect(states).toHaveLength(1);
-  expect(states[0]).toMatchObject({ state: "readonly", code: "unsupported-host", message: "This host does not support page editing" });
-  expect(states[0].action.label).toBe("Start editing");
+  expect(states[0]).toMatchObject({ state: "unavailable", code: "unsupported-host", message: "This host does not support page editing" });
+  expect(states[0].action.label).toBe("Download copy");
   document.removeEventListener("clay:blockeditor-save-state", onState);
 });
 
@@ -381,7 +451,7 @@ test("a known code shows in the chip with Download copy and no toast, and a retr
     jest.advanceTimersByTime(1);
     await drawn();
     expect(states.at(-1)).toEqual({ state: "stalled", code: "busy", message: "Busy" });
-    expect(chip().textContent).toBe("Saving, still in retry");
+    expect(chip().textContent).toBe("Saving, still retrying");
     expect(toasts()).toEqual([]);
 
     document.dispatchEvent(new CustomEvent("clay:save-saved"));
@@ -395,13 +465,14 @@ test("a known code shows in the chip with Download copy and no toast, and a retr
   }
 });
 
-test("an unsupported host puts its offer in the chip and raises no toast", async () => {
+test("an unsupported host says so in the chip, with Download copy, and raises no toast", async () => {
   extensions = [];
   setPage([{ id: "p", t: "paragraph", text: "Hello" }]);
   await page.install();
   await drawn();
-  expect(chip().dataset.state).toBe("readonly");
-  expect(actionLabels(chip())).toEqual(["Start editing"]);
+  expect(chip().dataset.state).toBe("unavailable");
+  expect(chip().firstChild.textContent).toBe("Can't save changes");
+  expect(actionLabels(chip())).toEqual(["Download copy"]);
   await tick(300);
   expect(toasts()).toEqual([]);
 

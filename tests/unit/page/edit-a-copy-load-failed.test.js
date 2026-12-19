@@ -57,8 +57,6 @@ const projection = await import("../../../src/page/save-projection.js");
 const { hasUnsavedState } = await import("../../../src/lib/unsaved-state.js");
 const { saveFeedback } = await import("../../../src/core/save-feedback.js");
 
-const EDIT_COPY = "Start editing";
-const COPY_HOLD = "Hit Download copy before you close out of this tab.";
 
 function setPage(blocks) {
   const value = seedValue(blocks);
@@ -89,21 +87,17 @@ const blobText = (blob) => new Promise((resolve, reject) => {
   reader.readAsText(blob);
 });
 
-test("a copy whose editor cannot load offers Start editing again", async () => {
+test("a copy whose editor cannot load keeps the page as saved, with Can't save here and a download", async () => {
   const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
   try {
     setPage([{ id: "p", t: "paragraph", text: "Hello" }]);
     await page.install();
     await drawn();
-    expect(chip().dataset.state).toBe("readonly");
-    chipButton().click();
-    await page.ready;
-    await drawn();
     await tick(100);
     expect(page.view).toBe(null);
-    expect(chip().dataset.state).toBe("readonly");
+    expect(chip().dataset.state).toBe("blocked");
     expect(chip().style.opacity).toBe("1");
-    expect(chipButton().textContent).toBe(EDIT_COPY);
+    expect(chipButton().textContent).toBe("Download copy");
     expect(holds).toEqual([]);
   } finally {
     quiet.mockRestore();

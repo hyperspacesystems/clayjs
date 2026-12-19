@@ -265,16 +265,15 @@ test("a page tag in an unsupported format blocks with no editable surface", asyn
   }
 });
 
-test("a host without the page capability blocks and reports it", async () => {
+test("a host without the page capability opens the editor over a copy and reports it", async () => {
   const { page, states } = await load({ extensions: [] });
   try {
     await page.ready;
     await flushAsync();
 
-    expect(page.status).toMatchObject({ phase: "blocked", reason: "missing-capability" });
-    expect(page.view).toBe(null);
-    expect(states.at(-1)).toMatchObject({ state: "readonly", code: "unsupported-host", message: "This host does not support page editing" });
-    expectNoInput(page);
+    expect(page.status).toMatchObject({ phase: "ready" });
+    expect(page.view).toBeTruthy();
+    expect(states.at(-1)).toMatchObject({ state: "unavailable", code: "unsupported-host", message: "This host does not support page editing" });
   } finally {
     page.dispose();
   }

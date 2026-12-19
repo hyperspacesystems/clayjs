@@ -111,7 +111,9 @@ let captures = 0;
 const capturing = () => captures;
 
 async function boot() {
-  const fixture = await bootFixture("document.html", { mode: "edit" });
+  // A host that can save a Block editor page: one without the capability opens the page as a
+  // copy whose saves are held, which is not what these saves are about.
+  const fixture = await bootFixture("document.html", { mode: "edit", meta: { spec: 1, extensions: ["blockeditor"], document: { etag: "e1" } } });
   const plugin = await import("../../src/plugins/source.js");
   const snapshot = await import("../../src/core/snapshot.js");
   const save = await import("../../src/core/save.js");

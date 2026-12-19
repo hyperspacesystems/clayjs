@@ -17,7 +17,7 @@ import { claim } from "../page/runtime-owner.js";
 import { authorIdentity } from "../page/ybind/author.js";
 import { createInstall, disposeInstall, addDisposer, finishError, isCurrent, ownsView, runBoot, activateInput } from "../page/boot.js";
 import { capabilityAdvertised } from "../page/tool-capability.js";
-import { startsAtImport, isDraftMode } from "../core/is-edit-mode.js";
+import { startsAtImport, isDraftMode, fromDisk } from "../core/is-edit-mode.js";
 import { toolViews } from "../page/tool-views.js";
 import { style } from "../lib/hostile-css.js";
 import { addViewHook } from "../page/view-hooks.js";
@@ -27,6 +27,7 @@ const ARTICLE_SEL = "article[data-blockeditor]";
 const TAG_SEL = 'script[type="application/json"][merge="blockeditor"][clay~="live"]';
 const BLOCKED = { state: "blocked", code: "unsupported-host", message: "This host does not support page editing" };
 const CHANGED_TEXT = "This page was changed outside the editor. Reload to see it.";
+const KEEP_DEADLINE_MS = 5000;
 const RETRY_BOUND_MS = 45000;
 const GENERIC_ERROR = "Couldn't save";
 const GENERIC_OFFLINE = "Offline, will retry";
@@ -36,10 +37,13 @@ const TOO_LARGE_TEXT = "That change is too large to share, so it was not saved. 
 // no files (page/media.js), and reaches the file with the download.
 const localUpload = () => Promise.resolve({ ok: false, code: "unsupported", msg: "" });
 const localMeta = () => ({ spec: null, extensions: ["blockeditor"], document: null });
-const localOnly = (inst) => isDraftMode || inst?.copy === true;
-const EDIT_COPY_LABEL = "Start editing";
+// A file opened from disk keeps its page in this browser through the demo plugin, which
+// answers the page's saves (loader-logic.js adds it there).
+const inBrowser = fromDisk && !isDraftMode;
+const localOnly = (inst) => isDraftMode || fromDisk || inst?.copy === true;
 const DOWNLOAD_LABEL = "Download copy";
-const COPY_HOLD = "Hit Download copy before you close out of this tab.";
+// The reason a held save returns while a copy is open. It is not shown on screen.
+const COPY_HOLD = "This page is a copy its host cannot save; download it to keep the changes.";
 const CLIENT_KEY = /^[ur][0-9a-z]+(-[0-9a-z]+){2}$/;
 export const PAGE_FULL_MESSAGE = "This document is full, though your changes are still here to download. To edit again, reload this tab after another editor, or the owner in another browser, deletes content.";
 const OVERWRITTEN_TEXT = "Some changes you made were replaced by a change made outside the editor.";
@@ -169,7 +173,7 @@ function scrollToHashBlock(view, loc = globalThis.location) {
 
 // The save chip is where the page's save problems show. Without the indicator plugin
 // nothing else draws it, so the page draws it, from the first state it has words for.
-const CHIP_SHOWS = new Set(["blocked", "unavailable", "stalled", "readonly", "copy"]);
+const CHIP_SHOWS = new Set(["blocked", "unavailable", "stalled", "browser", "reload"]);
 let chipModule = null;
 // A load that failed (the network was down at the first problem) is tried again at the next.
 const chipDrawing = () => (chipModule ??= import("./indicator-chip.js").catch((error) => { chipModule = null; throw error; }));
@@ -189,17 +193,6 @@ function dropAction(inst) {
   if (!inst.chipShown) return;
   inst.chipShown = false;
   chipDrawing().then((m) => m.standDown(), () => {});
-}
-
-// The page as it is saved, with a way into a copy of it: the editor over the same page,
-// whose saves go nowhere until the person downloads it. A managed session's entry is the
-// coordinator's to refuse, so it keeps the blocked notice.
-function offerCopy(inst, options) {
-  if (inst.context) return showBlocked(inst, BLOCKED.code, BLOCKED.message);
-  showAction(inst, "readonly", BLOCKED.code, BLOCKED.message, {
-    label: EDIT_COPY_LABEL,
-    onClick: () => { page.ready = page.install({ ...options, copy: true }); },
-  });
 }
 
 function holdCopy(inst) {
@@ -257,9 +250,15 @@ function showBlocked(inst, code, message, state = "blocked") {
   showAction(inst, state, code, message, { label: DOWNLOAD_LABEL, onClick: downloadPageCopy });
 }
 
+// A file opened from disk is saved into this browser, and the chip keeps saying so.
+function showInBrowser(inst) {
+  showAction(inst, "browser", null, "", { label: DOWNLOAD_LABEL, onClick: downloadPageCopy });
+}
+
 function showSaved(inst) {
   clearRetry(inst);
   inst.cannotSave = false;
+  if (inBrowser && !inst.copy) return showInBrowser(inst);
   inst.chipShown = false;
   dispatchState("saved", null, "");
 }
@@ -306,24 +305,68 @@ function stopEditing(inst) {
     view.setProps({ dispatchTransaction: (tr) => view.updateState(view.state.apply(tr)) });
   }
   try { inst.binding?.dispose(); } catch (error) { console.error("clayjs: page plugin binding failed to dispose", error); }
+  inst.copies?.refresh();
   if (inst.savesHeld) return;
   inst.savesHeld = true;
   holdAllSaves(REPLACED_HOLD);
 }
 
-// The tab's own page, when the store no longer holds it (another page replaced it, or the
-// room refused it): the saved document with the article rendered from the tab's document.
-async function downloadTabCopy(inst) {
-  if (!inst.tabValue) return await downloadPageCopy();
-  const { forSave } = captureForSaveAndComparison({ emitForSync: false });
-  const doc = new DOMParser().parseFromString(forSave, "text/html");
+// A copy in this browser keeps the earlier file for Download only up to 1 MiB: the words in its
+// blocks are what must survive, and whole files would crowd out the page journal's budget.
+const COPY_FILE_LIMIT = 1024 * 1024;
+
+// Whether a new file still holds a Block editor page, so a reload onto it can show Recover.
+// Unknown (no file came with the news) counts as yes.
+function holdsEditor(html) {
+  if (typeof html !== "string" || !html) return true;
+  try {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    return Boolean(doc.querySelector(ARTICLE_SEL) || doc.querySelector(TAG_SEL));
+  } catch {
+    return true;
+  }
+}
+
+function tabFileOrNull(inst, base) {
+  try { return tabFileOf(inst, base); } catch (error) { console.error("clayjs: page plugin could not capture the tab's file", error); return null; }
+}
+
+// The tab's own page as a file, when the store no longer holds it (another page replaced it,
+// or the room refused it): the saved document with the article rendered from the tab's
+// document, and no page tag, which only the store's page may carry.
+function tabFileOf(inst, base = captureForSaveAndComparison({ emitForSync: false }).forSave) {
+  if (!inst.tabValue || !pageCode || typeof base !== "string") return base;
+  const doc = new DOMParser().parseFromString(base, "text/html");
   const articles = doc.querySelectorAll(ARTICLE_SEL);
-  if (articles.length !== 1) return await downloadPageCopy();
+  if (articles.length !== 1) return base;
   const rendered = pageCode.renderFromTags([JSON.stringify(inst.tabValue)]);
   articles[0].innerHTML = rendered.html;
   if (rendered.rev == null) articles[0].removeAttribute("data-rev");
   else articles[0].setAttribute("data-rev", rendered.rev);
-  return await downloadSnapshot(`<!DOCTYPE html>\n${doc.documentElement.outerHTML}`);
+  for (const tag of doc.querySelectorAll(TAG_SEL)) tag.remove();
+  return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
+}
+
+const downloadTabCopy = (inst) => downloadSnapshot(inst.tabFile ?? tabFileOf(inst));
+
+// The page an article shows, read the way a page is seeded from one; null when it cannot be read.
+function valueOfArticle(html) {
+  if (typeof html !== "string" || !pageCode) return null;
+  try {
+    const article = new DOMParser().parseFromString(`<article>${html}</article>`, "text/html").querySelector("article");
+    return pageCode.seedPageFromArticle(article);
+  } catch {
+    return null;
+  }
+}
+
+// The page a whole file's one article shows.
+function valueOfFile(html) {
+  if (typeof html !== "string" || !html) return null;
+  let doc;
+  try { doc = new DOMParser().parseFromString(html, "text/html"); } catch { return null; }
+  const articles = doc.querySelectorAll(ARTICLE_SEL);
+  return articles.length === 1 ? valueOfArticle(articles[0].innerHTML) : null;
 }
 
 function stopWithNotice(inst, text, { reload = true } = {}) {
@@ -346,15 +389,90 @@ const showFull = (inst, code) => {
 };
 
 // A version of this tab's page in the host's history: `html` as it stands, or the page file
-// showing `state`. False when this host keeps no versions or did not store it.
+// showing `state`. Discovery and the request share one deadline, at which the request is
+// aborted. The version's name, or null when this host keeps no versions or did not confirm one.
 async function keepPageVersion({ html = null, state = null, key }) {
   const modules = await pageRecovery();
-  if (!modules) return false;
-  const href = await modules.keep.hostKeepVersionHref().catch(() => null);
-  const file = href ? html ?? modules.keep.versionFileOf(state) : null;
-  if (!file) return false;
-  const receipt = await modules.keep.keepVersion({ html: file, label: modules.keep.replacedTypingLabel(), key, href });
-  return receipt.ok === true;
+  if (!modules) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), KEEP_DEADLINE_MS);
+  const expired = new Promise((resolve) => controller.signal.addEventListener("abort", () => resolve(null), { once: true }));
+  try {
+    const href = await Promise.race([modules.keep.hostKeepVersionHref().catch(() => null), expired]);
+    const file = href ? html ?? modules.keep.versionFileOf(state) : null;
+    if (!file) return null;
+    const receipt = await Promise.race([
+      modules.keep.keepVersion({ html: file, label: modules.keep.replacedTypingLabel(), key, href, signal: controller.signal }),
+      expired,
+    ]);
+    return receipt?.ok === true ? receipt.version : null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Where this browser may keep replaced words for this page: the recovery service's channel,
+// pinned to the principal the host names. Null for a draft, a copy or a file from disk, on a
+// page with no recovery service, and when the host names people but not this one.
+function copiesOf(inst, modules, meta) {
+  const service = globalThis.window?.clay?.recovery ?? null;
+  if (localOnly(inst) || !service || !meta) return null;
+  const authority = modules.replay.pageAuthority({ meta });
+  const channel = authority ? modules.keep.replacedChannel(service) : null;
+  return channel ? { channel, principalId: authority.principalId } : null;
+}
+
+// Words an outside change replaced, kept where this tab can keep them: "host" when a version
+// in the host's history holds them, "browser" when a copy in this browser does (Recover lists
+// it), and "memory" when nothing kept them and this tab is their only copy. A person who
+// cannot read the host's history keeps a browser copy too. With `early`, the browser copy is
+// written while the host is still asked, because the editor already shows the change.
+async function keepReplaced(inst, modules, { key, version, html = null, blocks = [], reason, early = false }) {
+  const meta = await hostMeta().catch(() => null);
+  const copies = modules && blocks.length ? copiesOf(inst, modules, meta) : null;
+  const copy = (hostVersion = null) => modules.keep.keepCopy(copies.channel, key, {
+    v: 1,
+    reason,
+    at: Date.now(),
+    blocks,
+    ...(typeof html === "string" && html.length <= COPY_FILE_LIMIT && { html }),
+    principalId: copies.principalId,
+    ...(hostVersion && { hostVersion }),
+  });
+  const staged = early && copies ? copy() : null;
+  const kept = await keepPageVersion({ ...version, key });
+  if (kept && meta?.document?.versions === true) {
+    const insurance = await staged;
+    if (insurance?.ok) await copies.channel.dismiss(insurance.id, { revision: insurance.revision }).catch(() => null);
+    inst.copies?.refresh();
+    return "host";
+  }
+  const browser = copies ? await (staged ?? copy(kept)) : null;
+  inst.copies?.refresh();
+  if (browser?.ok) return "browser";
+  // A version this person cannot open is no copy of theirs: the tab keeps the words itself.
+  return "memory";
+}
+
+// Words this browser kept for the page in an earlier tab, listed in Recover beside moved
+// typing, on a page that can keep them.
+async function attachCopies(inst) {
+  if (localOnly(inst) || !globalThis.window?.clay?.recovery) return;
+  const modules = await pageRecovery();
+  const meta = modules ? await hostMeta().catch(() => null) : null;
+  if (!isCurrent(inst) || !inst.recover) return;
+  const copies = modules ? copiesOf(inst, modules, meta) : null;
+  if (!copies) return;
+  inst.copies = modules.keep.createCopySource({
+    ...copies,
+    page: () => (inst.replaced || !inst.binding || !pageCode ? null : pageCode.yValueOf(inst.binding.ydoc)),
+    download: (row) => downloadSnapshot(row.html),
+  });
+  addDisposer(inst, () => {
+    inst.copies?.dispose();
+    inst.copies = null;
+  });
+  inst.recover.attachCopies(inst.copies);
 }
 
 // One reload onto a changed file per half minute: a host that ends the history again at the
@@ -362,14 +480,43 @@ async function keepPageVersion({ html = null, state = null, key }) {
 const LEFT_KEY = "clay:blockeditor-left";
 function reloadOnce() {
   try {
-    const last = Number(globalThis.sessionStorage?.getItem(LEFT_KEY));
+    const storage = globalThis.sessionStorage;
+    if (!storage) return false;
+    const last = Number(storage.getItem(LEFT_KEY));
     if (last && Date.now() - last < 30_000) return false;
-    globalThis.sessionStorage?.setItem(LEFT_KEY, String(Date.now()));
+    const stamp = String(Date.now());
+    storage.setItem(LEFT_KEY, stamp);
+    if (storage.getItem(LEFT_KEY) !== stamp) return false;
   } catch {
     return false;
   }
   globalThis.location?.reload?.();
   return true;
+}
+
+// The page changed again within half a minute: the chip says so and offers the reload, once.
+function showReload(inst) {
+  clearRetry(inst);
+  let asked = false;
+  showAction(inst, "reload", null, "", {
+    label: "Reload",
+    onClick: () => {
+      if (asked || active !== inst) return;
+      asked = true;
+      globalThis.location?.reload?.();
+    },
+  });
+}
+
+// Nothing kept the tab's typing: the tab stays, read-only, offers its copy, and leaving warns.
+function holdTabCopy(inst) {
+  const held = registerUnsavedState({ id: "page:replaced", isPending: () => true });
+  addDisposer(inst, () => held.dispose());
+  held.changed();
+  const download = { label: "Download your copy", onClick: () => downloadTabCopy(inst) };
+  toastPersistent(CHANGED_TEXT, "warning", {
+    actions: [{ label: "Reload", onClick: () => window.location.reload() }, download],
+  });
 }
 
 // Does this tab hold anything the file it last saved does not: typing the room has not
@@ -382,28 +529,61 @@ function holdsUnsaved(inst) {
 }
 
 // The file is no longer this tab's page: nothing more of this tab's reaches it, its unsaved
-// page is kept as a version, and the tab reloads onto the file. A host that keeps no
-// versions, or a second end within half a minute, leaves the tab read-only with a notice
-// that offers the reload and, when the tab holds typing no version took, its copy.
-async function leaveForNewFile(inst) {
+// page is kept as a version or, failing that, its replaced words as a copy in this browser,
+// and the tab reloads onto the file. A second end within half a minute leaves the tab
+// read-only with Reload in the save chip. Only typing nothing kept holds the tab open with a
+// notice that offers its copy. `html` is the new file, when it arrived with the news.
+async function leaveForNewFile(inst, html = null) {
   if (inst.replaced) return;
   inst.replaced = true;
   const binding = inst.binding;
   if (binding && pageCode) inst.tabValue = pageCode.yValueOf(binding.ydoc);
   const unsaved = holdsUnsaved(inst);
+  // Live sync has already put the new file in this document: when it holds no editor, the tab's
+  // file is drawn on the last file it saved instead.
+  const gone = !holdsEditor(html);
+  const base = gone ? inst.lastFile ?? null : undefined;
+  const replaced = unsaved && inst.tabValue
+    ? { state: inst.tabValue, file: gone && !base ? null : tabFileOrNull(inst, base), base, held: [valueOfArticle(inst.savedHtml ?? inst.bootHtml), valueOfFile(html)], key: `left:${binding.ydoc.clientID.toString(36)}` }
+    : null;
   stopEditing(inst);
-  const kept = unsaved && inst.tabValue
-    ? await keepPageVersion({ state: inst.tabValue, key: `left:${binding.ydoc.clientID.toString(36)}` }).catch(() => false)
-    : false;
+  let kept = "none";
+  if (replaced) {
+    const modules = await pageRecovery();
+    const blocks = modules ? modules.keep.replacedBlocks(replaced.state, replaced.held) : [];
+    inst.tabFile = replaced.file;
+    const version = replaced.base && modules ? { html: modules.keep.pageFileOf(replaced.base, replaced.state), state: replaced.state } : { state: replaced.state };
+    kept = await keepReplaced(inst, modules, { key: replaced.key, version, html: replaced.file, blocks, reason: "changed-outside" }).catch(() => "memory");
+  }
   if (active !== inst) return;
-  if ((!unsaved || kept) && reloadOnce()) return;
-  const download = { label: "Download your copy", onClick: () => downloadTabCopy(inst) };
-  toastPersistent(CHANGED_TEXT, "warning", {
-    actions: [{ label: "Reload", onClick: () => window.location.reload() }, ...(unsaved && !kept ? [download] : [])],
+  if (kept === "memory") return holdTabCopy(inst);
+  if (kept === "browser" && gone) return showReload(inst);
+  if (reloadOnce()) return;
+  showReload(inst);
+}
+
+// Words an adoption replaced go to version history, or this browser keeps them, with nothing
+// on screen. Only when neither can keep them does the tab say so, with its copy to download.
+async function keepAdopted(inst, counts) {
+  const key = `adopted:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const modules = await pageRecovery();
+  const before = valueOfFile(counts.copy);
+  const after = inst.binding && pageCode ? pageCode.yValueOf(inst.binding.ydoc) : null;
+  const blocks = modules && before ? modules.keep.replacedBlocks(before, [valueOfArticle(inst.savedHtml ?? inst.bootHtml), after]) : [];
+  const kept = await keepReplaced(inst, modules, { key, version: { html: counts.copy }, html: counts.copy, blocks, reason: "merged-over", early: true }).catch(() => "memory");
+  if (kept !== "memory") return;
+  const held = registerUnsavedState({ id: "page:overwritten", isPending: () => true });
+  addDisposer(inst, () => held.dispose());
+  held.changed();
+  toastPersistent(OVERWRITTEN_TEXT, "warning", {
+    actions: [{ label: "Download your copy", onClick: () => downloadSnapshot(counts.copy) }],
   });
 }
 
+// A replaced tab holds every save, so a save state that arrives after it is about a page the
+// tab no longer edits, and changes nothing on screen.
 function applySaveState(inst, state, code, message) {
+  if (inst.replaced) return;
   if (state === "saved") showSaved(inst);
   else if (state === "retrying") armRetry(inst, code, message);
   else if (state === "blocked") showBlocked(inst, code, message);
@@ -493,11 +673,15 @@ function listenForSaves(inst) {
   listen(inst, "clay:save-error", onRefusedFirstWrite);
   listen(inst, "clay:save-saved", (event) => {
     applySaveState(inst, saveStateFor({ ok: true }), null, event.detail?.msg ?? "");
-    inst.savedRev = savedRevOf(inst);
+    inst.copies?.refresh();
     const bytes = getLastSavedBytes();
-    if (typeof bytes === "string") {
-      const savedArticle = new DOMParser().parseFromString(bytes, "text/html").querySelector(ARTICLE_SEL);
-      if (savedArticle) inst.savedHtml = savedArticle.innerHTML;
+    const savedArticle = typeof bytes === "string" ? new DOMParser().parseFromString(bytes, "text/html").querySelector(ARTICLE_SEL) : null;
+    // The rev of the bytes that saved, never of the store now: typing the room confirmed while
+    // this save was in flight is not in the file yet.
+    inst.savedRev = savedArticle?.getAttribute("data-rev") ?? savedRevOf(inst);
+    if (savedArticle) {
+      inst.savedHtml = savedArticle.innerHTML;
+      inst.lastFile = bytes;
     }
     inst.adoption?.saved(bytes);
   });
@@ -632,33 +816,70 @@ function restoreArticle(inst) {
 const SHELL = ".blockeditor-shell:not([data-still])";
 
 // A code swap (lib/runtime-swap.js) leaves the page open for the next copy of this code:
-// the store stays open, the Yjs document and its undo steps carry over, peers keep seeing
-// this tab's caret, and a still picture of the editor holds the article until the next
-// copy's editor replaces it. The next copy takes all of it in `begin`, and gives back what
-// it did not use as it ends (dropKept), so a copy that cannot open leaves the page as a
-// plain close and reopen would.
+// the store stays open, the Yjs document carries over with everything this code remembers
+// about it (its undo steps, its moves, what the file is owed: keptWith in
+// page/ybind/layout.js), peers keep seeing this tab's caret, and a still picture of the
+// editor holds the article until the next copy's editor replaces it. The next copy takes all
+// of it in `begin`. A copy that fails to open hands it all back the same way, to the copy
+// that opens after it (closeEditor), and a page no copy took goes when the swap ends
+// (untilSwapEnds), so a failed swap loses nothing the person had.
 function keepSession(inst, carry) {
   dropKept(carry.kept);
   carry.kept = null;
-  const binding = inst.binding;
+  // The page the copy before this one handed over: what this copy has not taken from it yet
+  // goes on beside what it built.
+  const taken = inst.kept;
+  inst.kept = null;
+  const ydoc = inst.binding?.ydoc ?? taken?.ydoc ?? null;
+  const store = inst.store ?? taken?.store ?? null;
+  // This copy's own article once it mounted one; before that, the page it boots from is not
+  // read yet, and the article the copy before it left stands.
+  const article = inst.article ? savedArticle(inst) : taken?.article ?? null;
   // A tab whose saves stopped never swaps.
-  if (!binding || !inst.store || inst.replaced || !inst.article) return;
-  const um = binding.bridge?.um;
-  inst.handedOver = carry.kept = {
-    store: inst.store,
+  if (!ydoc || !store || !article || inst.replaced || inst.bindingPartial) {
+    dropKept(taken);
+    return;
+  }
+  const kept = {
+    store,
     // The page history the document holds: a store that moves on to another one before the
     // next binding gets a document of its own (carriedDoc).
-    g: inst.store.value?.g ?? 0,
-    // What this tab typed that no accepted file covers yet, owed on by the next binding.
-    owed: binding.fileOwed?.() ?? null,
-    pageStore: inst.pageStore,
-    staged: inst.staged,
-    ydoc: binding.ydoc,
-    steps: um ? { undo: um.undoStack, redo: um.redoStack } : null,
-    article: savedArticle(inst),
-    still: null,
-    presence: inst.awareness?.handOver() ?? null,
+    g: inst.binding ? (store.value?.g ?? 0) : taken.g,
+    pageStore: inst.pageStore ?? taken?.pageStore ?? null,
+    staged: inst.staged ?? taken?.staged ?? null,
+    ydoc,
+    article,
+    still: taken?.still?.isConnected ? taken.still : null,
+    presence: inst.awareness?.handOver() ?? taken?.presence ?? null,
+    // No copy answers for the editor's steps on the page's history (plugins/undo.js) until
+    // the next one's editor is up, so that history waits: an Undo pressed meanwhile would
+    // find those steps gone and drop them.
+    history: taken?.history ?? (paged() ? window.clay.undo.hold() : null),
   };
+  if (taken) Object.assign(taken, { ydoc: null, pageStore: null, staged: null, presence: null, history: null, still: null });
+  inst.handedOver = carry.kept = kept;
+  untilSwapEnds(carry, kept);
+}
+
+// The next copy lets the page's history go once its editor takes input. The swap ends when
+// the slot says it did (swapped, failed or stopped; "kept" only means the copy before is
+// opening again, and that copy takes the page itself): the history no longer waits then,
+// even for a next copy that never learned to let it go (older code), and a page no copy
+// took goes, so a still picture never outlives the swap.
+const SWAP_ENDED = new Set(["swapped", "failed", "stopped"]);
+
+function untilSwapEnds(carry, kept) {
+  const ended = (event) => {
+    if (event.detail?.name !== "clay:blockeditor" || !SWAP_ENDED.has(event.detail.kind)) return;
+    document.removeEventListener("clay:app-change", ended);
+    if (carry.kept === kept) {
+      carry.kept = null;
+      dropKept(kept);
+    }
+    kept.history?.();
+    kept.history = null;
+  };
+  document.addEventListener("clay:app-change", ended);
 }
 
 // The page a code swap's old copy left open, taken once by the session that starts after it.
@@ -678,12 +899,13 @@ function dropKept(kept) {
   }
   try { kept.staged?.close(); } catch (error) { console.error("clayjs: page plugin staged store failed to close", error); }
   kept.presence?.();
+  kept.history?.();
   if (kept.still?.isConnected) {
     Mutation.pause();
     setArticle(kept.still.parentNode, kept.article);
     Mutation.resume();
   }
-  Object.assign(kept, { ydoc: null, steps: null, owed: null, pageStore: null, staged: null, presence: null, still: null });
+  Object.assign(kept, { ydoc: null, pageStore: null, staged: null, presence: null, history: null, still: null });
 }
 
 // The editor as the person sees it, frozen: no input, no focus and no ids, so it holds the
@@ -718,29 +940,17 @@ function keptArticle(element, saved) {
 }
 
 // The Yjs document a code swap carried over, when this session edits the same store and
-// rebuilt nothing from the article; otherwise it goes now.
+// rebuilt nothing from the article; otherwise it goes now, and what this code remembers
+// about it goes with it.
 function carriedDoc(inst, store, source) {
   const kept = inst.kept;
   if (!kept?.ydoc) return null;
-  // Taken off the carry once the binding over it exists (carrySteps), so a binding that
-  // fails to build leaves it to dropKept.
+  // Taken off the carry once the binding over it exists, so a binding that fails to build
+  // leaves it there, for the copy after this one (keepSession) or for dropKept.
   if (kept.store === store && !source.codeMismatch && (store.value?.g ?? 0) === kept.g) return kept.ydoc;
   try { kept.ydoc.destroy(); } catch (error) { console.error("clayjs: page plugin document failed to destroy", error); }
   kept.ydoc = null;
-  kept.steps = null;
-  kept.owed = null;
   return null;
-}
-
-// The page's undo steps go with the document they were recorded in.
-function carrySteps(inst, binding) {
-  const steps = inst.kept?.steps;
-  const um = binding.bridge?.um;
-  if (steps && um) {
-    um.undoStack = steps.undo;
-    um.redoStack = steps.redo;
-  }
-  if (inst.kept) Object.assign(inst.kept, { ydoc: null, steps: null, owed: null });
 }
 
 // What a mounted editor installs besides its view: the document listeners that
@@ -791,15 +1001,34 @@ function releaseMounted(inst) {
 // source captured before the mount). The editor's own DOM is never read back into
 // the page.
 function abandonEditor(inst) {
-  const view = inst.view;
-  if (view && !view.isDestroyed && typeof view.destroy === "function") {
-    try { view.destroy(); } catch (error) { console.error("clayjs: page plugin view failed to destroy", error); }
-  }
   inst.titleObserver?.dispose();
   inst.titleObserver = null;
   clearLoadingStatus(inst);
+  closeEditor(inst);
+}
+
+// Every end of this install's editor. A copy a code swap opened that ends before its session
+// joined (`enable` finished) failed to open, so it hands the page on as the copy before it
+// did (keepSession), with the person's place when its editor had already taken it. A page handed on keeps a still picture of the editor on screen: this
+// copy's, or the one the copy before it left when this copy's never replaced it. Any other
+// end shows the page the host accepted.
+function closeEditor(inst) {
+  // Only the first end decides: a late one (a copy given up on whose boot settles after
+  // another copy took the page) must not touch the carry again.
+  const carry = !inst.closed && inst.context?.reason === "code-changed" ? inst.context.carry : null;
+  inst.closed = true;
+  if (carry && !inst.joined && !inst.handedOver) {
+    if (inst.inputOpen) keepPlace(inst, carry);
+    keepSession(inst, carry);
+  }
+  // The picture is taken while the view still draws the editor.
+  const still = inst.handedOver && !inst.handedOver.still?.isConnected ? stillOf(inst) : null;
+  if (inst.view && !inst.view.isDestroyed) {
+    try { inst.view.destroy(); } catch (error) { console.error("clayjs: page plugin view failed to destroy", error); }
+  }
   releaseMounted(inst);
-  restoreArticle(inst);
+  if (still) showStill(inst, still);
+  else if (!inst.handedOver?.still?.isConnected) restoreArticle(inst);
 }
 
 function dispose() {
@@ -824,11 +1053,7 @@ function dispose() {
   // it took, so nothing it closed stays closed.
   if (inst.sessionHeld) releaseAllSaves({ replay: false, reason: SESSION_HOLD });
   if (inst.autosaveSuspended) resumeAutosave();
-  if (inst.view && !inst.view.isDestroyed) {
-    try { inst.view.destroy(); } catch (error) { console.error("clayjs: page plugin view failed to destroy", error); }
-  }
-  releaseMounted(inst);
-  restoreArticle(inst);
+  closeEditor(inst);
 }
 
 // The page's journal, its replay, the proof that retires it and the version route that
@@ -880,8 +1105,10 @@ async function replayJournal(inst) {
   const journal = inst.binding?.journal;
   if (!journal || !inst.store) return null;
   const modules = await pageRecovery();
-  if (!modules) return null;
+  // A session that ended meanwhile may have handed its document to another copy (keepSession).
+  if (!modules || !isCurrent(inst) || inst.binding?.journal !== journal) return null;
   const outcome = await modules.replay.replayInto({ journal, state: inst.store.value, into: inst.binding.ydoc });
+  if (!isCurrent(inst) || !inst.binding) return outcome;
   // The recovered page is this tab's page now: it is offered to the room exactly as an
   // edit would be, and it is not one more journal and not one giant undo step.
   installJournalStatus(inst, modules);
@@ -1399,8 +1626,15 @@ export function createSteps(inst, options) {
     try { meta = localOnly(inst) ? localMeta() : await hostMeta(); } catch (error) { meta = null; }
     if (!isCurrent(inst)) return { ok: false, cancelled: true };
     if (!meta || !Array.isArray(meta.extensions) || !meta.extensions.includes("blockeditor")) {
-      offerCopy(inst, options);
-      return { ok: false, reason: "missing-capability" };
+      // A managed session's entry is the coordinator's to refuse, so it keeps the blocked notice.
+      if (inst.context) {
+        showBlocked(inst, BLOCKED.code, BLOCKED.message);
+        return { ok: false, reason: "missing-capability" };
+      }
+      // A host that cannot save this page: the editor opens over a copy of it in this tab,
+      // whose saves go nowhere until the person downloads it.
+      inst.copy = true;
+      meta = localMeta();
     }
     holdCopy(inst);
 
@@ -1535,9 +1769,12 @@ export function createSteps(inst, options) {
     const journal = await openJournal(inst, meta, store);
     if (!isCurrent(inst)) return { ok: false, cancelled: true };
     const ydoc = carriedDoc(inst, store, source);
+    // A binding that fails partway leaves its listeners on the document and the store it was
+    // building over, so neither can go back to the copy before this one (keepSession).
+    inst.bindingPartial = true;
     binding = code.createYPageBinding({
       store,
-      ...(ydoc && { ydoc, owed: inst.kept.owed }),
+      ...(ydoc && { ydoc }),
       onStopped: (reason) => {
         inst.tabValue = code.yValueOf(binding.ydoc);
         if (reason === "lineage") {
@@ -1555,7 +1792,7 @@ export function createSteps(inst, options) {
       requestCheckpoint,
       requestExitCheckpoint: (options) => requestExitCheckpoint({ name: store.name, ...options }),
       journal,
-      keepOverlap: ({ state, key }) => keepPageVersion({ state, key }),
+      keepOverlap: ({ state, key }) => keepPageVersion({ state, key }).then((version) => version !== null),
       // An exit holds admission closed, which is the only time this tab's own input
       // still owing the file holds the leave: outside one, the binding reports what it
       // always reported.
@@ -1571,7 +1808,8 @@ export function createSteps(inst, options) {
       },
     });
     inst.binding = binding;
-    if (ydoc) carrySteps(inst, binding);
+    inst.bindingPartial = false;
+    if (ydoc) inst.kept.ydoc = null;
     if (journal) installCheckpointProof(inst);
     inst.flush = (options) => trackFlush(() => binding.flush(options));
     listenForSaves(inst);
@@ -1619,7 +1857,7 @@ function mountAndAttach(inst, source, loaded) {
     inst.bootRev = source.article.getAttribute("data-rev");
     inst.savedRev = inst.bootRev;
     listen(inst, "clay:sync-applied", (event) => {
-      if (!inst.replaced && historyEnded(inst, event.detail?.html)) leaveForNewFile(inst);
+      if (!inst.replaced && historyEnded(inst, event.detail?.html)) leaveForNewFile(inst, event.detail.html);
     });
 
     // A page with blocks whose view parts are still coming keeps its saved article on
@@ -1765,11 +2003,13 @@ function mountAndAttach(inst, source, loaded) {
     if (inst.context?.reason !== "code-changed") scrollToHashBlock(view);
     inst.recover = loaded.code.createRecoverList({
       binding,
+      view,
       mount: view.dom.closest(".blockeditor-shell") ?? article,
       ownTokens: [identity.token, ...identity.owned],
       onRestored: (id) => loaded.code.focusBlock(view, id),
       onStale: () => toast("That change was updated. The list now shows the latest version.", "warning"),
     });
+    attachCopies(inst).catch((error) => console.warn("clayjs: kept copies could not be listed", error));
     inst.titleObserver = loaded.code.observeDocumentTitle(view);
     return { ok: true, view, featureIds: loaded.featureIds };
   }
@@ -1880,16 +2120,8 @@ function mountAndAttach(inst, source, loaded) {
       writerReady: awaitWriter,
       adopted: (rev) => fastLane()?.adopted?.("blockeditor", rev, inst.store.mark),
       takeHostState: inst.mergeTagless && hostState?.generation && hostState.href ? (etag) => takeHostState(inst, hostState.href, etag) : null,
-      // Words the merge replaced go to version history; a host that keeps no versions
-      // still offers the tab's copy.
       notice: (counts) => {
-        if (!counts.copy) return;
-        keepPageVersion({ html: counts.copy, key: `adopted:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}` }).catch(() => false).then((kept) => {
-          if (kept) return;
-          toastPersistent(OVERWRITTEN_TEXT, "warning", {
-            actions: [{ label: "Download your copy", onClick: () => downloadSnapshot(counts.copy) }],
-          });
-        });
+        if (counts.copy) keepAdopted(inst, counts);
       },
     });
     inst.adoption = adoption;
@@ -1968,6 +2200,9 @@ function mountAndAttach(inst, source, loaded) {
     shell.inert = false;
     setEditorActive?.(mounted.view, true);
     inst.inputOpen = true;
+    // The page's history waited for this editor (keepSession): it answers from here on.
+    inst.kept?.history?.();
+    if (inst.kept) inst.kept.history = null;
     clearLoadingStatus(inst);
     return { ok: true };
   }
@@ -2028,17 +2263,18 @@ function begin(options = {}, { activate = true, context = null } = {}) {
         // A settled boot says so by taking the waiting line away, whatever it settled
         // as: there is nothing left to wait for.
         if (result.phase === "ready" || result.phase === "blocked" || result.phase === "error") clearLoadingStatus(inst);
-        if (result.phase === "ready" && inst.copy) showAction(inst, "copy", null, "", { label: DOWNLOAD_LABEL, onClick: downloadPageCopy });
-        // A copy whose editor could not load (its code did not download) offers itself again,
-        // so the person keeps the page and a button to try once more.
+        if (result.phase === "ready" && inst.copy) showAction(inst, "unavailable", BLOCKED.code, BLOCKED.message, { label: DOWNLOAD_LABEL, onClick: downloadPageCopy });
+        else if (result.phase === "ready" && inBrowser) showInBrowser(inst);
+        // A copy whose editor could not load (its code did not download) keeps the page as
+        // saved, with its download.
         if ((result.phase === "blocked" || result.phase === "error") && inst.copy) {
           releaseCopy(inst);
-          offerCopy(inst, { ...options, copy: false });
+          showBlocked(inst, BLOCKED.code, BLOCKED.message);
         }
         options.onPhase?.(result);
       },
     }),
-    article: null, view: null, binding: null, adoption: null, source: null, store: null, toolHost: null, pageAi: null, bootHtml: "", bootRev: null, savedHtml: null, savedRev: null, warnedStoreCode: false, staged: null, pageStore: null, releaseArticle: null, replaced: false, savesHeld: false, flush: null, loadFormatGate: null, listeners: [], retryTimer: null, retryShown: false, statusTimer: null, statusNote: null, notices: null, editorReadyResolve: null, context, inputOpen: false, sessionHeld: false, autosaveSuspended: false, staleRetry: false,
+    article: null, view: null, binding: null, adoption: null, source: null, store: null, toolHost: null, pageAi: null, bootHtml: "", bootRev: null, lastFile: null, tabFile: undefined, savedHtml: null, savedRev: null, warnedStoreCode: false, staged: null, pageStore: null, releaseArticle: null, replaced: false, savesHeld: false, flush: null, loadFormatGate: null, listeners: [], retryTimer: null, retryShown: false, statusTimer: null, statusNote: null, notices: null, editorReadyResolve: null, context, inputOpen: false, joined: false, closed: false, bindingPartial: false, sessionHeld: false, autosaveSuspended: false, staleRetry: false,
     kept: context?.reason === "code-changed" ? takeKept(context.carry) : null, handedOver: null, releaseCaret: null,
     copy: options.copy === true, copyHeld: false, chipShown: false, cannotSave: false,
   };
@@ -2060,26 +2296,20 @@ function install(options = {}) {
 // page: its view, its listeners, its binding and its staged store go, and the article
 // comes back from the page the host accepted rather than from the editor's own DOM.
 function endSession(inst) {
+  // A session that ended once already let the header go, and it may be another copy's now.
   if (active === inst) {
     active = null;
     generation += 1;
+    setSaveHeader("Blockeditor-Write", null);
   }
-  setSaveHeader("Blockeditor-Write", null);
   disposeInstall(inst);
   endSaveStates(inst);
   releaseCopy(inst);
   inst.titleObserver?.dispose();
   inst.titleObserver = null;
   clearLoadingStatus(inst);
-  // The picture is taken while the view still draws the editor.
-  const still = inst.handedOver ? stillOf(inst) : null;
-  if (inst.view && !inst.view.isDestroyed) {
-    try { inst.view.destroy(); } catch (error) { console.error("clayjs: page plugin view failed to destroy", error); }
-  }
+  closeEditor(inst);
   inst.view = null;
-  releaseMounted(inst);
-  if (still) showStill(inst, still);
-  else restoreArticle(inst);
 }
 
 // The save hold a managed session takes between its preparation and its commit: given
@@ -2104,6 +2334,7 @@ function sessionLease(inst, { held = true } = {}) {
       returnToPlace(inst);
       // The caret the copy before this one left goes now unless this editor has the focus.
       inst.awareness?.settle?.();
+      inst.joined = true;
     },
     quiesce(detail) {
       // A composition in flight is not this session's to cut: the exit is refused, and
@@ -2198,8 +2429,8 @@ export function preparePageSession(context = null, options = {}) {
   const lease = sessionLease(inst, { held: true });
   // A code swap's copy the coordinator gave up on (the join's deadline; lib/app-versions.js
   // then opens the copy before it again at once) ends now rather than when its boot
-  // settles: what it took over goes back (dropKept), its save hold with it, and the article
-  // shows the saved page before the other copy mounts there. Its boot finds itself stale
+  // settles: the page it took over goes back for that copy (closeEditor), its save hold
+  // with it. Its boot finds itself stale
   // after that, and a late dispose finds no article to write.
   if (context?.reason === "code-changed") {
     context.signal?.addEventListener("abort", () => {

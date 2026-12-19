@@ -296,7 +296,7 @@ test("the five states answer to the table, and the indicator draws none of them"
   // A page that cannot store its changes says so in the chip, the one place save problems show.
   document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state: "unavailable" } }));
   await drawn();
-  expect(document.querySelector("[data-clay-indicator]").textContent).toBe("Can't store changes: download a copy");
+  expect(document.querySelector("[data-clay-indicator]").textContent).toBe("Can't save changes");
   document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", { detail: { state: "checkpointed" } }));
   await drawn();
   // The journal is not a save: it draws no chip of its own, so typing stays quiet.

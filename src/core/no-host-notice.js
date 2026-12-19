@@ -41,12 +41,11 @@ const EDITABLE = '[autosave],[persist],[editable],[contenteditable]:not([content
 let root = null;
 let ui = null;
 let checked = null;
-// While the Block editor's save chip shows a page that cannot be saved, or the copy opened
-// over it, the chip owns that corner and its Download copy: this card's "stored in browser"
-// is not true of a copy, which lives in the tab's memory only.
+// While the Block editor's save chip says where the page is kept, with its Download copy,
+// the chip owns that corner: two notices there would cover each other's buttons.
 let chipOwnsCorner = false;
 document.addEventListener("clay:blockeditor-save-state", (event) => {
-  chipOwnsCorner = event.detail?.state === "readonly" || event.detail?.state === "copy";
+  chipOwnsCorner = event.detail?.state === "browser" || event.detail?.state === "unavailable";
   if (chipOwnsCorner && root) {
     root.remove();
     root = null;

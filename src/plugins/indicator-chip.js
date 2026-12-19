@@ -15,15 +15,19 @@ const LABELS = {
   error: "Couldn't save",
   offline: "Offline, will retry",
   blocked: "Can't save here",
-  unavailable: "Can't store changes: download a copy",
-  stalled: "Saving, still in retry",
-  readonly: "You can't save edits",
-  copy: "Copy stored in this one tab",
+  unavailable: "Can't save changes",
+  stalled: "Saving, still retrying",
+  browser: "Changes are only stored in this browser",
+  reload: "Page updated, reload to keep editing",
 };
 
-// The page's states that are no failure: the page as its host keeps it, with a way into a
-// copy, and that copy. They show beside clay-ui's toasts, in the surface's own colours.
-const CALM = new Set(["readonly", "copy"]);
+// The page's states that are no failure: a file opened from disk, kept in this browser, and a
+// page changed again outside the editor, whose typing is already kept. They show beside
+// clay-ui's toasts, in the surface's own colours.
+const CALM = new Set(["browser", "reload"]);
+// A state no later save state may clear or cover: only the page that drew it takes it down
+// (standDown), or the chip goes with its plugin (remove).
+const PINNED = new Set(["reload"]);
 const CALM_LOOK = [
   `background:${TOKENS.surface}`,
   `color:${TOKENS.ink}`,
@@ -45,6 +49,7 @@ const ALARM = [
 ];
 
 let el = null;
+let pinned = null;
 
 function ensure() {
   // Looked up on every call, never trusted once detached: a live-sync morph or a
@@ -74,6 +79,7 @@ function hide() {
 // Another notice is already saying this, so the chip says nothing: two save notices at once
 // read as one problem reported twice.
 export function standDown() {
+  pinned = null;
   hide();
 }
 
@@ -98,6 +104,14 @@ function paint(state, detail) {
   style(node, CALM.has(state) ? CALM_LOOK : ALARM);
   paintLook(node, { background: null });
   set(node, "opacity", "1");
+  pinned = PINNED.has(state) ? { state, detail } : null;
+}
+
+// True while a pinned state holds the chip; a chip a morph took out of the page is drawn again.
+function held() {
+  if (!pinned) return false;
+  if (!el?.isConnected) paint(pinned.state, pinned.detail);
+  return true;
 }
 
 // True when the state leaves nothing to draw.
@@ -115,7 +129,7 @@ function settled(state) {
 }
 
 export function show(state, detail) {
-  if (settled(state)) return;
+  if (held() || settled(state)) return;
   // Read here, after every listener has seen the event, so the order they subscribed in
   // does not matter. The block editor reports a failure it claimed as its own page state;
   // an offline save it claimed is still this chip's to say, and clay-ui leaves it alone.
@@ -135,6 +149,7 @@ export function show(state, detail) {
 // nowhere else, whatever else the page loaded.
 export function showPage(detail) {
   const state = detail?.state;
+  if (held()) return;
   if (detail?.noticed) return hide();
   if (settled(state)) return;
   if (state === "stalled" && el?.dataset.state === "offline") return;
@@ -142,6 +157,7 @@ export function showPage(detail) {
 }
 
 export function remove() {
+  pinned = null;
   el?.remove();
   el = null;
 }

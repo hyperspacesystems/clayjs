@@ -102,7 +102,7 @@ function stubEventSource(counts, streams) {
   };
 }
 
-export async function bootFixture(name, { mode = "edit", settle = 20, declare = false, params = null, root: extraRoot = null } = {}) {
+export async function bootFixture(name, { mode = "edit", settle = 20, declare = false, params = null, root: extraRoot = null, meta = null } = {}) {
   const fixture = readFixture(name);
   jest.resetModules();
   // The save chip's drawing is a dynamic import; jest's ESM linker cannot link one first
@@ -139,7 +139,8 @@ export async function bootFixture(name, { mode = "edit", settle = 20, declare = 
   if (mode === "edit") window.clayEditMode = true;
   window.clay = {};
 
-  // The host: a POST is a save, every GET is a 404, and no stream is opened.
+  // The host: a POST is a save, every GET is a 404 (or `meta` for /_/meta, when given), and
+  // no stream is opened.
   const realFetch = globalThis.fetch;
   const posted = [];
   globalThis.fetch = window.fetch = jest.fn(async (url, options = {}) => {
@@ -148,6 +149,7 @@ export async function bootFixture(name, { mode = "edit", settle = 20, declare = 
       posted.push(String(url));
       return okResponse();
     }
+    if (meta && String(url).includes("/_/meta")) return { ...okResponse(), json: async () => meta, text: async () => JSON.stringify(meta) };
     return notFound();
   });
   restore.push(() => {

@@ -4,11 +4,11 @@
       "posts": 0,
       "eventSources": 1,
       "listeners": {
-        "window": 14,
-        "document": 90,
-        "Element": 23
+        "window": 18,
+        "document": 108,
+        "Element": 80
       },
-      "observers": 3,
+      "observers": 6,
       "intervals": 0,
       "clayKeys": [
         "Mutation",

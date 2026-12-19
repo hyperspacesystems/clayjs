@@ -193,6 +193,8 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
     loaded[path] = mod;
     // A draft held only in the database goes onto the page before a plugin that reads the page loads.
     if (path === "plugins/visitor-drafts.js") await mod.restoring;
+    // The browser's copy of a file opened from disk goes onto the page the same way.
+    if (path === "plugins/demo.js") await mod.ready;
     if (path === "plugins/page-view.js") mod.start(readerOptions);
     attachPluginMember(path, mod, loaded); // immediately, not after the loop: hypercms's ?cms=true
                                      // auto-open runs as a microtask queued during ITS evaluation
