@@ -5,7 +5,7 @@ import * as S from "../../../src/page/blocksel.js";
 import { REMOTE, blockMap } from "../../../src/page/model.js";
 import { schema } from "../../../src/page/schema.js";
 import { make, caret, run, short } from "./blocks-helpers.js";
-import { editor, key, posOf, select, typeText } from "./view-helpers.js";
+import { editor, key, posOf, select, shape, typeText } from "./view-helpers.js";
 
 const { TextSelection, NodeSelection } = pmState;
 const { BlockSelection } = B;
@@ -360,7 +360,7 @@ describe("Shift+arrows beside a block with no text", () => {
     expect(v.state.selection.head).toBeLessThan(v.state.selection.anchor);
   });
 
-  test("a text block next, a caret above the last line, or a selection shrinking toward its anchor is left to the browser", () => {
+  test("a text block next, or a caret above the last line, is left to the browser", () => {
     const text = onEdgeLine(FLAT);
     select(text, posOf(text, "a"));
     expect(shift(text, "ArrowDown")).toBe(false);
@@ -368,9 +368,28 @@ describe("Shift+arrows beside a block with no text", () => {
     midBlock.endOfTextblock = () => false;
     select(midBlock, posOf(midBlock, "p"));
     expect(shift(midBlock, "ArrowDown")).toBe(false);
-    const shrinking = onEdgeLine(BELOW);
-    select(shrinking, posOf(shrinking, "h", true), posOf(shrinking, "p"));
-    expect(shift(shrinking, "ArrowDown")).toBe(false);
+  });
+
+  test("a selection shrinking back across an image keeps the image, judged by the head's own line", () => {
+    const down = editor(BELOW);
+    down.endOfTextblock = () => false;
+    const lines = (lastLine) => { down.coordsAtPos = (pos) => (pos < posOf(down, "p", true) && !lastLine ? { top: 0, bottom: 20 } : { top: 20, bottom: 40 }); };
+    select(down, posOf(down, "h", true), posOf(down, "p"));
+    lines(false);
+    expect(shift(down, "ArrowDown")).toBe(false);
+    lines(true);
+    expect(shift(down, "ArrowDown")).toBe(true);
+    expect([down.state.selection.anchor, down.state.selection.head]).toEqual([posOf(down, "h", true), posOf(down, "p", true)]);
+    expect(shift(down, "ArrowDown")).toBe(true);
+    expect(down.state.selection).toBeInstanceOf(BlockSelection);
+    expect(spanIds(down.state)).toEqual(["img", "h"]);
+    const up = editor(ABOVE);
+    up.endOfTextblock = () => false;
+    up.coordsAtPos = () => ({ top: 0, bottom: 20 });
+    select(up, posOf(up, "h"), posOf(up, "p", true));
+    expect(shift(up, "ArrowUp")).toBe(true);
+    expect(shift(up, "ArrowUp")).toBe(true);
+    expect(spanIds(up.state)).toEqual(["h", "img"]);
   });
 
   test("Shift+Right at the end of a block and Shift+Left at its start select it with the image beside it", () => {
@@ -393,6 +412,56 @@ describe("Shift+arrows beside a block with no text", () => {
     rtl.nodeDOM(0).style.direction = "rtl";
     select(rtl, posOf(rtl, "p"), posOf(rtl, "p", true));
     expect(shift(rtl, "ArrowRight")).toBe(false);
+  });
+});
+
+describe("Backspace and Delete beside a block with no text", () => {
+  const DOC = [["p", "paragraph", "Para"], ["img", "image", "", { src: "/a.png" }], ["q", "paragraph", "Below"]];
+  const idsOf = (s) => { const r = []; s.doc.forEach((n) => r.push(n.attrs.id)); return r; };
+  const { Backspace, Delete } = B.blockKeys;
+
+  test("Backspace at the start of the line below selects the image, and a second press deletes it with the caret back on that line", () => {
+    const s0 = caret(make(DOC), "q");
+    const s1 = run(s0, Backspace);
+    expect(s1.doc.eq(s0.doc)).toBe(true);
+    expect(s1.selection).toBeInstanceOf(BlockSelection);
+    expect(spanIds(s1)).toEqual(["img"]);
+    const s2 = run(s1, S.deleteBlocks);
+    expect(idsOf(s2)).toEqual(["p", "q"]);
+    expect([s2.selection.$head.parent.attrs.id, s2.selection.$head.parentOffset]).toEqual(["q", 0]);
+  });
+
+  test("Delete at the end of the line above does the same from above", () => {
+    const s0 = caret(make(DOC), "p", 4);
+    const s1 = run(s0, Delete);
+    expect(s1.doc.eq(s0.doc)).toBe(true);
+    expect(spanIds(s1)).toEqual(["img"]);
+    const s2 = run(s1, S.deleteBlocks);
+    expect(idsOf(s2)).toEqual(["p", "q"]);
+    expect([s2.selection.$head.parent.attrs.id, s2.selection.$head.parentOffset]).toEqual(["p", 4]);
+  });
+
+  test("an empty line goes and the image ends selected as a block, so typing next keeps the image", () => {
+    const v = editor([["p", "paragraph", "Para"], ["img", "image", "", { src: "/a.png" }], ["e", "paragraph", ""], ["q", "paragraph", "Below"]]);
+    v.coordsAtPos = () => ({ left: 40, right: 48, top: 100, bottom: 120 });
+    select(v, posOf(v, "e"));
+    expect(key(v, "Backspace")).toBe(true);
+    expect(v.state.selection).toBeInstanceOf(BlockSelection);
+    expect(spanIds(v.state)).toEqual(["img"]);
+    typeText(v, "x");
+    expect(shape(v)).toBe("Para | image | x | Below");
+  });
+
+  test("a divider and a file are selected the same way; mid-line, or a closed toggle's body above, keep the old Backspace", () => {
+    for (const atom of [["d", "divider", ""], ["f", "file", "", { src: "/a.pdf", name: "a.pdf" }]]) {
+      const s = run(caret(make([["p", "paragraph", "P"], atom, ["q", "paragraph", "Q"]]), "q"), Backspace);
+      expect(spanIds(s)).toEqual([atom[0]]);
+    }
+    const mid = caret(make(DOC), "q", 2);
+    expect(run(mid, Backspace)).toBe(mid);
+    const closed = run(caret(make([["t", "toggle", "T", { open: false }], ["img", "image", "", { src: "/a.png", parent: "t" }], ["z", "paragraph", "Z"]]), "z"), Backspace);
+    expect(closed.selection).toBeInstanceOf(TextSelection);
+    expect(short(closed)).toBe("TZ | <t");
   });
 });
 

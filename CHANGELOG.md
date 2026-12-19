@@ -33,6 +33,9 @@
 - Block editor: an arrow key that selects a tall image, or a block selection that grows into one, scrolls the page only until the image's near edge shows, not by most of the image's height.
 - Block editor: Enter or Escape in an image caption leaves the image selected. The next key used to act at the caret's old place, which could be far up the page, and scrolled there. Typing after Enter now starts a new line below the image.
 - Block editor: Up and Down in the insert and slash menus scroll the menu's list to keep the highlighted row in view, and the list starts at the top each time the menu opens or its filter changes.
+- Block editor: Backspace at the start of a line right below an image or another block with no text, or Delete at the end of a line right above, selects the block first instead of deleting it. A second press deletes it.
+- Block editor: the empty "Add a caption" line under an image shows only when the image is clicked or while the caption is being typed. Selecting the image with the arrow keys no longer pushes the text below it down.
+- Block editor: shrinking a selection back with Shift+Down or Shift+Up on the line beside an image no longer drops the image or scrolls the page away. The moving end goes to that line's edge first, and the next press selects whole blocks and keeps the image.
 
 ## [1.33.0] - 2026-12-11
 

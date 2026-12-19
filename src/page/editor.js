@@ -13,7 +13,7 @@ import { blockKeys, structurePlugin, collapsePlugin, pastePlugin, BlockSelection
 import { chromePlugin, slashRangePlugin } from "./chrome.js";
 import { announcementPlugin } from "./announce.js";
 import { linkPlugin } from "./link.js";
-import { blockSelectionPlugin, asStep } from "./blocksel.js";
+import { blockSelectionPlugin, clickedNodePlugin, asStep } from "./blocksel.js";
 import { markdownPlugin, markdownKeys, backspaceToParagraph, composing } from "./markdown.js";
 import { markable } from "./format-native.js";
 import { placeholderPlugin } from "./placeholder.js";
@@ -618,6 +618,7 @@ export function pagePlugins({ upload = defaultUpload, highlight, history: useHis
     linkPlugin(),
     tableSelectPlugin(),
     blockSelectionPlugin(),
+    clickedNodePlugin(),
     markdownPlugin(),
     markdownKeys(),
     placeholderPlugin(),

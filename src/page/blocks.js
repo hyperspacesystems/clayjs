@@ -640,6 +640,30 @@ const codeEdge = (dir) => (st, dispatch) => {
 export const backspaceCodeEdge = codeEdge(-1);
 export const deleteCodeEdge = codeEdge(1);
 
+// Backspace at the start of a line right below a block with no text (an image, a divider,
+// a board), and Delete at the end of a line right above one, select that block: ProseMirror's
+// own joins would delete it in one press. An empty line goes, and the block ends selected.
+// The selection's anchor sits on the line's side, so a second press deletes the block and
+// leaves the caret on that line (deleteBlocks in blocksel.js).
+const atomEdge = (dir) => (st, dispatch) => {
+  const { $from, empty } = st.selection;
+  if (!empty || $from.depth !== 1 || !$from.parent.isTextblock) return false;
+  const n = $from.parent;
+  if ($from.parentOffset !== (dir < 0 ? 0 : n.content.size)) return false;
+  const ents = outline(st.doc);
+  const i = $from.index(0), j = i + dir;
+  if (j < 0 || j >= ents.length || ents[j].hidden || !ents[j].node.isAtom) return false;
+  if (!dispatch) return true;
+  const tr = st.tr;
+  if (!n.content.size && ents[i].subEnd === i) tr.delete(ents[i].at, ents[i].end);
+  const at = tr.mapping.map(ents[j].at), end = tr.mapping.map(ents[j].end);
+  const [anchor, head] = dir < 0 ? [end, at] : [at, end];
+  dispatch(tr.setSelection(new BlockSelection(tr.doc.resolve(anchor), tr.doc.resolve(head))).scrollIntoView());
+  return true;
+};
+export const backspaceAfterAtom = atomEdge(-1);
+export const deleteBeforeAtom = atomEdge(1);
+
 // Backspace at the start of the first paragraph, heading or code block of a
 // toggle body joins it onto the summary line, which the default join cannot
 // do. Later body blocks are left to the default join with the line above.
@@ -1315,8 +1339,8 @@ export function pastePlugin() {
 
 // ---- keymap -----------------------------------------------------------------
 
-const backspace = commands.chainCommands(backspaceListItem, backspaceToggle, backspaceCodeEdge, backspaceBodyBlock, backspaceAfterCollapsed);
-const del = commands.chainCommands(deleteAtCollapsedEnd, deleteBeforeToggle, deleteCodeEdge);
+const backspace = commands.chainCommands(backspaceListItem, backspaceToggle, backspaceCodeEdge, backspaceBodyBlock, backspaceAfterCollapsed, backspaceAfterAtom);
+const del = commands.chainCommands(deleteAtCollapsedEnd, deleteBeforeToggle, deleteCodeEdge, deleteBeforeAtom);
 
 // Modified Backspace and Delete get the same guards as the plain keys, so none
 // of them can reach baseKeymap's joins into a hidden body. Where no guard

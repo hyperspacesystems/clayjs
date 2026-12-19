@@ -81,13 +81,15 @@ export const extendBlock = (dir) => (st, dispatch) => {
   return true;
 };
 
+// The caret goes back to the side the selection was made from: blocks selected upward,
+// as Backspace below an image selects it, leave the caret at the start of the line below.
 export function deleteBlocks(st, dispatch) {
   const sel = st.selection;
   if (!(sel instanceof BlockSelection)) return false;
   if (dispatch) {
     const tr = st.tr.delete(sel.from, sel.to);
     if (tr.doc.content.size === 0) tr.insert(0, N.paragraph.create());
-    tr.setSelection(Selection.near(tr.doc.resolve(Math.min(sel.from, tr.doc.content.size)), -1));
+    tr.setSelection(Selection.near(tr.doc.resolve(Math.min(sel.from, tr.doc.content.size)), sel.head < sel.anchor ? 1 : -1));
     dispatch(asStep(tr).scrollIntoView());
   }
   return true;
@@ -208,19 +210,20 @@ const leaveSummaryDown = (st, dispatch, view) => {
 // browser, the head jumps over that block into the next text block and the page
 // scrolls to it. Shift+Up and Shift+Down first take the head to the edge of its own
 // block; at the edge, the next Shift+arrow turns the selection into a block selection
-// that takes the block with no text. A selection shrinking back toward its anchor
-// stays with the browser, because endOfTextblock("up") and ("down") read the
-// selection's leading end, not its head. Right-to-left text keeps the browser's own
-// Shift+Left and Shift+Right.
+// that takes the block with no text. A selection shrinking back toward its anchor gets
+// the same, measured on the head's own line: endOfTextblock("up") and ("down") read the
+// selection's leading end, which is then the anchor's side. Right-to-left text keeps the
+// browser's own Shift+Left and Shift+Right.
 const extendPastAtom = (key) => (st, dispatch, view) => {
   const sel = st.selection;
   if (!(sel instanceof TextSelection) || !view) return false;
   const vertical = key === "ArrowUp" || key === "ArrowDown";
   const dir = key === "ArrowDown" || key === "ArrowRight" ? 1 : -1;
-  if (dir > 0 ? sel.head < sel.anchor : sel.head > sel.anchor) return false;
+  const shrinking = dir > 0 ? sel.head < sel.anchor : sel.head > sel.anchor;
   const { $head } = sel;
   if ($head.depth !== 1 || (!vertical && isRtl(view, $head.before(1)))) return false;
-  if (!view.endOfTextblock(vertical ? (dir > 0 ? "down" : "up") : (dir > 0 ? "forward" : "backward"))) return false;
+  const atEdge = vertical && shrinking ? onEdgeLine(view, $head, dir) : view.endOfTextblock(vertical ? (dir > 0 ? "down" : "up") : (dir > 0 ? "forward" : "backward"));
+  if (!atEdge) return false;
   const ents = outline(st.doc);
   const j = $head.index(0) + dir;
   if (j < 0 || j >= ents.length || ents[j].hidden || !ents[j].node.isAtom) return false;
@@ -228,6 +231,14 @@ const extendPastAtom = (key) => (st, dispatch, view) => {
   const next = $head.pos === edge ? selectBlocks(st.doc, sel.$anchor.index(0), j, ents) : TextSelection.create(st.doc, sel.anchor, edge);
   if (dispatch) dispatch(st.tr.setSelection(next).scrollIntoView());
   return true;
+};
+
+// Whether the head is on its block's last line (dir > 0) or first line (dir < 0): the
+// middle of the block's far end falls inside the head's line box.
+const onEdgeLine = (view, $head, dir) => {
+  const head = view.coordsAtPos($head.pos), edge = view.coordsAtPos(dir > 0 ? $head.end() : $head.start(), -dir);
+  const mid = (edge.top + edge.bottom) / 2;
+  return dir > 0 ? mid < head.bottom : mid > head.top;
 };
 
 const isRtl = (view, pos) => {
@@ -378,5 +389,41 @@ export function blockSelectionPlugin() {
         }
       },
     }),
+  });
+}
+
+// Whether the selected node was picked by a click, not reached by a key. ProseMirror marks
+// the transaction of every click selection with "pointer"; a click on a node that is
+// already selected makes no transaction, so handleClickOn marks that one. The flag holds
+// while the same node stays selected. The clicked node carries "is-clicked", which shows
+// an image's empty caption line (features/media.js), so arrowing onto an image never
+// pushes the text below it down.
+const clickedKey = new PluginKey("blockeditor-clicked");
+
+export function clickedNodePlugin() {
+  return new Plugin({
+    key: clickedKey,
+    state: {
+      init: () => false,
+      apply(tr, clicked, prev, next) {
+        const mark = tr.getMeta(clickedKey);
+        if (mark !== undefined) return mark;
+        if (tr.getMeta("pointer")) return true;
+        if (!clicked || !(next.selection instanceof NodeSelection) || !(prev.selection instanceof NodeSelection)) return false;
+        return tr.mapping.map(prev.selection.from) === next.selection.from;
+      },
+    },
+    props: {
+      handleClickOn(view, pos, node, nodePos, event, direct) {
+        const sel = view.state.selection;
+        if (direct && sel instanceof NodeSelection && sel.from === nodePos && !clickedKey.getState(view.state)) view.dispatch(view.state.tr.setMeta(clickedKey, true));
+        return false;
+      },
+      decorations(st) {
+        const sel = st.selection;
+        if (!(sel instanceof NodeSelection) || !clickedKey.getState(st)) return null;
+        return pmView.DecorationSet.create(st.doc, [pmView.Decoration.node(sel.from, sel.to, { class: "is-clicked" })]);
+      },
+    },
   });
 }

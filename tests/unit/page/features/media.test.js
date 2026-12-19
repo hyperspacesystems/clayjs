@@ -1,3 +1,4 @@
+import { jest } from "@jest/globals";
 import * as Y from "../../../../src/vendor/yjs.vendor.js";
 import { until } from "../../../helpers/until.js";
 import { state as pmState, history } from "../../../../src/vendor/prosemirror.vendor.js";
@@ -10,9 +11,10 @@ import { createFeatureLoader } from "../../../../src/page/feature-loader.js";
 import { FEATURES } from "../../../../src/page/features/registry.js";
 import { pickFiles, hostPlace } from "../../../../src/page/media.js";
 import { mediaViews } from "../../../../src/page/media-views.js";
+import { MEDIA_CSS } from "../../../../src/page/features/media.js";
 import { createYPageBinding, seedValue, blocksFromYValue, enc } from "../../../../src/page/ybind/index.js";
 
-const { TextSelection } = pmState;
+const { TextSelection, NodeSelection } = pmState;
 
 const PARAGRAPH = { pos: "V", t: "paragraph", c: "Hi " };
 const IMAGE = { pos: "W", t: "image", c: "", src: "/a.png", alt: "A door", caption: "Front door" };
@@ -150,9 +152,35 @@ test("Enter or Escape in a caption hands the keyboard back with the image select
   }
   expect(view.state.doc.child(1).attrs.caption).toBe("Back door");
   view.coordsAtPos = () => ({ left: 40, right: 48, top: 100, bottom: 120 });
+  const scrollBy = jest.spyOn(window, "scrollBy").mockImplementation(() => {});
   view.someProp("handleTextInput", (f) => f(view, view.state.selection.from, view.state.selection.to, "x"));
+  scrollBy.mockRestore();
   expect([...Array(view.state.doc.childCount)].map((_, i) => view.state.doc.child(i).type.name)).toEqual(["paragraph", "image", "paragraph"]);
   expect(view.state.doc.child(2).textContent).toBe("x");
+});
+
+test("an image with no caption shows its empty caption line when clicked, not when a key selects it", async () => {
+  const { view } = open({ p: PARAGRAPH, img: { ...IMAGE, caption: "" } });
+  await until(() => view.dom.querySelector(".blockeditor-image-caption"), { what: "image view to mount" });
+  const figure = view.dom.querySelector("figure.blockeditor-image");
+  const imageAt = view.state.doc.child(0).nodeSize;
+  const onImage = () => view.state.tr.setSelection(NodeSelection.create(view.state.doc, imageAt));
+  const away = () => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+  const clicked = () => figure.classList.contains("is-clicked");
+  view.dispatch(onImage());
+  expect(figure.classList.contains("is-selected")).toBe(true);
+  expect(clicked()).toBe(false);
+  away();
+  view.dispatch(onImage().setMeta("pointer", true));
+  expect(clicked()).toBe(true);
+  view.dispatch(view.state.tr.setNodeMarkup(imageAt, null, { ...view.state.doc.child(1).attrs, align: "left" }));
+  expect(clicked()).toBe(true);
+  away();
+  view.dispatch(onImage());
+  expect(clicked()).toBe(false);
+  view.someProp("handleClickOn", (f) => f(view, imageAt, view.state.doc.child(1), imageAt, new MouseEvent("click"), true));
+  expect(clicked()).toBe(true);
+  expect(MEDIA_CSS).toContain(".blockeditor-image:not(.is-clicked) .blockeditor-image-caption[data-empty]:not(:focus) { display: none; }");
 });
 
 test("a document with a file boots with the media view part loaded", async () => {
