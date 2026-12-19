@@ -1,5 +1,5 @@
 import * as Y from "../../vendor/yjs.vendor.js";
-import { REMOTE_META, LOCAL, HISTORY_META, attrKeys, sameJson, parseKey, mintOp } from "./layout.js";
+import { REMOTE_META, LOCAL, HISTORY_META, attrKeys, sameJson, parseKey, mintOp, keptWith } from "./layout.js";
 import { walk, hashText } from "./walk.js";
 import { captureDelta, rewalk, walkSignature } from "./walk-delta.js";
 import { docOf } from "./doc.js";
@@ -180,6 +180,13 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
       return source.client !== item.id.client || source.clock !== item.id.clock || origins.boundaryOf(item.id)?.kind !== "copy";
     },
   });
+  // The steps the bridge before this one left with the document go on this one's stacks.
+  const kept = keptWith(pd.ydoc);
+  if (kept.steps) {
+    um.undoStack = kept.steps.undo;
+    um.redoStack = kept.steps.redo;
+    kept.steps = null;
+  }
   const offOrigins = installUndoOrigins(pd, um, origins, (gone) => parseGoneIntents(gone).textDeletes);
   const notified = new Set();
   const localTokens = new Set(authorToken ? [...ownedTokens, authorToken] : ownedTokens);
@@ -187,7 +194,9 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
     const key = authorKey(pd.ydoc.clientID);
     if (pd.origins.get(key) !== authorToken) pd.origins.set(key, authorToken);
   } : null;
-  const dismissed = new Set();
+  // The notices the person closed stay closed in the next copy after a code swap.
+  const dismissed = kept.dismissed ?? new Set();
+  kept.dismissed = null;
   const recoveryListeners = new Set();
   let recoveryVersion = 0;
   let recoveryMemo = null;
@@ -445,6 +454,7 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
     attach(v) {
       view = v;
       walked(walk(pd, origins));
+      carry.resume();
     },
     dispose() {
       pd.ydoc.off("beforeTransaction", stale);
@@ -454,6 +464,8 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
       pd.ydoc.off("afterAllTransactions", onSettled);
       offOrigins();
       origins.dispose();
+      kept.steps = { undo: um.undoStack, redo: um.redoStack };
+      kept.dismissed = dismissed;
       um.destroy();
       recoveryListeners.clear();
       view = null;

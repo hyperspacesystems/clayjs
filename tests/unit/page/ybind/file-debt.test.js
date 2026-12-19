@@ -384,12 +384,11 @@ test("a binding over the same document owes what the binding before it owed", ()
   type(first, "!");
   acknowledge(first);
   expect(first.binding.filePending()).toBe(true);
-  const owed = first.binding.fileOwed();
   const ydoc = first.binding.ydoc;
   first.view.destroy();
   first.binding.dispose();
   tabs.splice(tabs.indexOf(first), 1);
-  const binding = createYPageBinding({ store: first.store, ydoc, owed, setTimer: () => 1, clearTimer: () => {}, registerUnsavedState: register, exitClosed: () => exitHeld });
+  const binding = createYPageBinding({ store: first.store, ydoc, setTimer: () => 1, clearTimer: () => {}, registerUnsavedState: register, exitClosed: () => exitHeld });
   const next = { store: first.store, binding, view: null };
   tabs.push(next);
   expect(binding.filePending()).toBe(true);

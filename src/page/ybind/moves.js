@@ -1,5 +1,5 @@
 import * as Y from "../../vendor/yjs.vendor.js";
-import { LOCAL, REMOTE_META, idKey, mintOp, deleteFlow } from "./layout.js";
+import { LOCAL, REMOTE_META, idKey, mintOp, deleteFlow, keptWith } from "./layout.js";
 import { state as pmState } from "../../vendor/prosemirror.vendor.js";
 import { walk } from "./walk.js";
 import { docOf } from "./doc.js";
@@ -676,13 +676,21 @@ const liveIn = (pd, sourceKey) => {
 // Only the tab whose own Undo retired a copy carries that copy's words: a word's home copy is
 // fixed (homeOf), so no two tabs carry the same word. A Redo carries nothing forward and
 // mirrors only the recorded loss of a unit alive at the Undo (`alive`) or newer (`seen`).
+//
+// What it remembers is the document's, not this copy's (keptWith): the regions this tab's
+// Undo or Redo hid (`owned`), what each source held when it last showed (`shown`) and the
+// words it carried (`placed`). Change what any of the three holds and CARRY_SHAPE changes
+// with it: a copy that finds another number starts empty, and typing that reaches a region
+// retired before it is set aside for Recover, as after a reload.
+const CARRY_SHAPE = 1;
+
 export function createMoveCarry({ pd, origins, um, walked }) {
-  const owned = new Map();
-  const shown = new Map();
+  const kept = keptWith(pd.ydoc);
+  const state = kept.moves?.shape === CARRY_SHAPE ? kept.moves : (kept.moves = { shape: CARRY_SHAPE, owned: new Map(), shown: new Map(), placed: [] });
+  const { owned, shown } = state;
   const homes = new WeakMap();
   let flip = null;
-  let placed = [];
-  const run = (flipped = null, records = false) => owned.size > 0 && carryAcross({ pd, origins, walked: walked(), placed }, owned, homes, flipped, records);
+  const run = (flipped = null, records = false) => owned.size > 0 && carryAcross({ pd, origins, walked: walked(), placed: state.placed }, owned, homes, flipped, records);
   return {
     note(t) {
       const keys = [...(t.changed.get(pd.gone) ?? [])].filter((key) => typeof key === "string");
@@ -718,8 +726,16 @@ export function createMoveCarry({ pd, origins, um, walked }) {
       run(flipped);
       return true;
     },
+    // The next copy after a code swap: what reached the document while no copy listened (the
+    // next binding catches the document up before its bridge exists) is carried now, as
+    // `received` would have carried it.
+    resume() {
+      if (!owned.size && !state.placed.length) return;
+      run(null, true);
+      if (state.placed.length) state.placed = reseat(pd, origins, walked(), state.placed);
+    },
     received(transactions) {
-      if (!owned.size && !placed.length) return;
+      if (!owned.size && !state.placed.length) return;
       let late = false, records = false;
       for (const t of transactions) {
         if (t.local) continue;
@@ -728,7 +744,7 @@ export function createMoveCarry({ pd, origins, um, walked }) {
       }
       if (!late) return;
       run(null, records);
-      if (placed.length) placed = reseat(pd, origins, walked(), placed);
+      if (state.placed.length) state.placed = reseat(pd, origins, walked(), state.placed);
     },
   };
 }

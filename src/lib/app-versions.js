@@ -414,7 +414,11 @@ function keepOld(slot, old, script, reason, err, focused = null, held = false) {
   }
   const { version, result } = restarted;
   const joined = attach(version, reason, held).then((answer) => {
-    if (slot.current === version) handOver(focused, version);
+    if (slot.current !== version) return answer;
+    // An editor that cannot open again either leaves the page to a reload, as a start
+    // that throws does.
+    if (answer.ok) handOver(focused, version);
+    else paused(() => bothFailed(answer.message ?? answer.code));
     return answer;
   });
   emit({ name: slot.name, version: version.number, kind: "kept", reason, error: errorDetail(err) });

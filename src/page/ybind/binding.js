@@ -1,11 +1,11 @@
 import * as Y from "../../vendor/yjs.vendor.js";
-import { NET, createPageDoc, walk, docOf } from "./core.js";
+import { NET, createPageDoc, walk, docOf, keptWith } from "./core.js";
 import { createBridge, keepViewPos } from "./bridge.js";
 import { createYProvider, entriesOf, dec, ownClient, foldCount } from "./provider.js";
 import { createPageFileDebt } from "./file-debt.js";
 import { createOutsideOverlap } from "./outside-overlap.js";
 
-export function createYPageBinding({ store, ydoc = new Y.Doc(), owed = null, onNotice = () => {}, ownedTokens = [], authorToken = null, setTimer = setTimeout, clearTimer = clearTimeout, compact, captureTimeout = 500, checkpointWithin = () => {}, requestCheckpoint = null, requestExitCheckpoint = null, registerUnsavedState = null, onStopped = () => {}, journal = null, keepOverlap = null, exitClosed = () => false, stats = { groups: 0, mismatch: 0, renders: 0, first: null } }) {
+export function createYPageBinding({ store, ydoc = new Y.Doc(), onNotice = () => {}, ownedTokens = [], authorToken = null, setTimer = setTimeout, clearTimer = clearTimeout, compact, captureTimeout = 500, checkpointWithin = () => {}, requestCheckpoint = null, requestExitCheckpoint = null, registerUnsavedState = null, onStopped = () => {}, journal = null, keepOverlap = null, exitClosed = () => false, stats = { groups: 0, mismatch: 0, renders: 0, first: null } }) {
   // A document that already holds content (one a code swap carries to a new binding,
   // plugins/page.js) writes on as a new client, as Yjs does when two clients meet: block ids,
   // operation names and the provider's update names count from zero per binding, and the
@@ -30,7 +30,9 @@ export function createYPageBinding({ store, ydoc = new Y.Doc(), owed = null, onN
   let notifyDebt = () => {};
   const debt = createPageFileDebt({ changed: () => notifyDebt() });
   // What the binding before this one, over the same document, still owed the file.
-  if (owed) debt.local(owed);
+  const kept = keptWith(ydoc);
+  if (kept.owed) debt.local(kept.owed);
+  kept.owed = null;
   const overlap = createOutsideOverlap({ ydoc, store, keep: keepOverlap });
   const provider = createYProvider({
     store,
@@ -194,7 +196,6 @@ export function createYPageBinding({ store, ydoc = new Y.Doc(), owed = null, onN
     ydoc, pd, provider, bridge, stats, flush, awareness,
     get journal() { return pageJournal; },
     filePending: () => debt.pending(),
-    fileOwed: () => debt.owed(),
     acceptFile: (state) => debt.accepted(state),
     doc: () => keepViewPos(docOf(pd, walk(pd))),
     attach: (view) => bridge.attach(view),
@@ -213,6 +214,7 @@ export function createYPageBinding({ store, ydoc = new Y.Doc(), owed = null, onN
     dispose() {
       if (disposed) return;
       disposed = true;
+      kept.owed = debt.owed();
       offLocal();
       offRebase();
       offConfirm();

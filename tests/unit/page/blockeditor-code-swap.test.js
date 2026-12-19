@@ -27,7 +27,7 @@ beforeAll(async () => {
   // Inside the boot, after the copy took over the page the one before it left open.
   const prepare = "    let ownsStore = true;\n";
   // After the copy took over the page's store, document and undo history.
-  const taken = "    if (ydoc) carrySteps(inst, binding);\n";
+  const taken = "    if (ydoc) inst.kept.ydoc = null;\n";
   const hang = `    if (inst.context?.reason === "code-changed") await new Promise(() => {});\n`;
   built = await builds("clay-code-swap-", 7, async (rewrite, step) => {
     if (step === 0) return rewrite("src/page/save-projection.js", opening, `${opening}  clone.setAttribute?.("data-copy", (clone.getAttribute?.("data-copy") ?? "") + "a");\n`);
@@ -169,6 +169,12 @@ test("a copy whose editor cannot open leaves the one before it running", async (
   expect(document.querySelectorAll("article[data-blockeditor] .blockeditor-shell")).toHaveLength(1);
   expect(document.querySelector("[data-still]")).toBe(null);
   expect(copyOfSaves()).toBe("b");
+  // The failed copy handed the page back, so the steps from before the swap still undo.
+  expect(facade.history.canUndo).toBe(true);
+  facade.history.undo();
+  expect(facade.view.state.doc.textContent).toBe("Keep meAnd me");
+  facade.history.redo();
+  expect(facade.view.state.doc.textContent).toBe("Keep meAnd! me");
 }, 60000);
 
 test("a swap waits while a dialog is open or a field outside the editor's text has focus", async () => {
@@ -276,6 +282,13 @@ test("a copy that does not open within the deadline gives the page back to the o
   expect(facade.view.state.doc.textContent).toBe("Keep me?!And! me");
   expect(document.querySelectorAll("article[data-blockeditor] .blockeditor-shell")).toHaveLength(1);
   expect(document.querySelector("[data-still]")).toBe(null);
+  // The copy that hangs had built its editor's document from the page's; it gave that
+  // document back with the steps on it.
+  expect(facade.history.canUndo).toBe(true);
+  facade.history.undo();
+  expect(facade.view.state.doc.textContent).toBe("Keep me?And! me");
+  facade.history.redo();
+  expect(facade.view.state.doc.textContent).toBe("Keep me?!And! me");
   // The copy that hangs took its save hold with it.
   expect(savesHeld()).toBe(false);
   expect(copyOfSaves()).toBe("e");

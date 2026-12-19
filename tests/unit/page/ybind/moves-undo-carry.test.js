@@ -48,6 +48,26 @@ function open(update, client) {
   return tab;
 }
 
+// A code swap (plugins/page.js): this copy's view and bridge go, and the next copy of the code
+// binds the same document, as a new client (binding.js).
+function swapCode(tab, meanwhile = () => {}) {
+  tab.view.destroy();
+  tab.bridge.dispose();
+  tab.mount.remove();
+  tab.pd.ydoc.clientID += 1000;
+  meanwhile();
+  const pd = createPageDoc(tab.pd.ydoc);
+  const stats = { groups: 0, mismatch: 0, renders: 0, first: null, proveWalks: true };
+  const bridge = createBridge({ pd, stats, captureTimeout: 0 });
+  const mount = document.body.appendChild(document.createElement("div"));
+  const view = new pmView.EditorView(mount, {
+    state: pmState.EditorState.create({ doc: keepViewPos(docOf(pd, walk(pd))), plugins: [identityPlugin()] }),
+    dispatchTransaction: (tr) => bridge.dispatch(tr),
+  });
+  bridge.attach(view);
+  return Object.assign(tab, { pd, bridge, stats, view, mount });
+}
+
 const send = (from, to) => Y.applyUpdateV2(to.pd.ydoc, Y.encodeStateAsUpdateV2(from.pd.ydoc), NET);
 const exchange = (tabs) => { for (const from of tabs) for (const to of tabs) if (to !== from) send(from, to); };
 const settle = (tabs) => { exchange(tabs); exchange(tabs); };
@@ -494,4 +514,47 @@ test("the typing tab's own Undo follows its word to where the move's Undo carrie
   expect(a.bridge.undo()).toBe(true);
   settle(tabs);
   agreed(tabs, [marked, carried, R]);
+});
+
+test("after a code swap, the tab whose Undo retired a copy still carries a peer's late words out of it, and its Redo and Undo still move them", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B), c = open(update, C);
+  const tabs = [a, b, c];
+  expect(a.bridge.moveBlocks({ ids: ["q"], afterId: "r" })).toEqual({ status: "moved", ids: ["q"] });
+  exchange(tabs);
+  type(b, "q", 5, "789");
+  expect(a.bridge.undo()).toBe(true);
+  send(b, a);
+  swapCode(a);
+  // The peer typed this before it heard of the Undo, and it reaches the new copy of the code.
+  type(b, "q", 0, "123");
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "123bravo789"], R]);
+
+  expect(a.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "123bravo789"]]);
+
+  expect(a.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "123bravo789"], R]);
+  for (const tab of tabs) expect(authorsOf(tab, "123789")).toEqual([`T${B}`]);
+});
+
+test("a peer's words that reach the document while no copy of the code listens are carried when the next copy attaches", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B), c = open(update, C);
+  const tabs = [a, b, c];
+  expect(a.bridge.moveBlocks({ ids: ["q"], afterId: "r" })).toEqual({ status: "moved", ids: ["q"] });
+  exchange(tabs);
+  type(b, "q", 5, "789");
+  expect(a.bridge.undo()).toBe(true);
+  send(b, a);
+  swapCode(a, () => {
+    type(b, "q", 0, "123");
+    send(b, a);
+  });
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "123bravo789"], R]);
+  for (const tab of tabs) expect(authorsOf(tab, "123789")).toEqual([`T${B}`]);
 });

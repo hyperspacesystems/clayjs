@@ -281,7 +281,7 @@ export function holdsUnsavedText(entry, current) {
 // Every string a person can type into a block: its text, table cells, board card titles,
 // column names, captions. Structural keys are left out, so a move alone is never typing.
 const STRUCTURAL = new Set(["pos", "parent", "t", "id", "baseId", "m", "col", "align"]);
-function blockStrings(block, out = []) {
+export function blockStrings(block, out = []) {
   if (typeof block === "string") {
     if (block) out.push(block);
   } else if (Array.isArray(block)) {
@@ -697,6 +697,7 @@ export function createPageJournal({ channel, key, context, base = null, onChange
       waiting.length = 0;
       settle(null);
     },
+    get closed() { return closed; },
   };
 
   const ready = Promise.resolve()
@@ -1134,9 +1135,11 @@ export async function replayInto({ journal, state, into } = {}) {
   const none = { replayed: [], dropped: [], leftover: [], kept: [], pending: [] };
   if (!journal) return none;
   const context = await journal.context();
-  if (!context) return none;
+  if (!context || journal.closed) return none;
   const listed = await journal.channel.list();
-  if (!listed?.ok) return none;
+  // A journal its binding closed meanwhile no longer speaks for `into`: a code swap may have
+  // handed that document to another copy.
+  if (!listed?.ok || journal.closed) return none;
   // This tab's own records are its live journal, not leftovers: replaying them would forget a
   // capsule the journal goes on appending to.
   const own = journal.channel.writerId;

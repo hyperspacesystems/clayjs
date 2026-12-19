@@ -3,6 +3,7 @@
 // transaction; a command or a programmatic dispatch stays one undo item by itself.
 import { state } from "../vendor/prosemirror.vendor.js";
 import { STEP } from "./blocks.js";
+import { keptWith } from "./ybind/layout.js";
 
 export const HISTORY_INTENT = "blockeditor-history-intent";
 export const GROUP_MS = 500;
@@ -91,13 +92,37 @@ export function historyIntentPlugin() {
 }
 
 // Each page entry owns one current Yjs StackItem, replaced by its inverse after replay.
+//
+// The page's history keeps an entry's `read` and `write` for as long as its session runs,
+// which can be longer than this copy of the code does (a code swap, plugins/page.js). So the
+// two only pass the entry to whichever bridge serves the document now, through a link kept
+// with the document (keptWith): a step recorded by one copy is replayed by the next copy's
+// code, on the next copy's stacks. An entry is `{ item, applied, undone, done }`. Change
+// that, or what a host answers, and LINK_SHAPE changes with it: a copy that finds another
+// number leaves the old link without a host, so its entries read as gone and the page's
+// history skips them.
+const LINK_SHAPE = 1
+
+// One editor step on the page's history. It closes over the link and the entry only, so an
+// entry a replaced copy recorded keeps nothing of that copy's editor alive.
+const stepOf = (link, entry, article, id) => ({
+  kind: 'value',
+  target: article,
+  prop: `blockeditor-step:${id}`,
+  oldValue: entry.undone,
+  newValue: entry.done,
+  read: () => link.host?.read(entry) ?? null,
+  write: (target, wanted) => link.host.write(entry, wanted),
+})
+
 export function createHistoryBridge({ um, undo, redo, article, focus }) {
   const page = () => window.clay?.undo
+  const kept = keptWith(um.doc)
+  const link = kept.paged?.shape === LINK_SHAPE ? kept.paged : (kept.paged = { shape: LINK_SHAPE, host: null })
   const epoch = Math.random().toString(36).slice(2)
   let next = 0
   let running = false
   let recording = false
-  let disposed = false
 
   const replay = (entry, direction) => {
     const fromKey = direction === 'undo' ? 'undoStack' : 'redoStack'
@@ -132,27 +157,24 @@ export function createHistoryBridge({ um, undo, redo, article, focus }) {
     entry.applied = direction === 'redo'
   }
 
+  const host = {
+    read: (entry) => entry.item && (entry.applied ? um.undoStack : um.redoStack).includes(entry.item)
+      ? entry.applied ? entry.done : entry.undone
+      : null,
+    write: (entry, wanted) => {
+      const typing = !!document.activeElement?.closest?.('[contenteditable]:not([contenteditable="false"])')
+      const before = article.textContent
+      replay(entry, wanted === entry.undone ? 'undo' : 'redo')
+      if (typing && article.textContent !== before && typeof focus === 'function') focus()
+    },
+  }
+  link.host = host
+
   const onAdded = (event) => {
     if (running || event.origin === um || event.type !== 'undo' || page()?.pageHistory !== true) return
-    const entry = { item: event.stackItem, applied: true }
     const id = `${epoch}:${++next}`
-    const oldValue = `${id}:undone`, newValue = `${id}:applied`
-    const primitive = {
-      kind: 'value',
-      target: article,
-      prop: `blockeditor-step:${id}`,
-      oldValue,
-      newValue,
-      read: () => !disposed && entry.item && (entry.applied ? um.undoStack : um.redoStack).includes(entry.item)
-        ? entry.applied ? newValue : oldValue
-        : null,
-      write: (target, wanted) => {
-        const typing = !!document.activeElement?.closest?.('[contenteditable]:not([contenteditable="false"])')
-        const before = article.textContent
-        replay(entry, wanted === oldValue ? 'undo' : 'redo')
-        if (typing && article.textContent !== before && typeof focus === 'function') focus()
-      },
-    }
+    const entry = { item: event.stackItem, applied: true, undone: `${id}:undone`, done: `${id}:applied` }
+    const primitive = stepOf(link, entry, article, id)
     recording = true
     try {
       try { page().recordStep('Edit', primitive) } catch { page().record(primitive) }
@@ -176,7 +198,7 @@ export function createHistoryBridge({ um, undo, redo, article, focus }) {
 
   return {
     dispose() {
-      disposed = true
+      if (link.host === host) link.host = null
       um.off('stack-item-added', onAdded)
       subscribed?.off?.('commit', onCommit)
       document.removeEventListener('clay:undo-session', subscribe)

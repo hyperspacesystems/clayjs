@@ -1466,3 +1466,26 @@ test("personal notices follow the owned token, fire once, and dismiss locally", 
   merged.ydoc.destroy();
   seed.ydoc.destroy();
 });
+
+test("a notice the person closed stays closed in the next copy of the code after a swap", () => {
+  const seed = seedDoc();
+  const manifest = seedManifest(seed);
+  const bNotices = [];
+  const a = open(clone(seed, A));
+  const b = open(clone(seed, B), { onNotice: (notice) => bNotices.push(notice) });
+  for (const tab of [a, b]) tab.bridge.um.clear();
+  expect(a.bridge.moveBlocks({ ids: ["q"], afterId: "r" })).toEqual({ status: "moved", ids: ["q"] });
+  replaceRange(b, "q", 2, 4, "X");
+  const merged = mergeAll(seed, [a, b], [A, B]);
+  settleActors([a, b], Y.encodeStateAsUpdateV2(merged.ydoc));
+  expect(bNotices).toHaveLength(1);
+  b.bridge.dismiss(bNotices[0].source, bNotices[0].revision);
+  expect(b.bridge.notices).toEqual([]);
+
+  b.view.destroy();
+  b.bridge.dispose();
+  b.mount.remove();
+  const next = open(b.pd);
+  expect(next.bridge.notices).toEqual([]);
+  expect(next.bridge.recoverable.map((record) => record.source)).toEqual([manifest.S_q]);
+});

@@ -8,6 +8,16 @@ export const REMOTE_META = REMOTE;
 export const HISTORY_META = Symbol("blockeditor-history");
 export const PAGE_ROOTS = Object.freeze(["flow", "attrs", "gone", "boardFields", "tableFields", "origins"]);
 
+// What this code remembers about a Yjs document and cannot read back from it: its undo steps
+// and the notices the person closed (bridge.js), the move carry's memory (moves.js), the page
+// history's link to those steps (../history-intent.js) and what the file is still owed
+// (binding.js). It lives on the document, so the copy of this code that binds the document after a code swap
+// (plugins/page.js) finds it there. Yjs's own objects are the same in every copy. A part this
+// code shapes itself states a shape number, and a copy that reads another number starts that
+// part empty.
+const KEPT = Symbol.for("clay.blockeditor.kept");
+export const keptWith = (ydoc) => (ydoc[KEPT] ??= {});
+
 const SKIP = new Set(["id", "pos"]);
 const KEYS = new WeakMap();
 export const attrKeys = (type) => {
