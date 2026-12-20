@@ -381,11 +381,28 @@ export const visibleOriginIndex = (flow, walked, index) => {
   };
 };
 
-const runOf = (index, item, seen, type, visible) => {
+const deletedOriginIndex = (intents, index) => {
+  if (!intents.textDeletes?.length) return () => false;
+  const recordsBySource = new Map();
+  for (const rec of intents.textDeletes) {
+    for (const piece of index.resolveRange(rec.client, rec.clock, rec.length)) {
+      for (let i = 0; i < piece.length; i++) {
+        const key = `${piece.client}.${piece.clock + i}`;
+        (recordsBySource.get(key) ?? recordsBySource.set(key, []).get(key)).push(rec.sv);
+      }
+    }
+  }
+  return (item, source) => {
+    const vectors = recordsBySource.get(`${source.client}.${source.clock}`);
+    return vectors ? vectors.some((sv) => item.clock < seenClock(sv, item.client)) : false;
+  };
+};
+
+const runOf = (index, item, seen, type, visible, deletedAfter) => {
   const source = index.resolve({ client: item.client, clock: item.clock });
   const marks = item.kind === "text" ? marksAttrs(marksFromAttributes(item.raw, type)) : {};
   const baseline = !displaced(item, seen);
-  return { client: item.client, clock: item.clock, length: item.length, sourceClient: source.client, sourceClock: source.clock, baseline, displaced: !baseline && !visible(source.client, source.clock), kind: item.kind, text: item.kind === "text" ? item.text : null, marks, raw: rawOf(item.raw) };
+  return { client: item.client, clock: item.clock, length: item.length, sourceClient: source.client, sourceClock: source.clock, baseline, displaced: !baseline && !visible(source.client, source.clock) && !deletedAfter(item, source), kind: item.kind, text: item.kind === "text" ? item.text : null, marks, raw: rawOf(item.raw) };
 };
 
 const pushRun = (runs, run) => {
@@ -411,7 +428,7 @@ const runOut = (run, authorOf) => ({
   author: authorOf(run.sourceClient),
 });
 
-function sourceRecord(pd, index, sourceKey, removals, hidden, intents, visible, groups) {
+function sourceRecord(pd, index, sourceKey, removals, hidden, intents, visible, deletedAfter, groups) {
   const effective = (blockId, marker, overrides = null) => {
     const boundary = index.boundaryOf(marker);
     if (!boundary || boundary.blockId !== blockId || !boundary.recoveryOf) return blockOf(pd, blockId, overrides);
@@ -457,9 +474,9 @@ function sourceRecord(pd, index, sourceKey, removals, hidden, intents, visible, 
     }
     if (item.kind === "text") {
       for (let offset = 0; offset < item.length; offset++) {
-        pushRun(current.runs, runOf(index, { ...item, clock: item.clock + offset, length: 1, text: item.text[offset] }, entry.vectors, current.type, visible));
+        pushRun(current.runs, runOf(index, { ...item, clock: item.clock + offset, length: 1, text: item.text[offset] }, entry.vectors, current.type, visible, deletedAfter));
       }
-    } else pushRun(current.runs, runOf(index, item, entry.vectors, current.type, visible));
+    } else pushRun(current.runs, runOf(index, item, entry.vectors, current.type, visible, deletedAfter));
   }
   const out = {
     source: sourceKey,
@@ -508,15 +525,20 @@ function recoveryInputs(pd, index, options) {
     if (!visibleIndex) visibleIndex = visibleOriginIndex(pd.flow, walked, index);
     return visibleIndex(client, clock);
   };
-  return { intents, hidden, groups, visible };
+  let deletedIndex = null;
+  const deletedAfter = (item, source) => {
+    if (!deletedIndex) deletedIndex = deletedOriginIndex(intents, index);
+    return deletedIndex(item, source);
+  };
+  return { intents, hidden, groups, visible, deletedAfter };
 }
 
 export function reduceRecovery(pd, options = {}) {
   const index = options.index ?? createOriginIndex(pd.origins);
   try {
-    const { intents, hidden, groups, visible } = recoveryInputs(pd, index, options);
+    const { intents, hidden, groups, visible, deletedAfter } = recoveryInputs(pd, index, options);
     const sources = new Map();
-    for (const [sourceKey, removals] of groups) sources.set(sourceKey, sourceRecord(pd, index, sourceKey, removals, hidden, intents, visible, groups));
+    for (const [sourceKey, removals] of groups) sources.set(sourceKey, sourceRecord(pd, index, sourceKey, removals, hidden, intents, visible, deletedAfter, groups));
     return { sources, list: [...sources.values()].sort(bySource), intents };
   } finally {
     if (!options.index) index.dispose();
@@ -526,11 +548,11 @@ export function reduceRecovery(pd, options = {}) {
 export function reduceRecoverable(pd, options = {}) {
   const index = options.index ?? createOriginIndex(pd.origins);
   try {
-    const { intents, hidden, groups, visible } = recoveryInputs(pd, index, options);
+    const { intents, hidden, groups, visible, deletedAfter } = recoveryInputs(pd, index, options);
     const list = [];
     for (const [sourceKey, removals] of groups) {
       if (!removals.some((removal) => hidden.has(removal.key) && mayDisplace(removal, hidden.get(removal.key)))) continue;
-      const record = sourceRecord(pd, index, sourceKey, removals, hidden, intents, visible, groups);
+      const record = sourceRecord(pd, index, sourceKey, removals, hidden, intents, visible, deletedAfter, groups);
       if (record.recoverable) list.push(record);
     }
     return { list: list.sort(bySource), intents };

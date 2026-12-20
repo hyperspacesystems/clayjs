@@ -12,11 +12,11 @@ import seedWindowHelpers from "../../../helpers/seed-window.cjs";
 // Four tabs with delayed, one-way delivery: A and B move, undo and redo; C and D type unique
 // tokens and delete seed letters. After a full settle every tab must hold the same text, no
 // token may show twice, and no token may be gone from both the page and the recovery list
-// unless its typist undid it. With CARRY_FUZZ_TYPIST_UNDO=1 the typists also undo and redo
+// unless its typist undid it. By default (CARRY_FUZZ_TYPIST_UNDO=0 turns it off) the typists also undo and redo
 // their own edits, and when they undo everything none of their tokens may show or wait in the
 // recovery list. The seeds come from tests/helpers/seed-window.cjs (all 20 on a box or in CI, a
 // daily window of 5 locally, TEST_SEEDS=7 or 3-9 for chosen ones), CARRY_FUZZ_MOVERS=A for one mover, CARRY_FUZZ_CYCLE=0 drops the undo-all/redo-all tail,
-// CARRY_FUZZ_SYNC_MOVES=1 syncs every move, CARRY_FUZZ_TYPIST_UNDO=1 lets the typists undo, CARRY_FUZZ_REPLAY=<file> replays saved operations,
+// CARRY_FUZZ_SYNC_MOVES=1 syncs every move, CARRY_FUZZ_TYPIST_UNDO=0 skips typist undo, CARRY_FUZZ_REPLAY=<file> replays saved operations,
 // CARRY_FUZZ_SHRINK=1 with CARRY_FUZZ_DUMP=<file> shrinks a failure, CARRY_FUZZ_TRACE=1 logs tabs.
 
 const env = process.env;
@@ -29,10 +29,10 @@ const REPLAY = env.CARRY_FUZZ_REPLAY ? JSON.parse(fs.readFileSync(env.CARRY_FUZZ
 const DUMP = env.CARRY_FUZZ_DUMP ?? null;
 const SHRINK = env.CARRY_FUZZ_SHRINK === "1";
 const TRACE = env.CARRY_FUZZ_TRACE === "1";
-const TYPIST_UNDO = env.CARRY_FUZZ_TYPIST_UNDO === "1";
+const TYPIST_UNDO = env.CARRY_FUZZ_TYPIST_UNDO !== "0";
 
 const CLIENTS = { A: 300, B: 100, C: 200, D: 400 };
-const TYPISTS = ["C", "D"];
+const TYPISTS = (env.CARRY_FUZZ_TYPISTS ?? "B,C,D").split(",");
 const NAMES = ["A", "B", "C", "D"];
 
 const mulberry32 = (seed) => { let a = seed | 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
@@ -72,7 +72,7 @@ const send = (from, to) => Y.applyUpdateV2(to.pd.ydoc, Y.encodeStateAsUpdateV2(f
 const rows = (tab) => { const out = []; tab.view.state.doc.forEach((node, offset) => out.push({ id: node.attrs.id, offset, text: node.textContent })); return out; };
 const visibleText = (tab) => rows(tab).map((row) => row.text).join("|");
 const svKey = (tab) => JSON.stringify([...Y.decodeStateVector(Y.encodeStateVector(tab.pd.ydoc))].sort((a, b) => a[0] - b[0]));
-const TOKEN = /\{([CD])(\d+)\}/g;
+const TOKEN = /\{([ABCD])(\d+)\}/g;
 const tokensIn = (text) => [...text.matchAll(TOKEN)].map((m) => m[0]);
 const recoverableText = (tab) => tab.bridge.recoverable.map((record) => record.blocks.map((block) => block.runs.map((run) => run.text ?? "").join("")).join("|")).join("||");
 const freeOffsets = (text) => { const out = []; let depth = 0; for (let i = 0; i <= text.length; i++) { if (depth === 0) out.push(i); if (i < text.length) { if (text[i] === "{") depth++; else if (text[i] === "}") depth--; } } return out; };
@@ -111,7 +111,17 @@ function nextOp(rng, tabs, counter) {
   return { k: "send", from, to: pick(rng, NAMES.filter((n) => n !== from)) };
 }
 
-function execute(op, tabs, typed, log) {
+const deadDel = (tab, entry) => {
+  if (entry.k !== "del" || !entry.revived) return false;
+  const { client, from, to } = entry.revived;
+  if (to <= from) return true;
+  for (let clock = from; clock < to; clock++) {
+    try { if (!Y.getItem(tab.pd.ydoc.store, { client, clock }).deleted) return false; } catch {}
+  }
+  return true;
+};
+
+function execute(op, tabs, typed, stacks, log) {
   const all = Object.values(tabs);
   const tab = tabs[op.tab];
   const row = op.id !== undefined && tab ? rows(tab).find((r) => r.id === op.id) : null;
@@ -121,33 +131,54 @@ function execute(op, tabs, typed, log) {
       const ids = rows(tab).map((r) => r.id);
       if (!ids.includes(op.id) || (op.afterId !== null && (!ids.includes(op.afterId) || op.afterId === op.id))) { log.push(`${op.tab} move ${op.id} after ${op.afterId}: skipped`); break; }
       const r = tab.bridge.moveBlocks({ ids: [op.id], afterId: op.afterId });
+      if (r.status === "moved") {
+        stacks[op.tab].undo.push({ k: "move" });
+        stacks[op.tab].redo.length = 0;
+      }
       log.push(`${op.tab} moves ${op.id} after ${op.afterId}${op.sync ? " (synced)" : ""} -> ${r.status}`);
       if (op.sync) for (const other of all) if (other !== tab) send(tab, other);
       break;
     }
-    case "undo":
+    case "undo": {
+      const client = tab.pd.ydoc.clientID;
+      const from = Y.getState(tab.pd.ydoc.store, client);
+      const acted = tab.bridge.undo();
+      const to = Y.getState(tab.pd.ydoc.store, client);
+      log.push(`${op.tab} undo -> ${acted}`);
+      if (acted) {
+        const entry = stacks[op.tab].undo.pop();
+        if (entry) {
+          if (entry.k === "del") entry.revived = { client, from, to };
+          stacks[op.tab].redo.push(entry);
+        }
+      }
+      break;
+    }
     case "redo": {
-      const before = TYPISTS.includes(op.tab) ? held(tab) : null;
-      log.push(`${op.tab} ${op.k} -> ${tab.bridge[op.k]()}`);
-      if (!before) break;
-      const after = held(tab);
-      for (const token of before) if (!after.has(token)) typed.undone.add(token);
-      for (const token of after) typed.undone.delete(token);
+      while (stacks[op.tab].redo.length && deadDel(tab, stacks[op.tab].redo[stacks[op.tab].redo.length - 1])) stacks[op.tab].redo.pop();
+      const acted = tab.bridge.redo();
+      log.push(`${op.tab} redo -> ${acted}`);
+      if (acted) {
+        const entry = stacks[op.tab].redo.pop();
+        if (entry) stacks[op.tab].undo.push(entry);
+      }
       break;
     }
     case "type": {
       if (!row) { log.push(`${op.tab} type ${op.token}: no block ${op.id}, skipped`); break; }
       const offsets = freeOffsets(row.text);
       const offset = offsets.includes(op.offset) ? op.offset : offsets[offsets.length - 1];
-      drop(typed, op.tab);
       typed.set(op.token, op.tab);
+      stacks[op.tab].undo.push({ k: "type", token: op.token });
+      stacks[op.tab].redo.length = 0;
       log.push(`${op.tab} types ${op.token} into ${op.id} at ${offset} (${JSON.stringify(row.text)})`);
       tab.view.dispatch(tab.view.state.tr.insertText(op.token, row.offset + 1 + offset));
       break;
     }
     case "del": {
       if (!row || op.to > row.text.length || !/^[a-z]+$/.test(row.text.slice(op.from, op.to))) { log.push(`${op.tab} del ${op.id} ${op.from}..${op.to}: skipped`); break; }
-      drop(typed, op.tab);
+      stacks[op.tab].undo.push({ k: "del" });
+      stacks[op.tab].redo.length = 0;
       log.push(`${op.tab} deletes ${JSON.stringify(row.text.slice(op.from, op.to))} from ${op.id}`);
       tab.view.dispatch(tab.view.state.tr.delete(row.offset + 1 + op.from, row.offset + 1 + op.to));
       break;
@@ -160,18 +191,18 @@ function execute(op, tabs, typed, log) {
       }
       throw new Failure("settle", "tabs never settled");
     }
-    case "check": check(op.phase, all, typed, op.none); log.push(`check ${op.phase}`); break;
+    case "check": check(op.phase, all, typed, stacks, op.none); log.push(`check ${op.phase}`); break;
     default: throw new Error(`unknown op ${JSON.stringify(op)}`);
   }
 }
 
-// The tokens a tab shows or lists for recovery. A typist's own Undo is a local change, so what it
-// stops holding across one press is what that press undid.
-const held = (tab) => new Set([...tokensIn(visibleText(tab)), ...tokensIn(recoverableText(tab))]);
-// A typist's new edit empties its Redo, so what it had undone is gone for good.
-const drop = (typed, name) => { for (const token of typed.undone) if (typed.get(token) === name) { typed.undone.delete(token); typed.dropped.add(token); } };
+const liveTokensOf = (stacks) => {
+  const out = new Set();
+  for (const name of Object.keys(stacks)) for (const entry of stacks[name].undo) if (entry.k === "type") out.add(entry.token);
+  return out;
+};
 
-function check(phase, all, typed, none = false) {
+function check(phase, all, typed, stacks, none = false) {
   const deltas = all.map((tab) => JSON.stringify(tab.pd.flow.toDelta()));
   if (new Set(deltas).size !== 1) throw new Failure("diverge", `${phase}: flows differ`);
   const texts = all.map(visibleText);
@@ -183,12 +214,11 @@ function check(phase, all, typed, none = false) {
   const dups = [...seen].filter(([, n]) => n > 1).map(([token, n]) => `${token}x${n}`);
   if (dups.length) throw new Failure("dup", `${phase}: duplicated tokens ${dups.join(", ")} in ${JSON.stringify(text)}`);
   const rec = all.map(recoverableText).join("###");
-  if (none) {
-    const left = [...typed.keys()].filter((token) => seen.has(token) || rec.includes(token));
-    if (left.length) throw new Failure("zombie", `${phase}: undone tokens ${left.join(", ")} still held; visible ${JSON.stringify(text)}; recoverable ${JSON.stringify(rec)}`);
-    return { text, displaced: [] };
-  }
-  const lost = [...typed.keys()].filter((token) => !seen.has(token) && !rec.includes(token) && !typed.undone.has(token) && !typed.dropped.has(token));
+  const alive = liveTokensOf(stacks);
+  if (none && alive.size) throw new Failure("stack", `${phase}: expected empty typist stacks, still alive: ${[...alive].join(", ")}`);
+  const zombies = [...typed.keys()].filter((token) => !alive.has(token) && (seen.has(token) || rec.includes(token)));
+  if (zombies.length) throw new Failure("zombie", `${phase}: undone tokens ${zombies.join(", ")} still held; visible ${JSON.stringify(text)}; recoverable ${JSON.stringify(rec)}`);
+  const lost = [...alive].filter((token) => !seen.has(token) && !rec.includes(token));
   if (lost.length) throw new Failure("lost", `${phase}: lost tokens ${lost.join(", ")}; visible ${JSON.stringify(text)}; recoverable ${JSON.stringify(rec)}`);
   const index = createOriginIndex(all[0].pd.origins);
   try {
@@ -206,15 +236,19 @@ function check(phase, all, typed, none = false) {
       }
     }
   } finally { index.dispose(); }
-  return { text, displaced: [...typed.keys()].filter((token) => !seen.has(token)) };
+  return { text, displaced: [...alive].filter((token) => !seen.has(token)) };
 }
 
 function run({ seed, ops = null }) {
   const update = seedUpdate();
   const tabs = {};
-  for (const name of NAMES) tabs[name] = open(update, name);
+  const stacks = {};
+  for (const name of NAMES) {
+    tabs[name] = open(update, name);
+    stacks[name] = { undo: [], redo: [] };
+  }
   const all = Object.values(tabs);
-  const typed = Object.assign(new Map(), { undone: new Set(), dropped: new Set() });
+  const typed = new Map();
   const log = [];
   const done = [];
   const counter = { n: 0 };
@@ -225,7 +259,7 @@ function run({ seed, ops = null }) {
   const apply = (op) => {
     done.push(op);
     try {
-      execute(op, tabs, typed, log);
+      execute(op, tabs, typed, stacks, log);
       if (TRACE) log.push(`    ${NAMES.map((n) => `${n}: ${rows(tabs[n]).map((r) => `${r.id}=${r.text}`).join(" ")}`).join("  /  ")}  rec[${NAMES.map((n) => recoverableText(tabs[n])).join(";")}]`);
     } catch (error) { failure = error instanceof Failure ? error : new Failure("throw", `${JSON.stringify(op)} threw: ${error?.stack ?? error}`); }
   };
@@ -236,23 +270,24 @@ function run({ seed, ops = null }) {
       if (op) apply(op);
       if (TYPIST_UNDO && !failure && undoRng() < 0.15) apply({ k: undoRng() < 0.6 ? "undo" : "redo", tab: pick(undoRng, TYPISTS) });
     }
+    const drain = Math.max(40, STEPS);
     const tail = [{ k: "settle" }, { k: "check", phase: "after settle" }];
     if (CYCLE) {
-      for (const name of MOVERS) { for (let i = 0; i < 20; i++) tail.push({ k: "undo", tab: name }); tail.push({ k: "settle" }); }
+      for (const name of MOVERS) { for (let i = 0; i < drain; i++) tail.push({ k: "undo", tab: name }); tail.push({ k: "settle" }); }
       tail.push({ k: "check", phase: "after undoing everything" });
-      for (const name of MOVERS) { for (let i = 0; i < 20; i++) tail.push({ k: "redo", tab: name }); tail.push({ k: "settle" }); }
+      for (const name of MOVERS) { for (let i = 0; i < drain; i++) tail.push({ k: "redo", tab: name }); tail.push({ k: "settle" }); }
       tail.push({ k: "check", phase: "after redoing everything" });
     }
     if (TYPIST_UNDO) {
-      for (const name of TYPISTS) { for (let i = 0; i < 40; i++) tail.push({ k: "undo", tab: name }); tail.push({ k: "settle" }); }
+      for (const name of TYPISTS) { for (let i = 0; i < drain; i++) tail.push({ k: "undo", tab: name }); tail.push({ k: "settle" }); }
       tail.push({ k: "check", phase: "after the typists undo everything", none: true });
-      for (const name of TYPISTS) { for (let i = 0; i < 40; i++) tail.push({ k: "redo", tab: name }); tail.push({ k: "settle" }); }
+      for (const name of TYPISTS) { for (let i = 0; i < drain; i++) tail.push({ k: "redo", tab: name }); tail.push({ k: "settle" }); }
       tail.push({ k: "check", phase: "after the typists redo everything" });
     }
     for (const op of tail) { if (failure) break; apply(op); }
   }
   let displaced = [];
-  if (!failure) { try { displaced = check("final", all, typed).displaced; } catch (error) { failure = error; } }
+  if (!failure) { try { displaced = check("final", all, typed, stacks).displaced; } catch (error) { failure = error; } }
   closeAll();
   return { failure, ops: done, log, displaced };
 }
@@ -289,6 +324,7 @@ const CASES = {
   "3234: a word typed at the end of p is never carried into a block dragged below p": [move("A", "q", null), move("B", "s", "p"), type("C", "p", 5, "{C5}"), pass("C", "A"), undo("B"), pass("A", "B"), move("A", "p", null), settle],
   "3441: two tabs that moved r and both undo never both carry the word typed at the end of s": [move("B", "r", "s"), type("D", "s", 5, "{D1}"), move("A", "r", "s"), pass("B", "D"), pass("D", "A"), undo("B"), undo("A"), pass("D", "B"), redo("B"), settle],
   "703: a word carried to the end of s while another tab drops r right after s is shown once after s moves again": [move("A", "s", "p"), pass("A", "D"), type("D", "s", 5, "{D5}"), undo("A"), move("B", "r", "s"), pass("D", "A"), move("A", "s", "p"), settle],
+  "21: concurrent movers undoing across two hops never duplicate a carried word in the original block": [move("A", "r", "s"), move("B", "r", null), pass("B", "C"), pass("A", "C"), move("B", "r", "p"), type("C", "r", 7, "{C5}"), pass("B", "A"), pass("C", "D"), undo("A"), pass("D", "B"), undo("B"), undo("B"), settle],
 };
 
 if (REPLAY) {

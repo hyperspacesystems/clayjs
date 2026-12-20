@@ -153,6 +153,7 @@ async function open({
     setLiveState: () => {},
     pageLiveState: () => null,
     notifySavesSoon: () => {},
+    reloadAfterDiscard: () => false,
   }));
 
   await jest.unstable_mockModule("../../../src/live/local-lane.js", () => ({

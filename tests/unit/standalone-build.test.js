@@ -140,9 +140,10 @@ test("carries the core, every plugin and every satellite", () => {
   // then to 10.320 MB for the Block editor's browser recovery and browser copies, its keys beside
   // images and the lazy upload lane (10,309,258 measured locally at afc2aca5) and Sheet's marks
   // pinned with its frozen cells (about 4.2 KB) (2026-12-18, 10,313,431 measured locally), then to
-  // 10.325 MB for Quiet sync M12 move carry with typist Undo and save chip size notices (2026-12-20,
-  // 10,320,733 measured locally).
-  expect(bundle.length).toBeLessThan(10_325_000);
+  // 10.335 MB for Quiet sync M12/M13 move carry (empty moved blocks, seen-word Undo, format mark
+  // Undo, and deleted-origin recovery suppression) and save chip size notices (2026-12-20,
+  // 10,331,192 measured locally).
+  expect(bundle.length).toBeLessThan(10_335_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

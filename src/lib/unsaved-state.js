@@ -85,6 +85,26 @@ export async function flushUnsaved(context = {}) {
   }
 }
 
+// One beforeunload let through, for a reload a person explicitly chose (such as two
+// presses in the conflict notice or Reload in the save chip). Nothing else is switched
+// off: the next close still warns.
+let discardPermit = false;
+export function reloadAfterDiscard({ isCurrent, reload }) {
+  if (!isCurrent()) return false;
+  discardPermit = true;
+  // Browsers fire beforeunload for a reload on their own schedule; a permit still
+  // unused a second later means the navigation did not happen.
+  setTimeout(() => { discardPermit = false; }, 1000)?.unref?.();
+  reload();
+  return true;
+}
+
+export function consumeDiscardPermit() {
+  if (!discardPermit) return false;
+  discardPermit = false;
+  return true;
+}
+
 // For the host's Quit, from the live plugin: "room" when a room on the host keeps the
 // page, "soon" while a live change waits for its checkpoint save.
 let liveState = () => null;

@@ -113,6 +113,7 @@ async function open({ edit = null, blocks = BLOCKS, extensions = ["blockeditor",
     setLiveState: () => {},
     pageLiveState: () => null,
     notifySavesSoon: () => {},
+    reloadAfterDiscard: () => false,
   }));
 
   await jest.unstable_mockModule("../../../src/live/local-lane.js", () => ({

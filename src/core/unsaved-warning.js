@@ -20,23 +20,12 @@ import { draftStoreFailed, draftUnconfirmed, flushDraft } from "./draft-mode.js"
 import { captureForDirtyCheck } from "./snapshot.js";
 import { getLastSavedDirty, sessionParked, styleAdoptionPending } from "./save.js";
 import { logUnloadDiffSync, preloadIfEnabled } from "../lib/autosave-debug-gate.js";
-import { hasUnsavedState, hasUnkeptState, pageLiveState, pendingIds } from "../lib/unsaved-state.js";
+import { consumeDiscardPermit, hasUnsavedState, hasUnkeptState, pageLiveState, pendingIds, reloadAfterDiscard } from "../lib/unsaved-state.js";
 import { hostMeta, hostMetaOutcome } from "./host-meta.js";
 import { pageMaybeDirty } from "../lib/dirty-gate.js";
 import { saveToken } from "./host-attrs.js";
 
-// One beforeunload let through, for the reload a person confirmed with two presses
-// in the conflict notice. Nothing else is switched off: the next close still warns.
-let discardPermit = false;
-export function reloadAfterDiscard({ isCurrent, reload }) {
-  if (!isCurrent()) return false;
-  discardPermit = true;
-  // Browsers fire beforeunload for a reload on their own schedule; a permit still
-  // unused a second later means the navigation did not happen.
-  setTimeout(() => { discardPermit = false; }, 1000);
-  reload();
-  return true;
-}
+export { reloadAfterDiscard };
 
 // Pre-load diff library if debug mode is on (so it's ready for unload)
 preloadIfEnabled();
@@ -121,8 +110,7 @@ if (!isDraftMode) {
 window.addEventListener('beforeunload', (event) => {
   if (!isEditMode && !sessionParked()) return;
 
-  if (discardPermit) {
-    discardPermit = false;
+  if (consumeDiscardPermit()) {
     return;
   }
 

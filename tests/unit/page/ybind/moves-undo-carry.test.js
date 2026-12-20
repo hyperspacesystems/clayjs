@@ -898,3 +898,239 @@ test("an open tab's word with no Undo step stays aside for Recover instead of ca
   settle([a, b]);
   expect(agreed([a, b], [P, R, ["q", "paragraph", "bravo"]], [["X"]])).toEqual([0, 1]);
 });
+
+test("unseen typing into an empty paragraph follows a peer's move to the start of the empty moved copy, with Undo, while a wiped non-empty paragraph stays in Recover", () => {
+  {
+    const EMPTY_START = [{ id: "p", text: "ALPHA" }, { id: "e", text: "" }, { id: "r", text: "OMEGA" }];
+    const update = seed(EMPTY_START);
+    const a = open(update, A), b = open(update, B), c = open(update, C);
+    const tabs = [a, b, c];
+    exchange(tabs);
+    type(b, "e", 0, "first");
+    mark(b, "e", 0, 5, schema.marks.strong.create());
+    type(c, "e", 0, "second");
+    a.bridge.moveBlocks({ ids: ["e"], afterId: "r" });
+    send(a, b);
+    send(b, c);
+    settle(tabs);
+    agreed(tabs, [P, R, ["e", "paragraph", "firstsecond"]]);
+    for (const tab of tabs) expect(spans(tab, "e")).toEqual([["first", "strong"], ["second", ""]]);
+    expect(c.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, R, ["e", "paragraph", "first"]]);
+    // Pressing Undo once on B unbolds carried "first" before A undoes the move, and Redo re-bolds it.
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, R, ["e", "paragraph", "first"]]);
+    for (const tab of tabs) expect(spans(tab, "e")).toEqual([["first", ""]]);
+    expect(b.bridge.redo()).toBe(true);
+    settle(tabs);
+    for (const tab of tabs) expect(spans(tab, "e")).toEqual([["first", "strong"]]);
+    expect(a.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, ["e", "paragraph", "first"], R]);
+    for (const tab of tabs) expect(spans(tab, "e")).toEqual([["first", "strong"]]);
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    for (const tab of tabs) expect(spans(tab, "e")).toEqual([["first", ""]]);
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, ["e", "paragraph", ""], R]);
+    expect(b.bridge.redo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, ["e", "paragraph", "first"], R]);
+    // Backspacing a carried word in a moved copy fires no false recovery notice and leaves Recover empty.
+    expect(a.bridge.redo()).toBe(true);
+    settle(tabs);
+    erase(b, "e", 0, 5);
+    settle(tabs);
+    agreed(tabs, [P, R, ["e", "paragraph", ""]]);
+  }
+  {
+    // A paragraph that held text earlier, was cleared and settled, and is now blank still carries unseen typing.
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B);
+    const tabs = [a, b];
+    exchange(tabs);
+    erase(a, "q", 0, 5);
+    settle(tabs);
+    agreed(tabs, [P, ["q", "paragraph", ""], R]);
+    type(b, "q", 0, "fresh");
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    settle(tabs);
+    agreed(tabs, [P, R, ["q", "paragraph", "fresh"]]);
+    erase(b, "q", 0, 5);
+    settle(tabs);
+    agreed(tabs, [P, R, ["q", "paragraph", ""]]);
+  }
+  {
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B);
+    exchange([a, b]);
+    a.view.dispatch(a.view.state.tr.delete(posIn(a, "q", 0), posIn(a, "q", 5)));
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    type(b, "q", 2, "X");
+    settle([a, b]);
+    expect(agreed([a, b], [P, R, ["q", "paragraph", ""]], [["X"]])).toEqual([0, 1]);
+  }
+  {
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B);
+    exchange([a, b]);
+    a.view.dispatch(a.view.state.tr.delete(posIn(a, "q", 0), posIn(a, "q", 5)));
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    type(b, "q", 0, "X");
+    settle([a, b]);
+    expect(agreed([a, b], [P, R, ["q", "paragraph", ""]], [["X"]])).toEqual([0, 1]);
+  }
+});
+
+test("seen typing followed by a peer's move or concurrent Undo comes out on the typist's Undo, returns on Redo, and survives the mover's Undo", () => {
+  {
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B);
+    const tabs = [a, b];
+    exchange(tabs);
+    type(b, "q", 5, "X");
+    send(b, a);
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    a.bridge.moveBlocks({ ids: ["q"], afterId: null });
+    send(a, b);
+    agreed(tabs, [["q", "paragraph", "bravoX"], P, R]);
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [["q", "paragraph", "bravo"], P, R]);
+    expect(b.bridge.redo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [["q", "paragraph", "bravoX"], P, R]);
+    expect(a.bridge.undo()).toBe(true);
+    expect(a.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, ["q", "paragraph", "bravoX"], R]);
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, ["q", "paragraph", "bravo"], R]);
+  }
+  {
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B), c = open(update, C);
+    const tabs = [a, b, c];
+    exchange(tabs);
+    type(b, "q", 5, "X");
+    send(b, a);
+    send(b, c);
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    c.bridge.moveBlocks({ ids: ["q"], afterId: null });
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [["q", "paragraph", "bravo"], P, R]);
+    expect(b.bridge.redo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [["q", "paragraph", "bravoX"], P, R]);
+  }
+  {
+    // Single-tab typing followed by moving that same block and pressing Undo once keeps the tab's typing.
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B);
+    const tabs = [a, b];
+    exchange(tabs);
+    type(a, "q", 5, " hello");
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    settle(tabs);
+    agreed(tabs, [P, R, ["q", "paragraph", "bravo hello"]]);
+    expect(a.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, ["q", "paragraph", "bravo hello"], R]);
+    expect(a.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, ["q", "paragraph", "bravo"], R]);
+    expect(a.bridge.redo()).toBe(true);
+    expect(a.bridge.redo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, R, ["q", "paragraph", "bravo hello"]]);
+    expect(a.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, ["q", "paragraph", "bravo hello"], R]);
+  }
+  {
+    // Mover Redo never resurrects a word the typist already undid, even if the typist tab is offline or closed.
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B);
+    exchange([a, b]);
+    type(b, "q", 5, "X");
+    send(b, a);
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    expect(a.bridge.undo()).toBe(true);
+    expect(b.bridge.undo()).toBe(true);
+    settle([a, b]);
+    agreed([a, b], [P, ["q", "paragraph", "bravo"], R]);
+    expect(a.bridge.redo()).toBe(true);
+    expect(rows(a)).toEqual([P, R, ["q", "paragraph", "bravo"]]);
+    expect(a.bridge.recoverable).toEqual([]);
+  }
+  {
+    // Concurrent two-hop move Undos deduplicate immediately on arrival and across Mover Redo -> Backspace -> Mover Undo.
+    const FOUR = [{ id: "p", text: "alpha" }, { id: "q", text: "bravo" }, { id: "r", text: "charlie" }, { id: "s", text: "delta" }];
+    const FP = ["p", "paragraph", "alpha"], FQ = ["q", "paragraph", "bravo"], FS = ["s", "paragraph", "delta"];
+    const update = seed(FOUR);
+    const a = open(update, A), b = open(update, B), c = open(update, C), d = open(update, 400);
+    const tabs = [a, b, c, d];
+    a.bridge.moveBlocks({ ids: ["r"], afterId: "s" });
+    b.bridge.moveBlocks({ ids: ["r"], afterId: null });
+    send(b, c);
+    send(a, c);
+    b.bridge.moveBlocks({ ids: ["r"], afterId: "p" });
+    type(c, "r", 7, "{C5}");
+    send(b, a);
+    send(c, d);
+    expect(a.bridge.undo()).toBe(true);
+    send(d, b);
+    expect(b.bridge.undo()).toBe(true);
+    expect(b.bridge.undo()).toBe(true);
+    // Arrival of A's carry at B before B returns to A already drops the higher-client duplicate.
+    exchange(tabs);
+    send(a, b);
+    expect(rows(b)).toEqual([FP, FQ, ["r", "paragraph", "charlie{C5}"], FS]);
+    settle(tabs);
+    agreed(tabs, [FP, FQ, ["r", "paragraph", "charlie{C5}"], FS]);
+    expect(a.bridge.redo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [FP, FQ, FS, ["r", "paragraph", "charlie{C5}"]]);
+    erase(c, "r", 7, 11);
+    settle(tabs);
+    agreed(tabs, [FP, FQ, FS, ["r", "paragraph", "charlie"]]);
+    expect(a.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [FP, FQ, ["r", "paragraph", "charlie"], FS]);
+  }
+  {
+    // If A Redoes before receiving B's concurrent carry into orig_r, Backspacing in A's copy still mirrors on A's next Undo.
+    const FOUR = [{ id: "p", text: "alpha" }, { id: "q", text: "bravo" }, { id: "r", text: "charlie" }, { id: "s", text: "delta" }];
+    const FP = ["p", "paragraph", "alpha"], FQ = ["q", "paragraph", "bravo"], FS = ["s", "paragraph", "delta"];
+    const update = seed(FOUR);
+    const a = open(update, A), b = open(update, B), c = open(update, C), d = open(update, 400);
+    const tabs = [a, b, c, d];
+    a.bridge.moveBlocks({ ids: ["r"], afterId: "s" });
+    b.bridge.moveBlocks({ ids: ["r"], afterId: null });
+    send(b, c);
+    send(a, c);
+    b.bridge.moveBlocks({ ids: ["r"], afterId: "p" });
+    type(c, "r", 7, "{C5}");
+    send(b, a);
+    send(c, d);
+    expect(a.bridge.undo()).toBe(true);
+    send(c, a);
+    expect(a.bridge.redo()).toBe(true);
+    send(d, b);
+    expect(b.bridge.undo()).toBe(true);
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [FP, FQ, FS, ["r", "paragraph", "charlie{C5}"]]);
+    erase(c, "r", 7, 11);
+    settle(tabs);
+    agreed(tabs, [FP, FQ, FS, ["r", "paragraph", "charlie"]]);
+    expect(a.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [FP, FQ, ["r", "paragraph", "charlie"], FS]);
+  }
+});

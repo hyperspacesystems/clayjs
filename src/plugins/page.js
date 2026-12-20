@@ -1,7 +1,6 @@
 import { FEATURES, featureForNode, featureForType } from "../page/features/registry.js";
 import { mergeEngine } from "../sync/merge-engine.js";
-import { registerUnsavedState } from "../lib/unsaved-state.js";
-import { reloadAfterDiscard } from "../core/unsaved-warning.js";
+import { registerUnsavedState, reloadAfterDiscard } from "../lib/unsaved-state.js";
 import Mutation from "../lib/mutation.js";
 import { hostMeta } from "../core/host-meta.js";
 import { savePageForce, holdAllSaves, releaseAllSaves, suspendAutosave, resumeAutosave, getLastSavedBytes, savesAdmitted, claimFailure } from "../core/save.js";
