@@ -10,11 +10,13 @@ import { createOriginIndex } from "../../../../src/page/ybind/origins.js";
 import seedWindowHelpers from "../../../helpers/seed-window.cjs";
 
 // Four tabs with delayed, one-way delivery: A and B move, undo and redo; C and D type unique
-// tokens and delete seed letters, and never undo. After a full settle every tab must hold the
-// same text, no token may show twice, and no token may be gone from both the page and the
+// tokens and delete seed letters. After a full settle every tab must hold the same text, no
+// token may show twice, and no token may be gone from both the page and the recovery list
+// unless its typist undid it. With CARRY_FUZZ_TYPIST_UNDO=1 the typists also undo and redo
+// their own edits, and when they undo everything none of their tokens may show or wait in the
 // recovery list. The seeds come from tests/helpers/seed-window.cjs (all 20 on a box or in CI, a
 // daily window of 5 locally, TEST_SEEDS=7 or 3-9 for chosen ones), CARRY_FUZZ_MOVERS=A for one mover, CARRY_FUZZ_CYCLE=0 drops the undo-all/redo-all tail,
-// CARRY_FUZZ_SYNC_MOVES=1 syncs every move, CARRY_FUZZ_REPLAY=<file> replays saved operations,
+// CARRY_FUZZ_SYNC_MOVES=1 syncs every move, CARRY_FUZZ_TYPIST_UNDO=1 lets the typists undo, CARRY_FUZZ_REPLAY=<file> replays saved operations,
 // CARRY_FUZZ_SHRINK=1 with CARRY_FUZZ_DUMP=<file> shrinks a failure, CARRY_FUZZ_TRACE=1 logs tabs.
 
 const env = process.env;
@@ -27,6 +29,7 @@ const REPLAY = env.CARRY_FUZZ_REPLAY ? JSON.parse(fs.readFileSync(env.CARRY_FUZZ
 const DUMP = env.CARRY_FUZZ_DUMP ?? null;
 const SHRINK = env.CARRY_FUZZ_SHRINK === "1";
 const TRACE = env.CARRY_FUZZ_TRACE === "1";
+const TYPIST_UNDO = env.CARRY_FUZZ_TYPIST_UNDO === "1";
 
 const CLIENTS = { A: 300, B: 100, C: 200, D: 400 };
 const TYPISTS = ["C", "D"];
@@ -122,12 +125,21 @@ function execute(op, tabs, typed, log) {
       if (op.sync) for (const other of all) if (other !== tab) send(tab, other);
       break;
     }
-    case "undo": log.push(`${op.tab} undo -> ${tab.bridge.undo()}`); break;
-    case "redo": log.push(`${op.tab} redo -> ${tab.bridge.redo()}`); break;
+    case "undo":
+    case "redo": {
+      const before = TYPISTS.includes(op.tab) ? held(tab) : null;
+      log.push(`${op.tab} ${op.k} -> ${tab.bridge[op.k]()}`);
+      if (!before) break;
+      const after = held(tab);
+      for (const token of before) if (!after.has(token)) typed.undone.add(token);
+      for (const token of after) typed.undone.delete(token);
+      break;
+    }
     case "type": {
       if (!row) { log.push(`${op.tab} type ${op.token}: no block ${op.id}, skipped`); break; }
       const offsets = freeOffsets(row.text);
       const offset = offsets.includes(op.offset) ? op.offset : offsets[offsets.length - 1];
+      drop(typed, op.tab);
       typed.set(op.token, op.tab);
       log.push(`${op.tab} types ${op.token} into ${op.id} at ${offset} (${JSON.stringify(row.text)})`);
       tab.view.dispatch(tab.view.state.tr.insertText(op.token, row.offset + 1 + offset));
@@ -135,6 +147,7 @@ function execute(op, tabs, typed, log) {
     }
     case "del": {
       if (!row || op.to > row.text.length || !/^[a-z]+$/.test(row.text.slice(op.from, op.to))) { log.push(`${op.tab} del ${op.id} ${op.from}..${op.to}: skipped`); break; }
+      drop(typed, op.tab);
       log.push(`${op.tab} deletes ${JSON.stringify(row.text.slice(op.from, op.to))} from ${op.id}`);
       tab.view.dispatch(tab.view.state.tr.delete(row.offset + 1 + op.from, row.offset + 1 + op.to));
       break;
@@ -147,12 +160,18 @@ function execute(op, tabs, typed, log) {
       }
       throw new Failure("settle", "tabs never settled");
     }
-    case "check": check(op.phase, all, typed); log.push(`check ${op.phase}`); break;
+    case "check": check(op.phase, all, typed, op.none); log.push(`check ${op.phase}`); break;
     default: throw new Error(`unknown op ${JSON.stringify(op)}`);
   }
 }
 
-function check(phase, all, typed) {
+// The tokens a tab shows or lists for recovery. A typist's own Undo is a local change, so what it
+// stops holding across one press is what that press undid.
+const held = (tab) => new Set([...tokensIn(visibleText(tab)), ...tokensIn(recoverableText(tab))]);
+// A typist's new edit empties its Redo, so what it had undone is gone for good.
+const drop = (typed, name) => { for (const token of typed.undone) if (typed.get(token) === name) { typed.undone.delete(token); typed.dropped.add(token); } };
+
+function check(phase, all, typed, none = false) {
   const deltas = all.map((tab) => JSON.stringify(tab.pd.flow.toDelta()));
   if (new Set(deltas).size !== 1) throw new Failure("diverge", `${phase}: flows differ`);
   const texts = all.map(visibleText);
@@ -164,7 +183,12 @@ function check(phase, all, typed) {
   const dups = [...seen].filter(([, n]) => n > 1).map(([token, n]) => `${token}x${n}`);
   if (dups.length) throw new Failure("dup", `${phase}: duplicated tokens ${dups.join(", ")} in ${JSON.stringify(text)}`);
   const rec = all.map(recoverableText).join("###");
-  const lost = [...typed.keys()].filter((token) => !seen.has(token) && !rec.includes(token));
+  if (none) {
+    const left = [...typed.keys()].filter((token) => seen.has(token) || rec.includes(token));
+    if (left.length) throw new Failure("zombie", `${phase}: undone tokens ${left.join(", ")} still held; visible ${JSON.stringify(text)}; recoverable ${JSON.stringify(rec)}`);
+    return { text, displaced: [] };
+  }
+  const lost = [...typed.keys()].filter((token) => !seen.has(token) && !rec.includes(token) && !typed.undone.has(token) && !typed.dropped.has(token));
   if (lost.length) throw new Failure("lost", `${phase}: lost tokens ${lost.join(", ")}; visible ${JSON.stringify(text)}; recoverable ${JSON.stringify(rec)}`);
   const index = createOriginIndex(all[0].pd.origins);
   try {
@@ -190,11 +214,13 @@ function run({ seed, ops = null }) {
   const tabs = {};
   for (const name of NAMES) tabs[name] = open(update, name);
   const all = Object.values(tabs);
-  const typed = new Map();
+  const typed = Object.assign(new Map(), { undone: new Set(), dropped: new Set() });
   const log = [];
   const done = [];
   const counter = { n: 0 };
   const rng = ops ? null : mulberry32(seed * 9973 + 7);
+  // A second stream, so each seed's other operations stay as they were before typists undid.
+  const undoRng = ops ? null : mulberry32(seed * 7919 + 3);
   let failure = null;
   const apply = (op) => {
     done.push(op);
@@ -205,13 +231,23 @@ function run({ seed, ops = null }) {
   };
   if (ops) { for (const op of ops) { apply(op); if (failure) break; } }
   else {
-    for (let step = 0; step < STEPS && !failure; step++) { const op = nextOp(rng, tabs, counter); if (op) apply(op); }
+    for (let step = 0; step < STEPS && !failure; step++) {
+      const op = nextOp(rng, tabs, counter);
+      if (op) apply(op);
+      if (TYPIST_UNDO && !failure && undoRng() < 0.15) apply({ k: undoRng() < 0.6 ? "undo" : "redo", tab: pick(undoRng, TYPISTS) });
+    }
     const tail = [{ k: "settle" }, { k: "check", phase: "after settle" }];
     if (CYCLE) {
       for (const name of MOVERS) { for (let i = 0; i < 20; i++) tail.push({ k: "undo", tab: name }); tail.push({ k: "settle" }); }
       tail.push({ k: "check", phase: "after undoing everything" });
       for (const name of MOVERS) { for (let i = 0; i < 20; i++) tail.push({ k: "redo", tab: name }); tail.push({ k: "settle" }); }
       tail.push({ k: "check", phase: "after redoing everything" });
+    }
+    if (TYPIST_UNDO) {
+      for (const name of TYPISTS) { for (let i = 0; i < 40; i++) tail.push({ k: "undo", tab: name }); tail.push({ k: "settle" }); }
+      tail.push({ k: "check", phase: "after the typists undo everything", none: true });
+      for (const name of TYPISTS) { for (let i = 0; i < 40; i++) tail.push({ k: "redo", tab: name }); tail.push({ k: "settle" }); }
+      tail.push({ k: "check", phase: "after the typists redo everything" });
     }
     for (const op of tail) { if (failure) break; apply(op); }
   }

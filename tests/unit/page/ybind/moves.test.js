@@ -2,6 +2,7 @@ globalThis.ClipboardEvent ??= class ClipboardEvent extends Event {};
 
 import * as Y from "../../../../src/vendor/yjs.vendor.js";
 import { identityPlugin } from "../../../../src/page/model.js";
+import { schema } from "../../../../src/page/schema.js";
 import { state as pmState, view as pmView } from "../../../../src/vendor/prosemirror.vendor.js";
 import { createPageDoc, createBridge, keepViewPos, seedFrom, docOf, walk, reduceRecovery, createOriginIndex, unitIds, blocksFromYValue, removeKey, copyActiveKey, physicalKeyOf, authorKey, parseGoneIntents } from "../../../../src/page/ybind/index.js";
 import { NET } from "../../../../src/page/ybind/layout.js";
@@ -389,4 +390,23 @@ test("a second move retires only the observed copy and leaves a restored hidden 
   expect(blocks(tab)).toEqual([["q", "bravo"], ["p", "ALPHA"], [recovered, "bXravo"], ["r", "OMEGA"]]);
   expect(visibleIds(pd)).toEqual(["q", "p", recovered, "r"]);
   expect(reloaded(pd)).toEqual([["q", "bravo"], ["p", "ALPHA"], [recovered, "bXravo"], ["r", "OMEGA"]]);
+});
+
+test("a moved paragraph keeps plain text plain after a bold word, on every tab and after a reload", () => {
+  const base = page([{ id: "p", text: "ALPHA" }, { id: "q", text: "bravo" }, { id: "r", text: "OMEGA" }]);
+  const a = open(clone(base, A)), b = open(clone(base, 200));
+  const at = (tab, offset) => { let pos = null; tab.view.state.doc.forEach((node, start) => { if (node.attrs.id === "q") pos = start + 1 + offset; }); return pos; };
+  a.view.dispatch(a.view.state.tr.addMark(at(a, 1), at(a, 3), schema.marks.strong.create()));
+  merge(b.pd, a.pd);
+  expect(a.bridge.moveBlocks({ ids: ["q"], afterId: "r" })).toEqual({ status: "moved", ids: ["q"] });
+  merge(b.pd, a.pd);
+  const spans = (doc) => { const out = []; doc.forEach((node) => { if (node.attrs.id === "q") node.forEach((child) => out.push([child.text, child.marks.map((mark) => mark.type.name).join("+")])); }); return out; };
+  const expected = [["b", ""], ["ra", "strong"], ["vo", ""]];
+  for (const tab of [a, b]) {
+    settled(tab);
+    expect(blocks(tab)).toEqual([["p", "ALPHA"], ["r", "OMEGA"], ["q", "bravo"]]);
+    expect(spans(tab.view.state.doc)).toEqual(expected);
+  }
+  const reloaded = clone(a.pd, 401);
+  expect(spans(docOf(reloaded, walk(reloaded)))).toEqual(expected);
 });

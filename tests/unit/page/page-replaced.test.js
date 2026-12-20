@@ -93,6 +93,12 @@ const roomState = (room) => ({
 });
 
 let current = null;
+const unloadListeners = [];
+const realAddWindowListener = window.addEventListener.bind(window);
+window.addEventListener = (type, listener, options) => {
+  if (type === "beforeunload") unloadListeners.push([listener, options]);
+  return realAddWindowListener(type, listener, options);
+};
 
 async function load({ html = pageHtml(), head = "", liveData = false, meta = { etag: "stamp-1" }, recovery = null, answer = () => ({ status: 200, body: { msg: "Saved", etag: "stamp-2" } }) } = {}) {
   jest.resetModules();
@@ -162,11 +168,15 @@ async function load({ html = pageHtml(), head = "", liveData = false, meta = { e
     window.clay.recovery = createRecovery({ indexedDB: recovery.factory, ...recovery.options });
   }
   const { page, PAGE_FULL_MESSAGE } = await import("../../../src/plugins/page.js");
+  const { hasUnkeptState } = await import("../../../src/lib/unsaved-state.js");
   current = page;
-  return { page, PAGE_FULL_MESSAGE, storeOf, saves, sent, room };
+  return { page, PAGE_FULL_MESSAGE, hasUnkeptState, storeOf, saves, sent, room };
 }
 
 afterEach(() => {
+  for (const [listener, options] of unloadListeners.splice(0)) {
+    window.removeEventListener("beforeunload", listener, options);
+  }
   sessionStorage.clear();
   try { current?.dispose(); } catch {}
   current = null;
@@ -526,6 +536,7 @@ const readDownload = async (click) => {
   URL.revokeObjectURL = () => {};
   const anchor = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   click();
+  await until(() => blobs.length > 0, { what: "download blob" });
   anchor.mockRestore();
   const text = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.readAsText(blobs[0]); });
   return new DOMParser().parseFromString(text, "text/html").querySelector("article[data-blockeditor]").textContent;
@@ -555,20 +566,56 @@ test("a tab stopped by another page's history downloads its own edits", async ()
   expect(text).not.toContain("Replacement article");
 });
 
-// The room refused a page update for its size: the tab stops editing and says so, and its copy keeps the edit.
-test("a page update refused as too large stops the tab with a notice and keeps the edit in its copy", async () => {
-  const value = seedValue(BLOCKS);
-  const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value) });
-  await page.ready;
-  appendToPage(page.view, " BIG EDIT");
-  await flushAsync();
-  storeOf("blockeditor").deliver({ phase: "refused", code: "too-large" });
-  await flushAsync();
-  expect(page.view.editable).toBe(false);
-  await waitForToast("That change is too large to share, so it was not saved.");
-  expect(toastText()).toContain("That change is too large to share, so it was not saved.");
-  const text = await readDownload(() => toastButton("Download your copy").click());
-  expect(text).toContain("BIG EDIT");
+// The room refused a page update for its size: the tab stops editing without a toast, the
+// save chip says so with both buttons even with no indicator plugin loaded, leaving warns
+// until Reload is pressed, and its copy keeps the edit.
+test("a page update refused as too large stops the tab in the save chip and keeps the edit in its copy", async () => {
+  const value = seedValue([
+    { id: "h", t: "heading", attrs: { level: 1 }, text: "Notes" },
+    { id: "p", t: "paragraph", text: "Hello" },
+  ]);
+  const location = reloads();
+  try {
+    const { page, hasUnkeptState, storeOf } = await load({ html: pageHtml(value), head: `<title>Notes</title>${tagHtml(value)}` });
+    await page.ready;
+    const { setLastSavedBaselines } = await import("../../../src/core/save.js");
+    const { captureForComparisonAndDirty } = await import("../../../src/core/snapshot.js");
+    const baseline = captureForComparisonAndDirty();
+    setLastSavedBaselines(baseline.forComparison, baseline.forDirty);
+    replaceText(page.view, "h", 5, 5, " Big");
+    appendToPage(page.view, " BIG EDIT");
+    await flushAsync();
+    storeOf("blockeditor").deliver({ phase: "refused", code: "too-large" });
+    await until(() => chip()?.dataset.state === "too-large", { what: "too-large in the chip" });
+    expect(page.view.editable).toBe(false);
+    expect(toastText()).toBe("");
+    expect(chip().firstChild.textContent).toBe("Change too large to save");
+    expect([...chip().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Reload", "Download copy"]);
+    expect(hasUnkeptState()).toBe(true);
+    const closeBeforeReload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(closeBeforeReload);
+    expect(closeBeforeReload.defaultPrevented).toBe(true);
+    const text = await readDownload(() => chip().querySelectorAll("button")[1].click());
+    expect(text).toContain("BIG EDIT");
+    jest.useFakeTimers();
+    chip().querySelectorAll("button")[0].click();
+    chip().querySelectorAll("button")[0].click();
+    expect(location.calls).toHaveLength(1);
+    expect(location.blocked).toEqual([]);
+    expect(hasUnkeptState()).toBe(false);
+    jest.advanceTimersByTime(1000);
+    expect(hasUnkeptState()).toBe(true);
+    chip().querySelectorAll("button")[0].click();
+    expect(location.calls).toHaveLength(2);
+    expect(location.blocked).toEqual([]);
+    page.dispose();
+    jest.useRealTimers();
+    await flushAsync();
+    expect(chip().dataset.state).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+    location.restore();
+  }
 });
 
 // A room that compacts holds the page in host order, so a refusal of a page it cannot
@@ -578,35 +625,44 @@ const enterHostMode = (store) => {
   store.rebase(clone(store.value), { source: "state", room: { compaction: { v: 1 } } });
 };
 
-test("a host-mode page store that refuses a full page offers only the download", async () => {
+test("a host-mode page store that refuses a full page offers only Download copy in the save chip", async () => {
   const value = seedValue(BLOCKS);
-  const { page, PAGE_FULL_MESSAGE, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value) });
+  const { page, PAGE_FULL_MESSAGE, hasUnkeptState, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value) });
   await page.ready;
   enterHostMode(storeOf("blockeditor"));
   await flushAsync();
-  storeOf("blockeditor").deliver({ phase: "refused", code: "blockeditor-full" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
   await flushAsync();
-
-  await waitForToast(PAGE_FULL_MESSAGE);
-  expect(toastText()).toContain(PAGE_FULL_MESSAGE);
-  expect(toastActions()).toEqual(["Download your copy"]);
+  storeOf("blockeditor").deliver({ phase: "refused", code: "blockeditor-full" });
+  await until(() => chip()?.dataset.state === "full", { what: "full in the chip" });
+  expect(PAGE_FULL_MESSAGE).toBe("Page is full, can't save changes");
+  expect(chip().firstChild.textContent).toBe(PAGE_FULL_MESSAGE);
+  expect([...chip().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Download copy"]);
+  expect(toastText()).toBe("");
   expect(page.view.editable).toBe(false);
+  expect(hasUnkeptState()).toBe(false);
+  page.dispose();
+  await flushAsync();
+  expect(chip().dataset.state).toBeUndefined();
 });
 
 test("a host-mode full page's download keeps the edit the room refused", async () => {
   const value = seedValue(BLOCKS);
-  const { page, PAGE_FULL_MESSAGE, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value) });
+  const { page, hasUnkeptState, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value) });
   await page.ready;
   enterHostMode(storeOf("blockeditor"));
   await flushAsync();
   appendToPage(page.view, " FULL PAGE EDIT");
   await flushAsync();
   storeOf("blockeditor").deliver({ phase: "refused", code: "blockeditor-full" });
-  await flushAsync();
-
-  await waitForToast(PAGE_FULL_MESSAGE);
-  const text = await readDownload(() => toastButton("Download your copy").click());
+  await until(() => chip()?.dataset.state === "full", { what: "full in the chip" });
+  expect(toastText()).toBe("");
+  expect(hasUnkeptState()).toBe(true);
+  const text = await readDownload(() => chip().querySelector("button").click());
   expect(text).toContain("FULL PAGE EDIT");
+  page.dispose();
+  await flushAsync();
+  expect(hasUnkeptState()).toBe(false);
 });
 
 
@@ -614,8 +670,20 @@ test("a host-mode full page's download keeps the edit the room refused", async (
 function reloads() {
   const real = window.location;
   const calls = [];
-  Object.defineProperty(window, "location", { value: { href: real.href, pathname: real.pathname, origin: real.origin, search: real.search, hash: real.hash, reload: () => calls.push(Date.now()) }, configurable: true });
-  return { calls, restore: () => Object.defineProperty(window, "location", { value: real, configurable: true }) };
+  const blocked = [];
+  Object.defineProperty(window, "location", {
+    value: {
+      href: real.href, pathname: real.pathname, origin: real.origin, search: real.search, hash: real.hash,
+      reload: () => {
+        calls.push(Date.now());
+        const ev = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(ev);
+        if (ev.defaultPrevented) blocked.push(calls.length);
+      },
+    },
+    configurable: true,
+  });
+  return { calls, blocked, restore: () => Object.defineProperty(window, "location", { value: real, configurable: true }) };
 }
 const chip = () => document.querySelector("[data-clay-indicator]");
 const replaceFile = () => document.dispatchEvent(new CustomEvent("clay:sync-applied", {

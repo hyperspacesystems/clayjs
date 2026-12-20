@@ -82,7 +82,7 @@ const state = (tabs, words = []) => {
   return { rows: rows(tabs[0]), aside: aside(tabs[0]), notices: tabs.map((tab) => tab.bridge.notices.length) };
 };
 
-test("S1: two tabs moved q, both undid, a word typed into the restored q reaches each Redo separately: it is set aside once, never shown twice", () => {
+test("S1: two tabs moved q, both undid, a word typed into the restored q reaches each Redo separately: it follows the moved q once, never shown twice", () => {
   const update = seed(START);
   const a = open(update, A), b = open(update, B), c = open(update, C);
   const tabs = [a, b, c];
@@ -99,7 +99,7 @@ test("S1: two tabs moved q, both undid, a word typed into the restored q reaches
   expect(a.bridge.redo()).toBe(true);
   send(c, b);
   settle(tabs);
-  expect(state(tabs, ["Y"])).toEqual({ rows: [["p", "ALPHA"], ["r", "OMEGA"], ["q", "bravo"]], aside: ["Y"], notices: [0, 0, 1] });
+  expect(state(tabs, ["Y"])).toEqual({ rows: [["p", "ALPHA"], ["r", "OMEGA"], ["q", "bravoY"]], aside: [], notices: [0, 0, 0] });
 });
 
 test("S4: a paragraph made under the restored q while the move is undone is never glued onto the moved q by Redo", () => {

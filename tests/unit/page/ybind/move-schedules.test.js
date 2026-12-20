@@ -167,10 +167,13 @@ const seedManifest = (seed) => {
   return manifest;
 };
 
+// Each row checks how a change a move displaced converges when no open tab carries it, as when
+// the tab that typed it has closed, so these tabs carry nobody's typing.
+const nobody = { authors: () => false };
 const openRow = (seed) => {
-  const a = open(clone(seed, A));
-  const b = open(clone(seed, B));
-  const c = open(clone(seed, C));
+  const a = open(clone(seed, A), nobody);
+  const b = open(clone(seed, B), nobody);
+  const c = open(clone(seed, C), nobody);
   for (const tab of [a, b, c]) {
     tab.bridge.um.clear();
     expect(tab.bridge.um.undoStack).toHaveLength(0);
@@ -1426,8 +1429,8 @@ test("personal notices follow the owned token, fire once, and dismiss locally", 
   const manifest = seedManifest(seed);
   const aNotices = [];
   const bNotices = [];
-  const a = open(clone(seed, A), { onNotice: (notice) => aNotices.push(notice) });
-  const b = open(clone(seed, B), { onNotice: (notice) => bNotices.push(notice) });
+  const a = open(clone(seed, A), { ...nobody, onNotice: (notice) => aNotices.push(notice) });
+  const b = open(clone(seed, B), { ...nobody, onNotice: (notice) => bNotices.push(notice) });
   for (const tab of [a, b]) {
     tab.bridge.um.clear();
     expect(tab.bridge.um.undoStack).toHaveLength(0);
@@ -1471,8 +1474,8 @@ test("a notice the person closed stays closed in the next copy of the code after
   const seed = seedDoc();
   const manifest = seedManifest(seed);
   const bNotices = [];
-  const a = open(clone(seed, A));
-  const b = open(clone(seed, B), { onNotice: (notice) => bNotices.push(notice) });
+  const a = open(clone(seed, A), nobody);
+  const b = open(clone(seed, B), { ...nobody, onNotice: (notice) => bNotices.push(notice) });
   for (const tab of [a, b]) tab.bridge.um.clear();
   expect(a.bridge.moveBlocks({ ids: ["q"], afterId: "r" })).toEqual({ status: "moved", ids: ["q"] });
   replaceRange(b, "q", 2, 4, "X");
@@ -1485,7 +1488,7 @@ test("a notice the person closed stays closed in the next copy of the code after
   b.view.destroy();
   b.bridge.dispose();
   b.mount.remove();
-  const next = open(b.pd);
+  const next = open(b.pd, nobody);
   expect(next.bridge.notices).toEqual([]);
   expect(next.bridge.recoverable.map((record) => record.source)).toEqual([manifest.S_q]);
 });

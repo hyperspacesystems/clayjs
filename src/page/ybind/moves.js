@@ -265,7 +265,7 @@ export function moveBlocks({ pd, view, um, origins, render, walked = null }, arg
       let text = null, textAttrs = null;
       const flush = () => {
         if (text === null) return;
-        beforeFence(pd, cursor, after.fences, () => pd.flow.insert(cursor, text, textAttrs ?? undefined));
+        beforeFence(pd, cursor, after.fences, () => pd.flow.insert(cursor, text, { ...textAttrs }));
         cursor += text.length;
         text = null;
       };
@@ -370,6 +370,108 @@ const homeOf = (pd, homes, it) => {
   return home;
 };
 
+// The history steps a unit belongs to: Undo or Redo of each takes the unit out when it is in
+// the step's `insertions`, and puts it back when it is in its `deletions`. A unit revived by an
+// earlier Undo has a fresh clock whose origin resolves back to the step's original clock.
+const stepsHolding = (um, field, id, source = null) => {
+  const out = [];
+  for (const step of um.undoStack) if (Y.isDeleted(step[field], id) || (source && Y.isDeleted(step[field], source))) out.push(step);
+  for (const step of um.redoStack) if (Y.isDeleted(step[field], id) || (source && Y.isDeleted(step[field], source))) out.push(step);
+  return out;
+};
+
+const stepRankOf = (um, step) => {
+  if (!um) return 0;
+  const i = um.undoStack.indexOf(step);
+  return i >= 0 ? i : um.undoStack.length + Math.max(0, um.redoStack.indexOf(step));
+};
+
+function insertCarried(pd, origins, fences, start, units, um, inserted) {
+  const self = pd.ydoc.clientID;
+  const add = (step, clock, len) => (inserted.get(step) ?? inserted.set(step, []).get(step)).push({ client: self, clock, len });
+  const stepsOf = (unit) => unit.steps ?? unit.into?.insertions ?? [];
+  const assign = (before, after, list) => {
+    let holder = null, bestRank = Infinity;
+    for (const unit of list) for (const step of stepsOf(unit)) {
+      const r = stepRankOf(um, step);
+      if (holder === null || r < bestRank) { holder = step; bestRank = r; }
+    }
+    for (let clock = before, u = 0; clock < after;) {
+      const it = Y.getItem(pd.ydoc.store, { client: self, clock });
+      const end = Math.min(after, it.id.clock + it.length);
+      if (it.countable) for (let c = clock; c < end; c++, u++) for (const step of stepsOf(list[u])) add(step, c, 1);
+      else if (holder) add(holder, clock, end - clock);
+      clock = end;
+    }
+  };
+  let cursor = start, text = "", attrs = null, list = [];
+  const put = () => {
+    if (!text) return;
+    const chars = text, span = list;
+    const before = Y.getState(pd.ydoc.store, self);
+    beforeFence(pd, cursor, fences, () => pd.flow.insert(cursor, chars, { ...attrs }));
+    cursor += chars.length;
+    text = "";
+    list = [];
+    assign(before, Y.getState(pd.ydoc.store, self), span);
+  };
+  for (const unit of units) {
+    if (unit.ch === undefined) {
+      put();
+      const before = Y.getState(pd.ydoc.store, self);
+      beforeFence(pd, cursor, fences, () => pd.flow.insertEmbed(cursor, { ...unit.embed }, { ...unit.attrs }));
+      cursor += 1;
+      assign(before, Y.getState(pd.ydoc.store, self), [unit]);
+      continue;
+    }
+    if (text && attrsKey(unit.attrs) !== attrsKey(attrs)) put();
+    attrs = unit.attrs;
+    text += unit.ch;
+    list.push(unit);
+  }
+  put();
+  const dest = unitIds(pd.flow, start, cursor);
+  if (dest.length !== units.length) throw new Error(`Carried ${dest.length} units instead of ${units.length}`);
+  origins.recordSpans(dest.map((id, i) => ({ dest: id, source: units[i].source })));
+  return dest;
+}
+
+// Runs a carry, last place first, in one transaction no history tracks. Each removal and each
+// inserted unit names the history steps it joins (`into`, or null for none): what a removal
+// takes out goes in their `deletions`, so they put it back, and what an insertion adds, format
+// items included, goes in their `insertions`, so they take it out.
+function applyCarry(pd, origins, fences, placed, ops, um = null) {
+  const deleted = new Map(), inserted = new Map();
+  ops.sort((a, b) => b.at - a.at || (a.units ? 1 : 0) - (b.units ? 1 : 0));
+  pd.ydoc.transact((tr) => {
+    let run = null;
+    const cut = () => {
+      if (!run) return;
+      const steps = run.into?.deletions ?? [];
+      const sizes = steps.length ? new Map([...tr.deleteSet.clients].map(([client, ranges]) => [client, ranges.length])) : null;
+      deleteFlow(pd, run.from, run.to - run.from);
+      if (sizes) for (const [client, ranges] of tr.deleteSet.clients) for (const { clock, len } of ranges.slice(sizes.get(client) ?? 0)) {
+        const struct = Y.getItem(pd.ydoc.store, { client, clock });
+        if (struct instanceof Y.Item) struct.keep = true;
+        for (const step of steps) (deleted.get(step) ?? deleted.set(step, []).get(step)).push({ client, clock, len });
+      }
+      run = null;
+    };
+    for (const op of ops) {
+      if (!op.units) {
+        if (run && op.at === run.from - 1 && op.into === run.into) run.from = op.at;
+        else { cut(); run = { from: op.at, to: op.at + 1, into: op.into }; }
+        continue;
+      }
+      cut();
+      placed.push({ ids: insertCarried(pd, origins, fences, op.at, op.units, um, inserted) });
+    }
+    cut();
+  }, CARRY);
+  for (const [step, ranges] of deleted) step.deletions = Y.mergeDeleteSets([step.deletions, rangesOf(ranges)]);
+  for (const [step, ranges] of inserted) step.insertions = Y.mergeDeleteSets([step.insertions, rangesOf(ranges)]);
+}
+
 // Only a copy's own words move, only deletions a person's record backs are mirrored, and the
 // words join the history step that shows the region again, so that step puts each word back
 // exactly where it was typed. A region a Redo hid again is only mirrored: what reached it
@@ -382,7 +484,12 @@ function carryAcross({ pd, origins, walked, placed }, owned, homes, flip = null,
   const removed = new Map();
   const taken = new Set();
   const inserts = [];
-  const folds = new Map();
+  const steps = new Map();
+  const intoOf = (owner) => {
+    if (!owner.step) return null;
+    if (!steps.has(owner)) steps.set(owner, { deletions: [owner.step], insertions: [owner.step] });
+    return steps.get(owner);
+  };
   let visible = null, map = null;
   for (const entry of entries) {
     const owner = owned.get(entry.key);
@@ -438,10 +545,10 @@ function carryAcross({ pd, origins, walked, placed }, owned, homes, flip = null,
       if (unit.attrs) {
         if (!taken.has(idKey(id)) && !(visible ??= visibleOriginIndex(pd.flow, walked, origins))(source.client, source.clock)) {
           taken.add(idKey(id));
-          removed.set(item.at + offset, owner);
-          if (owner.step && !folds.has(owner)) folds.set(owner, { deleted: [], inserted: [] });
+          const into = intoOf(owner);
+          removed.set(item.at + offset, into);
           const group = groups.get(at) ?? groups.set(at, []).get(at);
-          group.push(item.kind === "text" ? { ch: it.content.str[offset], attrs: unit.attrs, source } : { embed: it.content.embed, attrs: unit.attrs, source });
+          group.push(item.kind === "text" ? { ch: it.content.str[offset], attrs: unit.attrs, source, into } : { embed: it.content.embed, attrs: unit.attrs, source, into });
           continue;
         }
         left.add(`${idKey(it.id)}+${it.length}`);
@@ -449,66 +556,95 @@ function carryAcross({ pd, origins, walked, placed }, owned, homes, flip = null,
       const place = target.places.get(unit.key);
       if (place !== undefined) at = place + 1;
     }
-    for (const [place, list] of groups) inserts.push({ at: place, units: list, owner });
+    for (const [place, list] of groups) inserts.push({ at: place, units: list });
   }
   if (!removed.size && !inserts.length) return false;
-  const ops = [...[...removed].map(([at, owner]) => ({ at, owner })), ...inserts].sort((a, b) => b.at - a.at || (a.units ? 1 : 0) - (b.units ? 1 : 0));
-  pd.ydoc.transact((tr) => {
-    let run = null;
-    // Deleting a word also deletes the format items that only it needed. The step that
-    // brings the word back has to bring those back with it, so it keeps all of them.
-    const cut = () => {
-      if (!run) return;
-      const fold = folds.get(run.owner);
-      const sizes = fold ? new Map([...tr.deleteSet.clients].map(([client, ranges]) => [client, ranges.length])) : null;
-      deleteFlow(pd, run.from, run.to - run.from);
-      if (fold) for (const [client, ranges] of tr.deleteSet.clients) for (const { clock, len } of ranges.slice(sizes.get(client) ?? 0)) {
-        const struct = Y.getItem(pd.ydoc.store, { client, clock });
-        if (struct instanceof Y.Item) struct.keep = true;
-        fold.deleted.push({ client, clock, len });
+  applyCarry(pd, origins, walked.fences, placed, [...[...removed].map(([at, into]) => ({ at, into })), ...inserts]);
+  return true;
+}
+
+// Words this tab typed into a block a peer's move then hid, which the move had not seen. This
+// tab is their only author, so it alone copies them into the block's one shown copy, each after
+// the same neighbour with its marks, and the deletions it made there that the move had not
+// seen are mirrored the same way. The originals stay where they were typed, so the mover's
+// Undo shows them there again, and each copy joins the history steps that hold its original,
+// so one Undo takes both out and one Redo brings both back. Only live words are copied: a word
+// this tab undid before the move is copied when its Redo brings it back. A word with no history
+// step, a block that shows nowhere or twice, or a copy that holds none of the block's earlier
+// text leaves the word aside for Recover, as before the carry existed.
+function carryOwn({ pd, origins, walked, placed, um }, mine, keys = null) {
+  const records = parseGoneIntents(pd.gone).textDeletes.filter((record) => mine.clients.has(record.actor));
+  const entries = walked.hidden.filter((entry) => entry.key.startsWith(REMOVE_KEYS)
+    && (keys === null || keys.has(entry.key))
+    && (records.length || entry.items.some((item) => item.kind !== "marker" && mine.clients.has(item.client))));
+  if (!entries.length) return false;
+  const shared = new Map();
+  const intoOf = (field, id, source = null) => {
+    const steps = stepsHolding(um, field, id, source);
+    if (!steps.length) return null;
+    const key = `${field}\u0000${steps.map((step) => um.undoStack.includes(step) ? `u${um.undoStack.indexOf(step)}` : `r${um.redoStack.indexOf(step)}`).join(",")}`;
+    return shared.get(key) ?? shared.set(key, field === "insertions" ? { deletions: [], insertions: steps } : { deletions: steps, insertions: [] }).get(key);
+  };
+  const ops = [];
+  const mirrored = new Map();
+  const carried = new Set();
+  const stamped = [];
+  let visible = null, map = null;
+  for (const entry of entries) {
+    if (walked.visible.filter((seg) => seg.id === entry.blockId).length !== 1) continue;
+    const start = startOf(pd, entry.sourceKey);
+    if (!start) continue;
+    const live = new Map(entry.items.map((item) => [item.id, item]));
+    const seen = new Map(entry.sv);
+    const unseen = (id) => id.clock >= (seen.get(id.client) ?? 0);
+    // A deletion has no clock of its own: its record, written in the same transaction, does.
+    const removals = records.filter((record) => { const item = pd.gone._map.get(record.key); return item && unseen(item.id); });
+    const removedSources = new Set();
+    for (const record of removals) for (const piece of origins.resolveRange(record.client, record.clock, record.length)) {
+      for (let i = 0; i < piece.length; i++) removedSources.add(idKey({ client: piece.client, clock: piece.clock + i }));
+    }
+    const units = [];
+    for (let it = start.right; it; it = it.right) {
+      if (!it.countable) continue;
+      if (!it.deleted && (!live.has(idKey(it.id)) || markerOf(it))) break;
+      for (let offset = 0; offset < it.length; offset++) {
+        const id = { client: it.id.client, clock: it.id.clock + offset };
+        const source = origins.resolve(id);
+        const stamp = `${entry.key}\u0000${idKey(id)}`;
+        const unit = { it, offset, id, source, key: idKey(source), stamp, carry: null, mirror: null };
+        units.push(unit);
+        if (it.deleted) {
+          if (removedSources.has(unit.key)) unit.mirror = intoOf("deletions", id, source);
+        } else if (mine.clients.has(id.client) && unseen(id) && !mine.carried.has(stamp) && !carried.has(unit.key) && !(visible ??= visibleOriginIndex(pd.flow, walked, origins))(source.client, source.clock)) {
+          unit.carry = intoOf("insertions", id, source);
+          unit.attrs = live.get(idKey(it.id)).raw;
+        }
       }
-      run = null;
-    };
-    for (const op of ops) {
-      if (!op.units) {
-        if (run && op.at === run.from - 1 && op.owner === run.owner) run.from = op.at;
-        else { cut(); run = { from: op.at, to: op.at + 1, owner: op.owner }; }
+    }
+    if (!units.some((unit) => unit.carry || unit.mirror)) continue;
+    map ??= createProjectionMap(walked, pd.flow.length);
+    const target = targetOf(pd, origins, walked, map, entry.blockId);
+    if (!target || !units.some((unit) => target.places.has(unit.key))) continue;
+    let at = target.head + 1, group = null;
+    for (const unit of units) {
+      if (unit.carry) {
+        if (!group || group.at !== at) ops.push(group = { at, units: [] });
+        const { it, offset, source } = unit;
+        group.units.push(it.content instanceof Y.ContentString ? { ch: it.content.str[offset], attrs: unit.attrs, source, into: unit.carry } : { embed: it.content.embed, attrs: unit.attrs, source, into: unit.carry });
+        carried.add(unit.key);
+        stamped.push(unit.stamp);
         continue;
       }
-      cut();
-      const before = Y.getState(pd.ydoc.store, self);
-      let cursor = op.at, text = "", attrs = null;
-      const put = () => {
-        if (!text) return;
-        const chars = text;
-        beforeFence(pd, cursor, walked.fences, () => pd.flow.insert(cursor, chars, { ...attrs }));
-        cursor += chars.length;
-        text = "";
-      };
-      for (const unit of op.units) {
-        if (unit.ch === undefined) {
-          put();
-          beforeFence(pd, cursor, walked.fences, () => pd.flow.insertEmbed(cursor, { ...unit.embed }, { ...unit.attrs }));
-          cursor += 1;
-          continue;
-        }
-        if (text && attrsKey(unit.attrs) !== attrsKey(attrs)) put();
-        attrs = unit.attrs;
-        text += unit.ch;
-      }
-      put();
-      folds.get(op.owner)?.inserted.push({ client: self, clock: before, len: Y.getState(pd.ydoc.store, self) - before });
-      const dest = unitIds(pd.flow, op.at, cursor);
-      if (dest.length !== op.units.length) throw new Error(`Carried ${dest.length} units instead of ${op.units.length}`);
-      origins.recordSpans(dest.map((id, i) => ({ dest: id, source: op.units[i].source })));
-      placed.push({ ids: dest, step: op.owner.step });
+      const place = target.places.get(unit.key);
+      if (place === undefined) continue;
+      if (unit.mirror && !mirrored.has(place)) mirrored.set(place, unit.mirror);
+      at = place + 1;
     }
-    cut();
-  }, CARRY);
-  for (const [{ step }, fold] of folds) {
-    step.deletions = Y.mergeDeleteSets([step.deletions, rangesOf(fold.deleted)]);
-    step.insertions = Y.mergeDeleteSets([step.insertions, rangesOf(fold.inserted)]);
   }
+  for (const [at, into] of mirrored) ops.push({ at, into });
+  if (!ops.length) return false;
+  applyCarry(pd, origins, walked.fences, placed, ops, um);
+  for (const key of stamped) mine.carried.add(key);
   return true;
 }
 
@@ -594,7 +730,9 @@ const cutIn = (pd, ids) => {
 
 // The carrying tab alone puts such a word back in front of that marker, into the block it was
 // carried to. If that block is hidden by then, the word is set aside there as any hidden word is.
-const reseat = (pd, origins, walked, placed) => {
+// The word it puts back joins every history step that held the word it replaces, so the Undo
+// that would have taken that word out takes this one out.
+const reseat = (pd, origins, walked, placed, um) => {
   const kept = [], moved = [];
   for (const group of placed) {
     const live = group.ids.filter((id) => !gone(pd, id));
@@ -604,9 +742,9 @@ const reseat = (pd, origins, walked, placed) => {
     else kept.push(group);
   }
   if (!moved.length) return placed;
-  const self = pd.ydoc.clientID;
+  const links = new Map();
   pd.ydoc.transact(() => {
-    for (const { group, edge, live } of moved) {
+    for (const { edge, live } of moved) {
       const formats = new Map();
       const units = [];
       let at = 0;
@@ -618,28 +756,20 @@ const reseat = (pd, origins, walked, placed) => {
         if (it.deleted || !it.countable) continue;
         for (let offset = 0; offset < it.length; offset++) {
           const id = { client: it.id.client, clock: it.id.clock + offset };
-          if (live.has(idKey(id))) units.push({ at: at + offset, ch: it.content instanceof Y.ContentString ? it.content.str[offset] : undefined, embed: it.content.embed, attrs: Object.fromEntries(formats), source: origins.resolve(id) });
+          if (live.has(idKey(id))) {
+            const source = origins.resolve(id);
+            units.push({ at: at + offset, ch: it.content instanceof Y.ContentString ? it.content.str[offset] : undefined, embed: it.content.embed, attrs: Object.fromEntries(formats), source, steps: stepsHolding(um, "insertions", id, source) });
+          }
         }
         at += it.length;
       }
       for (let i = units.length - 1; i >= 0; i--) deleteFlow(pd, units[i].at, 1);
       let cursor = 0;
       for (let it = pd.flow._start; it && it !== edge; it = it.right) if (!it.deleted && it.countable) cursor += it.length;
-      const start = cursor;
-      const before = Y.getState(pd.ydoc.store, self);
-      const fences = [...walked.fences, edge.id];
-      for (const unit of units) {
-        if (unit.ch === undefined) beforeFence(pd, cursor, fences, () => pd.flow.insertEmbed(cursor, { ...unit.embed }, { ...unit.attrs }));
-        else beforeFence(pd, cursor, fences, () => pd.flow.insert(cursor, unit.ch, { ...unit.attrs }));
-        cursor += 1;
-      }
-      const dest = unitIds(pd.flow, start, cursor);
-      if (dest.length !== units.length) throw new Error(`Moved ${dest.length} carried units instead of ${units.length}`);
-      origins.recordSpans(dest.map((id, i) => ({ dest: id, source: units[i].source })));
-      if (group.step) group.step.insertions = Y.mergeDeleteSets([group.step.insertions, rangesOf([{ client: self, clock: before, len: Y.getState(pd.ydoc.store, self) - before }])]);
-      kept.push({ ids: dest, step: group.step });
+      kept.push({ ids: insertCarried(pd, origins, [...walked.fences, edge.id], cursor, units, um, links) });
     }
   }, CARRY);
+  for (const [step, ranges] of links) step.insertions = Y.mergeDeleteSets([step.insertions, rangesOf(ranges)]);
   return kept;
 };
 
@@ -676,21 +806,37 @@ const liveIn = (pd, sourceKey) => {
 // Only the tab whose own Undo retired a copy carries that copy's words: a word's home copy is
 // fixed (homeOf), so no two tabs carry the same word. A Redo carries nothing forward and
 // mirrors only the recorded loss of a unit alive at the Undo (`alive`) or newer (`seen`).
+// The other way, only the tab that typed a word carries it out of a region a peer's move hid
+// (carryOwn), so again no two tabs carry one word.
 //
 // What it remembers is the document's, not this copy's (keptWith): the regions this tab's
-// Undo or Redo hid (`owned`), what each source held when it last showed (`shown`) and the
-// words it carried (`placed`). Change what any of the three holds and CARRY_SHAPE changes
-// with it: a copy that finds another number starts empty, and typing that reaches a region
-// retired before it is set aside for Recover, as after a reload.
-const CARRY_SHAPE = 1;
+// Undo or Redo hid (`owned`), what each source held when it last showed (`shown`), the words
+// it carried (`placed`), the client numbers this tab has written as (`clients`: a code swap
+// writes on as a new one, binding.js) and the words it copied out of a peer's move
+// (`carried`, by source, so a copy a person deletes is never copied again). Change what any of
+// them holds and CARRY_SHAPE changes with it: a copy that finds another number starts empty,
+// and typing that reaches a region retired before it is set aside for Recover, as after a
+// reload.
+const CARRY_SHAPE = 2;
 
-export function createMoveCarry({ pd, origins, um, walked }) {
+// `authors(client)` says whose words this tab carries out of a peer's move; by default the
+// clients this tab has written as, so each word has one carrier.
+export function createMoveCarry({ pd, origins, um, walked, authors = null }) {
   const kept = keptWith(pd.ydoc);
-  const state = kept.moves?.shape === CARRY_SHAPE ? kept.moves : (kept.moves = { shape: CARRY_SHAPE, owned: new Map(), shown: new Map(), placed: [] });
+  const state = kept.moves?.shape === CARRY_SHAPE ? kept.moves : (kept.moves = { shape: CARRY_SHAPE, owned: new Map(), shown: new Map(), placed: [], clients: new Set(), carried: new Set() });
   const { owned, shown } = state;
+  state.clients.add(pd.ydoc.clientID);
   const homes = new WeakMap();
   let flip = null;
   const run = (flipped = null, records = false) => owned.size > 0 && carryAcross({ pd, origins, walked: walked(), placed: state.placed }, owned, homes, flipped, records);
+  const mine = authors ? { clients: { has: authors }, carried: state.carried } : state;
+  const own = (keys = null) => carryOwn({ pd, origins, walked: walked(), placed: state.placed, um }, mine, keys);
+  const settle = () => {
+    if (!state.placed.length) return false;
+    const before = state.placed;
+    state.placed = reseat(pd, origins, walked(), state.placed, um);
+    return state.placed !== before;
+  };
   return {
     note(t) {
       const keys = [...(t.changed.get(pd.gone) ?? [])].filter((key) => typeof key === "string");
@@ -724,27 +870,34 @@ export function createMoveCarry({ pd, origins, um, walked }) {
       flip = null;
       if (flipped && inverse.length > size) for (const key of flipped) owned.get(key).step = inverse[inverse.length - 1];
       run(flipped);
+      own();
       return true;
     },
     // The next copy after a code swap: what reached the document while no copy listened (the
     // next binding catches the document up before its bridge exists) is carried now, as
     // `received` would have carried it.
     resume() {
-      if (!owned.size && !state.placed.length) return;
       run(null, true);
-      if (state.placed.length) state.placed = reseat(pd, origins, walked(), state.placed);
+      own();
+      settle();
     },
     received(transactions) {
-      if (!owned.size && !state.placed.length) return;
       let late = false, records = false;
+      const hid = new Set();
       for (const t of transactions) {
         if (t.local) continue;
         late = true;
-        for (const key of t.changed.get(pd.gone) ?? []) if (typeof key === "string" && key.startsWith(TEXT_DELETE_KEYS)) records = true;
+        for (const key of t.changed.get(pd.gone) ?? []) {
+          if (typeof key !== "string") continue;
+          if (key.startsWith(TEXT_DELETE_KEYS)) records = true;
+          else if (key.startsWith(REMOVE_KEYS) && pd.gone.has(key)) hid.add(key);
+        }
       }
-      if (!late) return;
-      run(null, records);
-      if (state.placed.length) state.placed = reseat(pd, origins, walked(), state.placed);
+      if (!late) return false;
+      let acted = Boolean(run(null, records));
+      if (hid.size && own(hid)) acted = true;
+      if (settle()) acted = true;
+      return acted;
     },
   };
 }

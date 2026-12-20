@@ -158,7 +158,7 @@ const newestLocalMarker = (pd, blockId) => {
   return found;
 };
 
-export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], authorToken = null, stats = { groups: 0, mismatch: 0, renders: 0, first: null }, captureTimeout = 500 }) {
+export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], authorToken = null, stats = { groups: 0, mismatch: 0, renders: 0, first: null }, captureTimeout = 500, authors = null }) {
   let view = null;
   let w = null;
   let docVersion = 0, walkedAt = -1;
@@ -344,13 +344,15 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
         const pos = posAtY(tr.doc, w.holes, w.tokens, abs.index, w.visible);
         if (!end.block) return pos;
         const $pos = tr.doc.resolve(pos);
-        if ($pos.depth && $pos.node(1).attrs.id === end.block.id) return pos;
+        if (!hiddenUnit(abs.index) && $pos.depth && $pos.node(1).attrs.id === end.block.id) return pos;
         const left = end.left ? Y.createAbsolutePositionFromRelativePosition(end.left, pd.ydoc) : null;
         if (!hiddenUnit(abs.index) && !(left && hiddenUnit(left.index - 1))) return pos;
         return placeIn(end.block.id, end.block.offset) ?? pos;
       };
       const anchor = at(keep.anchor), head = at(keep.head);
-      if (anchor !== null && head !== null) tr.setSelection(pmState.TextSelection.create(tr.doc, anchor, head));
+      if (anchor !== null && head !== null && tr.doc.resolve(anchor).parent.inlineContent && tr.doc.resolve(head).parent.inlineContent) {
+        tr.setSelection(pmState.TextSelection.create(tr.doc, anchor, head));
+      }
     } else if (d.tables && view.state.selection instanceof pmState.TextSelection) {
       const anchor = cellPoint(view.state.doc, view.state.selection.anchor), head = cellPoint(view.state.doc, view.state.selection.head);
       const a = anchor && cellAt(tr.doc, anchor), h = head && cellAt(tr.doc, head);
@@ -370,7 +372,7 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
     return true;
   };
   const stale = (t) => { began.set(t, docVersion); docVersion++; };
-  const carry = createMoveCarry({ pd, origins, um, walked: () => currentWalk() ?? walk(pd, origins) });
+  const carry = createMoveCarry({ pd, origins, um, walked: () => currentWalk() ?? walk(pd, origins), authors });
   const onTransaction = (t) => {
     if (unchanged(t)) {
       idle.add(t);
@@ -414,10 +416,10 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
       if (!t.local) lastRemoteAt = Date.now();
     }
     if (!changed) { saved = null; return; }
-    if (!view) { bumpRecovery(); carry.received(transactions); return; }
+    if (!view) { carry.received(transactions); bumpRecovery(); return; }
     if (local) { saved = null; return; }
+    if (carry.received(transactions)) { saved = null; return; }
     render(own);
-    carry.received(transactions);
   };
   let lastRemoteAt = 0;
   const portMove = (tr, move) => {

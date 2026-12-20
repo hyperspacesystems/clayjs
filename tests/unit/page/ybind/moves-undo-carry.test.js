@@ -227,7 +227,7 @@ for (const order of ["after the peer edit", "crossing the peer edit"]) {
   });
 }
 
-test("Undo of two moves in a row carries the peer words back each time, and Redo sets aside only a word typed between the two Undos", () => {
+test("Undo of two moves in a row carries the peer words back each time, and a word typed between the two Undos follows the block when Redo moves it again", () => {
   const update = seed(START);
   const a = open(update, A), b = open(update, B), c = open(update, C);
   const tabs = [a, b, c];
@@ -261,8 +261,11 @@ test("Undo of two moves in a row carries the peer words back each time, and Redo
   agreed(tabs, [["p", "paragraph", "?ALPHA"], ["r", "paragraph", "OMEGA!"], ["q", "paragraph", "braYvoZ"]]);
   expect(a.bridge.redo()).toBe(true);
   settle(tabs);
-  expect(agreed(tabs, [["q", "paragraph", "braYvo"], ["p", "paragraph", "?ALPHA"], ["r", "paragraph", "OMEGA!"]], [["Z"]])).toEqual([0, 0, 1]);
-  for (const tab of tabs) expect(authorsOf(tab, "Y")).toEqual([`T${B}`]);
+  agreed(tabs, [["q", "paragraph", "braYvoZ"], ["p", "paragraph", "?ALPHA"], ["r", "paragraph", "OMEGA!"]]);
+  for (const tab of tabs) {
+    expect(authorsOf(tab, "Y")).toEqual([`T${B}`]);
+    expect(authorsOf(tab, "Z")).toEqual([`T${C}`]);
+  }
 
   expect(a.bridge.undo()).toBe(true);
   settle(tabs);
@@ -345,7 +348,7 @@ test("the owner's typing into the copy is its own step, undone before the move, 
   agreed(tabs, [P, R, ["q", "paragraph", "YbravoX"]]);
 });
 
-test("Redo of the move keeps what the peer deleted from the restored original, a carried word and old text, and sets aside a new word until the next Undo", () => {
+test("Redo of the move keeps what the peer deleted from the restored original, a carried word and old text, and a new word follows the moved block", () => {
   const update = seed(START);
   const a = open(update, A), b = open(update, B), c = open(update, C);
   const tabs = [a, b, c];
@@ -367,7 +370,7 @@ test("Redo of the move keeps what the peer deleted from the restored original, a
 
   expect(a.bridge.redo()).toBe(true);
   settle(tabs);
-  expect(agreed(tabs, [P, R, ["q", "paragraph", "brvoK"]], [["Z"]])).toEqual([0, 0, 1]);
+  agreed(tabs, [P, R, ["q", "paragraph", "ZbrvoK"]]);
   for (const tab of tabs) expect(authorsOf(tab, "K")).toEqual([`T${B}`]);
 
   expect(a.bridge.undo()).toBe(true);
@@ -403,14 +406,14 @@ test("words from a tab that was away during the Undo are carried once when it co
 
   expect(a.bridge.redo()).toBe(true);
   settle(tabs);
-  expect(agreed(tabs, [P, R, ["q", "paragraph", "bravo123 45"]], [["B", "!"]])).toEqual([0, 1, 1]);
+  agreed(tabs, [P, R, ["q", "paragraph", "Bbravo123 45!"]]);
   for (const tab of tabs) expect(authorsOf(tab, "12345")).toEqual([`T${C}`]);
   expect(a.bridge.undo()).toBe(true);
   settle(tabs);
   agreed(tabs, [P, ["q", "paragraph", "Bbravo123 45!"], R]);
 });
 
-test("words typed into the restored original that reach the owner after its Redo are set aside once, and come back on the next Undo", () => {
+test("words typed into the restored original that reach the owner after its Redo follow the moved block once, and stay through the next Undo", () => {
   const update = seed(START);
   const a = open(update, A), b = open(update, B);
   const tabs = [a, b];
@@ -421,7 +424,7 @@ test("words typed into the restored original that reach the owner after its Redo
   type(b, "q", 5, "!");
   expect(a.bridge.redo()).toBe(true);
   settle(tabs);
-  expect(agreed(tabs, [P, R, ["q", "paragraph", "bravo"]], [["!"]])).toEqual([0, 1]);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo!"]]);
 
   expect(a.bridge.undo()).toBe(true);
   settle(tabs);
@@ -453,17 +456,14 @@ test("Redo returns a carried word to the place it was typed, ahead of the owner'
   for (const tab of tabs) expect(authorsOf(tab, "Y")).toEqual([`T${B}`]);
 });
 
-test("Redo of a move sets aside again what the move had set aside before the Undo, together with what reached the original after it", () => {
+test("a peer's word typed during a move follows the moved block, and Redo of the move brings it along with what reached the original after the Undo", () => {
   const update = seed(START);
   const a = open(update, A), b = open(update, B);
   const tabs = [a, b];
   type(b, "q", 5, "X");
   a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
   settle(tabs);
-  for (const tab of tabs) {
-    expect(rows(tab)).toEqual([P, R, ["q", "paragraph", "bravo"]]);
-    expect(aside(tab)).toEqual([["X"]]);
-  }
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
 
   expect(a.bridge.undo()).toBe(true);
   settle(tabs);
@@ -473,7 +473,7 @@ test("Redo of a move sets aside again what the move had set aside before the Und
   settle(tabs);
   expect(a.bridge.redo()).toBe(true);
   settle(tabs);
-  expect(agreed(tabs, [P, R, ["q", "paragraph", "bravo"]], [["W", "X"]])).toEqual([0, 1]);
+  agreed(tabs, [P, R, ["q", "paragraph", "WbravoX"]]);
 
   expect(a.bridge.undo()).toBe(true);
   settle(tabs);
@@ -557,4 +557,344 @@ test("a peer's words that reach the document while no copy of the code listens a
   settle(tabs);
   agreed(tabs, [P, ["q", "paragraph", "123bravo789"], R]);
   for (const tab of tabs) expect(authorsOf(tab, "123789")).toEqual([`T${B}`]);
+});
+
+const reopen = (tab, client) => {
+  const update = Y.encodeStateAsUpdateV2(tab.pd.ydoc);
+  const at = opened.indexOf(tab);
+  opened.splice(at, 1);
+  tab.view.destroy();
+  tab.bridge.dispose();
+  tab.pd.ydoc.destroy();
+  tab.mount.remove();
+  return open(update, client);
+};
+
+test("the mover's Undo after the typist carried its word shows the word once, and the typist's Undo and Redo then take it out and bring it back once", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  const tabs = [a, b];
+  type(b, "q", 5, "X");
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+  for (const tab of tabs) expect(authorsOf(tab, "X")).toEqual([`T${B}`]);
+
+  expect(a.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "bravoX"], R]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "bravo"], R]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "bravoX"], R]);
+
+  expect(a.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"]]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+  for (const tab of tabs) expect(authorsOf(tab, "X")).toEqual([`T${B}`]);
+});
+
+test("the typist's Undo of a carried word takes it out on both tabs, and the mover's Undo of the move does not bring it back", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  const tabs = [a, b];
+  type(b, "q", 5, "X");
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  settle(tabs);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"]]);
+  expect(a.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "bravo"], R]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "bravoX"], R]);
+  expect(a.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+});
+
+test("a carried run typed in two steps comes out one step per Undo, newest first, and goes back one step per Redo", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  const tabs = [a, b];
+  type(b, "q", 5, "X");
+  b.bridge.um.stopCapturing();
+  type(b, "q", 6, "Y");
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoXY"]]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"]]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoXY"]]);
+});
+
+test("a word the typist undid before the move is not copied, and its Redo brings it back in the moved paragraph, where Undo and Redo still work", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  const tabs = [a, b];
+  type(b, "q", 5, "X");
+  expect(b.bridge.undo()).toBe(true);
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"]]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"]]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+  expect(a.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "bravoX"], R]);
+});
+
+test("a replacement typed during a move follows the moved block whole, with its marks, and the typist's Undo puts back the letters it replaced", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  const tabs = [a, b];
+  mark(a, "q", 1, 3, schema.marks.strong.create());
+  a.bridge.um.clear();
+  exchange(tabs);
+  erase(b, "q", 2, 4);
+  type(b, "q", 2, "X");
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "brXo"]]);
+  for (const tab of tabs) expect(spans(tab, "q")).toEqual([["b", ""], ["rX", "strong"], ["o", ""]]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bro"]]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"]]);
+  for (const tab of tabs) expect(spans(tab, "q")).toEqual([["b", ""], ["ra", "strong"], ["vo", ""]]);
+  expect(b.bridge.redo()).toBe(true);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "brXo"]]);
+  expect(a.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "brXo"], R]);
+});
+
+test("after a code swap, the typist's Undo and Redo of a word it carried still take out and bring back both of its copies", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  const tabs = [a, b];
+  type(b, "q", 5, "X");
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  settle(tabs);
+  swapCode(b);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"]]);
+  expect(a.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "bravo"], R]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, ["q", "paragraph", "bravoX"], R]);
+  expect(a.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+});
+
+test("a peer's move that reaches the typist while no copy of the code listens carries its word when the next copy attaches, into its own history", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  const tabs = [a, b];
+  type(b, "q", 5, "X");
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  swapCode(b, () => send(a, b));
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"]]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"]]);
+});
+
+test("a word whose tab closed before a peer moved its paragraph stays aside for Recover: no open tab carries it", () => {
+  const update = seed(START);
+  let b = open(update, B);
+  const a = open(update, A);
+  type(b, "q", 5, "X");
+  b = reopen(b, B + 1);
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  settle([a, b]);
+  expect(agreed([a, b], [P, R, ["q", "paragraph", "bravo"]], [["X"]])).toEqual([0, 0]);
+});
+
+test("a carried word a third tab's new paragraph cut into goes back into the moved paragraph, and the typist's Undo still takes it out", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B), c = open(update, C);
+  const tabs = [a, b, c];
+  type(a, "q", 5, "X");
+  b.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  send(b, c);
+  send(b, a);
+  expect(rows(a)).toEqual([P, R, ["q", "paragraph", "bravoX"]]);
+  c.view.dispatch(c.view.state.tr.split(posIn(c, "q", 5)));
+  const fresh = rows(c)[3][0];
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"], [fresh, "paragraph", ""]]);
+  expect(a.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"], [fresh, "paragraph", ""]]);
+  expect(a.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoX"], [fresh, "paragraph", ""]]);
+});
+
+test("a letter restored by Undo before a move stays inside the carried word, and an undone replacement Redone after a move drops the replaced letters", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  const tabs = [a, b];
+  exchange(tabs);
+  type(b, "q", 5, "There");
+  erase(b, "q", 9, 10);
+  expect(b.bridge.undo()).toBe(true);
+  type(b, "q", 10, "!");
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoThere!"]]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravoThere"]]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [P, R, ["q", "paragraph", "bravo"]]);
+
+  b.view.dispatch(b.view.state.tr.insertText("X", posIn(b, "q", 2), posIn(b, "q", 4)));
+  expect(b.bridge.undo()).toBe(true);
+  a.bridge.moveBlocks({ ids: ["q"], afterId: null });
+  settle(tabs);
+  agreed(tabs, [["q", "paragraph", "bravo"], P, R]);
+  expect(b.bridge.redo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [["q", "paragraph", "brXo"], P, R]);
+  expect(b.bridge.undo()).toBe(true);
+  settle(tabs);
+  agreed(tabs, [["q", "paragraph", "bravo"], P, R]);
+});
+
+test("a second move before the carry round trip, or a winning concurrent move arriving second, carries the typist's edit once without Recover duplicates", () => {
+  {
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B);
+    const tabs = [a, b];
+    exchange(tabs);
+    b.view.dispatch(b.view.state.tr.insertText("X", posIn(b, "q", 2), posIn(b, "q", 4)));
+    const sv0 = Y.encodeStateVector(b.pd.ydoc);
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    const move1 = Y.encodeStateAsUpdateV2(a.pd.ydoc, sv0);
+    const sv1 = Y.encodeStateVector(a.pd.ydoc);
+    a.bridge.moveBlocks({ ids: ["q"], afterId: null });
+    const move2 = Y.encodeStateAsUpdateV2(a.pd.ydoc, sv1);
+    Y.applyUpdateV2(b.pd.ydoc, move1, NET);
+    Y.applyUpdateV2(b.pd.ydoc, move2, NET);
+    settle(tabs);
+    agreed(tabs, [["q", "paragraph", "brXo"], P, R]);
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [["q", "paragraph", "bravo"], P, R]);
+  }
+  {
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B), c = open(update, C);
+    const tabs = [a, b, c];
+    exchange(tabs);
+    type(b, "q", 5, " hello");
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    c.bridge.moveBlocks({ ids: ["q"], afterId: null });
+    send(a, b);
+    send(c, b);
+    settle(tabs);
+    agreed(tabs, [["q", "paragraph", "bravo hello"], P, R]);
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [["q", "paragraph", "bravo"], P, R]);
+  }
+});
+
+test("a typist writing in the middle of a paragraph keeps the caret in place when a peer moves the paragraph", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  exchange([a, b]);
+  b.view.dispatch(b.view.state.tr.setSelection(pmState.TextSelection.create(b.view.state.doc, posIn(b, "q", 2))));
+  b.view.dispatch(b.view.state.tr.insertText("XY"));
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  send(a, b);
+  b.view.dispatch(b.view.state.tr.insertText("Z"));
+  settle([a, b]);
+  agreed([a, b], [P, R, ["q", "paragraph", "brXYZavo"]]);
+});
+
+test("undoing a prepended carried step keeps the earlier carried step's bold or unbolded formatting", () => {
+  {
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B);
+    const tabs = [a, b];
+    mark(b, "q", 1, 3, schema.marks.strong.create());
+    b.bridge.um.clear();
+    type(b, "q", 2, "1");
+    type(b, "q", 2, "2");
+    a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+    settle(tabs);
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [P, R, ["q", "paragraph", "br1avo"]]);
+    for (const tab of tabs) expect(spans(tab, "q")).toEqual([["br", ""], ["1", "strong"], ["avo", ""]]);
+  }
+  {
+    const update = seed(START);
+    const a = open(update, A), b = open(update, B);
+    const tabs = [a, b];
+    mark(b, "q", 0, 5, schema.marks.strong.create());
+    settle(tabs);
+    b.bridge.um.clear();
+    b.view.dispatch(b.view.state.tr.removeMark(posIn(b, "q", 1), posIn(b, "q", 3), schema.marks.strong));
+    type(b, "q", 2, "1");
+    type(b, "q", 2, "2");
+    a.bridge.moveBlocks({ ids: ["q"], afterId: null });
+    settle(tabs);
+    expect(b.bridge.undo()).toBe(true);
+    settle(tabs);
+    agreed(tabs, [["q", "paragraph", "br1avo"], P, R]);
+    for (const tab of tabs) expect(spans(tab, "q")).toEqual([["br", "strong"], ["1", ""], ["avo", "strong"]]);
+  }
+});
+
+test("an open tab's word with no Undo step stays aside for Recover instead of carrying without Undo", () => {
+  const update = seed(START);
+  const a = open(update, A), b = open(update, B);
+  type(b, "q", 5, "X");
+  b.bridge.um.clear();
+  a.bridge.moveBlocks({ ids: ["q"], afterId: "r" });
+  settle([a, b]);
+  expect(agreed([a, b], [P, R, ["q", "paragraph", "bravo"]], [["X"]])).toEqual([0, 1]);
 });

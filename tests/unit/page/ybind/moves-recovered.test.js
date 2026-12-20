@@ -47,9 +47,11 @@ const close = (tab) => {
 };
 afterEach(() => { for (const tab of opened.splice(0)) close(tab); });
 
+// These tabs carry nobody's typing out of a peer's move, as when the tab that typed it has
+// closed, so the typing a move displaced is set aside and can be restored.
 function open(pd) {
   const stats = { groups: 0, mismatch: 0, renders: 0, first: null };
-  const bridge = createBridge({ pd, stats, captureTimeout: 0 });
+  const bridge = createBridge({ pd, stats, captureTimeout: 0, authors: () => false });
   const mount = document.body.appendChild(document.createElement("div"));
   const view = new pmView.EditorView(mount, {
     state: pmState.EditorState.create({ doc: keepViewPos(docOf(pd, walk(pd))), plugins: [identityPlugin()] }),

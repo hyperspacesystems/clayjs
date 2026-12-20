@@ -19,6 +19,8 @@ const LABELS = {
   stalled: "Saving, still retrying",
   browser: "Changes are only stored in this browser",
   reload: "Page updated, reload to keep editing",
+  "too-large": "Change too large to save",
+  full: "Page is full, can't save changes",
 };
 
 // The page's states that are no failure: a file opened from disk, kept in this browser, and a
@@ -27,7 +29,7 @@ const LABELS = {
 const CALM = new Set(["browser", "reload"]);
 // A state no later save state may clear or cover: only the page that drew it takes it down
 // (standDown), or the chip goes with its plugin (remove).
-const PINNED = new Set(["reload"]);
+const PINNED = new Set(["reload", "too-large", "full"]);
 const CALM_LOOK = [
   `background:${TOKENS.surface}`,
   `color:${TOKENS.ink}`,
@@ -89,17 +91,26 @@ export function standDown() {
 // the chip's button keeps the desktop floor.
 const touchSized = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse), (max-width: 760px)").matches;
 
-function draw(node, text, action) {
-  node.replaceChildren(bevelText("span", ["color:inherit"], text));
-  set(node, "padding", action ? "3px 3px 3px 12px" : "4px 12px");
-  if (!action) return;
+function buttonsOf(detail) {
+  if (Array.isArray(detail?.actions)) return detail.actions.filter(Boolean);
+  return detail?.action ? [detail.action] : [];
+}
+
+function draw(node, text, actions) {
+  const multi = actions.length > 1;
+  node.replaceChildren(bevelText("span", multi ? ["color:inherit", "margin-right:4px"] : ["color:inherit"], text));
+  set(node, "gap", multi ? "6px" : "10px");
+  set(node, "padding", actions.length ? "3px 3px 3px 12px" : "4px 12px");
+  if (!actions.length) return;
   const extra = touchSized() ? ["pointer-events:auto"] : ["min-height:28px", "pointer-events:auto"];
-  node.append(bevelButton(action.label, { small: true, onClick: action.onClick, extra }));
+  for (const action of actions) {
+    node.append(bevelButton(action.label, { small: true, onClick: action.onClick, extra }));
+  }
 }
 
 function paint(state, detail) {
   const node = ensure();
-  draw(node, LABELS[state], detail?.action);
+  draw(node, LABELS[state], buttonsOf(detail));
   node.dataset.state = state;
   style(node, CALM.has(state) ? CALM_LOOK : ALARM);
   paintLook(node, { background: null });

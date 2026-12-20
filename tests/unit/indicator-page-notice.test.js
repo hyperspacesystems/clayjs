@@ -1,5 +1,5 @@
 import { jest } from "@jest/globals";
-import { expectHostileProof, captureAsync, last } from "./helpers/injected-ui.js";
+import { expectHostileProof, expectCallsResolved, captureAsync, last } from "./helpers/injected-ui.js";
 import { TOKENS } from "../../src/ui/bevel.js";
 import { saveFeedback } from "../../src/core/save-feedback.js";
 
@@ -161,4 +161,90 @@ test("Reload after a second outside change stays in the chip until the page stan
   blockeditorState("blocked");
   await drawn();
   expect(chip().dataset.state).toBe("blocked");
+});
+
+// A change the room refused for its size stays in the chip, with its two buttons, whatever
+// late save state arrives; both buttons keep the hostile-CSS contract.
+test("a change too large to save stays in the chip with Reload and Download copy", async () => {
+  const chipModule = await import("../../src/plugins/indicator-chip.js");
+  const clicks = [];
+  const calls = await captureAsync(async () => {
+    document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", {
+      detail: {
+        state: "too-large",
+        code: "too-large",
+        message: "Change too large to save",
+        actions: [
+          { label: "Reload", onClick: () => clicks.push("reload") },
+          { label: "Download copy", onClick: () => clicks.push("download") },
+        ],
+      },
+    }));
+    await drawn();
+  });
+  try {
+    expect(chip().dataset.state).toBe("too-large");
+    expect(chip().firstChild.textContent).toBe("Change too large to save");
+    expect(last(calls, chip(), "background")).toBe(TOKENS["ox-soft"]);
+    expect([...chip().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Reload", "Download copy"]);
+    expect(expectHostileProof(chip())).toBeGreaterThanOrEqual(4);
+    expectCallsResolved(calls, chip());
+    for (const toasts of [false, true]) {
+      saveFeedback.toasts = toasts;
+      for (const type of ["saved", "error", "offline", "blocked"]) document.dispatchEvent(new CustomEvent(`clay:save-${type}`, { detail: {} }));
+      blockeditorState("stalled");
+      document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", {
+        detail: { state: "blocked", code: "blockeditor-full", message: "", noticed: true },
+      }));
+      await drawn();
+      expect(chip().dataset.state).toBe("too-large");
+      expect(chip().style.opacity).toBe("1");
+    }
+    chip().remove();
+    blockeditorState("stalled");
+    await drawn();
+    expect(chip().dataset.state).toBe("too-large");
+    const buttons = [...chip().querySelectorAll("button")];
+    buttons[0].click();
+    buttons[1].click();
+    expect(clicks).toEqual(["reload", "download"]);
+  } finally {
+    saveFeedback.toasts = false;
+    chipModule.standDown();
+  }
+  expect(chip().dataset.state).toBeUndefined();
+});
+
+// A full page stops editing with only its download in the chip, in the alarm look, and stays
+// put against a late save or retry.
+test("a full page stays in the chip with only Download copy", async () => {
+  const chipModule = await import("../../src/plugins/indicator-chip.js");
+  const clicks = [];
+  const calls = await captureAsync(async () => {
+    document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", {
+      detail: {
+        state: "full",
+        code: "blockeditor-full",
+        message: "Page is full, can't save changes",
+        action: { label: "Download copy", onClick: () => clicks.push("download") },
+      },
+    }));
+    await drawn();
+  });
+  try {
+    expect(chip().dataset.state).toBe("full");
+    expect(chip().firstChild.textContent).toBe("Page is full, can't save changes");
+    expect(last(calls, chip(), "background")).toBe(TOKENS["ox-soft"]);
+    expect([...chip().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Download copy"]);
+    document.dispatchEvent(new CustomEvent("clay:save-saved", { detail: {} }));
+    blockeditorState("stalled");
+    await drawn();
+    expect(chip().dataset.state).toBe("full");
+    chip().querySelector("button").click();
+    expect(clicks).toEqual(["download"]);
+  } finally {
+    saveFeedback.toasts = false;
+    chipModule.standDown();
+  }
+  expect(chip().dataset.state).toBeUndefined();
 });

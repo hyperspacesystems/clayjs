@@ -1,6 +1,7 @@
 import { FEATURES, featureForNode, featureForType } from "../page/features/registry.js";
 import { mergeEngine } from "../sync/merge-engine.js";
 import { registerUnsavedState } from "../lib/unsaved-state.js";
+import { reloadAfterDiscard } from "../core/unsaved-warning.js";
 import Mutation from "../lib/mutation.js";
 import { hostMeta } from "../core/host-meta.js";
 import { savePageForce, holdAllSaves, releaseAllSaves, suspendAutosave, resumeAutosave, getLastSavedBytes, savesAdmitted, claimFailure } from "../core/save.js";
@@ -31,7 +32,7 @@ const KEEP_DEADLINE_MS = 5000;
 const RETRY_BOUND_MS = 45000;
 const GENERIC_ERROR = "Couldn't save";
 const GENERIC_OFFLINE = "Offline, will retry";
-const TOO_LARGE_TEXT = "That change is too large to share, so it was not saved. Reload the page to keep editing.";
+const TOO_LARGE_TEXT = "Change too large to save";
 // A page kept only in this browser (a visitor's draft, a copy of a page its host cannot
 // save) stores no uploads: a picture goes inside the document, as on any host that stores
 // no files (page/media.js), and reaches the file with the download.
@@ -45,7 +46,7 @@ const DOWNLOAD_LABEL = "Download copy";
 // The reason a held save returns while a copy is open. It is not shown on screen.
 const COPY_HOLD = "This page is a copy its host cannot save; download it to keep the changes.";
 const CLIENT_KEY = /^[ur][0-9a-z]+(-[0-9a-z]+){2}$/;
-export const PAGE_FULL_MESSAGE = "This document is full, though your changes are still here to download. To edit again, reload this tab after another editor, or the owner in another browser, deletes content.";
+export const PAGE_FULL_MESSAGE = "Page is full, can't save changes";
 const OVERWRITTEN_TEXT = "Some changes you made were replaced by a change made outside the editor.";
 const REPLACED_HOLD = "The page was changed outside the editor; reload to see it.";
 const LOADING_MS = 150;
@@ -173,7 +174,7 @@ function scrollToHashBlock(view, loc = globalThis.location) {
 
 // The save chip is where the page's save problems show. Without the indicator plugin
 // nothing else draws it, so the page draws it, from the first state it has words for.
-const CHIP_SHOWS = new Set(["blocked", "unavailable", "stalled", "browser", "reload"]);
+const CHIP_SHOWS = new Set(["blocked", "unavailable", "stalled", "browser", "reload", "too-large", "full"]);
 let chipModule = null;
 // A load that failed (the network was down at the first problem) is tried again at the next.
 const chipDrawing = () => (chipModule ??= import("./indicator-chip.js").catch((error) => { chipModule = null; throw error; }));
@@ -369,24 +370,60 @@ function valueOfFile(html) {
   return articles.length === 1 ? valueOfArticle(articles[0].innerHTML) : null;
 }
 
-function stopWithNotice(inst, text, { reload = true } = {}) {
-  if (inst.replaced) return;
-  inst.replaced = true;
-  stopEditing(inst);
-  const download = { label: "Download your copy", onClick: () => downloadTabCopy(inst) };
-  toastPersistent(text, "warning", {
-    actions: reload ? [{ label: "Reload", onClick: () => window.location.reload() }, download] : [download],
+function reloadAction(inst, onAttempt = null) {
+  let asked = false;
+  let timer = null;
+  addDisposer(inst, () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
   });
+  return {
+    label: "Reload",
+    onClick: () => {
+      if (asked || active !== inst) return;
+      asked = true;
+      onAttempt?.(true);
+      timer = setTimeout(() => {
+        timer = null;
+        asked = false;
+        if (active === inst) onAttempt?.(false);
+      }, 1000);
+      timer?.unref?.();
+      reloadAfterDiscard({
+        isCurrent: () => active === inst,
+        reload: () => globalThis.location?.reload?.(),
+      });
+    },
+  };
 }
 
-const showTooLarge = (inst) => stopWithNotice(inst, TOO_LARGE_TEXT);
-// The stopped editor's notice explains the full document and offers its download, so the
-// chip says nothing beside it.
-const showFull = (inst, code) => {
-  dispatchState("blocked", code, PAGE_FULL_MESSAGE, { noticed: true });
-  // A reload replays the refused edit and is refused again, so the notice offers only the download.
-  stopWithNotice(inst, PAGE_FULL_MESSAGE, { reload: false });
-};
+function stopInChip(inst, state, code, message, { reload = true } = {}) {
+  if (inst.replaced) return;
+  inst.replaced = true;
+  const unsaved = holdsUnsaved(inst);
+  stopEditing(inst);
+  clearRetry(inst);
+  dismissGeneric();
+  let reloading = false;
+  let held = null;
+  if (unsaved) {
+    held = registerUnsavedState({ id: "page:stopped", isPending: () => !reloading });
+    addDisposer(inst, () => held.dispose());
+    held.changed();
+  }
+  const download = { label: DOWNLOAD_LABEL, onClick: () => downloadTabCopy(inst) };
+  const actions = reload
+    ? [reloadAction(inst, (next) => { reloading = next; held?.changed(); }), download]
+    : [download];
+  inst.chipShown = true;
+  dispatchState(state, code, message, actions.length === 1 ? { action: actions[0] } : { actions });
+}
+
+const showTooLarge = (inst) => stopInChip(inst, "too-large", "too-large", TOO_LARGE_TEXT);
+// A reload replays the refused edit and is refused again, so the chip offers only the download.
+const showFull = (inst, code) => stopInChip(inst, "full", code, PAGE_FULL_MESSAGE, { reload: false });
 
 // A version of this tab's page in the host's history: `html` as it stands, or the page file
 // showing `state`. Discovery and the request share one deadline, at which the request is
@@ -497,15 +534,7 @@ function reloadOnce() {
 // The page changed again within half a minute: the chip says so and offers the reload, once.
 function showReload(inst) {
   clearRetry(inst);
-  let asked = false;
-  showAction(inst, "reload", null, "", {
-    label: "Reload",
-    onClick: () => {
-      if (asked || active !== inst) return;
-      asked = true;
-      globalThis.location?.reload?.();
-    },
-  });
+  showAction(inst, "reload", null, "", reloadAction(inst));
 }
 
 // Nothing kept the tab's typing: the tab stays, read-only, offers its copy, and leaving warns.

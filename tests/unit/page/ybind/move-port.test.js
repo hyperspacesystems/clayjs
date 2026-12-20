@@ -84,7 +84,7 @@ test("Move down is a delete-and-copy move, keeps the caret, and undoes in one st
   settled(a);
 });
 
-test("a peer's concurrent typing in a moved block never joins the block above", () => {
+test("a peer's concurrent typing in a moved block never joins the block above, and follows the moved block", () => {
   const a = open(page(PQR));
   const b = open(clone(a.pd, 200));
   b.pd.origins.set(authorKey(200), "B");
@@ -94,12 +94,10 @@ test("a peer's concurrent typing in a moved block never joins the block above", 
   moveBlock(1)(a.view.state, a.view.dispatch);
   merge(a.pd, b.pd);
   merge(b.pd, a.pd);
+  merge(a.pd, b.pd);
   expect(blocks(a)).toEqual(blocks(b));
-  expect(blocks(a).find(([id]) => id === "p")).toEqual(["p", "ALPHA"]);
-  expect(blocks(a).map(([id]) => id)).toEqual(["p", "r", "q"]);
-  let snapshot = null;
-  a.bridge.subscribeRecovery((next) => { snapshot = next; });
-  expect(snapshot.recoverable.length).toBe(1);
+  expect(blocks(a)).toEqual([["p", "ALPHA"], ["r", "OMEGA"], ["q", "bravo!"]]);
+  expect(a.bridge.recoverable).toEqual([]);
   settled(a);
   settled(b);
 });
