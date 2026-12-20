@@ -347,9 +347,21 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
   const gridOf = (table) => (table && typeof win.Sap?.grid === "function" ? win.Sap.grid(table) : null);
   const rawHistory = createHistory(workbook, gridOf);
-  // A live room owns the workbook's history while bound: undo is the room's guarded revert,
-  // and multi-step commands grouped for one undo travel as one room batch.
-  const room = () => sheetHooks.bookOf?.(workbook)?.room ?? null;
+  // A live room owns the workbook's history once it is live: undo is the room's guarded revert,
+  // and multi-step commands grouped for one undo travel as one room batch. Until then (up to 10 s
+  // while a host with no live room is asked for one) edits go on the sheet's own list, so a page
+  // that never joins can still undo them. The room takes over the edits it queued meanwhile, so
+  // the sheet's own list starts over when the room goes live.
+  let liveRoom = null;
+  const room = () => {
+    const bound = sheetHooks.bookOf?.(workbook)?.room ?? null;
+    if (!bound || bound.isReady?.() === false) return null;
+    if (bound !== liveRoom) {
+      liveRoom = bound;
+      rawHistory.clear();
+    }
+    return bound;
+  };
   const history = {
     ...rawHistory,
     group(tab, fn) {

@@ -410,6 +410,10 @@ export function createHistory(root, gridOf) {
     canUndo: () => list.done.length > 0,
     canRedo: () => list.undone.length > 0,
     last: () => list.done.at(-1) ?? null,
+    clear() {
+      list.done.length = 0;
+      list.undone.length = 0;
+    },
     get replaying() {
       return replaying;
     },
