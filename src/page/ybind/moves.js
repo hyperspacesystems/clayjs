@@ -887,8 +887,10 @@ const reseat = (pd, origins, walked, placed, um) => {
         const id = ids[i];
         const source = origins.resolve(id);
         const sk = idKey(source);
-        const entry = { seg: seg.id, id, source, at: from + i, original: id.client === source.client && id.clock === source.clock };
-        (bySource.get(sk) ?? bySource.set(sk, []).get(sk)).push(entry);
+        if (!seg.recovered) {
+          const entry = { seg: seg.id, id, source, at: from + i, original: id.client === source.client && id.clock === source.clock };
+          (bySource.get(sk) ?? bySource.set(sk, []).get(sk)).push(entry);
+        }
         const key = `${seg.id}\u0000${sk}`;
         const cur = winners.get(key);
         if (!cur) winners.set(key, { id, source, at: from + i });
