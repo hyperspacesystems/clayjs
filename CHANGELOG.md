@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.35.0] - 2026-12-20
+
+### Changed
+- In the Block editor, oversized edits and full pages report in the save chip instead of separate toasts: "Change too large to save" (with Reload and Download copy) and "Page is full, can't save changes" (with Download copy).
+
+### Fixed
+- In the Block editor, when you type in a paragraph (including an empty or cleared paragraph) while someone else drags that paragraph somewhere else on the page, your typing follows the paragraph to its new place. Pressing Undo still takes out your typing (and Redo puts it back) without duplicating or stranding words, including when another person drops a paragraph right beside it or undoes their move.
+- In Sheet, edits made in the first seconds before a host answers whether it runs a live room (up to 10 seconds on hosts without rooms) go onto the sheet's own Undo list instead of being dropped when no room exists, so those early edits can be undone.
+
 ## [Unreleased]
 
 ## [1.34.0] - 2026-12-19
