@@ -325,6 +325,10 @@ const CASES = {
   "3441: two tabs that moved r and both undo never both carry the word typed at the end of s": [move("B", "r", "s"), type("D", "s", 5, "{D1}"), move("A", "r", "s"), pass("B", "D"), pass("D", "A"), undo("B"), undo("A"), pass("D", "B"), redo("B"), settle],
   "703: a word carried to the end of s while another tab drops r right after s is shown once after s moves again": [move("A", "s", "p"), pass("A", "D"), type("D", "s", 5, "{D5}"), undo("A"), move("B", "r", "s"), pass("D", "A"), move("A", "s", "p"), settle],
   "21: concurrent movers undoing across two hops never duplicate a carried word in the original block": [move("A", "r", "s"), move("B", "r", null), pass("B", "C"), pass("A", "C"), move("B", "r", "p"), type("C", "r", 7, "{C5}"), pass("B", "A"), pass("C", "D"), undo("A"), pass("D", "B"), undo("B"), undo("B"), settle],
+  "179: redone carried words still reseat across a concurrent drop instead of duplicating on move Undo": [move("A", "p", "r"), type("D", "p", 5, "{D3}"), type("D", "r", 2, "{D4}"), move("A", "r", null), undo("D"), pass("A", "B"), undo("A"), pass("A", "D"), undo("A"), move("B", "r", "p"), undo("D"), move("A", "r", "s"), redo("D"), settle],
+  "481: a carried word whose original was pulled into a third person's dropped paragraph shows once": [type("C", "s", 5, "{C3}"), move("A", "s", null), move("B", "p", "s"), settle],
+  "1050: two copies of a word across different paragraphs from concurrent moves and carry show once": [move("A", "p", "q"), type("D", "q", 5, "{D3}"), pass("D", "B"), move("A", "p", "s"), move("B", "q", null), settle],
+  "1190: keeping the original over a cross-paragraph carried copy survives undoing both moves": [type("D", "s", 5, "{D8}"), move("B", "r", "s"), move("A", "s", "q"), settle],
 };
 
 if (REPLAY) {

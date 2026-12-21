@@ -824,6 +824,18 @@ function cleanUndone(pd, origins, um, mine) {
   return true;
 }
 
+// A carried unit an Undo deleted and a Redo brought back lives on as a new item; Yjs links
+// the old one to it (`redone`), so a placed group keeps following its words.
+const followRedone = (pd, id) => {
+  for (let at = id, guard = 0; guard < 64; guard++) {
+    let it;
+    try { it = Y.getItem(pd.ydoc.store, at); } catch { return at; }
+    if (!it.deleted || !it.redone) return at;
+    at = { client: it.redone.client, clock: it.redone.clock + (at.clock - it.id.clock) };
+  }
+  return id;
+};
+
 const holds = (it, id) => id !== null && it.id.client === id.client && id.clock >= it.id.clock && id.clock < it.id.clock + it.length;
 
 // A block marker another tab inserted between a carried word and the unit the carry put it
@@ -843,13 +855,28 @@ const cutIn = (pd, ids) => {
   return edge;
 };
 
+const isCutIn = (pd, id) => {
+  let item;
+  try { item = Y.getItem(pd.ydoc.store, id); } catch { return false; }
+  for (let guard = 0; guard < 64 && item.origin && item.left && holds(item.left, item.origin) && item.left.id.client === item.id.client && !markerOf(item.left); guard++) {
+    item = item.left;
+  }
+  if (!item.origin) return false;
+  const between = [item];
+  for (let it = item.left; it && !holds(it, item.origin); it = it.left) {
+    if (markerOf(it) && it.id.client !== item.id.client && !between.some((other) => holds(other, it.rightOrigin))) return true;
+    between.push(it);
+  }
+  return false;
+};
+
 // The carrying tab alone puts such a word back in front of that marker, into the block it was
 // carried to. If that block is hidden by then, the word is set aside there as any hidden word is.
 // The word it puts back joins every history step that held the word it replaces, so the Undo
 // that would have taken that word out takes this one out.
 const reseat = (pd, origins, walked, placed, um) => {
   const map = createProjectionMap(walked, pd.flow.length);
-  const winners = new Map(), drops = [];
+  const winners = new Map(), drops = [], bySource = new Map();
   let cursor = 0;
   for (const seg of walked.visible) {
     let head = null;
@@ -859,7 +886,10 @@ const reseat = (pd, origins, walked, placed, um) => {
         if (head === null && seg.brk) { head = from + i; continue; }
         const id = ids[i];
         const source = origins.resolve(id);
-        const key = `${seg.id}\u0000${idKey(source)}`;
+        const sk = idKey(source);
+        const entry = { seg: seg.id, id, source, at: from + i, original: id.client === source.client && id.clock === source.clock };
+        (bySource.get(sk) ?? bySource.set(sk, []).get(sk)).push(entry);
+        const key = `${seg.id}\u0000${sk}`;
         const cur = winners.get(key);
         if (!cur) winners.set(key, { id, source, at: from + i });
         else if (id.client < cur.id.client || (id.client === cur.id.client && id.clock < cur.id.clock)) {
@@ -869,6 +899,25 @@ const reseat = (pd, origins, walked, placed, um) => {
       }
     }
     cursor += seg.len;
+  }
+  // A source showing in two paragraphs at once (e.g. a concurrent marker pulled the original
+  // into another shown block while a carry copied it, or two tabs copied it into two blocks):
+  // keep the original if one is shown (preserving Undo/Redo links), else prefer a copy that was
+  // not cut in by a foreign marker, breaking ties by lowest (client, clock).
+  const dropped = new Set(drops.map((d) => d.at));
+  for (const list of bySource.values()) {
+    const alive = list.filter((e) => !dropped.has(e.at));
+    if (alive.length < 2) continue;
+    let win = alive.find((e) => e.original);
+    if (!win) {
+      if (alive.some((e) => isCutIn(pd, e.id))) continue;
+      win = alive.reduce((best, e) => (e.id.client < best.id.client || (e.id.client === best.id.client && e.id.clock < best.id.clock)) ? e : best);
+    }
+    for (const e of alive) {
+      if (e === win || e.seg === win.seg) continue;
+      drops.push({ id: e.id, source: e.source, at: e.at, win: win.id });
+      dropped.add(e.at);
+    }
   }
   const dropLinks = new Map();
   if (drops.length) {
@@ -885,7 +934,7 @@ const reseat = (pd, origins, walked, placed, um) => {
   }
   const kept = [], moved = [];
   for (const group of placed) {
-    const live = group.ids.filter((id) => !gone(pd, id));
+    const live = group.ids.map((id) => followRedone(pd, id)).filter((id) => id && !gone(pd, id));
     if (!live.length) continue;
     const edge = cutIn(pd, live);
     if (edge) moved.push({ group, edge, live: new Set(live.map(idKey)) });
