@@ -7,8 +7,8 @@ const DEAD = `//@*[starts-with(name(), "editmode:") or starts-with(name(), "view
   [not(name() = "editmode:onclick" and (../@onclick or ../@inert-onclick))]`;
 
 const hintFor = (name) => (name === "editmode:onclick"
-  ? "clayjs: editmode:onclick turns on the code in inert-onclick, and this element has none. Write <button editmode:onclick inert-onclick=\"yourCode()\">."
-  : `clayjs: there is no "${name}" attribute, so it does nothing. To show something only while editing, use show-when:editmode="true". The attributes that start this way are editmode:contenteditable, editmode:onclick, editmode:resource, viewmode:disabled and viewmode:readonly.`);
+  ? "clayjs: in edit mode, editmode:onclick turns on the code in inert-onclick, and this element has none. Write <button editmode:onclick inert-onclick=\"yourCode()\">."
+  : `clayjs: ClayJS has no "${name}" attribute, so it does nothing. To show an element only while editing, use show-when:editmode="true". Valid editmode: and viewmode: attributes are editmode:contenteditable, editmode:onclick, editmode:resource, viewmode:disabled, and viewmode:readonly.`);
 
 export function warnAboutDeadModeAttributes() {
   const found = document.evaluate(DEAD, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);

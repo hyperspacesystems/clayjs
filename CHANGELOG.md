@@ -11,6 +11,9 @@
 
 ## [Unreleased]
 
+### Added
+- Warn in the browser console about two seconds after a page is ready in edit mode when an element has `editmode:onclick` without `inert-onclick`, or an unknown `editmode:` or `viewmode:` attribute. Each bad attribute is named once with the markup to write instead.
+
 ## [1.34.0] - 2026-12-19
 
 ### Added
