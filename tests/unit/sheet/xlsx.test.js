@@ -628,6 +628,25 @@ test("export keeps filled cells, fonts, places, turned text and hidden rows and 
   expect([ws.getColumn(1).hidden, ws.getColumn(2).hidden]).toEqual([false, true]);
   expect(left.formulas).toBe(2);
 });
+// Bug: only an array formula's own cell kept its format, so sorted dates came out as numbers below the
+// first. A text over 255 characters in a formula makes Excel offer to repair the file.
+test("export writes an array's dates as dates, and a formula Excel cannot hold as its value", async () => {
+  const book = await mountBook();
+  addressGridExtensions(book.Sap.plugins);
+  await book.Sap.plugins.load("grid-functions");
+  const { engine } = book.Sap.grid.sheets(book.root);
+  const grid = book.gridOfTab("Budget");
+  const long = `=HYPERLINK("https://example.com/?q=${"x".repeat(260)}","Report")`;
+  grid.setRange("A1", [["2/9/2026", null], ["1/5/2026", null], [null, long]], { grow: true });
+  grid.set("B1", "=SORT(A1:A2)");
+  expect([grid.cell("B1").text, grid.cell("B2").text]).toEqual(["1/5/2026", "2/9/2026"]);
+  const left = { charts: 0, checkboxes: 0, dropdowns: 0, rules: 0, formulas: 0 };
+  const ws = (await exported(book, { spillAt: engine.spillAt, left })).getWorksheet("Budget");
+  expect(ws.getCell("B2").numFmt).toBe(ws.getCell("A1").numFmt);
+  expect(ws.getCell("B2").value).toEqual(ws.getCell("A1").value);
+  expect(ws.getCell("B3").value).toBe("Report");
+  expect(left.formulas).toBe(1);
+});
 const tabTableOf = ({ tabs }) => tabs.list().find((t) => t.name === "Budget").table;
 
 // Bug: dropdowns and color rules were dropped from the download without a word.

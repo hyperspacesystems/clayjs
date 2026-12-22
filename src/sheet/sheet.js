@@ -288,6 +288,7 @@ export async function joinRooms() {
     const { createRoomBinding } = await import("./room.js");
     const binding = createRoomBinding(book, {
       notice: (text, action) => ui?.notice?.(text, action),
+      onLive: () => ui?.wentLive?.(book.root),
       onLeave: (reason, detail) => leaveRoom(reason, detail),
       reveal: (target) => ui?.reveal?.(target) ?? false,
       setConflicts: (targets) => ui?.setConflicts?.(targets),

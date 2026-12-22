@@ -293,6 +293,7 @@ export function toggleCheckboxRule(ctx) {
 
   const emptyWrites = [];
   for (let r = box.top; r <= box.bottom; r++) {
+    if (view.rowFiltered?.(r)) continue;
     for (let c = box.left; c <= box.right; c++) {
       const cell = grid.cell(a1(r, c));
       if (!cell || cell.covered) continue;

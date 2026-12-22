@@ -48,7 +48,8 @@ export function replaceNoticeText({ replaced, refused = 0, kept = 0, tabs = 1 })
 // What Replace types into a cell, or why it leaves the cell: "skipped" (the text does not match),
 // "refused" (it would be a broken formula) or "kept". A number is replaced in the text it shows,
 // "$2,200.00", so it is changed only when that text stands for exactly the number the cell holds: a
-// rounded 1,234.57 would lose the rest of its decimals.
+// rounded 1,234.57 would lose the rest of its decimals. A search with no digit in it, such as the
+// comma in "Smith, John", never takes the marks a number is shown with: 1,000 keeps its comma.
 function replacedText(grid, cell, ref, { query, replacement, searchFormulas, matchCase, wholeCell }) {
   const options = { matchCase, wholeCell };
   const hit = textMatcher(query, options);
@@ -61,6 +62,10 @@ function replacedText(grid, cell, ref, { query, replacement, searchFormulas, mat
   }
   if (cell.content === null || !hit(cell.text)) return { outcome: "skipped" };
   if (typeof cell.content === "number") {
+    if (!/\d/.test(query)) {
+      const bare = String(cell.content);
+      return hit(bare) ? { next: swap(bare) } : { outcome: "skipped" };
+    }
     return grid.readNumber(cell.text) === cell.content ? { next: swap(cell.text) } : { outcome: "kept" };
   }
   // Text the editor shows with an apostrophe, such as '0123, stays text.

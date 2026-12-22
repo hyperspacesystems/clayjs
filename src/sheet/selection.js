@@ -211,6 +211,65 @@ export function commandAreas(view, sel) {
   return runs.map(([top, bottom]) => `${a1(top, box.left)}:${a1(bottom, box.right)}`);
 }
 
+// The fewest A1 areas that hold these cells and no other.
+export function coalesceRectangles(points) {
+  const byRow = new Map();
+  for (const { r, c } of points) {
+    let list = byRow.get(r);
+    if (!list) byRow.set(r, (list = []));
+    list.push(c);
+  }
+  const rows = [...byRow.keys()].sort((a, b) => a - b);
+  const open = new Map();
+  const rects = [];
+  let prevRow = -2;
+  for (const r of rows) {
+    if (r !== prevRow + 1) {
+      for (const rect of open.values()) rects.push(rect);
+      open.clear();
+    }
+    prevRow = r;
+    const cols = byRow.get(r).sort((a, b) => a - b);
+    const runs = [];
+    for (const c of cols) {
+      const last = runs[runs.length - 1];
+      if (last && last.c1 + 1 === c) last.c1 = c;
+      else runs.push({ c0: c, c1: c });
+    }
+    const nextOpen = new Map();
+    for (const run of runs) {
+      const key = `${run.c0},${run.c1}`;
+      const existing = open.get(key);
+      if (existing) {
+        existing.r1 = r;
+        nextOpen.set(key, existing);
+        open.delete(key);
+      } else {
+        nextOpen.set(key, { r0: r, c0: run.c0, r1: r, c1: run.c1 });
+      }
+    }
+    for (const rect of open.values()) rects.push(rect);
+    open.clear();
+    for (const [k, v] of nextOpen) open.set(k, v);
+  }
+  for (const rect of open.values()) rects.push(rect);
+  return rects.map(({ r0, c0, r1, c1 }) =>
+    r0 === r1 && c0 === c1 ? a1(r0, c0) : `${a1(r0, c0)}:${a1(r1, c1)}`,
+  );
+}
+
+// Each cell's own change of format, with one write for all the cells that take the same one: a write
+// a cell froze large pastes.
+export function formatCells(grid, items) {
+  const groups = new Map();
+  for (const { r, c, change } of items) {
+    const key = JSON.stringify(change);
+    if (!groups.has(key)) groups.set(key, { change, points: [] });
+    groups.get(key).points.push({ r, c });
+  }
+  for (const { change, points } of groups.values()) grid.format(coalesceRectangles(points), change);
+}
+
 // How many rows below `top` the i-th line of a block lands: past the rows a filter hides, and on
 // new rows after the last one.
 export function linesFrom(view, top) {

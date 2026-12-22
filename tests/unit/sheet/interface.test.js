@@ -2847,8 +2847,8 @@ test("link chip opens only http, https and mailto URLs or HYPERLINK string liter
 });
 
 // Bug: a link whose address a formula builds, such as an order number added to a page's address, had
-// nothing to open. An unsafe one still has nothing.
-test("the link chip opens the address a formula builds, and ⌘K starts from it", async () => {
+// nothing to open. An unsafe one still has nothing. ⌘K would write today's address over the formula.
+test("the link chip opens the address a formula builds, and ⌘K leaves its formula alone", async () => {
   const { Sap, ui, inst } = await start(SLICE_BOOK());
   const grid = Sap.grid(tableOf("s1"));
   grid.set("B1", "A7");
@@ -2864,8 +2864,15 @@ test("the link chip opens the address a formula builds, and ⌘K starts from it"
   press(inst.editor.textarea, "k", { metaKey: true });
   await turn();
   await turn();
+  expect(inst.chrome.topShadow.querySelector("[data-link-url]")).toBe(null);
+  expect(inst.chrome.noticeBar.textContent).toContain("This link comes from a formula. Edit the formula to change it.");
+
+  grid.set("A1", '=HYPERLINK("https://example.com/","Home")');
+  press(inst.editor.textarea, "k", { metaKey: true });
+  await turn();
+  await turn();
   const form = inst.chrome.topShadow;
-  expect([form.querySelector("[data-link-url]").value, form.querySelector("[data-link-text]").value]).toEqual(["https://example.com/B8", "Open"]);
+  expect([form.querySelector("[data-link-url]").value, form.querySelector("[data-link-text]").value]).toEqual(["https://example.com/", "Home"]);
   press(form.querySelector("[data-link-url]"), "Escape");
 
   grid.set("A1", '=HYPERLINK("java"&"script:alert(1)","Open")');

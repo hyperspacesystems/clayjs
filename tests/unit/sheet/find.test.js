@@ -212,6 +212,20 @@ describe("sheet find and go-to", () => {
     expect(replaceNoticeText({ replaced: 2, refused: 1, kept: 3, tabs: 2 })).toBe("Replaced 2 cells on 2 tabs. 1 formula would not be valid and was left alone. 3 numbers shown rounded or shortened were left alone.");
   });
 
+  // Bug: replacing "," in names also took the comma 1,000 is shown with, so the number became text and
+  // left every total.
+  test("Replace all with a mark alone never takes the marks a number is shown with", async () => {
+    const { Sap, root } = await mountFindBook();
+    const grid = Sap.grid(tabTable(root, "s1"));
+    const run = (query, replacement) => replaceAllOnTab({ id: "s1", grid }, { query, replacement });
+    grid.setRange("A1", [["Smith, John", { content: 1000, fmt: "#,##0" }, { content: 0.5, fmt: "0%" }]]);
+    expect(run(",", ";")).toMatchObject({ replaced: 1 });
+    expect(run("%", "")).toMatchObject({ replaced: 0 });
+    expect(grid.cell("A1").content).toBe("Smith; John");
+    expect(grid.cell("B1")).toMatchObject({ content: 1000, text: "1,000" });
+    expect(grid.cell("C1")).toMatchObject({ content: 0.5, text: "50%" });
+  });
+
   // Bug: in a German file Replace refused every formula with a ";" in it, Search formulas looked for
   // the English names nobody sees, and Insert link broke on its own comma.
   test("Replace and Insert link work in a German file", async () => {

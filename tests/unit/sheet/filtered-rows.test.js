@@ -194,6 +194,51 @@ test("formatting changes the rows in sight, with one border around them all", as
   expect(edges).toEqual([["top", "right", "left"], [], ["right", "left"], ["right", "bottom", "left"]]);
 });
 
+// Bug: each run of rows between hidden ones was a write of its own, and every write reads the table
+// again, so bold on a filtered list of 800 rows took more than a minute.
+test("formatting a filtered selection is one write however many rows are hidden between", async () => {
+  const { root, inst, grid } = await start([["a"], ["b"], ["c"], ["d"], ["e"], ["f"]], ["r2", "r4"]);
+  const sent = jest.spyOn(grid, "dispatch");
+  select(inst, [0, 0], [3, 0]);
+  command(inst, "bold");
+  await settle();
+  expect(sent.mock.calls.map(([action]) => action.t)).toEqual(["format"]);
+  expect(styles(root).map((style) => style.includes("bold"))).toEqual([true, false, true, false, true, true]);
+});
+
+// Bug: inserting checkboxes wrote FALSE into the empty cells of hidden rows too.
+test("checkboxes leave the hidden rows' cells empty", async () => {
+  const { inst, grid } = await start([[null], [null], [null]], ["r2"]);
+  select(inst, [0, 0], [1, 0]);
+  command(inst, "checkbox");
+  await settle();
+  expect(["A1", "A2", "A3"].map((ref) => grid.cell(ref).content)).toEqual([false, null, false]);
+});
+
+// Bug: the rows above the merged cell were overwritten before the paste stopped at it.
+test("pasted rows that would land inside a merged cell write nothing", async () => {
+  const { root, inst, grid } = await start([["a", null], ["keep", null], ["c", null], ["d", null]], ["r2"]);
+  grid.merge("A4:B4");
+  const before = rowsOf(root);
+  clip(inst, "paste", { "text/plain": "1\t2\n3\t4\n5\t6" });
+  await settle();
+  expect(rowsOf(root)).toEqual(before);
+  expect(inst.chrome.noticeBar.textContent).toContain("This paste would split merged cells. Unmerge them first.");
+});
+
+// Bug: a browser's plain text of a web table leaves no gap where a merged heading reaches, so values
+// moved a column to the left of their colors.
+test("a web table with merged headings pastes each value beside its color", async () => {
+  const { root, inst } = await start([[null, null, null], [null, null, null]]);
+  clip(inst, "paste", {
+    "text/plain": "Region\tSales\nQ1\tQ2",
+    "text/html": '<table><tr><th rowspan="2">Region</th><th colspan="2">Sales</th></tr><tr><td> Q1 </td><td style="color:#ff0000">Q2</td></tr></table>',
+  });
+  await settle();
+  expect(rowsOf(root).map(([a, b = "", c = ""]) => [a, b, c])).toEqual([["Region", "Sales", ""], ["", "Q1", "Q2"]]);
+  expect(root.querySelectorAll("tbody tr")[1].cells[2].getAttribute("style")).toContain("#ff0000");
+});
+
 test("cells are not merged across a hidden row", async () => {
   const { root, inst } = await start([["a"], ["keep"], [null]], ["r2"]);
   select(inst, [0, 0], [1, 0]);

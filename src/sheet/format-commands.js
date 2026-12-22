@@ -4,6 +4,7 @@ import { SWATCHES, createMenu, mountSheetDialog, openDeleteTabDialog, openMergeK
 export { createMenu };
 import {
   axisSpan,
+  coalesceRectangles,
   commandAreas,
   createSelection,
   ownerOf,
@@ -529,61 +530,17 @@ function decorationValue(underline, strikethrough) {
   return null;
 }
 
-// Coalesces (r, c) coordinates carrying the same key into maximal A1 rectangles.
-function coalesceRectangles(points) {
-  const byRow = new Map();
-  for (const { r, c } of points) {
-    let list = byRow.get(r);
-    if (!list) byRow.set(r, (list = []));
-    list.push(c);
-  }
-  const rows = [...byRow.keys()].sort((a, b) => a - b);
-  const open = new Map();
-  const rects = [];
-  let prevRow = -2;
-  for (const r of rows) {
-    if (r !== prevRow + 1) {
-      for (const rect of open.values()) rects.push(rect);
-      open.clear();
-    }
-    prevRow = r;
-    const cols = byRow.get(r).sort((a, b) => a - b);
-    const runs = [];
-    for (const c of cols) {
-      const last = runs[runs.length - 1];
-      if (last && last.c1 + 1 === c) last.c1 = c;
-      else runs.push({ c0: c, c1: c });
-    }
-    const nextOpen = new Map();
-    for (const run of runs) {
-      const key = `${run.c0},${run.c1}`;
-      const existing = open.get(key);
-      if (existing) {
-        existing.r1 = r;
-        nextOpen.set(key, existing);
-        open.delete(key);
-      } else {
-        nextOpen.set(key, { r0: r, c0: run.c0, r1: r, c1: run.c1 });
-      }
-    }
-    for (const rect of open.values()) rects.push(rect);
-    open.clear();
-    for (const [k, v] of nextOpen) open.set(k, v);
-  }
-  for (const rect of open.values()) rects.push(rect);
-  return rects.map(({ r0, c0, r1, c1 }) =>
-    r0 === r1 && c0 === c1 ? a1(r0, c0) : `${a1(r0, c0)}:${a1(r1, c1)}`,
-  );
-}
-
 // The style of the selection's active cell, which decides whether a toggle turns a style on or off.
 export function styleToggleState(grid, view, sel) {
   const box = selectionBox(view, sel);
   return box ? cellStyleState(grid.cell(a1(box.active.r, box.active.c))) : null;
 }
 
-// One change for every cell of the selection that a filter leaves in sight.
-const formatShown = (grid, view, sel, change) => commandAreas(view, sel).forEach((area) => grid.format(area, change));
+// One change for every cell of the selection that a filter leaves in sight, in one write.
+const formatShown = (grid, view, sel, change) => {
+  const areas = commandAreas(view, sel);
+  if (areas.length > 0) grid.format(areas.length === 1 ? areas[0] : areas, change);
+};
 
 // With several ranges, the caller reads `active` once before any range is written, so ranges
 // that overlap do not toggle the shared cells back.
@@ -629,11 +586,7 @@ export function applyStyleToggle(grid, view, sel, history, kind, active = styleT
     return;
   }
   history.group(sel.tab, () => {
-    for (const { value, points } of buckets.values()) {
-      for (const rectArea of coalesceRectangles(points)) {
-        grid.format(rectArea, { style: { "text-decoration": value } });
-      }
-    }
+    for (const { value, points } of buckets.values()) grid.format(coalesceRectangles(points), { style: { "text-decoration": value } });
   });
 }
 
@@ -671,18 +624,18 @@ export function applyNumberFormat(grid, view, sel, fmt, { preset = true } = {}) 
 // rows goes on as one: only the first part has a top edge and only the last one a bottom edge.
 export function applyBorder(grid, view, sel, preset, line = BORDER_LINE) {
   const areas = commandAreas(view, sel);
-  areas.forEach((area, i) => {
-    const first = i === 0;
-    const last = i === areas.length - 1;
-    const parts =
-      areas.length === 1 ? [preset]
-      : preset === "outer" ? ["left", "right", first && "top", last && "bottom"]
-      : preset === "inner" ? ["inner", !last && "bottom"]
-      : preset === "top" ? [first && "top"]
-      : preset === "bottom" ? [last && "bottom"]
-      : [preset];
-    for (const part of parts) if (part) grid.format(area, { border: part === "none" ? { preset: "none" } : { preset: part, line } });
-  });
+  if (areas.length === 0) return;
+  const draw = (side, on) => grid.format(on, { border: side === "none" ? { preset: "none" } : { preset: side, line } });
+  if (areas.length === 1) return void draw(preset, areas[0]);
+  const top = ["top", areas[0]];
+  const bottom = ["bottom", areas.at(-1)];
+  const parts = {
+    outer: [["left", areas], ["right", areas], top, bottom],
+    inner: [["inner", areas], ["bottom", areas.slice(0, -1)]],
+    top: [top],
+    bottom: [bottom],
+  };
+  for (const [side, on] of parts[preset] ?? [[preset, areas]]) draw(side, on);
 }
 
 // The style properties paint format writes: every one the engine keeps, with each border side on
@@ -736,11 +689,7 @@ export function applyDecimals(grid, view, sel, history, delta, adjustDecimals, s
   }
 
   history.group(sel.tab, () => {
-    for (const [nextFmt, points] of buckets) {
-      for (const rectArea of coalesceRectangles(points)) {
-        grid.format(rectArea, { fmt: nextFmt });
-      }
-    }
+    for (const [nextFmt, points] of buckets) grid.format(coalesceRectangles(points), { fmt: nextFmt });
   });
 }
 

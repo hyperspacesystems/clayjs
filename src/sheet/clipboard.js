@@ -149,13 +149,21 @@ function cellPlaces(table) {
   return lines.map((line) => Array.from(line, (td) => td ?? null));
 }
 
+// A cell's words as a page shows them, on one line.
+function shownText(td) {
+  if (!td) return "";
+  for (const br of td.querySelectorAll("br")) br.replaceWith(" ");
+  return td.textContent.replace(/\s+/g, " ").trim();
+}
+
 const inOrder = (i) => i;
 
 // The block a paste writes at (r, c), or null when the HTML holds no single table. `at.down(i)` is
 // how many rows below r the i-th line lands, when a filter hides rows between. Our own table
 // gives { kind: "ours", block, origin }: items { content, fmt, style } (or { fmt, style } when
 // `formatOnly`), with formulas moved by the distance from the source, or plain values when
-// `valuesOnly`. A foreign table gives { kind: "foreign", block, styles } of its shown texts, plus
+// `valuesOnly`. A foreign table gives { kind: "foreign", block, styles } of its shown texts, with
+// `laid`, each place's words, when merged cells leave places empty, plus
 // `formulas` when Google Sheets wrote any: each cell's formula in A1 at the cell it lands on, or
 // null (none with `valuesOnly` or `transpose`), with `sources`, Google's own R1C1 text of each, for
 // one formula pasted over a larger selection, and `unread`, how many formulas it could not read
@@ -193,7 +201,8 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
       return moved;
     }));
     const kept = { ...(formulas?.some((line) => line.some((f) => f !== null)) ? { formulas, sources } : {}), ...(unread > 0 ? { unread } : {}) };
-    return { kind: "foreign", block: transpose ? transposeMatrix(foreign, "") : foreign, styles: transpose ? null : styles, ...kept };
+    const spans = places.some((cells) => cells.includes(null));
+    return { kind: "foreign", block: transpose ? transposeMatrix(foreign, "") : foreign, styles: transpose ? null : styles, ...(spans ? { laid: places.map((cells) => cells.map(shownText)) } : {}), ...kept };
   }
   const [or, oc] = rawOrigin.split(",").map(Number);
   const cut = table.hasAttribute("data-sheet-cut") && !asCopy;

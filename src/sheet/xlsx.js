@@ -666,6 +666,11 @@ const XLFN = new Set([
 // Two of them have a second prefix.
 const XLWS = new Set(["FILTER", "SORT"]);
 
+// Excel takes no text in quotes over 255 characters and no formula over 8,192, and offers to repair a
+// file that holds one.
+const MAX_QUOTED = 255;
+const MAX_FORMULA = 8192;
+
 // Functions only this sheet and Google Sheets have, and how many arguments of SORT and FILTER mean
 // the same in Excel. A formula past that would show #NAME? or another result there.
 const NOT_IN_EXCEL = new Set(["ARRAYFORMULA", "SPLIT", "REGEXMATCH", "REGEXEXTRACT", "REGEXREPLACE"]);
@@ -673,9 +678,10 @@ const SAME_ARGS = { SORT: 1, FILTER: 2 };
 
 function excelLacks(text, tokenize) {
   const open = [];
-  let lacks = false;
+  let lacks = text.length > MAX_FORMULA;
   const tokens = tokenize?.(text) ?? [];
   tokens.forEach((token, i) => {
+    if (token.type === "str" && token.value.length > MAX_QUOTED) lacks = true;
     if (token.type !== "punct") return;
     if (token.value === "(") {
       const name = tokens[i - 1]?.type === "name" ? tokens[i - 1].value.toUpperCase() : "";
@@ -744,7 +750,6 @@ export function leftOutText(left) {
   return out.join(" ");
 }
 
-const MAX_LIST_TEXT = 255;
 const quoted = (text) => `"${String(text).replace(/"/g, '""')}"`;
 
 // A range's 0-based edges on a tab of this size, with its open ends closed, or null.
@@ -763,7 +768,7 @@ const overlaps = (a, b) => a.top <= b.bottom && b.top <= a.bottom && a.left <= b
 function listFormula(rule, { areaOf, sizeOf, nameOf }) {
   if (Array.isArray(rule.items)) {
     const text = rule.items.join(",");
-    return text.length <= MAX_LIST_TEXT && !rule.items.some((item) => item.includes(",")) ? quoted(text) : null;
+    return text.length <= MAX_QUOTED && !rule.items.some((item) => item.includes(",")) ? quoted(text) : null;
   }
   const area = areaOf(rule.source);
   const size = area && sizeOf(area.sheet);
@@ -783,7 +788,7 @@ function ruleFormula(rule, box, { readNumber, tokenize, rename }) {
   const x = a1(box.top, box.left);
   const all = fixedRef(box);
   const [a, b] = [rule.a ?? "", rule.b ?? ""];
-  if (Math.max(a.length, b.length) > MAX_LIST_TEXT) return null;
+  if (Math.max(a.length, b.length) > MAX_QUOTED) return null;
   const n = readNumber(a);
   switch (rule.test) {
     case "empty": return `LEN(${x})=0`;
@@ -881,11 +886,14 @@ export function buildWorkbook(ExcelJS, tabList, gridOf, { fmtKind, tokenize, are
     const { rows, cols } = grid.size;
     const rowIds = rowsOf(tab.table).map((tr) => tr.getAttribute("data-id"));
     const colIds = [...tab.table.querySelectorAll(":scope > colgroup > col")].map((col) => col.getAttribute("data-id"));
-    // The cells the array formula at (r, c) fills, or null for a formula with one result.
-    const fillsFrom = (r, c) => {
+    const rowAt = new Map(rowIds.map((id, r) => [id, r]));
+    const colAt = new Map(colIds.map((id, c) => [id, c]));
+    // The array formula whose results reach (r, c), as its own cell and the cells it fills, or null.
+    const arrayAt = (r, c) => {
       const held = spillAt(tab.id, rowIds[r], colIds[c]);
-      if (!held || held.height * held.width === 1 || held.home.row !== rowIds[r] || held.home.col !== colIds[c]) return null;
-      return boxRef({ top: r, left: c, bottom: r + held.height - 1, right: c + held.width - 1 });
+      if (!held || held.height * held.width === 1) return null;
+      const [top, left] = [rowAt.get(held.home.row), colAt.get(held.home.col)];
+      return { top, left, bottom: top + held.height - 1, right: left + held.width - 1 };
     };
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -895,9 +903,12 @@ export function buildWorkbook(ExcelJS, tabList, gridOf, { fmtKind, tokenize, are
           const text = grid.input(a1(r, c));
           return { text, parses: grid.ruleFormula(text) !== null };
         };
-        const value = exportValue(cell, options, { fills: ERRORS.has(cell.value) ? null : fillsFrom(r, c), typed });
-        // A column's format reaches its cells as their effective format.
-        const fmt = cell.effectiveFmt ?? cell.fmt;
+        const array = cell.value === null || cell.value === undefined ? null : arrayAt(r, c);
+        const home = array !== null && array.top === r && array.left === c;
+        // A column's format reaches its cells as their effective format, and an array's cells show
+        // their values in the format of the array's own cell.
+        const fmt = array === null || home ? cell.effectiveFmt ?? cell.fmt : grid.cell(a1(array.top, array.left)).effectiveFmt;
+        const value = exportValue({ ...cell, effectiveFmt: fmt }, options, { fills: home && !ERRORS.has(cell.value) ? boxRef(array) : null, typed });
         const hasLook = fmt || cell.style;
         if ((value === null || value === undefined) && !hasLook && !cell.span) continue;
         const target = ws.getCell(r + 1, c + 1);

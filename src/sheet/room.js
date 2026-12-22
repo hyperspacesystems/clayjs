@@ -44,6 +44,7 @@ export function createRoomBinding(
     Sap = window.Sap,
     notice = () => {},
     onDrift = () => {},
+    onLive = () => {},
     onLeave = () => {},
     reveal: revealTarget = null,
     setConflicts: paintConflicts = null,
@@ -786,6 +787,7 @@ export function createRoomBinding(
   function finishJoin() {
     if (ready || !room) return;
     ready = true;
+    onLive();
     committedInner();
     unqueued.length = 0;
     for (const { tab, sent } of queue.splice(0)) {

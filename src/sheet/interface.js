@@ -18,6 +18,7 @@ import {
   commandArea,
   createSelection,
   edgeSelection,
+  formatCells,
   hasMoreRanges,
   joinedBoxes,
   linesFrom,
@@ -42,6 +43,8 @@ import {
 import { createTabs, shownTabs } from "./tabs.js";
 
 const WORKBOOK = "[sheet-workbook]";
+// A link whose address and text are both typed out, as Insert link writes it.
+const TYPED_LINK = /^=\s*HYPERLINK\(\s*"(?:[^"]|"")*"\s*(?:,\s*"(?:[^"]|"")*"\s*)?\)\s*$/i;
 const GROW_LIMIT = { rows: 10000, cols: 200 };
 // How long ⌘⇧V waits for the browser's paste event before it reads the clipboard itself.
 const PASTE_WAIT = 100;
@@ -314,16 +317,10 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   // and multi-step commands grouped for one undo travel as one room batch. Until then (up to 10 s
   // while a host with no live room is asked for one) edits go on the sheet's own list, so a page
   // that never joins can still undo them. The room takes over the edits it queued meanwhile, so
-  // the sheet's own list starts over when the room goes live.
-  let liveRoom = null;
+  // the sheet's own list starts over when the room goes live (`wentLive`).
   const room = () => {
     const bound = sheetHooks.bookOf?.(workbook)?.room ?? null;
-    if (!bound || bound.isReady?.() === false) return null;
-    if (bound !== liveRoom) {
-      liveRoom = bound;
-      rawHistory.clear();
-    }
-    return bound;
+    return bound && bound.isReady?.() !== false ? bound : null;
   };
   const history = {
     ...rawHistory,
@@ -945,6 +942,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   function openLinkForm() {
     if (!ensureReadyForAction() || !sel) return;
     const info = activeCellInfo();
+    // Apply types a whole new link, which would take the place of a formula that works its address out.
+    if (isFormulaCell(info?.cell) && engineNow()?.linkAt(info.tab, info.row, info.col) && !TYPED_LINK.test(info.cell.content.f)) {
+      closeTransient();
+      chrome.showNotice("This link comes from a formula. Edit the formula to change it.");
+      return;
+    }
     const url = cellLink(info) ?? "";
     const label = info?.cell && (url || !isFormulaCell(info.cell)) ? info.cell.text ?? "" : "";
     closeTransient();
@@ -2291,19 +2294,19 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
           // One source cell formats the whole target in one Grid step; a cell at a time froze large ranges.
           if (block.length === 1 && block[0].length === 1) {
             const item = block[0][0];
-            for (const [first, last] of shownRuns(view, box.top, box.top + down(rows - 1))) {
-              grid.format(`${a1(first, box.left)}:${a1(last, box.left + cols - 1)}`, { fmt: item.fmt ?? null, style: item.style });
-            }
+            const areas = shownRuns(view, box.top, box.top + down(rows - 1)).map(([first, last]) => `${a1(first, box.left)}:${a1(last, box.left + cols - 1)}`);
+            grid.format(areas, { fmt: item.fmt ?? null, style: item.style });
             return;
           }
+          const items = [];
           for (let i = 0; i < rows; i++) {
             for (let j = 0; j < cols; j++) {
-              if (view.cell(box.top + down(i), box.left + j)?.covered) continue;
               const item = write[i]?.[j];
-              if (!item) continue;
-              grid.format(a1(box.top + down(i), box.left + j), { fmt: item.fmt ?? null, style: item.style });
+              if (!item || view.cell(box.top + down(i), box.left + j)?.covered) continue;
+              items.push({ r: box.top + down(i), c: box.left + j, change: { fmt: item.fmt ?? null, style: item.style } });
             }
           }
+          formatCells(grid, items);
         }),
       );
       if (!ok) return false;
@@ -2352,8 +2355,16 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
           lines = [[flat]];
         }
       }
+      // A browser's plain text of a web table has no empty place where a merged cell reaches.
+      const laid = parsed?.laid;
+      const fits = !laid || (lines.length === laid.length && lines.every((line, i) => line.length === laid[i].length));
+      if (!fits) lines = laid;
       const matrix = transpose ? transposeMatrix(lines, "") : lines;
       const one = matrix.length === 1 && (matrix[0]?.length ?? 0) === 1;
+      if (!one && matrix.some((line, i) => line.some((value, j) => value !== "" && view.cell(box.top + down(i), box.left + j)?.covered))) {
+        chrome.showNotice("This paste would split merged cells. Unmerge them first.");
+        return false;
+      }
       const filled = fillBlock(matrix, selRows, selCols);
       rows = filled.length;
       cols = Math.max(0, ...filled.map((line) => line.length));
@@ -2368,17 +2379,16 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         const styles = !valuesOnly && parsed?.kind === "foreign" ? parsed.styles : null;
         wrote = writeGrid(() =>
           history.group(sel.tab, () => {
-            importLines(matrix, text);
+            importLines(matrix, fits ? text : null);
             if (googleFormulas) grid.setRange(at, spread(uncovered(googleFormulas.map((line) => line.map(typed)))), { formulas: true });
             if (!styles) return;
             // The styles another app wrote come with its values, in the same undo step.
-            styles.forEach((line, i) =>
-              line.forEach((style, j) => {
-                if (Object.values(style).every((value) => value === null)) return;
-                if (box.top + down(i) >= viewOf(sel.tab).rows.length || box.left + j >= viewOf(sel.tab).cols.length) return;
-                grid.format(a1(box.top + down(i), box.left + j), { style });
-              }),
-            );
+            const { rows: tall, cols: wide } = grid.size;
+            formatCells(grid, styles.flatMap((line, i) =>
+              line
+                .map((style, j) => ({ r: box.top + down(i), c: box.left + j, change: { style } }))
+                .filter(({ r, c, change }) => r < tall && c < wide && Object.values(change.style).some((value) => value !== null)),
+            ));
           }),
         );
       } else if (typeof win.Sap?.grid?.csv?.writeDelimited === "function") {
@@ -3637,6 +3647,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     hideNotice: () => chrome.hideNotice(),
     reveal,
     setConflicts,
+    wentLive: () => rawHistory.clear(),
     follow,
     cellsSpan,
     cellsBox,
@@ -3703,6 +3714,8 @@ export function startInterface({
       const first = instances.values().next().value;
       first?.setConflicts(targets);
     },
+    // The room of this workbook went live and holds the edits that waited for it.
+    wentLive: (workbook) => instances.get(workbook)?.wentLive(),
     follow(land) {
       for (const inst of instances.values()) inst.follow(land);
     },

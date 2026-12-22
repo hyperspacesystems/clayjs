@@ -85,7 +85,7 @@ async function mountWaiting() {
   const grid = Sap.grid(root.querySelector('section[data-id="s1"] table[grid]'));
   const original = grid.dispatch.bind(grid);
   const room = waitingRoom(Sap.grid.roomCodec, book.serialize({ purpose: "recovery" }));
-  const binding = createRoomBinding(book, { Sap, notice: (text, action) => inst.notice(text, action), onLeave: () => { grid.dispatch = original; } });
+  const binding = createRoomBinding(book, { Sap, notice: (text, action) => inst.notice(text, action), onLive: () => ui.wentLive(root), onLeave: () => { grid.dispatch = original; } });
   grid.dispatch = binding.dispatchFor(grid, original);
   const started = binding.start(room);
   return { grid, room, binding, inst, started };
