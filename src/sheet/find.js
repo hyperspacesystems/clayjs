@@ -41,7 +41,7 @@ export function replaceNoticeText({ replaced, refused = 0, kept = 0, tabs = 1 })
   const cells = `Replaced ${replaced} ${replaced === 1 ? "cell" : "cells"}`;
   const parts = [tabs > 1 ? `${cells} on ${tabs} tabs.` : `${cells}.`];
   if (refused > 0) parts.push(`${refused} ${refused === 1 ? "formula" : "formulas"} would not be valid and ${refused === 1 ? "was" : "were"} left alone.`);
-  if (kept > 0) parts.push(`${kept} ${kept === 1 ? "number" : "numbers"} shown rounded or shortened ${kept === 1 ? "was" : "were"} left alone.`);
+  if (kept > 0) parts.push(kept === 1 ? "1 cell was left alone because replacing would damage its value." : `${kept} cells were left alone because replacing would damage their values.`);
   return parts.join(" ");
 }
 
@@ -426,7 +426,7 @@ export function createFindBar({
     if (outcome === "refused") {
       onNotice?.("1 formula would not be valid and was left alone.");
     } else if (outcome === "kept") {
-      onNotice?.("This cell shows its number rounded or shortened, so it was left alone. Edit it in the cell.");
+      onNotice?.("Replace would damage this cell's value, so it was left alone. Edit it in the cell.");
     } else if (outcome === "skipped" && target.formula && !formulaCheck.checked) {
       onNotice?.("That match is a formula's result. Turn on Search formulas to change the formula.");
     }

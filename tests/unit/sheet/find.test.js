@@ -209,7 +209,7 @@ describe("sheet find and go-to", () => {
     expect(run("0123", "0456", { wholeCell: true })).toMatchObject({ replaced: 1 });
     expect(grid.cell("B1").content).toBe("0456");
 
-    expect(replaceNoticeText({ replaced: 2, refused: 1, kept: 3, tabs: 2 })).toBe("Replaced 2 cells on 2 tabs. 1 formula would not be valid and was left alone. 3 numbers shown rounded or shortened were left alone.");
+    expect(replaceNoticeText({ replaced: 2, refused: 1, kept: 3, tabs: 2 })).toBe("Replaced 2 cells on 2 tabs. 1 formula would not be valid and was left alone. 3 cells were left alone because replacing would damage their values.");
   });
 
   // Bug: replacing "," in names also took the comma 1,000 is shown with, so the number became text and

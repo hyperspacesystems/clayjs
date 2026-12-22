@@ -120,6 +120,23 @@ test("deleting rows keeps the hidden ones between them, and the menu counts what
   expect(rowsOf(root)).toEqual([["Name"], ["Ada"], ["Ben"], ["Cy"], ["Dee"]]);
 });
 
+// Bug: with only hidden rows chosen the command wrote a delete of no rows, and the engine's refusal
+// was shown to the person.
+test("deleting when every chosen row is hidden does nothing, and the menu says so", async () => {
+  const { root, inst } = await start([["Name"], ["Ada"], ["Ben"], ["Cy"]], []);
+  mouse(header(inst, "data-row", 1), "mousedown");
+  mouse(header(inst, "data-row", 2), "mousedown", { shiftKey: true });
+  const { setFilteredRows } = await import("../../../src/sheet/geometry.js");
+  setFilteredRows(root.querySelector("table[grid]"), new Set(["r2", "r3"]));
+  press(inst, "-", { ctrlKey: true, altKey: true });
+  await settle();
+  expect(rowsOf(root)).toEqual([["Name"], ["Ada"], ["Ben"], ["Cy"]]);
+  expect(inst.chrome.noticeBar.hidden).toBe(true);
+  mouse(header(inst, "data-row", 1), "contextmenu", { clientX: 20, clientY: 60 });
+  await settle();
+  expect(menuItem(inst, "delete-rows").disabled || menuItem(inst, "delete-rows").getAttribute("aria-disabled") === "true").toBe(true);
+});
+
 test("a copied block lands on the rows in sight, each formula moved to its own row, in one undo step", async () => {
   const before = [[10, "=A1*2", null], [20, "keep", "keep"], [30, "=A3*2", null], [40, "=A4*2", null]];
   const { root, inst } = await start(before, ["r2"]);
@@ -309,7 +326,7 @@ test("sorting from the filter panel refuses to pull a merged cell apart", async 
   inst.chrome.topShadow.querySelector("[data-filter-sort-asc]").click();
   await settle();
   expect(rowsOf(root)).toEqual(before);
-  expect(inst.chrome.noticeBar.textContent).toContain("merged cell");
+  expect(inst.chrome.noticeBar.textContent).toContain("Sort can't move merged cells. Unmerge them first.");
 });
 
 // Bug: the fill read the hidden rows between the ones it filled from, so their values came out below.

@@ -67,7 +67,7 @@ export function runSort(grid, action) {
     return grid.dispatch(action);
   } catch (error) {
     if (error?.code !== "merge_cut") throw error;
-    throw Object.assign(new Error("Sort can't move part of a merged cell."), { name: "GridRefused", code: "merge_cut" });
+    throw Object.assign(new Error("Sort can't move merged cells. Unmerge them first."), { name: "GridRefused", code: "merge_cut" });
   }
 }
 

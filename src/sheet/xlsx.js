@@ -751,7 +751,7 @@ const listed = (words) => (words.length < 2 ? words.join("") : `${words.slice(0,
 export function leftOutText(left) {
   const things = Object.entries(LEFT_OUT).filter(([key]) => left[key] > 0).map(([key, [one, many]]) => plural(left[key], one, many));
   const out = things.length ? [`The Excel file leaves out ${listed(things)}. This sheet keeps everything.`] : [];
-  if (left.formulas > 0) out.push(left.formulas === 1 ? "1 formula using a function Excel doesn't have was saved as a plain value." : `${left.formulas} formulas using functions Excel doesn't have were saved as plain values.`);
+  if (left.formulas > 0) out.push(left.formulas === 1 ? "1 formula Excel can't use was saved in the Excel file as a plain value." : `${left.formulas} formulas Excel can't use were saved in the Excel file as plain values.`);
   return out.join(" ");
 }
 

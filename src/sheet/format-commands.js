@@ -1111,7 +1111,10 @@ export function createCommandActions({
     return shown === bottom - top + 1 ? spanLabel("rows", top, bottom) : `${shown} ${shown === 1 ? "row" : "rows"}`;
   };
   const deleteRowsAt = (top, bottom) =>
-    runFormat((grid, view) => grid.dispatch({ v: 1, t: "deleteRows", sheet: getSel().tab, rows: shownRowIds(view, top, bottom) }));
+    runFormat((grid, view) => {
+      const rows = shownRowIds(view, top, bottom);
+      return rows.length > 0 ? grid.dispatch({ v: 1, t: "deleteRows", sheet: getSel().tab, rows }) : null;
+    });
   const deleteColsAt = (left, right) => runFormat((grid) => grid.deleteCols(`${colName(left)}:${colName(right)}`));
   const hiding = createHiding({ workbook, getSel, viewOf, runFormat, applySelection, ensureReadyForAction, chrome });
   const moving = createMoving({ getSel, viewOf, runFormat, ensureReadyForAction, chrome, getFilter });
