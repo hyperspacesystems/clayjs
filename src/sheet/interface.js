@@ -216,45 +216,6 @@ function quickMergeState(grid, view, sel) {
   };
 }
 
-const safeLinkUrl = (raw) => linkOf(raw);
-
-function extractHyperlinkLiteral(formula, tokenize) {
-  if (typeof tokenize !== "function") return null;
-  const tokens = tokenize(formula);
-  if (
-    tokens.length < 5 ||
-    tokens[0]?.value !== "=" ||
-    tokens[1]?.type !== "name" ||
-    tokens[1]?.value !== "HYPERLINK" ||
-    tokens[2]?.type !== "punct" ||
-    tokens[2]?.value !== "(" ||
-    tokens[3]?.type !== "str" ||
-    tokens[4]?.type !== "punct" ||
-    (tokens[4].value !== "," && tokens[4].value !== ")")
-  ) {
-    return null;
-  }
-  let depth = 0;
-  for (let i = 2; i < tokens.length; i++) {
-    const t = tokens[i];
-    if (t.type === "punct" && t.value === "(") depth += 1;
-    else if (t.type === "punct" && t.value === ")") {
-      depth -= 1;
-      if (depth === 0) return i === tokens.length - 1 ? { literal: tokens[3].value } : null;
-    }
-  }
-  return null;
-}
-
-export function extractCellLink(cell, tokenize) {
-  if (!cell) return null;
-  if (cell.content !== null && typeof cell.content === "object" && typeof cell.content.f === "string") {
-    const hl = extractHyperlinkLiteral(cell.content.f, tokenize);
-    if (hl) return safeLinkUrl(hl.literal);
-  }
-  return safeLinkUrl(cell.text);
-}
-
 function createWorkbookInterface(workbook, { shell, storage, tabOptions, commands, platform, measureText, loaders = {}, onSync = null }) {
   const doc = workbook.ownerDocument ?? document;
   const win = doc.defaultView ?? window;
@@ -977,10 +938,14 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
 
   // ⌘K opens "Insert link" filled from the active cell: its link, and its shown text when the
   // cell holds text or a link.
+  // The address a cell opens: the one its HYPERLINK gives, or its own text. Null when neither is a web
+  // or email address.
+  const cellLink = (info) => (info?.cell ? linkOf(engineNow()?.linkAt(info.tab, info.row, info.col) ?? info.cell.text) : null);
+
   function openLinkForm() {
     if (!ensureReadyForAction() || !sel) return;
     const info = activeCellInfo();
-    const url = info?.cell ? extractCellLink(info.cell, win.Sap?.grid?.tokenize) ?? "" : "";
+    const url = cellLink(info) ?? "";
     const label = info?.cell && (url || !isFormulaCell(info.cell)) ? info.cell.text ?? "" : "";
     closeTransient();
     if (info?.cell?.effectiveFmt === "@") {
@@ -1272,7 +1237,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         const opened = cmds.menu.open({ anchor, label: name, items, onClose: () => chrome.topMenuOpened(null) });
         chrome.topMenuOpened(opened ? name : null);
       };
-      if (name === "File" && !editor.editing) runLazy(csvTool, (c) => show(c.importExportItems(sharedCtx())));
+      if (name === "File") runLazy(csvTool, (c) => show(c.importExportItems(sharedCtx())));
       else show();
     });
   }
@@ -1574,7 +1539,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (announce) overlays.announce(speech);
 
     const activeInfo = shownId === sel.tab && !editor.editing ? activeCellInfo() : null;
-    const linkUrl = activeInfo ? extractCellLink(activeInfo.cell, win.Sap?.grid?.tokenize) : null;
+    const linkUrl = cellLink(activeInfo);
 
     const filterButtons = [];
     const filterSpec = filters.get(shownId);

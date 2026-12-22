@@ -130,6 +130,7 @@ async function importThroughMenu(rows, fileName = "Bank.csv", { point = "." } = 
       fn();
       return true;
     },
+    ensureReadyForAction: () => true,
     subscribeGrids: () => {},
     refreshStatus: () => {},
     syncUI: () => {},

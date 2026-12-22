@@ -623,30 +623,37 @@ export function importExportItems(ctx) {
     }
   }
 
+  // A cell being typed in is saved first, so a download holds it. One that cannot be saved stays open.
+  const afterEdit = (run) => () => {
+    if (ctx.ensureReadyForAction()) run();
+  };
+
   return importExportMenuItems({
-      onImportPick: () =>
-        openCsvFilePicker({
-          doc,
-          container: chrome.topRoot,
-          onNotice: (msg) => chrome.showNotice(msg),
-          onPickFile: handlePicked,
-        }),
-      onImportXlsx: ctx.xlsx
-        ? () =>
-            openXlsxFilePicker({
-              doc,
-              container: chrome.topRoot,
-              onNotice: (msg) => chrome.showNotice(msg),
-              onPickFile: (picked) => {
-                chrome.showNotice("Reading the file...");
-                ctx.xlsx((x) => x.importXlsxFile(ctx, picked));
-              },
-            })
-        : undefined,
-      onExportCsv: () => runExport(","),
-      onExportTsv: () => runExport("\t"),
-      onExportXlsx: ctx.xlsx ? () => ctx.xlsx((x) => x.downloadXlsx(ctx)) : undefined,
-    });
+    onImportPick: afterEdit(() =>
+      openCsvFilePicker({
+        doc,
+        container: chrome.topRoot,
+        onNotice: (msg) => chrome.showNotice(msg),
+        onPickFile: handlePicked,
+      }),
+    ),
+    onImportXlsx: ctx.xlsx
+      ? afterEdit(() =>
+          openXlsxFilePicker({
+            doc,
+            container: chrome.topRoot,
+            onNotice: (msg) => chrome.showNotice(msg),
+            onPickFile: (picked) => {
+              chrome.showNotice("Reading the file...");
+              ctx.xlsx((x) => x.importXlsxFile(ctx, picked));
+            },
+          }),
+        )
+      : undefined,
+    onExportCsv: afterEdit(() => runExport(",")),
+    onExportTsv: afterEdit(() => runExport("\t")),
+    onExportXlsx: ctx.xlsx ? afterEdit(() => ctx.xlsx((x) => x.downloadXlsx(ctx))) : undefined,
+  });
 }
 
 export function openCsvMenu(ctx, menu) {

@@ -51,6 +51,7 @@ async function mountBook() {
     tabs,
     history: null,
     gridOf: (table) => (table ? Sap.grid(table) : null),
+    ensureReadyForAction: () => true,
     viewOf: () => ({ rows: ["r"], cols: ["c"] }),
     getSel: () => null,
     setSel: () => {},

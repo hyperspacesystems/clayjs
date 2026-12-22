@@ -108,7 +108,7 @@ async function start(body = BOOK(), interfaceOptions = {}) {
 
   const Sap = (await import("../../../src/vendor/sap-core.vendor.js")).default;
   window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
-  const { startShell } = await import("../../../src/sheet/shell.js");
+  const { startShell, sheetHooks } = await import("../../../src/sheet/shell.js");
   const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
   const { startInterface } = await import("../../../src/sheet/interface.js");
 
@@ -120,6 +120,7 @@ async function start(body = BOOK(), interfaceOptions = {}) {
       ui?.restart();
     },
   });
+  sheetHooks.bookOf = (el) => books.books.get(el) ?? null;
   await books.ready;
   Sap.mount();
   await turn();
@@ -2845,6 +2846,34 @@ test("link chip opens only http, https and mailto URLs or HYPERLINK string liter
   ui.dispose();
 });
 
+// Bug: a link whose address a formula builds, such as an order number added to a page's address, had
+// nothing to open. An unsafe one still has nothing.
+test("the link chip opens the address a formula builds, and ⌘K starts from it", async () => {
+  const { Sap, ui, inst } = await start(SLICE_BOOK());
+  const grid = Sap.grid(tableOf("s1"));
+  grid.set("B1", "A7");
+  grid.set("A1", '=IF(B1="","",HYPERLINK("https://example.com/"&B1,"Open"))');
+  await frame();
+  const chip = inst.overlays.shadow.querySelector("[data-sheet-link-chip]");
+  const href = () => (chip.hidden ? null : chip.querySelector("[data-link-open]").getAttribute("href"));
+  expect(href()).toBe("https://example.com/A7");
+  grid.set("B1", "B8");
+  await frame();
+  expect(href()).toBe("https://example.com/B8");
+
+  press(inst.editor.textarea, "k", { metaKey: true });
+  await turn();
+  await turn();
+  const form = inst.chrome.topShadow;
+  expect([form.querySelector("[data-link-url]").value, form.querySelector("[data-link-text]").value]).toEqual(["https://example.com/B8", "Open"]);
+  press(form.querySelector("[data-link-url]"), "Escape");
+
+  grid.set("A1", '=HYPERLINK("java"&"script:alert(1)","Open")');
+  await frame();
+  expect(href()).toBe(null);
+  ui.dispose();
+});
+
 // Bug: the chip sat at the active cell's left edge, so for a link cell near the right of the window
 // its Open button was past the edge of the screen.
 test("the link chip stays inside the scroll box for a link cell near its right edge", async () => {
@@ -2920,6 +2949,37 @@ test("clicking File twice before the CSV module arrives leaves the menu open onc
   importBtn.click();
   expect(inst.chrome.topShadow.querySelector('[data-menu-item="import-delimited"]')).toBeNull();
 
+  ui.dispose();
+});
+
+// Bug: with a cell open, the File menu held only Print, so an import or a download looked missing.
+test("File holds the imports and downloads while a cell is open, and a download saves that cell first", async () => {
+  const { Sap, ui, inst } = await start();
+  const textarea = inst.editor.textarea;
+  const item = (id) => inst.chrome.topShadow.querySelector(`[data-menu-item="${id}"]`);
+  const create = window.URL.createObjectURL;
+  let blob = null;
+  window.URL.createObjectURL = (made) => { blob = made; return "blob:https://example.com/one"; };
+  // jsdom has none, and the download calls it 40 seconds later.
+  window.URL.revokeObjectURL = () => {};
+  const click = jest.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    press(textarea, "F2");
+    typeInto(textarea, "typed just now");
+    expect(inst.editor.editing).toBe(true);
+    inst.chrome.topShadow.querySelector('[data-top-menu="File"]').click();
+    await turn();
+    await turn();
+    expect(["import-delimited", "export-csv", "print"].map((id) => item(id) !== null)).toEqual([true, true, true]);
+    item("export-csv").click();
+    await turn();
+    expect(inst.editor.editing).toBe(false);
+    expect(Sap.grid(tableOf("s1")).get("A1")).toBe("typed just now");
+    expect((await readBlobText(blob)).startsWith("typed just now")).toBe(true);
+  } finally {
+    click.mockRestore();
+    window.URL.createObjectURL = create;
+  }
   ui.dispose();
 });
 
