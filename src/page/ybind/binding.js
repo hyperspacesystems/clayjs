@@ -47,6 +47,7 @@ export function createYPageBinding({ store, ydoc = new Y.Doc(), onNotice = () =>
       Promise.resolve(requestCheckpoint?.({ timeoutMs: 10_000 })).catch(() => {}).finally(() => onStopped(reason));
     },
     onLocalUpdate: debt.local,
+    onCaughtUp: () => notifyDebt(),
     journal: { local: (u) => pageJournal?.local(u), dependency: (u) => pageJournal?.dependency(u) },
     receive: overlap.receive,
   });

@@ -96,7 +96,7 @@ const utf8Bytes = (text) => (encoder ? encoder.encode(text).length : text.length
 const sameDeletes = (a, b) => Y.equalDeleteSets(Y.createDeleteSetFromStructStore(a.store), Y.createDeleteSetFromStructStore(b.store));
 const svEqual = (a, b) => { if (a.size !== b.size) return false; for (const [c, n] of a) if (b.get(c) !== n) return false; return true; };
 
-export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = setTimeout, clearTimer = clearTimeout, onStopped = () => {}, stats = { applied: 0, offered: 0, compactions: 0 }, journal = null, onLocalUpdate = () => {}, receive = (key, update, apply) => apply() }) {
+export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = setTimeout, clearTimer = clearTimeout, onStopped = () => {}, stats = { applied: 0, offered: 0, compactions: 0 }, journal = null, onLocalUpdate = () => {}, onCaughtUp = () => {}, receive = (key, update, apply) => apply() }) {
   const initial = entriesOf(store.value.y);
   const known = new Set();
   // Set when this tab's page can no longer reach the room: "lineage" when the room holds
@@ -208,6 +208,14 @@ export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = 
     }, 0);
   };
 
+  // Whoever shows this page as unsaved hears events, not this flag, so clearing it is one.
+  const caughtUp = () => {
+    wantReconcile = false;
+    if (!reconcilePending) return;
+    reconcilePending = false;
+    onCaughtUp();
+  };
+
   const settle = () => { reconcile(); if (mode === "legacy") maybeCompact(); };
 
   // The room's entries already hold every item and deletion of this tab's document, read
@@ -221,20 +229,19 @@ export function createYProvider({ store, ydoc, compact: limits = {}, setTimer = 
     if (stopped) return false;
     if (hosted() && mineInFlight()) return false;
     const y = store.value.y;
-    if (roomHolds(y)) { wantReconcile = false; reconcilePending = false; return false; }
+    if (roomHolds(y)) { caughtUp(); return false; }
     const scratch = new Y.Doc();
     for (const [, v] of entriesOf(y)) Y.applyUpdateV2(scratch, dec(v), NET);
     const sv = Y.encodeStateVector(scratch);
     const mine = Y.decodeStateVector(Y.encodeStateVector(ydoc));
     const theirs = Y.decodeStateVector(sv);
-    if (svEqual(mine, theirs) && sameDeletes(ydoc, scratch)) { scratch.destroy(); wantReconcile = false; reconcilePending = false; return false; }
+    if (svEqual(mine, theirs) && sameDeletes(ydoc, scratch)) { scratch.destroy(); caughtUp(); return false; }
     const diff = Y.encodeStateAsUpdateV2(ydoc, sv);
     scratch.destroy();
     stats.offered++;
     if (mode === "host") { outbox = []; putWhole(nextKey("r"), diff); }
     else put(nextKey("r"), diff);
-    wantReconcile = false;
-    reconcilePending = false;
+    caughtUp();
     return true;
   }
 

@@ -20,6 +20,7 @@ const open = (options = {}) => {
 };
 const edit = (binding, text = "!") => binding.ydoc.transact(() => binding.pd.flow.insert(binding.pd.flow.length, text), LOCAL);
 const echo = (store) => store.rebase(JSON.parse(JSON.stringify(store.value)), { source: "remote", confirmed: store.pending.length });
+const echoState = (store) => store.rebase(JSON.parse(JSON.stringify(store.value)), { source: "state", confirmed: store.pending.length });
 
 test("optional host hooks leave a clean lab binding quiet", async () => {
   const { store, binding } = open();
@@ -106,6 +107,25 @@ test("the unsaved registry flushes a dropped update before deferred reconciliati
   store.confirm(store.mark);
   await expect(flushed).resolves.toEqual({ ok: true, pending: [] });
   expect(binding.doc().textContent).toBe("First!");
+});
+
+// A host shows "Unsaved changes" from this event alone, so a page that opens onto its room's
+// snapshot and has nothing to send must announce that it is clean again.
+test("catching up with a room snapshot announces when the page is clean again", async () => {
+  const { store, binding } = open({ registerUnsavedState });
+  const heard = [];
+  const listen = (event) => heard.push(event.detail.pending);
+  document.addEventListener("clay:unsaved-state-changed", listen);
+  try {
+    echoState(store);
+    expect(binding.provider.reconcilePending).toBe(true);
+    expect(heard.at(-1)).toEqual(["page:live"]);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(hasUnsavedState()).toBe(false);
+    expect(heard.at(-1)).toEqual([]);
+  } finally {
+    document.removeEventListener("clay:unsaved-state-changed", listen);
+  }
 });
 
 test("a waiting flush does not duplicate a multipart local update", async () => {
