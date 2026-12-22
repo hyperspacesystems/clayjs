@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://clayjs.com/sitemap.xml
+Sitemap: https://clayjs.com/docs/sitemap.xml
