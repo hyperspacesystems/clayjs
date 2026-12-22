@@ -1016,6 +1016,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     applyHiddenRows,
     viewOf,
     gridOf,
+    engine: engineNow,
     windowOf,
     boundRange,
     inputRuleAt,

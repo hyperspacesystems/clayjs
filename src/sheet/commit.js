@@ -35,6 +35,47 @@ export function colIndex(table, id) {
   return -1;
 }
 
+// The styles a cell can store, shorthands written out. The first 11 are the ones a cell pasted from
+// another app brings: Google writes a font and a size on every cell, so those stay behind.
+export const CELL_STYLES = [
+  "font-weight",
+  "font-style",
+  "text-decoration",
+  "color",
+  "background-color",
+  "text-align",
+  "white-space",
+  "border-top",
+  "border-right",
+  "border-bottom",
+  "border-left",
+  "font-family",
+  "font-size",
+  "vertical-align",
+  "writing-mode",
+  "text-orientation",
+];
+export const PASTED_STYLES = CELL_STYLES.slice(0, 11);
+const BORDER_SIDES = CELL_STYLES.filter((name) => name.startsWith("border-"));
+const STYLE_VALUE = /^(?:[a-zA-Z0-9#%.,+ -]|(?:rgb|rgba|hsl|hsla)\([0-9.,%+ -]*\))+$/;
+
+// A cell's style as a value for every name in `names`, null where it has none, so writing the map
+// onto a cell replaces the whole style it had.
+export function styleMap(css, names = CELL_STYLES) {
+  const out = Object.create(null);
+  for (const name of names) out[name] = null;
+  for (const part of String(css ?? "").split(";")) {
+    const colon = part.indexOf(":");
+    if (colon === -1) continue;
+    const key = part.slice(0, colon).trim().toLowerCase();
+    const value = part.slice(colon + 1).trim().replace(/\s+/g, " ");
+    if (!STYLE_VALUE.test(value)) continue;
+    const targets = key === "border" ? BORDER_SIDES : [key === "background" ? "background-color" : key];
+    for (const name of targets) if (name in out) out[name] = value;
+  }
+  return out;
+}
+
 export function colName(c) {
   let name = "";
   for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name;

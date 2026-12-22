@@ -3,10 +3,12 @@
  * @jest-environment-options {"url": "https://example.com/sheet.html"}
  */
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
-import { tabTable } from "../../../src/sheet/commit.js";
-import { createFindBar, findMatches, isValidFormula } from "../../../src/sheet/find.js";
+import { a1, tabTable } from "../../../src/sheet/commit.js";
+import { createFindBar, findMatches, replaceAllOnTab, replaceNoticeText } from "../../../src/sheet/find.js";
 import { parseGoToRef } from "../../../src/sheet/go-to.js";
 import { createHistory } from "../../../src/sheet/history.js";
+import { openInsertLinkDialog } from "../../../src/sheet/link-form.js";
+import { createSelection } from "../../../src/sheet/selection.js";
 import { resolveTheme } from "../../../src/ui/theme.js";
 
 const FIND_BOOK = `<main sap plugins="grid"><div items="sheets" sheet-workbook>
@@ -185,17 +187,60 @@ describe("sheet find and go-to", () => {
     expect(parseGoToRef("not a ref", tabs, "s1")).toBeNull();
   });
 
-  // Bug: the replace check read a row range as a column range, so Replace all wrote =SUM(A1:$2)
-  // (sapjs's #ERROR!) over a working formula and refused the valid open-ended =AVERAGE(A1:A).
-  test("isValidFormula agrees with sapjs's own parser on ranges", async () => {
+  // Bug: Replace all looked in the bare number a cell holds, so "$2," never matched $2,200.00, and "2"
+  // changed digits nobody saw.
+  test("Replace all changes the text a number shows, and leaves a number that is shown rounded", async () => {
     const { Sap, root } = await mountFindBook();
-    const s1 = Sap.grid(tabTable(root, "s1"));
-    const cases = ["=SUM(A1:$2)", "=AVERAGE(A1:A)", "=SUM(A:A1)", "=SUM(2:3)", "=SUM(A:B)", "=SUM(A1:B2)", "=SUM(1:B)", "=A1+"];
-    for (const f of cases) {
-      s1.set("C1", f);
-      const sapjsAccepts = s1.cell("C1").text !== "#ERROR!";
-      expect([f, isValidFormula(f, Sap.grid.tokenize)]).toEqual([f, sapjsAccepts]);
-    }
+    const grid = Sap.grid(tabTable(root, "s1"));
+    const tab = { id: "s1", grid };
+    const run = (query, replacement, more) => replaceAllOnTab(tab, { query, replacement, ...more });
+    grid.setRange("A1", [[{ content: 2200, fmt: "$#,##0.00" }, { content: 1234.567, fmt: "#,##0.00" }, { content: 0.3, fmt: "0%" }]]);
+
+    expect(run("$2,", "$3,")).toMatchObject({ replaced: 1, kept: 0 });
+    expect(grid.cell("A1")).toMatchObject({ content: 3200, text: "$3,200.00", fmt: "$#,##0.00" });
+    expect(run("1,234", "9,234")).toMatchObject({ replaced: 0, kept: 1 });
+    expect(grid.cell("B1").content).toBe(1234.567);
+    expect(run("30%", "45%")).toMatchObject({ replaced: 1 });
+    expect(grid.cell("C1")).toMatchObject({ content: 0.45, text: "45%" });
+
+    grid.setRange("A1", [["3/14/2026", "'0123", "Rent"]]);
+    expect(run("3/", "4/")).toMatchObject({ replaced: 1 });
+    expect(grid.cell("A1").text).toBe("4/14/2026");
+    expect(run("0123", "0456", { wholeCell: true })).toMatchObject({ replaced: 1 });
+    expect(grid.cell("B1").content).toBe("0456");
+
+    expect(replaceNoticeText({ replaced: 2, refused: 1, kept: 3, tabs: 2 })).toBe("Replaced 2 cells on 2 tabs. 1 formula would not be valid and was left alone. 3 numbers shown rounded or shortened were left alone.");
+  });
+
+  // Bug: in a German file Replace refused every formula with a ";" in it, Search formulas looked for
+  // the English names nobody sees, and Insert link broke on its own comma.
+  test("Replace and Insert link work in a German file", async () => {
+    const { Sap, root } = await mountFindBook();
+    const grid = Sap.grid(tabTable(root, "s1"));
+    grid.setRegion("de");
+    grid.set("C1", "=RUNDEN(B1*1,5;1)");
+    const tab = { id: "s1", grid };
+    expect(grid.input("C1")).toBe("=RUNDEN(B1*1,5;1)");
+    expect(findMatches([tab], { query: "runden", searchFormulas: true }).map((m) => m.ref)).toEqual(["C1"]);
+    expect(replaceAllOnTab(tab, { query: "1,5", replacement: "2,5", searchFormulas: true })).toMatchObject({ replaced: 1, refused: 0 });
+    expect(grid.input("C1")).toBe("=RUNDEN(B1*2,5;1)");
+    expect(grid.get("C1")).toBe(100);
+    expect(replaceAllOnTab(tab, { query: ";1", replacement: ";;(", searchFormulas: true })).toMatchObject({ replaced: 0, refused: 1 });
+
+    let handle = null;
+    const view = { rows: ["r1", "r2"], cols: ["c1", "c2", "c3"], rowHidden: () => false, colHidden: () => false, cell: (r, c) => grid.cell(a1(r, c)) };
+    openInsertLinkDialog({
+      doc: document,
+      chrome: { theme: resolveTheme(), topRoot: document.body },
+      editor: { textarea: document.createElement("textarea") },
+      getSel: () => createSelection(view, "s1"),
+      runFormat: (fn) => fn(grid, view),
+      showDialog: (tabId, made) => (handle = made),
+      clearDialog: () => {},
+    }, { url: "example.com", label: "Site" });
+    handle.confirmBtn.click();
+    expect(grid.cell("A1").content).toEqual({ f: '=HYPERLINK("https://example.com","Site")' });
+    expect(grid.cell("A1").text).toBe("Site");
   });
 
   // Bug: every cell Replace all wrote announced a change that made the open bar search every tab
@@ -212,7 +257,6 @@ describe("sheet find and go-to", () => {
       getTabs: () => (searches++, tabs()),
       getActiveTab: () => "s1",
       getActivePos: () => ({ tab: "s1", r: 0, c: 0 }),
-      getTokenize: () => Sap.grid.tokenize,
       onSelectMatch: () => {},
       onNotice: () => {},
       onClose: () => {},
@@ -255,7 +299,6 @@ describe("sheet find and go-to", () => {
       getActiveTab: () => activeTab,
       getActivePos: () => activePos,
       history,
-      getTokenize: () => Sap.grid.tokenize,
       onSelectMatch: (m) => {
         activeTab = m.tab;
         activePos = { tab: m.tab, r: m.r, c: m.c };
@@ -358,7 +401,6 @@ describe("sheet find and go-to", () => {
       getTabs: tabs,
       getActiveTab: () => "s1",
       getActivePos: () => ({ tab: "s1", r: 0, c: 0 }),
-      getTokenize: () => Sap.grid.tokenize,
       onSelectMatch: () => {},
       onNotice: (msg) => notices.push(msg),
       onClose: () => {},
@@ -445,7 +487,6 @@ describe("sheet find and go-to", () => {
       getActiveTab: () => "s1",
       getActivePos: () => ({ tab: "s1", r: 0, c: 0 }),
       history,
-      getTokenize: () => Sap.grid.tokenize,
       onSelectMatch: () => {},
       onNotice: () => {},
       onClose: () => {},

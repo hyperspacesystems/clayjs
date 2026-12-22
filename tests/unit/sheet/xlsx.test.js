@@ -5,7 +5,10 @@
 import { afterEach, beforeEach, expect, jest, test } from "@jest/globals";
 import { readFileSync } from "node:fs";
 import { openCsvMenu } from "../../../src/sheet/csv.js";
-import { applyImport, buildWorkbook, checkFormula, importXlsxFile, lossLines, planImport, serialOf } from "../../../src/sheet/xlsx.js";
+import { applyImport, buildWorkbook, checkFormula, downloadXlsx, importXlsxFile, leftOutText, lossLines, planImport, serialOf } from "../../../src/sheet/xlsx.js";
+import * as geometry from "../../../src/sheet/geometry.js";
+import { createRules } from "../../../src/sheet/rules.js";
+import { addressGridExtensions } from "../../../src/sheet/shell.js";
 import { resolveTheme } from "../../../src/ui/theme.js";
 
 globalThis.self ??= globalThis;
@@ -390,14 +393,42 @@ test("filled formulas move like the sheet's own fill", async () => {
   expect(block[2][4]).toEqual({ f: '=IF(B3="Q1",C3,0)' });
 });
 
-// Bug: array formulas, math on whole ranges and empty arguments passed the function check and
-// showed #VALUE! or #ERROR! after import, with no line in the dialog.
+// Bug: SUMPRODUCT with a condition, a skipped argument and twenty functions the engine has came in as
+// plain values, so the imported sheet no longer followed its data.
+test("SUMPRODUCT conditions, skipped arguments and the engine's own functions stay formulas and compute", async () => {
+  const { Sap, ctx, tabs, gridOfTab } = await mountBook();
+  addressGridExtensions(Sap.plugins);
+  await Sap.plugins.load("grid-functions");
+  const book = new ExcelJS.Workbook();
+  const ws = book.addWorksheet("Sales");
+  for (const [r, region, amount] of [[1, "East", 5], [2, "West", 7], [3, "East", 9]]) {
+    ws.getCell(`A${r}`).value = region;
+    ws.getCell(`B${r}`).value = amount;
+  }
+  const formulas = [
+    ['SUMPRODUCT((A1:A3="East")*B1:B3)', 14], ['SUMPRODUCT(--(LEN(A1:A3)>3),B1:B3)', 21], ['VLOOKUP("West",A1:B3,2,)', 7], ["IF(FALSE,1,)", null], ["SUM(A1:B3)*2", 42],
+    ["CHAR(65)", "A"], ['EXACT("a","A")', false], ["HOUR(0.5)", 12], ['INDIRECT("B2")', 7], ["ISEVEN(2)", true], ["ISFORMULA(A1)", false], ["ISLOGICAL(1)", false], ["ISODD(2)", false],
+    ["_xlfn.MAXIFS(B1:B3,A1:A3,\"East\")", 9], ["_xlfn.MINIFS(B1:B3,A1:A3,\"East\")", 5], ["MINUTE(0.5)", 0], ['_xlfn.NUMBERVALUE("1,5",",",".")', 1.5], ["OFFSET(B1,1,0)", 7], ['REPT("x",3)', "xxx"], ["SECOND(0.5)", 0],
+    ["_xlfn.SEQUENCE(1)", 1], ["TIME(12,0,0)", 0.5], ['TIMEVALUE("12:00")', 0.5], ["TRANSPOSE(B1)", 5], ["TYPE(1)", 1], ["_xlfn.UNIQUE(B1:B1)", 5],
+  ];
+  formulas.forEach(([formula, result], i) => (ws.getCell(i + 1, 4).value = { formula, result }));
+  const plan = await planOf(book, tabs.list());
+  expect(lossLines(plan)).toEqual([]);
+  applyImport(ctx, plan);
+  const grid = gridOfTab("Sales");
+  const lines = formulas.map(([formula], i) => [formula, grid.cell(`D${i + 1}`)]);
+  expect(lines.map(([formula, cell]) => [formula, typeof cell.content?.f])).toEqual(formulas.map(([formula]) => [formula, "string"]));
+  expect(lines.map(([formula, cell]) => [formula, cell.value])).toEqual(formulas);
+});
+
+// Bug: an array formula over several cells, or math on a whole range that Excel answers for one row,
+// came in as a formula that gives another result here, with no line in the dialog.
 test("formulas the engine computes differently keep their saved values and are listed", async () => {
   const { tabs } = await mountBook();
   const book = new ExcelJS.Workbook();
   const ws = book.addWorksheet("Sales");
-  ws.getCell("D1").value = { formula: 'SUMPRODUCT((A1:A3="East")*B1:B3)', result: 12400 };
-  ws.getCell("D2").value = { formula: "VLOOKUP(2,A1:B3,2,)", result: 7 };
+  ws.getCell("D1").value = { formula: 'SUM((A1:A3="East")*B1:B3)', shareType: "array", ref: "D1", result: 12400 };
+  ws.getCell("D2").value = { formula: "SUMPRODUCT(B1:B3)+B1:B3*2", result: 7 };
   ws.getCell("D3").value = { formula: "A1:A2", shareType: "array", ref: "D3:D4", result: 4 };
   ws.getCell("D5").value = { formula: "SUM(A1:A3)*2", result: 0 };
   const plan = await planOf(book, tabs.list());
@@ -556,4 +587,114 @@ test("the import dialog belongs to no tab and waits for an edit to finish", asyn
   ctx.ensureReadyForAction = () => true;
   await importXlsxFile(ctx, { name: "people.xlsx", bytes }, { loadExcelJS: async () => ExcelJS });
   expect(dialogs.map((d) => d.tab)).toEqual([""]);
+});
+
+const exported = async ({ Sap, ctx, tabs }, options = {}) => {
+  const { fmtKind, tokenize, areaOf } = Sap.grid;
+  return load(await bytesOf(buildWorkbook(ExcelJS, tabs.list(), ctx.gridOf, { fmtKind, tokenize, areaOf, ...options })));
+};
+
+// Bug: the download left out the cells an array formula fills, fonts, sizes, vertical alignment,
+// turned text and hidden rows and columns, and wrote #ERROR!, which stops Excel opening the file.
+test("export keeps filled cells, fonts, places, turned text and hidden rows and columns", async () => {
+  const book = await mountBook();
+  addressGridExtensions(book.Sap.plugins);
+  await book.Sap.plugins.load("grid-functions");
+  const { engine } = book.Sap.grid.sheets(book.root);
+  const grid = book.gridOfTab("Budget");
+  grid.setRange("A1", [["=SEQUENCE(3)", "Total"], [null, "Up"], [null, "Stacked"], ["=SUM(1,", null], ["=SPLIT(\"a b\",\" \")", null], ["=SORT(A1:A3,1,FALSE)", null], [null, null], [null, null], [null, "=FILTER(A1:A3,A1:A3>1)"], ["End", null]], { grow: true });
+  grid.format("B1", { style: { "font-family": "Georgia", "font-size": "14pt", "vertical-align": "top" } });
+  grid.format("B2", { style: { "writing-mode": "sideways-lr", "font-weight": "bold" } });
+  grid.format("B3", { style: { "writing-mode": "vertical-rl", "text-orientation": "upright" } });
+  const ids = [...tabTableOf(book).querySelectorAll("tr")].map((tr) => tr.dataset.id);
+  grid.dispatch({ v: 1, t: "changeRows", sheet: "s1", rows: [{ id: ids[3], hidden: true }] });
+  grid.dispatch({ v: 1, t: "changeCols", sheet: "s1", cols: [{ id: "c2", hidden: true }] });
+  const left = { charts: 0, checkboxes: 0, dropdowns: 0, rules: 0, formulas: 0 };
+  const ws = (await exported(book, { spillAt: engine.spillAt, left })).getWorksheet("Budget");
+
+  expect(ws.getCell("A1").value).toMatchObject({ formula: "_xlfn.SEQUENCE(3)", shareType: "array", ref: "A1:A3", result: 1 });
+  expect([ws.getCell("A2").value, ws.getCell("A3").value]).toEqual([2, 3]);
+  expect(ws.getCell("A4").value).toBe("=SUM(1,");
+  expect(ws.getCell("A5").value).toBe("a");
+  expect(ws.getCell("A6").value).toBe(3);
+  expect(ws.getCell("B9").value).toMatchObject({ formula: "_xlfn._xlws.FILTER(A1:A3,A1:A3>1)", ref: "B9:B10" });
+  expect(ws.getCell("B1").font).toMatchObject({ name: "Georgia", size: 14 });
+  expect(ws.getCell("B1").alignment).toMatchObject({ vertical: "top" });
+  expect(ws.getCell("B2").font).toMatchObject({ name: "Calibri", size: 11, bold: true });
+  expect(ws.getCell("B2").alignment).toMatchObject({ textRotation: 90 });
+  expect(ws.getCell("B3").alignment).toMatchObject({ textRotation: "vertical" });
+  expect([ws.getRow(3).hidden, ws.getRow(4).hidden]).toEqual([false, true]);
+  expect([ws.getColumn(1).hidden, ws.getColumn(2).hidden]).toEqual([false, true]);
+  expect(left.formulas).toBe(2);
+});
+const tabTableOf = ({ tabs }) => tabs.list().find((t) => t.name === "Budget").table;
+
+// Bug: dropdowns and color rules were dropped from the download without a word.
+test("export writes dropdowns and color rules, and counts what Excel cannot hold", async () => {
+  const book = await mountBook();
+  const grid = book.gridOfTab("Budget");
+  const table = tabTableOf(book);
+  table.closest("section").querySelector("h2").textContent = "Budget?";
+  const rule = (id, more) => ({ id, pos: `a${id}`, ...more });
+  const paint = { style: "font-weight:bold;background-color:#dcebe7" };
+  grid.setRules({ set: [
+    rule("1", { kind: "list", range: "A1:A2", items: ["Paid", 'The "late" one'] }),
+    rule("2", { kind: "list", range: "B1:B2", source: "'Budget?'!A1:A", open: true }),
+    rule("3", { kind: "list", range: "A2:B2", items: ["Over the first"] }),
+    rule("4", { kind: "check", range: "B1" }),
+    rule("5", { kind: "when", range: "A:A", test: "gt", a: "$1,000", ...paint }),
+    rule("6", { kind: "scale", range: "B1:B2", low: "#ffffff", mid: "#eeeeee", high: "#ff0000" }),
+    rule("7", { kind: "when", range: "A1:B2", test: "formula", f: "=REGEXMATCH(A1,\"x\")", ...paint }),
+    rule("8", { kind: "chart", range: "A1:B2", source: "A1:B2", type: "column" }),
+  ] });
+  const left = { charts: 0, checkboxes: 0, dropdowns: 0, rules: 0, formulas: 0 };
+  const ws = (await exported(book, { left })).worksheets[0];
+  expect(ws.getCell("A2").dataValidation).toMatchObject({ type: "list", formulae: ['"Paid,The ""late"" one"'], showErrorMessage: true });
+  expect(ws.getCell("B1").dataValidation).toMatchObject({ type: "list", formulae: ["Budget!$A$1:$A$2"] });
+  expect(ws.getCell("B1").dataValidation.showErrorMessage).not.toBe(true);
+  expect(ws.conditionalFormattings.map((one) => [one.ref, one.rules[0].type, one.rules[0].priority])).toEqual([["A1:A2", "expression", 5], ["B1:B2", "colorScale", 6]]);
+  expect(ws.conditionalFormattings[0].rules[0].formulae[0]).toContain("A1>1000");
+  expect(ws.conditionalFormattings[0].rules[0].style).toMatchObject({ font: { bold: true }, fill: { bgColor: { argb: "FFDCEBE7" } } });
+  expect(left).toEqual({ charts: 1, checkboxes: 1, dropdowns: 1, rules: 1, formulas: 0 });
+  expect(leftOutText(left)).toBe("The Excel file leaves out 1 chart, 1 checkbox range, 1 dropdown and 1 color rule.");
+  expect(leftOutText({ ...left, charts: 0, checkboxes: 0, dropdowns: 0, rules: 0 })).toBe("");
+});
+
+// The exported formula of each color rule, run by the sheet's own engine, picks the cells the sheet colors.
+test("every exported color rule holds for the cells the sheet colors", async () => {
+  const book = await mountBook();
+  const grid = book.gridOfTab("Budget");
+  const values = [5, 15, 1000, -3, 46095, 0.3, "15", "Paid", "paid late", "unpaid", "a*b", "", true, false, "0.3", null, 15, "Paid"];
+  grid.setRange("A1", values.map((content) => [{ content }]), { grow: true });
+  const rules = createRules({ ...geometry, parseStyle: geometry.parseRuleStyle, canAdopt: () => false, scopeOf: () => "" });
+  const tests = [
+    ...["empty", "filled", "duplicate", "unique"].map((test) => ({ test })),
+    ...["contains", "starts", "ends"].flatMap((test) => ["paid", "a*", "15", "E"].map((a) => ({ test, a }))),
+    ...["eq", "ne", "gt", "ge", "lt", "le"].flatMap((test) => ["15", "$1,000", "30%", "3/14/2026", "paid", "TRUE"].map((a) => ({ test, a }))),
+    ...["between", "outside"].map((test) => ({ test, a: "$20", b: "1%" })),
+    { test: "formula", f: "=AND(ISNUMBER(A1),A1>$A$1)" },
+  ];
+  const range = `A1:A${values.length}`;
+  for (const one of tests) {
+    const rule = { id: "r", pos: "V", kind: "when", range, style: "font-weight:bold", ...one };
+    grid.setRules({ set: [rule] });
+    const cells = rules.evaluate([rule], grid.size, (box) => geometry.readBox(grid, box), () => [], undefined, (r) => grid.ruleMatches(r.f, range), (text) => grid.readNumber(text));
+    const formula = (await exported(book)).worksheets[0].conditionalFormattings[0].rules[0].formulae[0];
+    const holds = grid.ruleMatches(`=${formula}`, range).map(([hit], r) => (hit === true ? r : -1)).filter((r) => r >= 0);
+    expect([one, holds]).toEqual([one, [...cells.keys()].map((key) => Number(key.split(",")[0]))]);
+  }
+});
+
+test("the download says what the file leaves out, and nothing when it leaves out nothing", async () => {
+  const { ctx, notices, gridOfTab } = await mountBook();
+  let hidden = 0;
+  ctx.chrome.hideNotice = () => (hidden += 1);
+  window.URL.createObjectURL = () => "blob:x";
+  window.URL.revokeObjectURL = () => {};
+  jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await downloadXlsx(ctx, { loadExcelJS: async () => ExcelJS });
+  expect([hidden, notices]).toEqual([1, ["Making the file..."]]);
+  gridOfTab("Budget").setRules({ set: [{ id: "c", pos: "V", kind: "check", range: "B1:B2" }] });
+  await downloadXlsx(ctx, { loadExcelJS: async () => ExcelJS });
+  expect(notices.at(-1)).toBe("The Excel file leaves out 1 checkbox range.");
 });

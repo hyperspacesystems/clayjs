@@ -3,14 +3,13 @@
  * @jest-environment-options {"url": "https://example.com/sheet.html"}
  */
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
-import { a1 } from "../../../src/sheet/commit.js";
+import { a1, styleMap } from "../../../src/sheet/commit.js";
 import {
   buildFillWrite,
   dragFillTarget,
   executeFill,
   fillLine,
   findAutoFillEndRow,
-  sourceStyleMap,
 } from "../../../src/sheet/fill.js";
 
 const MERGE_HTML = `<main sap plugins="grid"><div items="sheets" sheet-workbook>
@@ -270,7 +269,7 @@ describe("sheet fill series and merge rules", () => {
 
   // Bug: a background: declaration emitted background then background-color:null, stripping the source colour on a fill.
   test("a background: source style fills as background-color and keeps the source colour on a coloured cell", async () => {
-    const mapped = sourceStyleMap("background:#DCEBE7");
+    const mapped = styleMap("background:#DCEBE7");
     expect(mapped["background-color"]).toBe("#DCEBE7");
     expect(mapped).not.toHaveProperty("background");
 
@@ -280,6 +279,15 @@ describe("sheet fill series and merge rules", () => {
     executeFill(grid, view, { top: 0, bottom: 0, left: 0, right: 0 }, { top: 1, bottom: 1, left: 0, right: 0 });
     expect(styleOf("A2")).toContain("#dcebe7");
     expect(styleOf("A2")).not.toContain("#ffe9a8");
+  });
+
+  // Bug: filling down left the font, size, place in the cell and turned text behind.
+  test("a fill carries every style the source has", async () => {
+    const { grid, view } = await mountGrid(STYLE_HTML);
+    grid.format("B1", { style: { "font-family": "Georgia", "font-size": "14pt", "vertical-align": "top", "writing-mode": "vertical-rl" } });
+    executeFill(grid, view, { top: 0, bottom: 0, left: 1, right: 1 }, { top: 1, bottom: 1, left: 1, right: 1 });
+    expect(grid.cell("B2").style).toBe(grid.cell("B1").style);
+    expect(grid.cell("B2").style).toContain("font-family:Georgia");
   });
 
   // Bug: dragging the fill handle sideways from a tall selection returned null, and a drag onto a merge owner cut the merge.

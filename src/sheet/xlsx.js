@@ -24,13 +24,15 @@ const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 // ExcelJS's value types (ExcelJS.ValueType), fixed by its file format code.
 const T = { Null: 0, Merge: 1, Number: 2, String: 3, Date: 4, Hyperlink: 5, Formula: 6, SharedString: 7, RichText: 8, Boolean: 9, Error: 10 };
 
+const plural = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
 export const loadExcel = () => import("../vendor/exceljs.vendor.js").then((m) => m.default);
 
 // What does not come across, in the order the dialog lists it. Each label is followed by its count.
 const LOSS_LABELS = {
   functions: "Formulas using functions this sheet doesn't have, kept as their saved values",
   names: "Formulas using named ranges or other files, kept as their saved values",
-  differs: "Formulas this sheet computes differently (array formulas, math on whole ranges, empty arguments), kept as their saved values",
+  differs: "Array formulas, and math on whole ranges outside SUMPRODUCT, kept as their saved values",
   tables: "Excel tables, kept as plain cells",
   charts: "Charts",
   pictures: "Pictures",
@@ -205,6 +207,10 @@ function styleOf(cell, palette, losses, fonts) {
 // ---- formulas ----
 
 const COORD = new Set(["cell", "col", "row"]);
+// The engine's functions that its help leaves out and Excel has too. SORT and FILTER are not here:
+// past their first arguments the two mean different things.
+const UNLISTED = new Set("CHAR EXACT HOUR INDIRECT ISEVEN ISFORMULA ISLOGICAL ISODD MAXIFS MINIFS MINUTE NUMBERVALUE OFFSET REPT SECOND SEQUENCE TIME TIMEVALUE TRANSPOSE TYPE UNIQUE".split(" "));
+const hasFunction = (name) => FUNCTION_BY_NAME.has(name) || UNLISTED.has(name);
 const EXCEL_COLS = 16_384;
 
 // The functions a formula calls that the sheet lacks, and whether it uses something the sheet
@@ -214,6 +220,7 @@ const EXCEL_COLS = 16_384;
 export function checkFormula(text, tokenize, sheetNames, definedNames = new Set()) {
   const tokens = tokenize(text);
   const missing = [];
+  const calls = [];
   let unreadable = false;
   let differs = false;
   const isColon = (token) => token?.type === "punct" && token.value === ":";
@@ -224,7 +231,7 @@ export function checkFormula(text, tokenize, sheetNames, definedNames = new Set(
     if (token.type === "invalid") unreadable = true;
     if (token.type === "name") {
       if (next?.type === "punct" && next.value === "(") {
-        if (!FUNCTION_BY_NAME.has(token.value.toUpperCase())) missing.push(token.value.toUpperCase());
+        if (!hasFunction(token.value.toUpperCase())) missing.push(token.value.toUpperCase());
       } else unreadable = true;
     }
     if ((token.type === "col" || token.type === "row") && !isColon(prev) && !isColon(next)) unreadable = true;
@@ -234,10 +241,11 @@ export function checkFormula(text, tokenize, sheetNames, definedNames = new Set(
     if ((token.type === "cell" || token.type === "col") && token.sheet == null && definedNames.has(text.slice(token.start, token.end).toLowerCase())) unreadable = true;
     // Q1:Q4!B2 spans tabs (a 3D reference), which the engine reads as one tab's rectangle.
     if (COORD.has(token.type) && isColon(next) && tokens[i + 2]?.sheet != null && tokens[i + 2].sheet !== token.sheet) unreadable = true;
-    // An empty argument (`IF(a,,b)`, `VLOOKUP(x,A:B,2,)`) is one the engine refuses.
-    if ((isPunct(token, ",") && (isPunct(next, ",") || isPunct(next, ")"))) || (isPunct(token, "(") && isPunct(next, ","))) differs = true;
-    // Math or a comparison on a whole range is array math, which the engine does not do.
-    if (COORD.has(token.type) && isColon(next) && COORD.has(tokens[i + 2]?.type)) {
+    if (isPunct(token, "(")) calls.push(prev?.type === "name" ? prev.value.toUpperCase() : null);
+    if (isPunct(token, ")")) calls.pop();
+    // Math or a comparison on a whole range runs cell by cell only inside SUMPRODUCT, here as in
+    // Excel. Anywhere else the two disagree.
+    if (COORD.has(token.type) && isColon(next) && COORD.has(tokens[i + 2]?.type) && !calls.includes("SUMPRODUCT")) {
       const before = i > 1 ? tokens[i - 1] : null;
       if (before?.type === "op" || tokens[i + 3]?.type === "op") differs = true;
     }
@@ -605,22 +613,37 @@ function borderSide(value) {
   return { style: width >= 3 ? "thick" : width === 2 ? "medium" : "thin", color: argb(match[2]) };
 }
 
-// The cell's style string as ExcelJS's font, fill, alignment and border.
-export function excelStyleOf(text) {
-  const css = parseStyle(text);
-  const out = {};
+// The font a cell shows in when its style names none, written out because Excel reads a font with no
+// name or size as another one.
+const EXCEL_FONT = { name: "Calibri", size: 11 };
+const ROTATIONS = { "sideways-lr": 90, "vertical-rl": -90 };
+
+function fontOf(css) {
   const font = {};
   if (css["font-weight"] === "bold" || Number(css["font-weight"]) >= 600) font.bold = true;
   if (css["font-style"] === "italic") font.italic = true;
   if (/underline/.test(css["text-decoration"] ?? "")) font.underline = true;
   if (/line-through/.test(css["text-decoration"] ?? "")) font.strike = true;
   if (argb(css.color)) font.color = argb(css.color);
-  if (Object.keys(font).length) out.font = font;
+  if (css["font-family"]) font.name = css["font-family"];
+  if (/^\d+pt$/.test(css["font-size"] ?? "")) font.size = parseInt(css["font-size"], 10);
+  return font;
+}
+
+// The cell's style string as ExcelJS's font, fill, alignment and border.
+export function excelStyleOf(text) {
+  const css = parseStyle(text);
+  const out = {};
+  const font = fontOf(css);
+  if (Object.keys(font).length) out.font = { ...EXCEL_FONT, ...font };
   const paint = argb(css["background-color"] ?? css.background);
   if (paint) out.fill = { type: "pattern", pattern: "solid", fgColor: paint };
   const alignment = {};
   if (["left", "center", "right"].includes(css["text-align"])) alignment.horizontal = css["text-align"];
+  if (["top", "middle", "bottom"].includes(css["vertical-align"])) alignment.vertical = css["vertical-align"];
   if (css["white-space"] === "pre-wrap" || css["white-space"] === "normal") alignment.wrapText = true;
+  const turned = ROTATIONS[css["writing-mode"]];
+  if (turned) alignment.textRotation = css["text-orientation"] === "upright" ? "vertical" : turned;
   if (Object.keys(alignment).length) out.alignment = alignment;
   const border = {};
   for (const side of ["top", "right", "bottom", "left"]) {
@@ -634,11 +657,35 @@ export function excelStyleOf(text) {
 // Functions Excel's file format stores with an "_xlfn." prefix (added after Excel 2007); without
 // it Excel shows #NAME?. The sheet's other functions are stored as they are.
 const XLFN = new Set([
-  "AGGREGATE", "CEILING.MATH", "CONCAT", "DAYS", "FILTER", "FLOOR.MATH", "FORECAST.LINEAR", "IFNA", "IFS", "ISOWEEKNUM",
+  "AGGREGATE", "CEILING.MATH", "CONCAT", "DAYS", "FILTER", "FLOOR.MATH", "FORECAST.LINEAR", "IFNA", "IFS", "ISFORMULA", "ISOWEEKNUM",
   "LET", "MAXIFS", "MINIFS", "MODE.SNGL", "NORM.DIST", "NUMBERVALUE", "PERCENTILE.EXC", "PERCENTILE.INC", "QUARTILE.EXC",
   "QUARTILE.INC", "RANDARRAY", "RANK.AVG", "RANK.EQ", "SEQUENCE", "SORT", "SORTBY", "STDEV.P", "STDEV.S", "SWITCH",
   "TEXTJOIN", "UNIQUE", "VAR.P", "VAR.S", "XLOOKUP", "XMATCH",
 ]);
+
+// Two of them have a second prefix.
+const XLWS = new Set(["FILTER", "SORT"]);
+
+// Functions only this sheet and Google Sheets have, and how many arguments of SORT and FILTER mean
+// the same in Excel. A formula past that would show #NAME? or another result there.
+const NOT_IN_EXCEL = new Set(["ARRAYFORMULA", "SPLIT", "REGEXMATCH", "REGEXEXTRACT", "REGEXREPLACE"]);
+const SAME_ARGS = { SORT: 1, FILTER: 2 };
+
+function excelLacks(text, tokenize) {
+  const open = [];
+  let lacks = false;
+  const tokens = tokenize?.(text) ?? [];
+  tokens.forEach((token, i) => {
+    if (token.type !== "punct") return;
+    if (token.value === "(") {
+      const name = tokens[i - 1]?.type === "name" ? tokens[i - 1].value.toUpperCase() : "";
+      open.push({ most: SAME_ARGS[name] ?? Infinity, args: 1 });
+      if (NOT_IN_EXCEL.has(name)) lacks = true;
+    } else if (token.value === ")") open.pop();
+    else if (token.value === "," && open.length && (open.at(-1).args += 1) > open.at(-1).most) lacks = true;
+  });
+  return lacks;
+}
 
 // A formula as Excel's file stores it: no "=", newer functions prefixed, tab names as exported.
 function excelFormula(text, tokenize, rename) {
@@ -648,22 +695,156 @@ function excelFormula(text, tokenize, rename) {
   const out = rewrite(text, tokens, (token, i) => {
     const next = tokens[i + 1];
     if (token.type === "name" && next?.type === "punct" && next.value === "(" && XLFN.has(token.value.toUpperCase())) {
-      return { from: token.start, to: token.start, text: "_xlfn." };
+      return { from: token.start, to: token.start, text: XLWS.has(token.value.toUpperCase()) ? "_xlfn._xlws." : "_xlfn." };
     }
     return tabs(token);
   });
   return out.replace(/^=/, "");
 }
 
-function exportValue(cell, { fmtKind, tokenize, rename }) {
+// Excel has no #ERROR!, and a file that holds one does not open.
+const excelResult = (value) => (typeof value === "string" && ERRORS.has(value) ? { error: value === "#ERROR!" ? "#VALUE!" : value } : value);
+
+// What Excel stores for a cell. A cell an array formula fills holds no content of its own, so it
+// takes the value it shows, and the formula says which cells it fills (`fills`, "A1:A3").
+function exportValue(cell, { fmtKind, tokenize, rename, left }, { fills, typed }) {
   const { content, value } = cell;
   const fmt = cell.effectiveFmt ?? cell.fmt;
-  if (typeof content === "number" && fmt && fmtKind?.(fmt) === "date") return excelSerialOf(content, fmt);
-  if (content && typeof content === "object" && typeof content.f === "string") {
-    const result = typeof value === "string" && ERRORS.has(value) ? { error: value } : value;
-    return { formula: excelFormula(content.f, tokenize, rename), ...(result === null || result === undefined ? {} : { result }) };
+  const formula = content !== null && typeof content === "object" && typeof content.f === "string" ? content.f : null;
+  if (formula !== null) {
+    if (value === "#ERROR!" && typed().parses === false) return typed().text;
+    if (!excelLacks(formula, tokenize)) {
+      const result = excelResult(value);
+      return { formula: excelFormula(formula, tokenize, rename), ...(fills ? { shareType: "array", ref: fills } : {}), ...(result === null || result === undefined ? {} : { result }) };
+    }
+    left.formulas += 1;
   }
-  return content;
+  const plain = formula !== null || content === null ? value : content;
+  if (typeof plain === "number" && fmt && fmtKind?.(fmt) === "date") return excelSerialOf(plain, fmt);
+  return plain === content ? plain : excelResult(plain);
+}
+
+// ---- dropdowns and color rules ----
+
+// What a download leaves out, in the order the message names it.
+const LEFT_OUT = {
+  charts: ["chart", "charts"],
+  checkboxes: ["checkbox range", "checkbox ranges"],
+  dropdowns: ["dropdown", "dropdowns"],
+  rules: ["color rule", "color rules"],
+};
+const newLeftOut = () => ({ charts: 0, checkboxes: 0, dropdowns: 0, rules: 0, formulas: 0 });
+
+const listed = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+
+export function leftOutText(left) {
+  const things = Object.entries(LEFT_OUT).filter(([key]) => left[key] > 0).map(([key, [one, many]]) => plural(left[key], one, many));
+  const out = things.length ? [`The Excel file leaves out ${listed(things)}.`] : [];
+  if (left.formulas > 0) out.push(`${plural(left.formulas, "formula", "formulas")} Excel doesn't have ${left.formulas === 1 ? "was" : "were"} saved as ${left.formulas === 1 ? "its value" : "values"}.`);
+  return out.join(" ");
+}
+
+const MAX_LIST_TEXT = 255;
+const quoted = (text) => `"${String(text).replace(/"/g, '""')}"`;
+
+// A range's 0-based edges on a tab of this size, with its open ends closed, or null.
+function boxOf(area, { rows, cols }) {
+  if (!area) return null;
+  const box = { top: area.top, left: area.left, bottom: Math.min(area.bottom ?? rows - 1, rows - 1), right: Math.min(area.right ?? cols - 1, cols - 1) };
+  return box.top > box.bottom || box.left > box.right ? null : box;
+}
+
+const boxRef = ({ top, left, bottom, right }) => `${a1(top, left)}:${a1(bottom, right)}`;
+const fixedRef = ({ top, left, bottom, right }) => `$${colName(left)}$${top + 1}:$${colName(right)}$${bottom + 1}`;
+const overlaps = (a, b) => a.top <= b.bottom && b.top <= a.bottom && a.left <= b.right && b.left <= a.right;
+
+// A dropdown's items as Excel takes them: a quoted list of up to 255 characters whose items hold no
+// comma, or one row or column of cells. Null for a list Excel has no way to write.
+function listFormula(rule, { areaOf, sizeOf, nameOf }) {
+  if (Array.isArray(rule.items)) {
+    const text = rule.items.join(",");
+    return text.length <= MAX_LIST_TEXT && !rule.items.some((item) => item.includes(",")) ? quoted(text) : null;
+  }
+  const area = areaOf(rule.source);
+  const size = area && sizeOf(area.sheet);
+  const box = size && boxOf(area, size);
+  if (!box || (box.top !== box.bottom && box.left !== box.right)) return null;
+  return `${area.sheet === null ? "" : `${quoteSheetName(nameOf(area.sheet))}!`}${fixedRef(box)}`;
+}
+
+const COMPARE = { eq: "=", gt: ">", ge: ">=", lt: "<", le: "<=" };
+// SEARCH reads * and ? as wildcards.
+const literal = (text) => quoted(String(text).replace(/[~*?]/g, "~$&"));
+
+// The Excel formula that is TRUE where a color rule holds, written for the range's first cell as
+// Excel writes one: a number by size, anything else by its text, as rules.js decides it. Null for
+// a rule with no such formula.
+function ruleFormula(rule, box, { readNumber, tokenize, rename }) {
+  const x = a1(box.top, box.left);
+  const all = fixedRef(box);
+  const [a, b] = [rule.a ?? "", rule.b ?? ""];
+  if (Math.max(a.length, b.length) > MAX_LIST_TEXT) return null;
+  const n = readNumber(a);
+  switch (rule.test) {
+    case "empty": return `LEN(${x})=0`;
+    case "filled": return `LEN(${x})>0`;
+    case "duplicate": return `AND(LEN(${x})>0,COUNTIF(${all},${x})>1)`;
+    case "unique": return `AND(LEN(${x})>0,COUNTIF(${all},${x})=1)`;
+    case "contains": return `ISNUMBER(SEARCH(${literal(a)},${x}))`;
+    case "starts": return `LEFT(${x},${a.length})=${quoted(a)}`;
+    case "ends": return `RIGHT(${x},${a.length})=${quoted(a)}`;
+    case "between":
+    case "outside": {
+      const m = readNumber(b);
+      if (n === null || m === null) return null;
+      const [lo, hi] = [Math.min(n, m), Math.max(n, m)];
+      return rule.test === "between" ? `AND(ISNUMBER(${x}),${x}>=${lo},${x}<=${hi})` : `AND(ISNUMBER(${x}),OR(${x}<${lo},${x}>${hi}))`;
+    }
+    case "ne": return n === null ? `${x}&""<>${quoted(a)}` : `IF(ISNUMBER(${x}),${x}<>${n},${x}&""<>${quoted(a)})`;
+    case "formula": return typeof rule.f !== "string" || excelLacks(rule.f, tokenize) ? null : excelFormula(rule.f, tokenize, rename);
+    default: {
+      const op = COMPARE[rule.test];
+      if (!op) return null;
+      const text = `AND(LEN(${x})>0,${x}&""${op}${quoted(a)})`;
+      return `IF(ISNUMBER(${x}),${n === null ? "FALSE" : `${x}${op}${n}`},${text})`;
+    }
+  }
+}
+
+function ruleStyle(text) {
+  const css = parseStyle(text);
+  const paint = argb(css["background-color"] ?? css.background);
+  return { font: fontOf(css), ...(paint ? { fill: { type: "pattern", pattern: "solid", bgColor: paint } } : {}) };
+}
+
+function colorScale({ low, mid, high }) {
+  const cfvo = [{ type: "min" }, ...(mid ? [{ type: "percentile", value: 50 }] : []), { type: "max" }];
+  return { type: "colorScale", cfvo, color: [low, ...(mid ? [mid] : []), high].map(argb) };
+}
+
+// The tab's dropdowns and color rules, in their saved order: both programs let an earlier color
+// rule win, and an earlier dropdown keeps its cells, since Excel allows a cell one.
+function addRules(ws, grid, options) {
+  const { areaOf, left } = options;
+  const taken = [];
+  const readNumber = (text) => grid.readNumber(text);
+  (grid.rules?.() ?? []).forEach((rule, i) => {
+    if (rule.kind === "chart") left.charts += 1;
+    const box = rule.kind === "chart" ? null : boxOf(areaOf(rule.range), grid.size);
+    if (!box) return;
+    if (rule.kind === "check") left.checkboxes += 1;
+    else if (rule.kind === "list") {
+      const items = taken.some((other) => overlaps(other, box)) ? null : listFormula(rule, options);
+      if (items === null) return void (left.dropdowns += 1);
+      taken.push(box);
+      ws.dataValidations.add(boxRef(box), { type: "list", allowBlank: true, showErrorMessage: rule.open !== true, formulae: [items] });
+    } else {
+      const formula = rule.kind === "when" ? ruleFormula(rule, box, { ...options, readNumber }) : null;
+      if (rule.kind === "when" && formula === null) return void (left.rules += 1);
+      const made = formula === null ? colorScale(rule) : { type: "expression", formulae: [formula], style: ruleStyle(rule.style) };
+      ws.addConditionalFormatting({ ref: boxRef(box), rules: [{ ...made, priority: i + 1 }] });
+    }
+  });
 }
 
 const EXCEL_NAME_BAD = /[\\/?*[\]:]/g;
@@ -681,25 +862,40 @@ function rowsOf(table) {
 }
 
 // Every tab, in order, as an ExcelJS workbook: values, formulas with their current results, number
-// formats, the bounded style, merges, frozen rows and columns, widths and heights.
-export function buildWorkbook(ExcelJS, tabList, gridOf, { fmtKind, tokenize } = {}) {
+// formats, the bounded style, merges, frozen and hidden rows and columns, widths and heights,
+// dropdowns and color rules. `left` counts what the file leaves out, and `spillAt` is the
+// engine's, which says which cells an array formula fills.
+export function buildWorkbook(ExcelJS, tabList, gridOf, { fmtKind, tokenize, areaOf = () => null, spillAt = () => null, left = newLeftOut() } = {}) {
   const book = new ExcelJS.Workbook();
   const taken = new Set();
   // Excel's tab name rules can change a name, so every formula naming it is rewritten to match.
   const names = new Map(tabList.map((tab) => [tab, excelSheetName(tab.name, taken)]));
   const rename = new Map(tabList.filter((tab) => names.get(tab) !== tab.name).map((tab) => [String(tab.name).toLowerCase(), names.get(tab)]));
-  const options = { fmtKind, tokenize, rename };
+  const tabNamed = (name) => tabList.find((tab) => String(tab.name).toLowerCase() === name.toLowerCase());
+  const options = { fmtKind, tokenize, rename, areaOf, left, nameOf: (name) => names.get(tabNamed(name)) };
   for (const tab of tabList) {
     const grid = gridOf(tab.table);
     if (!grid) continue;
     const ws = book.addWorksheet(names.get(tab));
     ws.properties.defaultColWidth = (DEFAULT_COL_PX - 5) / 7;
     const { rows, cols } = grid.size;
+    const rowIds = rowsOf(tab.table).map((tr) => tr.getAttribute("data-id"));
+    const colIds = [...tab.table.querySelectorAll(":scope > colgroup > col")].map((col) => col.getAttribute("data-id"));
+    // The cells the array formula at (r, c) fills, or null for a formula with one result.
+    const fillsFrom = (r, c) => {
+      const held = spillAt(tab.id, rowIds[r], colIds[c]);
+      if (!held || held.height * held.width === 1 || held.home.row !== rowIds[r] || held.home.col !== colIds[c]) return null;
+      return boxRef({ top: r, left: c, bottom: r + held.height - 1, right: c + held.width - 1 });
+    };
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const cell = grid.cell(a1(r, c));
         if (cell.covered) continue;
-        const value = exportValue(cell, options);
+        const typed = () => {
+          const text = grid.input(a1(r, c));
+          return { text, parses: grid.ruleFormula(text) !== null };
+        };
+        const value = exportValue(cell, options, { fills: ERRORS.has(cell.value) ? null : fillsFrom(r, c), typed });
         // A column's format reaches its cells as their effective format.
         const fmt = cell.effectiveFmt ?? cell.fmt;
         const hasLook = fmt || cell.style;
@@ -714,6 +910,7 @@ export function buildWorkbook(ExcelJS, tabList, gridOf, { fmtKind, tokenize } = 
     }
     sizeColumns(ws, tab.table);
     sizeRows(ws, tab.table);
+    addRules(ws, grid, { ...options, sizeOf: (name) => (name === null ? grid.size : gridOf(tabNamed(name)?.table)?.size) });
     const frozen = frozenOf(tab.table);
     if (frozen.rows > 0 || frozen.cols > 0) ws.views = [{ state: "frozen", xSplit: frozen.cols, ySplit: frozen.rows }];
   }
@@ -724,13 +921,20 @@ function sizeColumns(ws, table) {
   table.querySelectorAll(":scope > colgroup > col").forEach((col, c) => {
     const px = parseFloat(col.style.width);
     if (Number.isFinite(px)) ws.getColumn(c + 1).width = Math.max(0, (px - 5) / 7);
+    if (col.hidden) ws.getColumn(c + 1).hidden = true;
   });
 }
+
+// Excel's own row height in points. ExcelJS writes an empty hidden row only when it has a height.
+const EXCEL_ROW = 15;
 
 function sizeRows(ws, table) {
   rowsOf(table).forEach((tr, r) => {
     const px = parseFloat(tr.style.height);
     if (Number.isFinite(px)) ws.getRow(r + 1).height = (px * 3) / 4;
+    if (!tr.hidden) return;
+    ws.getRow(r + 1).height ??= EXCEL_ROW;
+    ws.getRow(r + 1).hidden = true;
   });
 }
 
@@ -739,8 +943,9 @@ export function downloadName(title) {
   return `${base}.xlsx`;
 }
 
-export async function exportXlsx({ ExcelJS, tabList, gridOf, fmtKind, tokenize, title, doc = document, urlApi = globalThis.URL }) {
-  const book = buildWorkbook(ExcelJS, tabList, gridOf, { fmtKind, tokenize });
+export async function exportXlsx({ ExcelJS, tabList, gridOf, title, doc = document, urlApi = globalThis.URL, ...reading }) {
+  const left = newLeftOut();
+  const book = buildWorkbook(ExcelJS, tabList, gridOf, { ...reading, left });
   const buffer = await book.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: XLSX_MIME });
   const href = urlApi.createObjectURL(blob);
@@ -757,12 +962,10 @@ export async function exportXlsx({ ExcelJS, tabList, gridOf, fmtKind, tokenize, 
     link.remove();
     setTimeout(() => urlApi.revokeObjectURL(href), 40000)?.unref?.();
   }
-  return { filename: link.download, blob };
+  return { filename: link.download, blob, left };
 }
 
 // ---- the dialog ----
-
-const plural = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 // Shows what the import will add and what will not come across, before anything is written.
 export function openXlsxImportDialog({ doc = document, theme = resolveTheme({ live: true }), container = null, fileName, plan, getReturnFocus, onConfirm, onCancel }) {
@@ -892,8 +1095,11 @@ export async function downloadXlsx(ctx, { loadExcelJS = loadExcel } = {}) {
   const ExcelJS = await loadTools(chrome, loadExcelJS);
   if (!ExcelJS) return;
   try {
-    await exportXlsx({ ExcelJS, tabList: tabs.list(), gridOf: ctx.gridOf, fmtKind: win.Sap?.grid?.fmtKind, tokenize: win.Sap?.grid?.tokenize, title: doc.title, doc, urlApi: win.URL ?? globalThis.URL });
-    chrome.hideNotice();
+    const { fmtKind, tokenize, areaOf } = win.Sap.grid;
+    const { left } = await exportXlsx({ ExcelJS, tabList: tabs.list(), gridOf: ctx.gridOf, fmtKind, tokenize, areaOf, spillAt: (...at) => ctx.engine?.()?.spillAt(...at) ?? null, title: doc.title, doc, urlApi: win.URL ?? globalThis.URL });
+    const message = leftOutText(left);
+    if (message) chrome.showNotice(message);
+    else chrome.hideNotice();
   } catch {
     chrome.showNotice("The .xlsx file could not be made. Try again.");
   }

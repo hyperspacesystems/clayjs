@@ -1,47 +1,7 @@
-import { colName } from "./commit.js";
+import { colName, PASTED_STYLES, styleMap } from "./commit.js";
 import { shiftFormula, transposeFormula } from "./refs.js";
 
 const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-
-const STYLE_PROPS = [
-  "font-weight",
-  "font-style",
-  "text-decoration",
-  "color",
-  "background-color",
-  "text-align",
-  "white-space",
-  "border-top",
-  "border-right",
-  "border-bottom",
-  "border-left",
-];
-
-const STYLE_SET = new Set(STYLE_PROPS);
-const STYLE_VALUE = /^(?:[a-zA-Z0-9#%.,+ -]|(?:rgb|rgba|hsl|hsla)\([0-9.,%+ -]*\))+$/;
-
-export function clipboardStyleMap(css) {
-  const out = Object.create(null);
-  for (const prop of STYLE_PROPS) out[prop] = null;
-  if (typeof css !== "string" || !css) return out;
-  for (const decl of css.split(";")) {
-    const colon = decl.indexOf(":");
-    if (colon === -1) continue;
-    const key = decl.slice(0, colon).trim().toLowerCase();
-    const val = decl.slice(colon + 1).trim().replace(/\s+/g, " ");
-    if (!key || !val || !STYLE_VALUE.test(val)) continue;
-    const normKey = key === "background" ? "background-color" : key;
-    if (key === "border") {
-      out["border-top"] = val;
-      out["border-right"] = val;
-      out["border-bottom"] = val;
-      out["border-left"] = val;
-    } else if (STYLE_SET.has(normKey)) {
-      out[normKey] = val;
-    }
-  }
-  return out;
-}
 
 // The two clipboard parts for an area of a Grid: tab-separated shown values, and a table whose
 // cells carry their content, value, format and inline style, from which a paste rebuilds them
@@ -222,8 +182,8 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
     const places = cellPlaces(table);
     const foreign = places.map((cells) => cells.map((td) => td?.textContent ?? ""));
     // Inline styles another app wrote on its cells (Google Sheets writes bold, colors and
-    // alignment there), kept to the properties Sheet's own cells carry.
-    const styled = places.map((cells) => cells.map((td) => clipboardStyleMap(td?.getAttribute("style"))));
+    // alignment there), without the font and size it writes on every cell.
+    const styled = places.map((cells) => cells.map((td) => styleMap(td?.getAttribute("style"), PASTED_STYLES)));
     const styles = styled.some((line) => line.some((map) => Object.values(map).some((value) => value !== null))) ? styled : null;
     let unread = 0;
     const sources = places.map((cells) => cells.map((td) => (td?.getAttribute("data-sheets-formula")?.startsWith("=") ? td.getAttribute("data-sheets-formula") : null)));
@@ -243,12 +203,12 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
   const buildItem = (td, srcR, srcC, dstR, dstC) => {
     if (!td) {
       if (valuesOnly) return null;
-      const emptyStyle = clipboardStyleMap(null);
+      const emptyStyle = styleMap(null);
       return formatOnly ? { fmt: null, style: emptyStyle } : { content: null, fmt: null, style: emptyStyle };
     }
     if (valuesOnly) return parseJson(td.getAttribute("data-value"));
     const fmt = td.getAttribute("data-fmt");
-    const style = clipboardStyleMap(td.getAttribute("data-style"));
+    const style = styleMap(td.getAttribute("data-style"));
     if (formatOnly) return { fmt, style };
     const content = parseJson(td.getAttribute("data-content"));
     const [dr, dc] = cut ? [0, 0] : [dstR - srcR, dstC - srcC];

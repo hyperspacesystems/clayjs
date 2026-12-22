@@ -1,48 +1,9 @@
-import { a1, colIndex, rowIndex, tabTable } from "./commit.js";
+import { a1, colIndex, rowIndex, styleMap, tabTable } from "./commit.js";
 import { shiftFormula } from "./refs.js";
 import { isFilled, ownerOf, selectionBox } from "./selection.js";
 
-const STYLE_PROPS = [
-  "font-weight",
-  "font-style",
-  "text-decoration",
-  "color",
-  "background-color",
-  "text-align",
-  "white-space",
-  "border-top",
-  "border-right",
-  "border-bottom",
-  "border-left",
-];
-
-const STYLE_SET = new Set(STYLE_PROPS);
-
 export const FILL_CUT_MESSAGE =
   "Fill can't cover only part of a merged cell. Unmerge it, or fill a range that holds all of it.";
-
-export function sourceStyleMap(css) {
-  const out = Object.create(null);
-  for (const prop of STYLE_PROPS) out[prop] = null;
-  if (typeof css !== "string" || !css) return out;
-  for (const decl of css.split(";")) {
-    const colon = decl.indexOf(":");
-    if (colon === -1) continue;
-    const key = decl.slice(0, colon).trim().toLowerCase();
-    const val = decl.slice(colon + 1).trim().replace(/\s+/g, " ");
-    if (!key || !val) continue;
-    const normKey = key === "background" ? "background-color" : key;
-    if (key === "border") {
-      out["border-top"] = val;
-      out["border-right"] = val;
-      out["border-bottom"] = val;
-      out["border-left"] = val;
-    } else if (STYLE_SET.has(normKey)) {
-      out[normKey] = val;
-    }
-  }
-  return out;
-}
 
 function fallbackFmtKind(fmt) {
   if (!fmt) return "auto";
@@ -191,7 +152,7 @@ export function fillLine(
   const m = sourceCells.length;
   if (m === 0 || count <= 0) return [];
   const stepSeries = series ? detectSeries(sourceCells, fmtKind) : null;
-  const styles = sourceCells.map((src) => sourceStyleMap(src?.style));
+  const styles = sourceCells.map((src) => styleMap(src?.style));
   const fmts = sourceCells.map((src) => (src?.effectiveFmt !== undefined ? src.effectiveFmt : (src?.fmt ?? null)));
   const out = [];
 

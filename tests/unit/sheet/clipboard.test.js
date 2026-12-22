@@ -275,6 +275,23 @@ test("copyParts writes data-style and pasteBlock carries style on regular paste 
   expect(pasteBlock("<table><tr><td>9</td></tr></table>", { r: 0, c: 0 }, { formatOnly: true }).kind).toBe("foreign");
 });
 
+// Bug: a copied cell lost its font, size, place in the cell and turned text, and a paste over a
+// cell with a font of its own kept that font.
+test("a paste carries every style a cell has, and other apps' fonts and sizes stay behind", async () => {
+  const { grid } = await start();
+  const style = { "font-family": "Georgia", "font-size": "14pt", "vertical-align": "top", "writing-mode": "vertical-rl", "text-orientation": "upright" };
+  grid.format("A1", { style });
+  grid.format("C4", { style: { "font-family": "Verdana", "font-size": "20pt" } });
+  const { html } = copyParts(grid, { top: 0, left: 0, bottom: 1, right: 0 }, a1);
+  grid.setRange("C3", pasteBlock(html, { r: 2, c: 2 }).block, { grow: true });
+  expect(grid.cell("C3").style).toBe(grid.cell("A1").style);
+  expect(Object.keys(style).every((name) => grid.cell("C3").style.includes(name))).toBe(true);
+  expect(grid.cell("C4").style).toBeNull();
+
+  const google = pasteBlock('<table><tr><td style="font-family:Arial;font-size:10pt;vertical-align:bottom;font-weight:bold">Rent</td></tr></table>', { r: 0, c: 0 });
+  expect({ ...google.styles[0][0] }).toEqual({ "font-weight": "bold", "font-style": null, "text-decoration": null, color: null, "background-color": null, "text-align": null, "white-space": null, "border-top": null, "border-right": null, "border-bottom": null, "border-left": null });
+});
+
 // Bug: pasteBlock with transpose failed to swap rows and columns or shifted formulas by the untransposed offset instead of the distance to each transposed cell.
 test("pasteBlock with transpose swaps rows and columns and shifts formulas from each source cell to its transposed target cell", async () => {
   const { grid } = await start();

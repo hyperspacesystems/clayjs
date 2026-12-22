@@ -1,4 +1,4 @@
-import { a1, colName, entryFmt, formatLabelOf, NUMBER_FORMATS, regionFmt, spanLabel, tabTable } from "./commit.js";
+import { a1, colName, entryFmt, formatLabelOf, NUMBER_FORMATS, regionFmt, spanLabel, styleMap, tabTable } from "./commit.js";
 export { formatLabelOf, NUMBER_FORMATS };
 import { SWATCHES, createMenu, mountSheetDialog, openDeleteTabDialog, openMergeKeepDialog } from "./menu.js";
 export { createMenu };
@@ -687,17 +687,10 @@ export function applyBorder(grid, view, sel, preset, line = BORDER_LINE) {
 
 // The style properties paint format writes: every one the engine keeps, with each border side on
 // its own, because an action names sides and never the border shorthand.
-const PAINT_PROPERTIES = [...Object.keys(CLEAR_STYLE), "border-top", "border-right", "border-bottom", "border-left"];
-
 // Paint format: the area takes the source cell's whole style and number format, so a property the
 // source lacks is removed.
 export function applyPaintFormat(grid, view, sel, { style, fmt }) {
-  const changes = Object.fromEntries(PAINT_PROPERTIES.map((property) => [property, null]));
-  for (const [property, value] of Object.entries(parseStyleMap(style))) {
-    if (property === "border") for (const side of PAINT_PROPERTIES.slice(-4)) changes[side] = value;
-    else if (property in changes) changes[property] = value;
-  }
-  formatShown(grid, view, sel, { fmt, style: changes });
+  formatShown(grid, view, sel, { fmt, style: { background: null, ...styleMap(style) } });
 }
 
 export function applyClearFormatting(grid, view, sel, history) {

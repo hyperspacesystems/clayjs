@@ -15,10 +15,6 @@ const PREV_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const NEXT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 const CLOSE_SVG = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
 
-const BINARY = { "=": 1, "<>": 1, "<": 1, ">": 1, "<=": 1, ">=": 1, "&": 2, "+": 3, "-": 3, "*": 4, "/": 4, "^": 5 };
-const UNARY = 6;
-const POSTFIX = 7;
-
 const isFormulaCell = (cell) =>
   Boolean(cell && cell.content !== null && typeof cell.content === "object" && typeof cell.content.f === "string");
 
@@ -41,127 +37,44 @@ export function replaceOccurrences(source, query, replacement, { matchCase = fal
   return src.replace(new RegExp(escaped, matchCase ? "g" : "gi"), () => repl);
 }
 
-export function isValidFormula(text, tokenize) {
-  if (typeof text !== "string" || !text.startsWith("=") || text.length < 2) return false;
-  if (/[\0\r]/.test(text)) return false;
-  if (typeof tokenize !== "function") return true;
-  const tokens = tokenize(text.slice(1));
-  if (!Array.isArray(tokens) || tokens.length === 0) return false;
-  if (tokens.some((t) => t.type === "invalid")) return false;
-
-  let index = 0;
-  const isCoord = (t) => t?.type === "cell" || t?.type === "col" || t?.type === "row";
-
-  function parsePrefix() {
-    const token = tokens[index++];
-    if (!token) return false;
-    switch (token.type) {
-      case "num":
-      case "str":
-      case "bool":
-      case "err":
-        return true;
-      case "cell":
-      case "col":
-      case "row": {
-        const next = tokens[index];
-        if (!next || next.type !== "punct" || next.value !== ":") return token.type === "cell";
-        index += 1;
-        const second = tokens[index++];
-        if (!second || !isCoord(second)) return false;
-        // sapjs's own rule (formula/text.js parseReference): a row pairs only with a row, and a
-        // column cannot start a range that ends in a cell (A1:A is open-ended, A:A1 is not).
-        if ((token.type === "row") !== (second.type === "row")) return false;
-        if (token.type === "col" && second.type !== "col") return false;
-        if (token.sheet && second.sheet && token.sheet !== second.sheet) return false;
-        return true;
-      }
-      case "op":
-        if (token.value !== "+" && token.value !== "-") return false;
-        return parseExpr(UNARY);
-      case "punct": {
-        if (token.value !== "(") return false;
-        if (!parseExpr(0)) return false;
-        const close = tokens[index++];
-        return Boolean(close && close.type === "punct" && close.value === ")");
-      }
-      case "name": {
-        const open = tokens[index++];
-        if (!open || open.type !== "punct" || open.value !== "(") return false;
-        if (tokens[index]?.type === "punct" && tokens[index].value === ")") {
-          index += 1;
-          return true;
-        }
-        for (;;) {
-          if (!parseExpr(0)) return false;
-          const sep = tokens[index++];
-          if (!sep || sep.type !== "punct") return false;
-          if (sep.value === ")") return true;
-          if (sep.value !== ",") return false;
-        }
-      }
-      default:
-        return false;
-    }
-  }
-
-  function parseExpr(minPower) {
-    if (!parsePrefix()) return false;
-    for (;;) {
-      const token = tokens[index];
-      if (!token) break;
-      if (token.type === "punct" && token.value === "%") {
-        if (POSTFIX <= minPower) break;
-        index += 1;
-        continue;
-      }
-      if (token.type !== "op") break;
-      const power = BINARY[token.value];
-      if (power === undefined || power <= minPower) break;
-      index += 1;
-      if (!parseExpr(token.value === "^" ? power - 1 : power)) return false;
-    }
-    return true;
-  }
-
-  return parseExpr(0) && index === tokens.length;
-}
-
-export function replaceNoticeText(replaced, refused = 0, tabs = 1) {
+export function replaceNoticeText({ replaced, refused = 0, kept = 0, tabs = 1 }) {
   const cells = `Replaced ${replaced} ${replaced === 1 ? "cell" : "cells"}`;
-  const head = tabs > 1 ? `${cells} on ${tabs} tabs.` : `${cells}.`;
-  if (refused <= 0) return head;
-  return `${head} ${refused} ${refused === 1 ? "formula" : "formulas"} would not be valid and ${refused === 1 ? "was" : "were"} left alone.`;
+  const parts = [tabs > 1 ? `${cells} on ${tabs} tabs.` : `${cells}.`];
+  if (refused > 0) parts.push(`${refused} ${refused === 1 ? "formula" : "formulas"} would not be valid and ${refused === 1 ? "was" : "were"} left alone.`);
+  if (kept > 0) parts.push(`${kept} ${kept === 1 ? "number" : "numbers"} shown rounded or shortened ${kept === 1 ? "was" : "were"} left alone.`);
+  return parts.join(" ");
 }
 
-function applyCellReplacement(grid, ref, { query, replacement, searchFormulas, tokenize, matchCase = false, wholeCell = false }) {
-  const cell = grid?.cell?.(ref);
-  if (!cell || cell.covered) return "skipped";
-  if (!query) return "skipped";
+// What Replace types into a cell, or why it leaves the cell: "skipped" (the text does not match),
+// "refused" (it would be a broken formula) or "kept". A number is replaced in the text it shows,
+// "$2,200.00", so it is changed only when that text stands for exactly the number the cell holds: a
+// rounded 1,234.57 would lose the rest of its decimals.
+function replacedText(grid, cell, ref, { query, replacement, searchFormulas, matchCase, wholeCell }) {
   const options = { matchCase, wholeCell };
   const hit = textMatcher(query, options);
-
+  const swap = (text) => replaceOccurrences(text, query, replacement, options);
+  const input = grid.input(ref);
   if (isFormulaCell(cell)) {
-    if (!searchFormulas) return "skipped";
-    const cur = grid.input(ref);
-    if (!hit(cur)) return "skipped";
-    const next = replaceOccurrences(cur, query, replacement, options);
-    if (!isValidFormula(next, tokenize)) return "refused";
-    try {
-      grid.set(ref, next);
-    } catch (error) {
-      if (error?.name !== "GridRefused") throw error;
-      return "refused";
-    }
-    return "replaced";
+    if (!searchFormulas || !hit(input)) return { outcome: "skipped" };
+    const next = swap(input);
+    return grid.ruleFormula(next) === null ? { outcome: "refused" } : { next };
   }
+  if (cell.content === null || !hit(cell.text)) return { outcome: "skipped" };
+  if (typeof cell.content === "number") {
+    return grid.readNumber(cell.text) === cell.content ? { next: swap(cell.text) } : { outcome: "kept" };
+  }
+  // Text the editor shows with an apostrophe, such as '0123, stays text.
+  const mark = input === `'${cell.text}` ? "'" : "";
+  const next = mark + swap(cell.text);
+  if (cell.effectiveFmt !== "@" && next.startsWith("=") && next.length > 1 && grid.ruleFormula(next) === null) return { outcome: "refused" };
+  return { next };
+}
 
-  const cur = grid.input(ref);
-  if (!hit(cur)) return "skipped";
-  const next = replaceOccurrences(cur, query, replacement, options);
-  if (cell.effectiveFmt !== "@" && next.startsWith("=") && next.length > 1 && !isValidFormula(next, tokenize)) {
-    return "refused";
-  }
+function applyCellReplacement(grid, ref, options) {
+  const cell = grid?.cell?.(ref);
+  if (!cell || cell.covered || !options.query) return "skipped";
+  const { next, outcome } = replacedText(grid, cell, ref, options);
+  if (outcome) return outcome;
   try {
     grid.set(ref, next);
   } catch (error) {
@@ -171,42 +84,37 @@ function applyCellReplacement(grid, ref, { query, replacement, searchFormulas, t
   return "replaced";
 }
 
-export function replaceAllOnTab(tab, { query, replacement, searchFormulas = false, matchCase = false, wholeCell = false, history = null, runWrite = (fn) => fn(), tokenize } = {}) {
+export function replaceAllOnTab(tab, { query, replacement, searchFormulas = false, matchCase = false, wholeCell = false, history = null, runWrite = (fn) => fn() } = {}) {
   const grid = tab?.grid;
-  if (!grid || !query) return { replaced: 0, refused: 0 };
-  const matches = findMatches([tab], { query, searchFormulas, matchCase, wholeCell });
-  let replaced = 0;
-  let refused = 0;
+  const counts = { replaced: 0, refused: 0, kept: 0, skipped: 0 };
+  if (!grid || !query) return counts;
+  const options = { query, replacement, searchFormulas, matchCase, wholeCell };
+  const matches = findMatches([tab], options);
   const exec = () => {
-    for (const match of matches) {
-      const outcome = applyCellReplacement(grid, match.ref, { query, replacement, searchFormulas, matchCase, wholeCell, tokenize });
-      if (outcome === "replaced") replaced += 1;
-      else if (outcome === "refused") refused += 1;
-    }
+    for (const match of matches) counts[applyCellReplacement(grid, match.ref, options)] += 1;
   };
   runWrite(() => {
     if (history?.group) history.group(tab.id, exec);
     else exec();
   });
-  return { replaced, refused };
+  return counts;
 }
 
 // Replace all over several tabs: one outer group makes it one undo entry.
 export function replaceAllOnTabs(tabs, activeTab, options = {}) {
-  let replaced = 0;
-  let refused = 0;
-  let tabsChanged = 0;
+  const total = { replaced: 0, refused: 0, kept: 0, tabs: 0 };
   const all = () => {
     for (const tab of tabs) {
-      const result = replaceAllOnTab(tab, options);
-      replaced += result.replaced;
-      refused += result.refused;
-      if (result.replaced > 0) tabsChanged += 1;
+      const { replaced, refused, kept } = replaceAllOnTab(tab, options);
+      total.replaced += replaced;
+      total.refused += refused;
+      total.kept += kept;
+      if (replaced > 0) total.tabs += 1;
     }
   };
   if (options.history?.group) options.history.group(activeTab, all);
   else all();
-  return { replaced, refused, tabs: tabsChanged };
+  return total;
 }
 
 export function findMatches(tabs, { query, searchFormulas = false, matchCase = false, wholeCell = false } = {}) {
@@ -226,7 +134,8 @@ export function findMatches(tabs, { query, searchFormulas = false, matchCase = f
         const cell = tab.grid ? tab.grid.cell(ref) : tab.cell?.(r, c);
         if (!cell || cell.covered) continue;
         const hasFormula = isFormulaCell(cell);
-        const haystack = searchFormulas && hasFormula ? cell.content.f : (cell.text ?? "");
+        // A formula as the editor shows it, in the file's region, which is what Replace changes.
+        const haystack = searchFormulas && hasFormula ? (tab.grid?.input(ref) ?? cell.content.f) : (cell.text ?? "");
         if (haystack && hit(haystack)) {
           matches.push({ tab: tab.id, tabName: tab.name ?? "", r, c, ref, formula: hasFormula });
         }
@@ -255,7 +164,6 @@ export function createFindBar({
     fn();
     return true;
   },
-  getTokenize = () => globalThis.window?.Sap?.grid?.tokenize,
   onSelectMatch,
   onNotice,
   onAfterReplace,
@@ -501,12 +409,13 @@ export function createFindBar({
       outcome = applyCellReplacement(tabObj.grid, target.ref, {
         ...findOptions(),
         replacement: replaceInput.value,
-        tokenize: getTokenize?.(),
       });
     });
 
     if (outcome === "refused") {
       onNotice?.("1 formula would not be valid and was left alone.");
+    } else if (outcome === "kept") {
+      onNotice?.("This cell shows its number rounded or shortened, so it was left alone. Change it in the cell.");
     } else if (outcome === "skipped" && target.formula && !formulaCheck.checked) {
       onNotice?.("That match is a formula's result. Turn on Search formulas to change the formula.");
     }
@@ -544,15 +453,13 @@ export function createFindBar({
         replacement: replaceInput.value,
         history,
         runWrite,
-        tokenize: getTokenize?.(),
       });
     } finally {
       replacing = false;
     }
-    const { replaced, refused, tabs: tabsChanged } = result;
     onAfterReplace?.();
     rebuild({ jump: false });
-    onNotice?.(replaceNoticeText(replaced, refused, tabsChanged));
+    onNotice?.(replaceNoticeText(result));
   }
 
   function open({ replace = false } = {}) {
@@ -667,7 +574,6 @@ export function createFindController(ctx) {
       },
       history: ctx.history,
       runWrite: (fn) => ctx.writeGrid(fn),
-      getTokenize: () => ctx.win.Sap?.grid?.tokenize,
       onBeforeAction: () => ctx.ensureReadyForAction(),
       onAfterReplace: () => {
         ctx.refreshStatus();

@@ -9,16 +9,21 @@
 // own in the built release, one more request on every sheet page.
 
 export function createRules({ boundRange, boxA1, isEmpty, listItems, matchKey, parseStyle, readBox, readTexts, canAdopt, scopeOf, shownRows = () => null }) {
-  const number = (value) => {
-    if (typeof value === "number") return value;
-    if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value);
-    return null;
+  const plainNumber = (text) => (typeof text === "string" && text.trim() !== "" && Number.isFinite(Number(text)) ? Number(text) : null);
+
+  // `read` once for each text, since a rule compares every cell of its range with the same one.
+  const once = (read) => {
+    const known = new Map();
+    return (text) => {
+      if (!known.has(text)) known.set(text, read(text));
+      return known.get(text);
+    };
   };
 
   // A cell against a rule's stored text: a number cell by size against a number, a text cell
   // as text, case-blind (a ZIP code "02134" stays text), and a number never orders against
-  // other text.
-  function order(value, against) {
+  // other text. `number` reads that text as the person who typed it meant it ("$1,000", "30%", a date).
+  function order(value, against, number) {
     if (typeof value === "number") {
       const other = number(against);
       return other === null ? null : Math.sign(value - other);
@@ -28,7 +33,7 @@ export function createRules({ boundRange, boxA1, isEmpty, listItems, matchKey, p
     return a < b ? -1 : a > b ? 1 : 0;
   }
 
-  function holds(rule, value, counts) {
+  function holds(rule, value, counts, number = plainNumber) {
     const text = isEmpty(value) ? "" : matchKey(value);
     switch (rule.test) {
       case "empty": return isEmpty(value);
@@ -48,7 +53,7 @@ export function createRules({ boundRange, boxA1, isEmpty, listItems, matchKey, p
       }
       case "ne": {
         if (isEmpty(value)) return !isEmpty(rule.a);
-        return order(value, rule.a) !== 0;
+        return order(value, rule.a, number) !== 0;
       }
       case "eq":
       case "gt":
@@ -56,7 +61,7 @@ export function createRules({ boundRange, boxA1, isEmpty, listItems, matchKey, p
       case "lt":
       case "le": {
         if (isEmpty(value)) return false;
-        const o = order(value, rule.a);
+        const o = order(value, rule.a, number);
         if (o === null) return false;
         return rule.test === "eq" ? o === 0 : rule.test === "gt" ? o > 0 : rule.test === "ge" ? o >= 0 : rule.test === "lt" ? o < 0 : o <= 0;
       }
@@ -95,9 +100,10 @@ export function createRules({ boundRange, boxA1, isEmpty, listItems, matchKey, p
   // What every touched cell shows, keyed "row,col" (0-based): `style` (property to value),
   // `check` (a checkbox, checked or not) and `list` ("ok", or "bad" for a value its
   // dropdown does not hold). `formulaHits(rule, box)` gives a custom formula's matches, one row of
-  // booleans per row of the box.
-  function evaluate(rules, size, read, itemsOf, readText = () => [], formulaHits = () => null) {
+  // booleans per row of the box, and `readNumber` the number a rule's text stands for, or null.
+  function evaluate(rules, size, read, itemsOf, readText = () => [], formulaHits = () => null, readNumber = plainNumber) {
     const cells = new Map();
+    const number = once(readNumber);
     const at = (r, c) => {
       const key = `${r},${c}`;
       let cell = cells.get(key);
@@ -142,7 +148,7 @@ export function createRules({ boundRange, boxA1, isEmpty, listItems, matchKey, p
         }
         const hits = rule.test === "formula" ? formulaHits(rule, box) : null;
         each((r, c, value) => {
-          if (hits ? hits[r - box.r0]?.[c - box.c0] !== true : !holds(rule, value, counts)) return;
+          if (hits ? hits[r - box.r0]?.[c - box.c0] !== true : !holds(rule, value, counts, number)) return;
           const cell = at(r, c);
           for (const [prop, val] of props) if (!cell.style.has(prop)) cell.style.set(prop, val);
         });
@@ -259,6 +265,7 @@ export function createRules({ boundRange, boxA1, isEmpty, listItems, matchKey, p
       (rule) => listItems(table, rule),
       (box) => readTexts(grid, box),
       (rule, box) => formulaHits(grid, rule, box, rows),
+      (text) => grid.readNumber(text),
     );
     sheet.replaceSync(ruleCss(cells, scope, rowIdsOf(table)));
   }

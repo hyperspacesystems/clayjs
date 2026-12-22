@@ -9,8 +9,9 @@ import { selectionBox } from "./selection.js";
 
 const quote = (text) => `"${String(text).replace(/"/g, '""')}"`;
 
-// The formula ⌘K stores. An address with no scheme gets https://, as the link look opens a
-// www. address. Null when the address is not a web or email link, the only kinds that open.
+// The formula ⌘K stores, in the neutral form a file keeps in every region. An address with no scheme
+// gets https://, as the link look opens a www. address. Null when the address is not a web or email
+// link, the only kinds that open.
 export function hyperlinkFormula(url, label = "") {
   const raw = String(url ?? "").trim();
   if (!raw) return null;
@@ -77,7 +78,7 @@ export function openInsertLinkDialog(ctx, { url = "", label = "" } = {}) {
       const formula = hyperlinkFormula(link.input.value, text.input.value);
       ctx.runFormat((grid, view) => {
         const box = selectionBox(view, sel);
-        if (box) grid.set(a1(box.active.r, box.active.c), formula);
+        if (box) grid.setRange(a1(box.active.r, box.active.c), [[{ content: { f: formula } }]]);
       });
     },
     onCancel: () => ctx.clearDialog(),
