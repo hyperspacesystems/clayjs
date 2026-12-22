@@ -62,7 +62,11 @@ export function createRoomBinding(
   let quietTimer = null;
   let capNoticed = false;
   let activeGroup = null;                // { tab, before, actions } while inside `group(tab, fn)`
-  const queue = [];                      // edits made before the room was ready
+  // Edits made before the room was ready, one item per undo step: { key, tab, sent: [{ action, tab }] }.
+  // The sheet's own list undoes them meanwhile: an undone step waits in `unqueued` for its redo, so
+  // the room never hears of it. An edit a page script made has no key.
+  const queue = [];
+  const unqueued = [];
   const stack = { done: [], undone: [], bytes: 0 }; // one list for the workbook: entries { tab, steps, bytes }
   let committed = initialInner(book);    // the region inner bytes of the newest file this tab knows
 
@@ -88,6 +92,7 @@ export function createRoomBinding(
     page,
     dispatchFor,
     group,
+    stepQueued,
     reconcile,
     undo,
     redo,
@@ -172,8 +177,8 @@ export function createRoomBinding(
   // it is pushed onto the workbook's undo list directly. A tab action's entry names the tab it changed.
   function sendAction(action, before, tabId, collect = null) {
     if (!ready) {
-      queue.push({ action, tab: tabId });
-      unsavedHandle?.changed();
+      if (collect) collect.push({ action, tab: tabId });
+      else enqueue({ tab: tabId, sent: [{ action, tab: tabId }] });
       return true;
     }
     const probe = codec.apply(before, action);
@@ -201,6 +206,21 @@ export function createRoomBinding(
       }
     }
     return true;
+  }
+
+  function enqueue(item) {
+    queue.push(item);
+    unsavedHandle?.changed();
+  }
+
+  // An undo or a redo on the sheet's own list before the room is ready, of the step with this key.
+  function stepQueued(kind, key) {
+    if (ready) return;
+    const [from, to] = kind === "undo" ? [queue, unqueued] : [unqueued, queue];
+    const at = from.findIndex((item) => item.key === key);
+    if (at === -1) return;
+    to.push(...from.splice(at, 1));
+    unsavedHandle?.changed();
   }
 
   // Flushes collected actions from `group(tab, fn)` into room submissions and one compound undo
@@ -244,7 +264,9 @@ export function createRoomBinding(
         base = ready ? room.view() : null;
       }
     } finally {
-      if (collected.length > 0) {
+      if (!ready) {
+        if (collected.length > 0) enqueue({ key: bucket.key, tab: bucket.tab, sent: collected });
+      } else if (collected.length > 0) {
         const targetTab = collected.findLast((one) => one.named)?.tab ?? bucket.tab ?? collected[0].tab;
         const steps = collected.map((one) => one.step).reverse();
         push(targetTab, steps);
@@ -254,9 +276,9 @@ export function createRoomBinding(
   }
 
   // Collects a multi-step UI command into one room batch and one guarded undo entry.
-  function group(tab, fn) {
+  function group(tab, fn, key = undefined) {
     if (!room || peer || activeGroup) return fn();
-    const bucket = { tab, before: ready ? room.view() : null, actions: [] };
+    const bucket = { key, tab, before: ready ? room.view() : null, actions: [] };
     activeGroup = bucket;
     let threw = false;
     try {
@@ -765,13 +787,17 @@ export function createRoomBinding(
     if (ready || !room) return;
     ready = true;
     committedInner();
-    for (const item of queue.splice(0)) {
-      const before = room.view();
+    unqueued.length = 0;
+    for (const { tab, sent } of queue.splice(0)) {
+      const collected = [];
       try {
-        sendAction(item.action, before, item.tab);
+        for (const one of sent) sendAction(one.action, room.view(), one.tab, collected);
       } catch (error) {
         if (error?.name !== "GridRefused") throw error;
       }
+      if (collected.length === 0) continue;
+      push(collected.findLast((one) => one.named)?.tab ?? tab ?? collected[0].tab, collected.map((one) => one.step).reverse());
+      for (const one of collected) whenRefused(one.handle, one.action);
     }
     reconcile(room.view());
     unsavedHandle?.changed();

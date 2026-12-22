@@ -161,6 +161,8 @@ function buildSortSnap(grid, maps, action) {
   const orderedRows = [...(action.rows ?? [])].sort(
     (a, b) => (maps.rows.get(a)?.r ?? -1) - (maps.rows.get(b)?.r ?? -1),
   );
+  const first = maps.rows.get(orderedRows[0])?.r ?? 0;
+  const places = orderedRows.map((id) => (maps.rows.get(id)?.r ?? -1) - first);
   const frozen = orderedRows.map((id) => Boolean(maps.rows.get(id)?.frozen));
   const cols = action.cols === null ? null : [...action.cols];
   const targetCols = cols ?? maps.colIds;
@@ -177,7 +179,7 @@ function buildSortSnap(grid, maps, action) {
       cells.push(cellSnapshot(grid, rowInfo.r, c, rowId, colId));
     }
   }
-  return { rows: orderedRows, frozen, cols, cells, seen };
+  return { rows: orderedRows, places, frozen, cols, cells, seen };
 }
 
 function sortStillHolds(grid, maps, snap) {
@@ -186,7 +188,7 @@ function sortStillHolds(grid, maps, snap) {
   if (!first) return false;
   for (let i = 0; i < snap.rows.length; i++) {
     const info = maps.rows.get(snap.rows[i]);
-    if (!info || info.r !== first.r + i || info.frozen !== snap.frozen[i]) return false;
+    if (!info || info.r !== first.r + snap.places[i] || info.frozen !== snap.frozen[i]) return false;
   }
   if (snap.cols !== null) {
     for (const colId of snap.cols) if (!maps.cols.has(colId)) return false;
@@ -234,11 +236,12 @@ function collectAdded(events, key) {
 // applies the inverses only when every one of those cells still holds what the action wrote
 // (content, fmt, style and merge state), so a peer's later edit is never undone; a tab step is
 // applied through any tab's Grid, and sapjs refuses it when the tabs no longer allow it. Undo and
-// redo return { ok, cells, tab } or { ok: false, why } with why "empty" or "changed".
+// redo return { ok, cells, tab, key } or { ok: false, why } with why "empty" or "changed".
 export function createHistory(root, gridOf) {
   const list = { done: [], undone: [] };
   let open = null;
   let replaying = false;
+  let steps = 0;
 
   // What one tab's events wrote there: the cells, sorts, added rows and columns and changed axis
   // formats an undo checks on that tab.
@@ -279,6 +282,7 @@ export function createHistory(root, gridOf) {
       tab,
       from,
       tabs: events.some((e) => TAB_ACTIONS.has(e.action?.t)),
+      key: 0,
       print: events.some((e) => e.action?.t === "insertSheet") ? tabPrint(table, table ? gridOf(table) : null) : null,
       inverses: events.map((ev) => ev.inverse),
       inverseTabs: items.map((item) => item.tab),
@@ -287,7 +291,8 @@ export function createHistory(root, gridOf) {
     };
   }
 
-  function pushDone(entry) {
+  function pushDone(entry, key) {
+    entry.key = key;
     list.done.push(entry);
     if (list.done.length > LIMIT) list.done.shift();
     list.undone.length = 0;
@@ -302,19 +307,20 @@ export function createHistory(root, gridOf) {
       open.items.push({ tab, event });
       return;
     }
-    pushDone(buildEntry(named(tab, [event]), [{ tab, event }], tab));
+    pushDone(buildEntry(named(tab, [event]), [{ tab, event }], tab), (steps += 1));
   }
 
+  // `fn` gets the step's key, which its undo and redo answer with.
   function group(tab, fn) {
-    if (open) return fn();
-    const bucket = { tab, items: [] };
+    if (open) return fn(open.key);
+    const bucket = { tab, items: [], key: (steps += 1) };
     open = bucket;
     try {
-      return fn();
+      return fn(bucket.key);
     } finally {
       open = null;
       const events = bucket.items.map((item) => item.event);
-      if (events.length > 0) pushDone(buildEntry(named(tab, events), bucket.items, tab));
+      if (events.length > 0) pushDone(buildEntry(named(tab, events), bucket.items, tab), bucket.key);
     }
   }
 
@@ -382,6 +388,7 @@ export function createHistory(root, gridOf) {
     const sortActions = entry.sortActions ?? [];
     if (events.length > 0) {
       const next = buildEntry(tab, items, entry.from);
+      next.key = entry.key;
       if (next.sortActions.length === 0 && sortActions.length > 0) {
         // The range must still read as it does now when this step replays, tied cells included.
         const now = tabTable(root, tab);
@@ -394,12 +401,12 @@ export function createHistory(root, gridOf) {
       list[to].push(next);
     }
     const landed = landing(entry.inverses);
-    if (landed) return { ok: true, ...landed, from: entry.from };
+    if (landed) return { ok: true, ...landed, from: entry.from, key: entry.key };
     const maps = tableMaps(tabTable(root, tab));
     const cells = sortActions.length > 0
       ? [...new Map(sortActions.flatMap((action) => sortCorners(action, maps)).map((c) => [`${c.row}\u0000${c.col}`, c])).values()]
       : replayCoords(events, maps);
-    return { ok: true, cells, tab, from: entry.from };
+    return { ok: true, cells, tab, from: entry.from, key: entry.key };
   }
 
   return {

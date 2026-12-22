@@ -4314,8 +4314,9 @@ test("a formula copied across a filtered row keeps its own row when pasted", asy
 
   const grid = Sap.grid(table);
   expect(grid.input("E1")).toBe("2");
-  expect(grid.input("E2")).toBe("5");
-  expect(grid.input("F2")).toBe("=E2*2");
+  expect(grid.input("E2")).toBe("");
+  expect(grid.input("E3")).toBe("5");
+  expect(grid.input("F3")).toBe("=E3*2");
   ui.dispose();
 });
 

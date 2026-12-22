@@ -60,6 +60,8 @@ function waitingRoom(codec, inner) {
 
 async function mountWaiting() {
   jest.resetModules();
+  sessionStorage.clear();
+  localStorage.clear();
   document.head.innerHTML = "";
   document.body.innerHTML = BOOK;
   window.clay = { ready: Promise.resolve() };
@@ -150,4 +152,64 @@ test("an edit the room took over is not undone a second time from the sheet's ow
   undoButton(inst).click();
   await turn();
   expect(grid.get("A1")).toBe(77);
+});
+
+// Bug: the room took over every edit made while waiting, undone or not, so an undone edit came back
+// when the room went live and went to everyone.
+test("an edit undone while waiting never reaches the room", async () => {
+  const { grid, room, inst, started } = await mountWaiting();
+  typeAt(inst, "77");
+  undoButton(inst).click();
+  await turn();
+  expect(grid.get("A1")).toBe(1);
+  room.settle("ordered");
+  await started;
+  await turn();
+  expect(grid.get("A1")).toBe(1);
+  expect(room.submitted).toHaveLength(0);
+});
+
+test("an edit undone and redone while waiting reaches the room once", async () => {
+  const { grid, room, inst, started } = await mountWaiting();
+  typeAt(inst, "77");
+  undoButton(inst).click();
+  await turn();
+  inst.chrome.topShadow.querySelector('[data-command="redo"]').click();
+  await turn();
+  expect(grid.get("A1")).toBe(77);
+  room.settle("ordered");
+  await started;
+  await turn();
+  expect(grid.get("A1")).toBe(77);
+  expect(room.submitted).toHaveLength(1);
+});
+
+test("an undo while waiting takes back the person's edit, not one a page script made after it", async () => {
+  const { grid, room, inst, started } = await mountWaiting();
+  typeAt(inst, "77");
+  grid.set("B2", 55);
+  undoButton(inst).click();
+  await turn();
+  room.settle("ordered");
+  await started;
+  await turn();
+  expect([grid.get("A1"), grid.get("B2")]).toEqual([1, 55]);
+  expect(room.submitted).toHaveLength(1);
+});
+
+test("a command of several actions made while waiting is one undo step once live", async () => {
+  const { grid, room, binding, started } = await mountWaiting();
+  binding.group("s1", () => {
+    grid.dispatch({ v: 1, t: "set", sheet: "s1", cells: [["r1", "c1", 50]] });
+    grid.dispatch({ v: 1, t: "sort", sheet: "s1", rows: ["r2", "r1"], cols: null });
+    grid.dispatch({ v: 1, t: "set", sheet: "s1", cells: [["r1", "c2", 60]] });
+  });
+  room.settle("ordered");
+  await started;
+  await turn();
+  expect([grid.get("A1"), grid.get("A2"), grid.get("B2")]).toEqual([3, 50, 60]);
+  expect(room.submitted).toHaveLength(3);
+  binding.undo();
+  await turn();
+  expect([grid.get("A1"), grid.get("B1"), grid.get("A2")]).toEqual([1, 2, 3]);
 });

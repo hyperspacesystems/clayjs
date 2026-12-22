@@ -327,11 +327,11 @@ test("a sort undo restores the original order and redo sorts again, while a peer
 
   // A peer edit on frozen row 1 outside the sorted rows leaves undo allowed.
   peer(() => grid("s1").set("A1", "Items"));
-  expect(history.undo("s1")).toEqual({ ok: true, cells: [], tab: "s1", from: "s1" });
+  expect(history.undo("s1")).toEqual({ ok: true, cells: [], tab: "s1", from: "s1", key: expect.any(Number) });
   expect(grid("s1").get("A1:A4")).toEqual([["Items"], [30], [10], [20]]);
   expect(rowIds()).toEqual([r1, r2, r3, r4]);
 
-  expect(history.redo("s1")).toEqual({ ok: true, cells: [], tab: "s1", from: "s1" });
+  expect(history.redo("s1")).toEqual({ ok: true, cells: [], tab: "s1", from: "s1", key: expect.any(Number) });
   expect(rowIds()).toEqual([r1, r3, r4, r2]);
 
   // Peer moves one of the sorted rows without changing any cell's own content: undo must refuse.

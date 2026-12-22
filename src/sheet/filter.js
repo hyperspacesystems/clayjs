@@ -84,9 +84,12 @@ export function rangeRows(view, spec) {
   return rows;
 }
 
+const plainNumber = (text) => (String(text).trim() === "" || !Number.isFinite(Number(text)) ? null : Number(text));
+
 const isFiniteNumber = (value) => typeof value === "number" && Number.isFinite(value);
 
-export function passes(cell, criterion) {
+// `readNumber` reads what a person typed in a condition as a cell would: "$15", "30%", "2/1/2026".
+export function passes(cell, criterion, readNumber = plainNumber) {
   const text = cellText(cell);
   if (criterion.values instanceof Set && !criterion.values.has(text)) return false;
   const condition = criterion.condition;
@@ -106,8 +109,8 @@ export function passes(cell, criterion) {
   }
   if (NUMBER_OPS.has(op)) {
     if (text === "") return op === "ne";
-    const right = Number(arg);
-    if (!Number.isFinite(right) || String(arg).trim() === "") {
+    const right = readNumber(arg);
+    if (right === null) {
       if (op === "eq") return text.toLowerCase() === String(arg).toLowerCase();
       if (op === "ne") return text.toLowerCase() !== String(arg).toLowerCase();
       return false;
@@ -130,7 +133,7 @@ export function hiddenRowsFor(view, spec) {
     .map(([id, criterion]) => [view.cols.indexOf(id), criterion])
     .filter(([c]) => c !== -1);
   for (const r of rangeRows(view, spec)) {
-    if (criteria.some(([c, criterion]) => !passes(view.cell(r, c), criterion))) hidden.add(view.rows[r]);
+    if (criteria.some(([c, criterion]) => !passes(view.cell(r, c), criterion, view.readNumber))) hidden.add(view.rows[r]);
   }
   return hidden;
 }
@@ -361,7 +364,8 @@ export function openFilterPanel(ctx, tabId, colId, anchor) {
       close();
       return;
     }
-    const box = { top: heading + 1, left: 0, bottom: rows[rows.length - 1], right: current.cols.length - 1 };
+    const cols = spec.cols.map((id) => current.cols.indexOf(id)).filter((c) => c !== -1);
+    const box = { top: rows[0], left: Math.min(...cols), bottom: rows[rows.length - 1], right: Math.max(...cols) };
     const action = buildRangeSortAction(grid, current, { sheet: tabId, box, col: liveColIndex, direction });
     if (action) {
       ctx.writeGrid(() => grid.dispatch(action));

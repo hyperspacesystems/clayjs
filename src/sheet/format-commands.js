@@ -4,13 +4,14 @@ import { SWATCHES, createMenu, mountSheetDialog, openDeleteTabDialog, openMergeK
 export { createMenu };
 import {
   axisSpan,
-  commandArea,
+  commandAreas,
   createSelection,
   ownerOf,
   selectColsAt,
   selectionArea,
   selectionBox,
   selectRowsAt,
+  shownRuns,
 } from "./selection.js";
 import { buildRangeSortAction, buildSheetSortAction, rangeAnchorCutAtRight } from "./sort.js";
 import { createHiding } from "./hiding.js";
@@ -581,23 +582,25 @@ export function styleToggleState(grid, view, sel) {
   return box ? cellStyleState(grid.cell(a1(box.active.r, box.active.c))) : null;
 }
 
+// One change for every cell of the selection that a filter leaves in sight.
+const formatShown = (grid, view, sel, change) => commandAreas(view, sel).forEach((area) => grid.format(area, change));
+
 // With several ranges, the caller reads `active` once before any range is written, so ranges
 // that overlap do not toggle the shared cells back.
 export function applyStyleToggle(grid, view, sel, history, kind, active = styleToggleState(grid, view, sel)) {
   const box = selectionBox(view, sel);
   if (!box || !active) return;
-  const area = commandArea(view, sel);
 
   if (kind === "bold") {
-    grid.format(area, { style: { "font-weight": active.bold ? null : "bold" } });
+    formatShown(grid, view, sel, { style: { "font-weight": active.bold ? null : "bold" } });
     return;
   }
   if (kind === "italic") {
-    grid.format(area, { style: { "font-style": active.italic ? null : "italic" } });
+    formatShown(grid, view, sel, { style: { "font-style": active.italic ? null : "italic" } });
     return;
   }
   if (kind === "wrap") {
-    grid.format(area, { style: { "white-space": active.wrap ? null : "pre-wrap" } });
+    formatShown(grid, view, sel, { style: { "white-space": active.wrap ? null : "pre-wrap" } });
     return;
   }
   if (kind !== "underline" && kind !== "strikethrough") return;
@@ -605,6 +608,7 @@ export function applyStyleToggle(grid, view, sel, history, kind, active = styleT
   const wantVal = kind === "underline" ? !active.underline : !active.strikethrough;
   const buckets = new Map();
   for (let r = box.top; r <= box.bottom; r++) {
+    if (view.rowFiltered?.(r)) continue;
     for (let c = box.left; c <= box.right; c++) {
       const cell = grid.cell(a1(r, c));
       if (cell?.covered) continue;
@@ -621,7 +625,7 @@ export function applyStyleToggle(grid, view, sel, history, kind, active = styleT
   if (buckets.size === 0) return;
   if (buckets.size === 1) {
     const [{ value }] = buckets.values();
-    grid.format(area, { style: { "text-decoration": value } });
+    formatShown(grid, view, sel, { style: { "text-decoration": value } });
     return;
   }
   history.group(sel.tab, () => {
@@ -634,12 +638,12 @@ export function applyStyleToggle(grid, view, sel, history, kind, active = styleT
 }
 
 export function applyAlign(grid, view, sel, align) {
-  grid.format(commandArea(view, sel), { style: { "text-align": align } });
+  formatShown(grid, view, sel, { style: { "text-align": align } });
 }
 
 // Font size, vertical place, font and rotation: style keys the engine keeps (`null` removes one).
 export function applyCellStyle(grid, view, sel, style) {
-  grid.format(commandArea(view, sel), { style });
+  formatShown(grid, view, sel, { style });
 }
 
 // A rotation preset's declarations, every key named so a change of preset leaves nothing behind.
@@ -649,23 +653,36 @@ export function rotationStyle(key, rotations = {}) {
 }
 
 export function applyTextColor(grid, view, sel, hexOrNull) {
-  grid.format(commandArea(view, sel), { style: { color: hexOrNull } });
+  formatShown(grid, view, sel, { style: { color: hexOrNull } });
 }
 
 export function applyFillColor(grid, view, sel, hexOrNull) {
-  grid.format(commandArea(view, sel), { style: { "background-color": hexOrNull } });
+  formatShown(grid, view, sel, { style: { "background-color": hexOrNull } });
 }
 
 // A preset in the file's region: Currency is euros and Date is dd.mm.yyyy in a German file. A code a
 // person wrote (`preset: false`) is applied as written.
 export function applyNumberFormat(grid, view, sel, fmt, { preset = true } = {}) {
   const code = preset ? regionFmt(fmt, grid.region().codes) : fmt;
-  grid.format(commandArea(view, sel), { fmt: code });
+  formatShown(grid, view, sel, { fmt: code });
 }
 
+// Rows a filter hides split the selection into parts, and a border drawn around or between its
+// rows goes on as one: only the first part has a top edge and only the last one a bottom edge.
 export function applyBorder(grid, view, sel, preset, line = BORDER_LINE) {
-  const border = preset === "none" ? { preset: "none" } : { preset, line };
-  grid.format(commandArea(view, sel), { border });
+  const areas = commandAreas(view, sel);
+  areas.forEach((area, i) => {
+    const first = i === 0;
+    const last = i === areas.length - 1;
+    const parts =
+      areas.length === 1 ? [preset]
+      : preset === "outer" ? ["left", "right", first && "top", last && "bottom"]
+      : preset === "inner" ? ["inner", !last && "bottom"]
+      : preset === "top" ? [first && "top"]
+      : preset === "bottom" ? [last && "bottom"]
+      : [preset];
+    for (const part of parts) if (part) grid.format(area, { border: part === "none" ? { preset: "none" } : { preset: part, line } });
+  });
 }
 
 // The style properties paint format writes: every one the engine keeps, with each border side on
@@ -680,14 +697,11 @@ export function applyPaintFormat(grid, view, sel, { style, fmt }) {
     if (property === "border") for (const side of PAINT_PROPERTIES.slice(-4)) changes[side] = value;
     else if (property in changes) changes[property] = value;
   }
-  grid.format(commandArea(view, sel), { fmt, style: changes });
+  formatShown(grid, view, sel, { fmt, style: changes });
 }
 
 export function applyClearFormatting(grid, view, sel, history) {
-  const area = commandArea(view, sel);
-  history.group(sel.tab, () => {
-    grid.format(area, { fmt: null, style: CLEAR_STYLE, border: { preset: "none" } });
-  });
+  history.group(sel.tab, () => formatShown(grid, view, sel, { fmt: null, style: CLEAR_STYLE, border: { preset: "none" } }));
 }
 
 // `seen` holds the cells earlier ranges already changed, so overlapping ranges change them once.
@@ -699,6 +713,7 @@ export function applyDecimals(grid, view, sel, history, delta, adjustDecimals, s
   const buckets = new Map();
   let totalUncovered = 0;
   for (let r = box.top; r <= box.bottom; r++) {
+    if (view.rowFiltered?.(r)) continue;
     for (let c = box.left; c <= box.right; c++) {
       const cell = grid.cell(a1(r, c));
       if (!cell || cell.covered) continue;
@@ -722,7 +737,7 @@ export function applyDecimals(grid, view, sel, history, delta, adjustDecimals, s
     const [[nextFmt, points]] = buckets.entries();
     const colHasFmt = grid.cell(a1(box.top, box.left))?.effectiveFmt !== null;
     if (points.length === totalUncovered && (sel?.whole !== "cols" || colHasFmt)) {
-      grid.format(commandArea(view, sel), { fmt: nextFmt });
+      formatShown(grid, view, sel, { fmt: nextFmt });
       return;
     }
   }
@@ -961,6 +976,7 @@ export function duplicateTableHtml(tabId, table, sapGrid) {
 
 export const FREEZE_MERGE_MESSAGE = "Merged cells can't cross the frozen columns. Unmerge them first, or freeze at another column.";
 export const MERGE_FREEZE_MESSAGE = "Merged cells can't cross the frozen columns. Merge on one side of the line, or unfreeze columns first.";
+const MERGE_FILTER_MESSAGE = "Can't merge cells across rows the filter hides.";
 
 // Whether a merged cell runs across the line after the first `cols` columns.
 export function mergeCrossesCol(view, cols) {
@@ -1147,7 +1163,14 @@ export function createCommandActions({
     else applyMove(nextSel);
   }
 
-  const deleteRowsAt = (top, bottom) => runFormat((grid) => grid.deleteRows(`${top + 1}:${bottom + 1}`));
+  const shownRowIds = (view, top, bottom) => view.rows.filter((_, r) => r >= top && r <= bottom && !view.rowFiltered(r));
+  // "rows 4 to 9", or "2 rows" when a filter hides rows between them.
+  const rowsLabel = (view, top, bottom) => {
+    const shown = shownRowIds(view, top, bottom).length;
+    return shown === bottom - top + 1 ? spanLabel("rows", top, bottom) : `${shown} ${shown === 1 ? "row" : "rows"}`;
+  };
+  const deleteRowsAt = (top, bottom) =>
+    runFormat((grid, view) => grid.dispatch({ v: 1, t: "deleteRows", sheet: getSel().tab, rows: shownRowIds(view, top, bottom) }));
   const deleteColsAt = (left, right) => runFormat((grid) => grid.deleteCols(`${colName(left)}:${colName(right)}`));
   const hiding = createHiding({ workbook, getSel, viewOf, runFormat, applySelection, ensureReadyForAction, chrome });
   const moving = createMoving({ getSel, viewOf, runFormat, ensureReadyForAction, chrome, getFilter });
@@ -1259,7 +1282,7 @@ export function createCommandActions({
       items: [
         { id: "insert-above", label: `Insert ${count} above`, onSelect: () => insertRowsAt(span.first, count, span.first + 1, true) },
         { id: "insert-below", label: `Insert ${count} below`, onSelect: () => insertRowsAt(span.last + 1, count, span.last + 1, true) },
-        { id: "delete-rows", label: `Delete ${spanLabel("rows", span.first, span.last)}`, onSelect: () => deleteRowsAt(span.first, span.last) },
+        { id: "delete-rows", label: `Delete ${rowsLabel(view, span.first, span.last)}`, onSelect: () => deleteRowsAt(span.first, span.last) },
         ...moving.menuItems("rows", span),
         ...hiding.menuItems("rows", span),
         { type: "separator" },
@@ -1771,6 +1794,10 @@ export function createCommandActions({
     const view = viewOf(sel.tab);
     const frozenCols = frozenOf(table).cols;
     const box = selectionBox(view, sel);
+    if (box && shownRowIds(view, box.top, box.bottom).length < box.bottom - box.top + 1) {
+      chrome.showNotice(MERGE_FILTER_MESSAGE);
+      return;
+    }
     if (frozenCols > 0 && box && box.left < frozenCols && box.right >= frozenCols && !inspectMerge(grid, view, sel).isSingleMerge) {
       chrome.showNotice(MERGE_FREEZE_MESSAGE);
       return;
@@ -1867,11 +1894,13 @@ export function createCommandActions({
     if (editor.editing && editor.canPick()) return editor.focus();
     if (!ensureReadyForAction() || !getSel()) return;
     const sel = getSel();
-    const span = axisSpan(viewOf(sel.tab), sel);
+    const view = viewOf(sel.tab);
+    const span = axisSpan(view, sel);
     const multi = span?.axis === "rows" && r >= span.first && r <= span.last;
-    const first = multi ? span.first : r;
-    const last = multi ? span.last : r;
-    runFormat((grid) => grid.setRowHeight(`${first + 1}:${last + 1}`, Math.max(12, Math.round(px))));
+    runFormat((grid) =>
+      history.group(sel.tab, () => {
+        for (const [first, last] of multi ? shownRuns(view, span.first, span.last) : [[r, r]]) grid.setRowHeight(`${first + 1}:${last + 1}`, Math.max(12, Math.round(px)));
+      }));
     editor.focus();
   }
 
@@ -2025,7 +2054,7 @@ export function createCommandActions({
             label: "Delete",
             disabled: !canEdit,
             items: [
-              { id: "delete-rows", label: capital(spanLabel("rows", top, bottom)), onSelect: () => deleteRowsAt(top, bottom) },
+              { id: "delete-rows", label: capital(rowsLabel(view, top, bottom)), onSelect: () => deleteRowsAt(top, bottom) },
               { id: "delete-cols", label: capital(spanLabel("cols", left, right)), onSelect: () => deleteColsAt(left, right) },
             ],
           },

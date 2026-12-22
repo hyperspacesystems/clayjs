@@ -20,6 +20,7 @@ import {
   edgeSelection,
   hasMoreRanges,
   joinedBoxes,
+  linesFrom,
   moveSelection,
   ownerOf,
   pageSelection,
@@ -35,6 +36,7 @@ import {
   selectRows,
   selectRowsAt,
   sheetCornerSelection,
+  shownRuns,
   writeSelection,
 } from "./selection.js";
 import { createTabs, shownTabs } from "./tabs.js";
@@ -367,8 +369,20 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     group(tab, fn) {
       const live = room();
       if (live?.group) return live.group(tab, fn);
-      return rawHistory.group(tab, fn);
-    },  };
+      const waiting = waitingRoom();
+      return rawHistory.group(tab, (key) => (waiting?.group ? waiting.group(tab, fn, key) : fn()));
+    },
+    undo: () => stepWaiting("undo"),
+    redo: () => stepWaiting("redo"),
+  };
+  const waitingRoom = () => sheetHooks.bookOf?.(workbook)?.room ?? null;
+  // Before a room is live the sheet's own list undoes, and the edit waiting for the room goes or
+  // comes back with it.
+  function stepWaiting(kind) {
+    const out = rawHistory[kind]();
+    if (out.ok) waitingRoom()?.stepQueued?.(kind, out.key);
+    return out;
+  }
   const canUndo = () => room()?.canUndo() ?? history.canUndo();
   const canRedo = () => room()?.canRedo() ?? history.canRedo();
   let conflictTargets = [];
@@ -752,17 +766,20 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
 
   function viewOf(tabId) {
     const table = tabTable(workbook, tabId);
-    if (!table) return { rows: [], cols: [], frozenRows: 0, rowHidden: () => false, colHidden: () => false, cell: () => null };
+    if (!table) return { rows: [], cols: [], frozenRows: 0, rowHidden: () => false, rowFiltered: () => false, colHidden: () => false, cell: () => null };
     const grid = gridOf(table);
     const trs = tableRows(table);
     const colEls = tableCols(table);
     const rows = trs.map((tr) => tr.getAttribute("data-id") ?? "");
     const cols = colEls.map((col) => col.getAttribute("data-id") ?? "");
+    const filtered = filteredRows(table);
     return {
       rows,
       cols,
       frozenRows: table.tHead?.rows.length ?? 0,
       rowHidden: (r) => rowOutOfSight(trs[r]),
+      rowFiltered: (r) => filtered.has(rows[r]),
+      readNumber: grid?.readNumber,
       colHidden: (c) => Boolean(colEls[c]?.hidden),
       cell(r, c) {
         if (!grid || r < 0 || c < 0 || r >= rows.length || c >= cols.length) return null;
@@ -813,7 +830,6 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     ) {
       return "";
     }
-    const filtered = filteredRows(tabTable(workbook, sel.tab));
     const view = viewOf(sel.tab);
     let uncovered = 0;
     let filled = 0;
@@ -821,7 +837,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     let sum = 0;
     let numberFmt = null;
     for (let r = box.top; r <= box.bottom; r++) {
-      if (filtered.has(view.rows[r])) continue;
+      if (view.rowFiltered(r)) continue;
       for (let c = box.left; c <= box.right; c++) {
         const cell = grid.cell(a1(r, c));
         if (!cell || cell.covered) continue;
@@ -1669,7 +1685,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     const view = viewOf(tab);
     if (![anchorRow, headRow].every((id) => view.rows.includes(id)) || ![anchorCol, headCol].every((id) => view.cols.includes(id))) return null;
     // A coworker on a row or column this person cannot see is not drawn.
-    if (view.rowHidden(view.rows.indexOf(anchorRow)) || view.colHidden(view.cols.indexOf(anchorCol)) || filteredRows(table).has(anchorRow)) return null;
+    if (view.rowHidden(view.rows.indexOf(anchorRow)) || view.colHidden(view.cols.indexOf(anchorCol))) return null;
     return selectionBox(view, { anchor: { row: anchorRow, col: anchorCol }, focus: { row: headRow, col: headCol } });
   }
 
@@ -1880,10 +1896,9 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       .filter(({ at }) => at && at.r0 <= box.bottom && at.r1 >= box.top && at.c0 <= box.right && at.c1 >= box.left);
     if (!inputs.some(({ kind }) => kind === "check")) return [];
     const kindAt = (r, c) => inputs.find(({ at }) => r >= at.r0 && r <= at.r1 && c >= at.c0 && c <= at.c1)?.kind;
-    const filtered = filteredRows(table);
     const cells = [];
     for (let r = box.top; r <= box.bottom; r++) {
-      if (filtered.has(view.rows[r]) || view.rowHidden?.(r)) continue;
+      if (view.rowHidden?.(r)) continue;
       for (let c = box.left; c <= box.right; c++) {
         if (view.colHidden?.(c) || kindAt(r, c) !== "check") continue;
         if (grid.cell(a1(r, c))?.covered) continue;
@@ -1945,9 +1960,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (view.rows.length === 0 || view.cols.length === 0) return;
     const box = selectionBox(view, range);
     if (!box) return;
-    const filtered = filteredRows(table);
     const rows = [];
-    for (let r = box.top; r <= box.bottom; r++) if (!filtered.has(view.rows[r])) rows.push(r);
+    for (let r = box.top; r <= box.bottom; r++) if (!view.rowFiltered(r)) rows.push(r);
     const wholeRows = range.whole === "rows";
     const cells = [];
     for (const r of rows) {
@@ -2062,9 +2076,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       cutTicket = null;
       syncUI();
     }
-    const filtered = filteredRows(tabTable(workbook, sel.tab));
     const skipRows = new Set();
-    for (let r = box.top; r <= box.bottom; r++) if (filtered.has(view.rows[r])) skipRows.add(r);
+    for (let r = box.top; r <= box.bottom; r++) if (view.rowFiltered(r)) skipRows.add(r);
     const stamp = cut ? `${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 10)}` : null;
     const ticket = stamp
       ? { tab: sel.tab, rows: view.rows.filter((_, r) => r >= box.top && r <= box.bottom && !skipRows.has(r)), cols: view.cols.slice(box.left, box.right + 1), stamp }
@@ -2127,12 +2140,13 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     let to = null;
     const ok = writeGrid(() =>
       history.group(tab, () => {
-        const short = box.top + ticket.rows.length - view.rows.length;
+        const down = linesFrom(view, box.top);
+        const short = box.top + down(ticket.rows.length - 1) + 1 - view.rows.length;
         if (short > 0) grid.insertRows(view.rows.length + 1, short);
         const narrow = box.left + ticket.cols.length - view.cols.length;
         if (narrow > 0) grid.insertCols(colName(view.cols.length), narrow);
         const now = viewOf(tab);
-        to = { sheet: tab, rows: now.rows.slice(box.top, box.top + ticket.rows.length), cols: now.cols.slice(box.left, box.left + ticket.cols.length) };
+        to = { sheet: tab, rows: ticket.rows.map((_, i) => now.rows[box.top + down(i)]), cols: now.cols.slice(box.left, box.left + ticket.cols.length) };
         grid.dispatch({ v: 1, t: "move", sheet: ticket.tab, rows: ticket.rows, cols: ticket.cols, to });
       }),
     );
@@ -2151,11 +2165,10 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       chrome.showNotice("Select one range to do that.");
       return null;
     }
-    const filtered = filteredRows(tabTable(workbook, sel.tab));
     const span = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
     const [first] = joined.boxes;
     const rows = (joined.axis === "rows" ? joined.boxes.flatMap((b) => span(b.top, b.bottom)) : span(first.top, first.bottom))
-      .filter((r) => !filtered.has(view.rows[r]));
+      .filter((r) => !view.rowFiltered(r));
     const cols = joined.axis === "cols" ? joined.boxes.flatMap((b) => span(b.left, b.right)) : span(first.left, first.right);
     return { grid, box: null, skipRows: new Set(), parts: joinedParts(grid, rows, cols, a1, arrayHome(sel.tab, view)) };
   }
@@ -2257,16 +2270,37 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       box.left === box.active.c &&
       box.bottom === box.active.r + box.active.rows - 1 &&
       box.right === box.active.c + box.active.cols - 1;
-    const [selRows, selCols] = singleMerge ? [1, 1] : [box.bottom - box.top + 1, box.right - box.left + 1];
-    let parsed = pasteBlock(html, { r: box.top, c: box.left }, { valuesOnly, transpose, formatOnly });
+    // Lines land on the rows in sight: a filter's hidden rows are passed over.
+    const down = linesFrom(view, box.top);
+    const shown = shownRuns(view, box.top, box.bottom).reduce((n, [first, last]) => n + last - first + 1, 0);
+    const [selRows, selCols] = singleMerge ? [1, 1] : [shown, box.right - box.left + 1];
+    const lands = { r: box.top, c: box.left, down };
+    let parsed = pasteBlock(html, lands, { valuesOnly, transpose, formatOnly });
     if (parsed?.stamp) {
       const ticket = parsed.stamp === cutTicket?.stamp ? cutTicket : null;
       cutTicket = null;
       if (ticket && !valuesOnly && !transpose && !formatOnly) return pasteCut(ticket, view, box);
-      parsed = pasteBlock(html, { r: box.top, c: box.left }, { valuesOnly, transpose, formatOnly, asCopy: true });
+      parsed = pasteBlock(html, lands, { valuesOnly, transpose, formatOnly, asCopy: true });
     }
     const uncovered = (write) =>
-      write.map((line, i) => line.map((item, j) => (view.cell(box.top + i, box.left + j)?.covered ? undefined : item)));
+      write.map((line, i) => line.map((item, j) => (view.cell(box.top + down(i), box.left + j)?.covered ? undefined : item)));
+    // A block as `setRange` takes it, with an empty line for each hidden row it passes over.
+    const spread = (write) => {
+      const lines = Array.from({ length: write.length === 0 ? 0 : down(write.length - 1) + 1 }, () => []);
+      write.forEach((line, i) => (lines[down(i)] = line));
+      return lines;
+    };
+    // Typed-in text, a line at a time from the first cell on: one import per run of rows in sight.
+    const importLines = (lines, whole = null) => {
+      const options = { delimiter: "\t", formulas: !valuesOnly };
+      if (whole !== null && down(lines.length - 1) === lines.length - 1) return grid.importDelimited(whole, at, options);
+      for (let i = 0; i < lines.length; ) {
+        let end = i + 1;
+        while (end < lines.length && down(end) === down(end - 1) + 1) end += 1;
+        grid.importDelimited(win.Sap.grid.csv.writeDelimited(lines.slice(i, end), { delimiter: "\t" }), a1(box.top + down(i), box.left), options);
+        i = end;
+      }
+    };
 
     let rows = 0;
     let cols = 0;
@@ -2283,7 +2317,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       const { block } = parsed;
       const write = block.length === 1 && block[0].length === 1 ? fillBlock(block, selRows, selCols) : block;
       // Formats never grow the sheet: what falls past the last row or column is left off.
-      rows = Math.min(write.length, view.rows.length - box.top);
+      while (rows < write.length && box.top + down(rows) < view.rows.length) rows += 1;
       cols = Math.min(write[0]?.length ?? 0, view.cols.length - box.left);
       if (rows <= 0 || cols <= 0) return false;
       const ok = writeGrid(() =>
@@ -2291,15 +2325,17 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
           // One source cell formats the whole target in one Grid step; a cell at a time froze large ranges.
           if (block.length === 1 && block[0].length === 1) {
             const item = block[0][0];
-            grid.format(`${at}:${a1(box.top + rows - 1, box.left + cols - 1)}`, { fmt: item.fmt ?? null, style: item.style });
+            for (const [first, last] of shownRuns(view, box.top, box.top + down(rows - 1))) {
+              grid.format(`${a1(first, box.left)}:${a1(last, box.left + cols - 1)}`, { fmt: item.fmt ?? null, style: item.style });
+            }
             return;
           }
           for (let i = 0; i < rows; i++) {
             for (let j = 0; j < cols; j++) {
-              if (view.cell(box.top + i, box.left + j)?.covered) continue;
+              if (view.cell(box.top + down(i), box.left + j)?.covered) continue;
               const item = write[i]?.[j];
               if (!item) continue;
-              grid.format(a1(box.top + i, box.left + j), { fmt: item.fmt ?? null, style: item.style });
+              grid.format(a1(box.top + down(i), box.left + j), { fmt: item.fmt ?? null, style: item.style });
             }
           }
         }),
@@ -2318,7 +2354,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         typeof block[0][0].content.f === "string"
       ) {
         const item = block[0][0];
-        write = uncovered(fillFormula(item.content.f, item.fmt, box.top - origin.r, box.left - origin.c, selRows, selCols, item.style));
+        write = uncovered(fillFormula(item.content.f, item.fmt, box.top - origin.r, box.left - origin.c, selRows, selCols, item.style, down));
         rows = selRows;
         cols = selCols;
       } else if (block.length === 1 && block[0].length === 1) {
@@ -2326,7 +2362,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         rows = selRows;
         cols = selCols;
       } else {
-        if (kind === "ours" && !parsed.cut) write = uncovered(tileBlock(block, selRows, selCols));
+        if (kind === "ours" && !parsed.cut) write = uncovered(tileBlock(block, selRows, selCols, down));
         rows = write.length;
         cols = write[0]?.length ?? 0;
       }
@@ -2336,7 +2372,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
             ? { grow: true, detect: false, formats: false }
             : { grow: true }
           : { grow: true, formulas: !valuesOnly };
-      if (!writeGrid(() => grid.setRange(at, write, options))) return false;
+      if (!writeGrid(() => grid.setRange(at, spread(write), options))) return false;
     } else if (text || googleFormulas) {
       const flat = text.replace(/\r?\n$/, "");
       let lines;
@@ -2360,30 +2396,29 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       let wrote;
       if (one) {
         const source = googleFormulas?.[0]?.[0] ? parsed.sources[0][0] : null;
-        const write = source === null ? filled : filled.map((line, i) => line.map((item, j) => typed(googleFormula(source, box.top + i, box.left + j)) ?? item));
-        wrote = writeGrid(() => grid.setRange(at, uncovered(write), options));
+        const write = source === null ? filled : filled.map((line, i) => line.map((item, j) => typed(googleFormula(source, box.top + down(i), box.left + j)) ?? item));
+        wrote = writeGrid(() => grid.setRange(at, spread(uncovered(write)), options));
       } else if (!transpose) {
         const styles = !valuesOnly && parsed?.kind === "foreign" ? parsed.styles : null;
         wrote = writeGrid(() =>
           history.group(sel.tab, () => {
-            grid.importDelimited(text, at, { delimiter: "\t", formulas: !valuesOnly });
-            if (googleFormulas) grid.setRange(at, uncovered(googleFormulas.map((line) => line.map(typed))), { formulas: true });
+            importLines(matrix, text);
+            if (googleFormulas) grid.setRange(at, spread(uncovered(googleFormulas.map((line) => line.map(typed)))), { formulas: true });
             if (!styles) return;
             // The styles another app wrote come with its values, in the same undo step.
             styles.forEach((line, i) =>
               line.forEach((style, j) => {
                 if (Object.values(style).every((value) => value === null)) return;
-                if (box.top + i >= viewOf(sel.tab).rows.length || box.left + j >= viewOf(sel.tab).cols.length) return;
-                grid.format(a1(box.top + i, box.left + j), { style });
+                if (box.top + down(i) >= viewOf(sel.tab).rows.length || box.left + j >= viewOf(sel.tab).cols.length) return;
+                grid.format(a1(box.top + down(i), box.left + j), { style });
               }),
             );
           }),
         );
       } else if (typeof win.Sap?.grid?.csv?.writeDelimited === "function") {
-        const transposedText = win.Sap.grid.csv.writeDelimited(matrix, { delimiter: "\t" });
-        wrote = writeGrid(() => grid.importDelimited(transposedText, at, { delimiter: "\t", formulas: !valuesOnly }));
+        wrote = writeGrid(() => history.group(sel.tab, () => importLines(matrix)));
       } else {
-        wrote = writeGrid(() => grid.setRange(at, uncovered(filled), options));
+        wrote = writeGrid(() => grid.setRange(at, spread(uncovered(filled)), options));
       }
       if (!wrote) return false;
     } else {
@@ -2393,14 +2428,14 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (!rows || !cols) return false;
     const nextView = viewOf(sel.tab);
     if (nextView.rows.length === 0 || nextView.cols.length === 0) return false;
-    const bottom = Math.min(box.top + rows - 1, nextView.rows.length - 1);
+    const bottom = Math.min(box.top + down(rows - 1), nextView.rows.length - 1);
     const right = Math.min(box.left + cols - 1, nextView.cols.length - 1);
     applyMove({
       tab: sel.tab,
       anchor: { row: nextView.rows[box.top], col: nextView.cols[box.left] },
       focus: { row: nextView.rows[bottom], col: nextView.cols[right] },
     });
-    const unknown = (googleFormulas ?? []).flatMap((line, i) => line.filter((f, j) => f !== null && grid.cell(a1(box.top + i, box.left + j)).value === "#NAME?")).length;
+    const unknown = (googleFormulas ?? []).flatMap((line, i) => line.filter((f, j) => f !== null && grid.cell(a1(box.top + down(i), box.left + j)).value === "#NAME?")).length;
     const unread = !valuesOnly && !transpose && parsed?.kind === "foreign" ? parsed.unread ?? 0 : 0;
     const notices = [
       unknown === 0 ? "" : unknown === 1 ? "1 pasted formula uses a function Sheet does not have, so it shows #NAME?." : `${unknown} pasted formulas use functions Sheet does not have, so they show #NAME?.`,

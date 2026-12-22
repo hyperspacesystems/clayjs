@@ -190,6 +190,36 @@ export function commandArea(view, sel) {
   return selectionArea(view, sel);
 }
 
+// The runs of rows, [first, last], that a filter leaves in sight from `top` to `bottom`.
+export function shownRuns(view, top, bottom) {
+  const runs = [];
+  for (let r = top; r <= bottom; r++) {
+    if (view.rowFiltered?.(r)) continue;
+    const run = runs.at(-1);
+    if (run?.[1] === r - 1) run[1] = r;
+    else runs.push([r, r]);
+  }
+  return runs;
+}
+
+// The areas a command over the selection writes: all of it, or a part per run of rows when a
+// filter hides rows inside it.
+export function commandAreas(view, sel) {
+  const box = selectionBox(view, sel);
+  const runs = box ? shownRuns(view, box.top, box.bottom) : [];
+  if (!box || (runs.length === 1 && runs[0][0] === box.top && runs[0][1] === box.bottom)) return [commandArea(view, sel)];
+  return runs.map(([top, bottom]) => `${a1(top, box.left)}:${a1(bottom, box.right)}`);
+}
+
+// How many rows below `top` the i-th line of a block lands: past the rows a filter hides, and on
+// new rows after the last one.
+export function linesFrom(view, top) {
+  const shown = [];
+  for (let r = top; r < view.rows.length; r++) if (!view.rowFiltered?.(r)) shown.push(r - top);
+  const hidden = view.rows.length - top - shown.length;
+  return (i) => shown[i] ?? i + hidden;
+}
+
 function landSingle(view, tab, r, c, dr = 0, dc = 0) {
   const own = ownerOf(view, visibleRow(view, r, dr), visibleCol(view, c, dc));
   const point = { row: view.rows[own.r], col: view.cols[own.c] };

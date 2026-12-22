@@ -83,6 +83,7 @@ export function buildSheetSortAction(grid, view, { sheet, col, frozenRows = 0, d
   return { v: 1, t: "sort", sheet, rows, cols: null };
 }
 
+// Rows a filter hides stay where they are: the rows in sight sort among themselves.
 export function buildRangeSortAction(
   grid,
   view,
@@ -93,7 +94,7 @@ export function buildRangeSortAction(
   const keyCol = Math.max(box.left, Math.min(box.right, col));
   const entries = [];
   for (let r = box.top; r <= box.bottom; r++) {
-    entries.push({ id: view.rows[r], value: grid.cell(a1(r, keyCol)).value });
+    if (!view.rowFiltered?.(r)) entries.push({ id: view.rows[r], value: grid.cell(a1(r, keyCol)).value });
   }
   const fullWidth = box.left === 0 && box.right === view.cols.length - 1;
   const rows = sortRowOrder(entries, direction);

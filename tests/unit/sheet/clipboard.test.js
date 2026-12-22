@@ -83,6 +83,16 @@ test("a Google Sheets table gives each cell's formula in A1 where it lands, text
   expect(pasteBlock('<table><tr><td data-sheets-formula="=SUM(R[1]C:R[2])">5</td></tr></table>', { r: 0, c: 0 })).toEqual({ kind: "foreign", block: [["5"]], styles: null, unread: 1 });
 });
 
+// Bug: cells after a merged one were counted from the left, so their formulas and styles landed one
+// or more columns early.
+test("cells beside and below a merged cell of a foreign table keep their own places", () => {
+  const html = '<table><tr><td colspan="2">Total</td><td data-sheets-formula="=SUM(R[1]C:R[2]C)">3</td></tr><tr><td rowspan="2">a</td><td>b</td><td>1</td></tr><tr><td style="font-weight:bold">c</td><td data-sheets-formula="=RC[-2]">2</td></tr></table>';
+  const res = pasteBlock(html, { r: 0, c: 0 });
+  expect(res.block).toEqual([["Total", "", "3"], ["a", "b", "1"], ["", "c", "2"]]);
+  expect(res.formulas).toEqual([[null, null, "=SUM(C2:C3)"], [null, null, null], [null, null, "=A3"]]);
+  expect(res.styles.map((line) => line.map((style) => style["font-weight"]))).toEqual([[null, null, null], [null, null, null], [null, "bold", null]]);
+});
+
 // Bug: our data attributes were trusted on a foreign table.
 test("a foreign table pastes its shown texts", () => {
   const res = pasteBlock("<meta><table><tr><td>1,234</td><td>x</td></tr></table>", { r: 0, c: 0 });

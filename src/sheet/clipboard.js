@@ -171,7 +171,28 @@ export function googleFormula(f, r, c) {
   return unread ? null : converted;
 }
 
-// The block a paste writes at (r, c), or null when the HTML holds no single table. Our own table
+// A table another app copied as full rows: each place holds its cell, or null where a merged cell
+// beside or above covers it.
+function cellPlaces(table) {
+  const lines = [...table.rows].map(() => []);
+  [...table.rows].forEach((tr, i) => {
+    let j = 0;
+    for (const td of tr.cells) {
+      while (lines[i][j] !== undefined) j += 1;
+      const tall = Math.min(td.rowSpan || lines.length, lines.length - i);
+      const wide = Math.min(td.colSpan, 1000);
+      for (let r = i; r < i + tall; r++) for (let c = j; c < j + wide; c++) lines[r][c] = null;
+      lines[i][j] = td;
+      j += wide;
+    }
+  });
+  return lines.map((line) => Array.from(line, (td) => td ?? null));
+}
+
+const inOrder = (i) => i;
+
+// The block a paste writes at (r, c), or null when the HTML holds no single table. `at.down(i)` is
+// how many rows below r the i-th line lands, when a filter hides rows between. Our own table
 // gives { kind: "ours", block, origin }: items { content, fmt, style } (or { fmt, style } when
 // `formatOnly`), with formulas moved by the distance from the source, or plain values when
 // `valuesOnly`. A foreign table gives { kind: "foreign", block, styles } of its shown texts, plus
@@ -184,6 +205,7 @@ export function googleFormula(f, r, c) {
 // cut that emptied its cells already); `asCopy` reads a cut as a copy.
 export function pasteBlock(html, at, { valuesOnly = false, transpose = false, formatOnly = false, asCopy = false } = {}) {
   if (!html) return null;
+  const down = at.down ?? inOrder;
   const doc = new DOMParser().parseFromString(html, "text/html");
   const tables = [...doc.body.querySelectorAll("table")].filter((t) => !t.parentElement.closest("table"));
   if (tables.length !== 1) return null;
@@ -197,15 +219,16 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
   });
   const rawOrigin = table.getAttribute("data-sheet-origin");
   if (!rawOrigin || !/^\d+,\d+$/.test(rawOrigin)) {
-    const foreign = rows.map((cells) => cells.map((td) => td.textContent ?? ""));
+    const places = cellPlaces(table);
+    const foreign = places.map((cells) => cells.map((td) => td?.textContent ?? ""));
     // Inline styles another app wrote on its cells (Google Sheets writes bold, colors and
     // alignment there), kept to the properties Sheet's own cells carry.
-    const styled = rows.map((cells) => cells.map((td) => clipboardStyleMap(td.getAttribute("style"))));
+    const styled = places.map((cells) => cells.map((td) => clipboardStyleMap(td?.getAttribute("style"))));
     const styles = styled.some((line) => line.some((map) => Object.values(map).some((value) => value !== null))) ? styled : null;
     let unread = 0;
-    const sources = rows.map((cells) => cells.map((td) => (td.getAttribute("data-sheets-formula")?.startsWith("=") ? td.getAttribute("data-sheets-formula") : null)));
+    const sources = places.map((cells) => cells.map((td) => (td?.getAttribute("data-sheets-formula")?.startsWith("=") ? td.getAttribute("data-sheets-formula") : null)));
     const formulas = valuesOnly || transpose ? null : sources.map((line, i) => line.map((f, j) => {
-      const moved = f === null ? null : googleFormula(f, at.r + i, at.c + j);
+      const moved = f === null ? null : googleFormula(f, at.r + down(i), at.c + j);
       if (f !== null && moved === null) unread += 1;
       return moved;
     }));
@@ -240,12 +263,12 @@ export function pasteBlock(html, at, { valuesOnly = false, transpose = false, fo
 
   let block;
   if (!transpose) {
-    block = rows.map((cells, i) => cells.map((td, j) => buildItem(td, or + offsets[i], oc + colOffset(td, j), at.r + i, at.c + j)));
+    block = rows.map((cells, i) => cells.map((td, j) => buildItem(td, or + offsets[i], oc + colOffset(td, j), at.r + down(i), at.c + j)));
   } else {
     const rowCount = rows.length;
     const colCount = Math.max(0, ...rows.map((cells) => cells.length));
     block = Array.from({ length: colCount }, (_, j) =>
-      Array.from({ length: rowCount }, (_, i) => buildItem(rows[i]?.[j] ?? null, or + offsets[i], oc + colOffset(rows[i]?.[j], j), at.r + j, at.c + i)),
+      Array.from({ length: rowCount }, (_, i) => buildItem(rows[i]?.[j] ?? null, or + offsets[i], oc + colOffset(rows[i]?.[j], j), at.r + down(j), at.c + i)),
     );
   }
   return { kind: "ours", block, origin: cut ? { r: at.r, c: at.c } : { r: or, c: oc }, cut, stamp };
@@ -259,14 +282,14 @@ export function fillBlock(block, rows, cols) {
 
 // A block repeated over a selection that is a whole number of copies of it, as Sheets pastes a
 // copied row into ten selected rows. A formula in each copy moves by that copy's distance.
-export function tileBlock(block, rows, cols) {
+export function tileBlock(block, rows, cols, down = inOrder) {
   const h = block.length;
   const w = block[0]?.length ?? 0;
   if (h === 0 || w === 0 || rows % h !== 0 || cols % w !== 0 || (rows === h && cols === w)) return block;
   return Array.from({ length: rows }, (_, i) =>
     Array.from({ length: cols }, (_, j) => {
       const item = block[i % h][j % w];
-      const dr = i - (i % h);
+      const dr = down(i) - down(i % h);
       const dc = j - (j % w);
       const f = item?.content && typeof item.content === "object" && typeof item.content.f === "string" ? item.content.f : null;
       return f === null || (dr === 0 && dc === 0) ? item : { ...item, content: { f: shiftFormula(f, dr, dc) } };
@@ -275,10 +298,10 @@ export function tileBlock(block, rows, cols) {
 }
 
 // A one-cell formula repeated over a larger selection, moved from the source origin to each target.
-export const fillFormula = (rawF, fmt, dr, dc, rows, cols, style = undefined) =>
+export const fillFormula = (rawF, fmt, dr, dc, rows, cols, style = undefined, down = inOrder) =>
   Array.from({ length: rows }, (_, i) =>
     Array.from({ length: cols }, (_, j) => {
-      const item = { content: { f: shiftFormula(rawF, dr + i, dc + j) }, fmt };
+      const item = { content: { f: shiftFormula(rawF, dr + down(i), dc + j) }, fmt };
       if (style !== undefined) item.style = style;
       return item;
     }),

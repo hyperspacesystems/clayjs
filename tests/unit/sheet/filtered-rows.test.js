@@ -1,0 +1,243 @@
+/**
+ * @jest-environment jsdom
+ * @jest-environment-options {"url": "https://example.com/sheet.html"}
+ */
+import { afterEach, beforeEach, expect, jest, test } from "@jest/globals";
+
+// A command over a selection leaves the rows a filter hides alone. Bug: deleting, pasting, sorting
+// and formatting changed them too, and nobody saw it until the filter was cleared.
+
+const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await turn();
+};
+
+const POS = ["V", "l", "t", "v", "x", "z"];
+const cell = (v) => (v === null ? "<td></td>" : typeof v === "number" ? `<td n v="${v}">${v}</td>` : v.startsWith("=") ? `<td f="${v}"></td>` : `<td>${v}</td>`);
+const BOOK = (rows) => `<main sap plugins="grid"><div id="scroller" style="position:relative;overflow:auto"><div items="sheets" sheet-workbook>
+<section item data-id="s1" data-pos="V"><h2 bind="name">Budget</h2><table grid><colgroup>${rows[0].map((_, c) => `<col data-id="c${c + 1}" data-pos="${POS[c]}">`).join("")}</colgroup>
+<tbody>
+${rows.map((row, r) => `<tr data-id="r${r + 1}" data-pos="${POS[r]}">${row.map(cell).join("")}</tr>`).join("\n")}
+</tbody></table></section>
+<script type="application/json" sheet-commit>{"rev":1}</script>
+</div></div></main>`;
+
+function installAdoptedStyleSheets() {
+  let adopted = [];
+  window.CSSStyleSheet = class {
+    replaceSync(text) {
+      this.text = text;
+    }
+  };
+  Object.defineProperty(document, "adoptedStyleSheets", { configurable: true, get: () => adopted, set: (next) => { adopted = next; } });
+}
+
+// `hidden` names the rows a filter hides.
+async function start(rows, hidden = []) {
+  jest.resetModules();
+  window.sessionStorage.clear();
+  if (window.__clayMutation?._observer) window.__clayMutation._observer.disconnect();
+  delete window.__clayMutation;
+  delete window.Sap;
+  delete window.sapPlugins;
+  window.clay = { ready: new Promise(() => {}) };
+  document.head.innerHTML = "";
+  document.body.innerHTML = BOOK(rows);
+  installAdoptedStyleSheets();
+
+  const Sap = (await import("../../../src/vendor/sap-core.vendor.js")).default;
+  window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
+  const { startShell } = await import("../../../src/sheet/shell.js");
+  const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
+  const { startInterface } = await import("../../../src/sheet/interface.js");
+
+  let ui = null;
+  const shell = startShell({ windowOptions: { schedule: (fn) => fn() } });
+  const books = ownWorkbooks({ onRebuild: () => { shell.restart(); ui?.restart(); } });
+  await books.ready;
+  Sap.mount();
+  await turn();
+
+  const root = document.querySelector("[sheet-workbook]");
+  ui = startInterface({ shell, platform: "MacIntel" });
+  const inst = ui.of(root);
+  await settle();
+  const table = root.querySelector("table[grid]");
+  if (hidden.length > 0) (await import("../../../src/sheet/geometry.js")).setFilteredRows(table, new Set(hidden));
+  return { root, inst, grid: window.Sap.grid(table) };
+}
+
+
+const press = (inst, key, opts = {}) =>
+  inst.editor.textarea.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...opts }));
+const command = (inst, id) => inst.chrome.topShadow.querySelector(`[data-command="${id}"]`).click();
+const menuItem = (inst, id) => inst.chrome.topShadow.querySelector(`[data-menu-item="${id}"]`);
+const header = (inst, attr, i) => inst.overlays.shadow.querySelector(`[${attr}="${i}"]`);
+const mouse = (el, type, opts = {}) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...opts }));
+const rowsOf = (root) => [...root.querySelectorAll("tbody tr")].map((tr) => [...tr.cells].map((td) => td.getAttribute("f") ?? td.textContent));
+const styles = (root, c = 0) => [...root.querySelectorAll("tbody tr")].map((tr) => tr.cells[c].getAttribute("style") ?? "");
+const select = (inst, from, to) => {
+  for (let i = 0; i < from[0]; i++) press(inst, "ArrowDown");
+  for (let i = 0; i < from[1]; i++) press(inst, "ArrowRight");
+  for (let i = 0; i < to[0]; i++) press(inst, "ArrowDown", { shiftKey: true });
+  for (let i = 0; i < to[1]; i++) press(inst, "ArrowRight", { shiftKey: true });
+};
+const clip = (inst, type, data = {}) => {
+  const store = { ...data };
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { getData: (kind) => store[kind] ?? "", setData: (kind, value) => { store[kind] = value; } } });
+  inst.editor.textarea.dispatchEvent(event);
+  return store;
+};
+
+beforeEach(() => {
+  jest.spyOn(console, "log").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  window.Sap?.unmount?.();
+  delete window.CSSStyleSheet;
+  delete document.adoptedStyleSheets;
+  delete window.Sap;
+  delete window.clay;
+  document.body.innerHTML = "";
+  document.head.innerHTML = "";
+  jest.restoreAllMocks();
+});
+
+test("deleting rows keeps the hidden ones between them, and the menu counts what goes", async () => {
+  const { root, inst } = await start([["Name"], ["Ada"], ["Ben"], ["Cy"], ["Dee"]], ["r3", "r5"]);
+  mouse(header(inst, "data-row", 1), "mousedown");
+  mouse(header(inst, "data-row", 3), "mousedown", { shiftKey: true });
+  mouse(header(inst, "data-row", 1), "contextmenu", { clientX: 20, clientY: 60 });
+  await settle();
+  expect(menuItem(inst, "delete-rows").textContent).toContain("Delete 2 rows");
+  menuItem(inst, "delete-rows").click();
+  await settle();
+  expect(rowsOf(root)).toEqual([["Name"], ["Ben"], ["Dee"]]);
+  command(inst, "undo");
+  await settle();
+  expect(rowsOf(root)).toEqual([["Name"], ["Ada"], ["Ben"], ["Cy"], ["Dee"]]);
+});
+
+test("a copied block lands on the rows in sight, each formula moved to its own row, in one undo step", async () => {
+  const before = [[10, "=A1*2", null], [20, "keep", "keep"], [30, "=A3*2", null], [40, "=A4*2", null]];
+  const { root, inst } = await start(before, ["r2"]);
+  select(inst, [0, 1], [2, 0]);
+  const copied = clip(inst, "copy");
+  press(inst, "ArrowUp");
+  press(inst, "ArrowUp");
+  press(inst, "ArrowRight");
+  clip(inst, "paste", copied);
+  await settle();
+  expect(rowsOf(root).map((row) => row[2])).toEqual(["=B1*2", "keep", "=B3*2", "=B4*2"]);
+  command(inst, "undo");
+  await settle();
+  expect(rowsOf(root).map((row) => row[2] ?? "")).toEqual(["", "keep", "", ""]);
+});
+
+test("one copied formula fills the rows in sight of a larger selection", async () => {
+  const { root, inst } = await start([[10, "=A1*2"], [20, "keep"], [30, null], [40, null]], ["r2"]);
+  select(inst, [0, 1], [0, 0]);
+  const copied = clip(inst, "copy");
+  press(inst, "ArrowDown");
+  press(inst, "ArrowDown", { shiftKey: true });
+  clip(inst, "paste", copied);
+  await settle();
+  expect(rowsOf(root).map((row) => row[1])).toEqual(["=A1*2", "keep", "=A3*2", "=A4*2"]);
+});
+
+test("pasted text passes over hidden rows and goes on past the last row", async () => {
+  const { root, inst } = await start([["a"], ["keep"], ["c"]], ["r2"]);
+  clip(inst, "paste", { "text/plain": "1\n2\n3\n4" });
+  await settle();
+  expect(rowsOf(root).map((row) => row[0])).toEqual(["1", "keep", "2", "3", "4"]);
+});
+
+test("formulas and styles from Google Sheets land beside their own text", async () => {
+  const { root, inst } = await start([[1, null], [2, "keep"], [3, null]], ["r2"]);
+  press(inst, "ArrowRight");
+  clip(inst, "paste", {
+    "text/plain": "x\n9",
+    "text/html": '<google-sheets-html-origin><table><tr><td>x</td></tr><tr><td style="font-weight:bold" data-sheets-formula="=R[0]C[-1]*3">9</td></tr></table>',
+  });
+  await settle();
+  expect(rowsOf(root).map((row) => row[1])).toEqual(["x", "keep", "=A3*3"]);
+  expect(styles(root, 1)).toEqual(["", "", expect.stringContaining("bold")]);
+});
+
+test("cut cells move to the rows in sight", async () => {
+  const { root, inst } = await start([["a", null], ["keep", "keep"], ["b", null]], ["r2"]);
+  select(inst, [0, 0], [1, 0]);
+  const cut = clip(inst, "cut");
+  press(inst, "ArrowRight");
+  clip(inst, "paste", cut);
+  await settle();
+  expect(rowsOf(root)).toEqual([["", "a"], ["keep", "keep"], ["", "b"]]);
+});
+
+test("formatting changes the rows in sight, with one border around them all", async () => {
+  const { root, inst, grid } = await start([["a"], ["b"], ["c"], ["d"]], ["r2"]);
+  select(inst, [0, 0], [2, 0]);
+  command(inst, "bold");
+  await settle();
+  expect(styles(root).map((style) => style.includes("bold"))).toEqual([true, false, true, true]);
+  command(inst, "undo");
+  await settle();
+  expect(styles(root)).toEqual(["", "", "", ""]);
+
+  const { applyBorder } = await import("../../../src/sheet/format-commands.js");
+  const hidden = (r) => r === 1;
+  const view = { rows: ["r1", "r2", "r3", "r4"], cols: ["c1"], rowFiltered: hidden, cell: (r, c) => grid.cell(`A${r + 1}`) };
+  applyBorder(grid, view, { tab: "s1", anchor: { row: "r1", col: "c1" }, focus: { row: "r4", col: "c1" } }, "outer");
+  const edges = styles(root).map((style) => ["top", "right", "bottom", "left"].filter((side) => style.includes(`border-${side}`)));
+  expect(edges).toEqual([["top", "right", "left"], [], ["right", "left"], ["right", "bottom", "left"]]);
+});
+
+test("cells are not merged across a hidden row", async () => {
+  const { root, inst } = await start([["a"], ["keep"], [null]], ["r2"]);
+  select(inst, [0, 0], [1, 0]);
+  command(inst, "merge");
+  await settle();
+  expect(rowsOf(root)).toEqual([["a"], ["keep"], [""]]);
+  expect(root.querySelector("td[rowspan]")).toBeNull();
+  expect(inst.chrome.noticeBar.textContent).toContain("Can't merge cells across rows the filter hides.");
+});
+
+// Bug: the panel sorted every column of the tab, so a table beside the filtered one was scrambled.
+test("sorting from the filter panel moves the filter's own columns and the rows in sight, and undoes", async () => {
+  const before = [["Name", "n", null, "Budget"], ["Cy", 3, null, "Rent"], ["Bo", 9, null, "Water"], ["Ada", 1, null, "Food"], ["Ben", 2, null, "Total"]];
+  const { root, inst } = await start(before);
+  const shown = rowsOf(root);
+  command(inst, "filter");
+  await settle();
+  (await import("../../../src/sheet/geometry.js")).setFilteredRows(root.querySelector("table[grid]"), new Set(["r3"]));
+  inst.overlays.shadow.querySelector('[data-filter-col="0"]').click();
+  await settle();
+  inst.chrome.topShadow.querySelector("[data-filter-sort-asc]").click();
+  await settle();
+  expect(rowsOf(root)).toEqual([["Name", "n", "", "Budget"], ["Ada", "1", "", "Rent"], ["Bo", "9", "", "Water"], ["Ben", "2", "", "Food"], ["Cy", "3", "", "Total"]]);
+  command(inst, "undo");
+  await settle();
+  expect(rowsOf(root)).toEqual(shown);
+});
+
+// Bug: a typed "$15" or a date was not a number to the filter, so every row was hidden.
+test("a filter's number condition reads an amount as a cell does", async () => {
+  const { root, inst } = await start([["Cost"], [10], [20], [15]]);
+  command(inst, "filter");
+  await settle();
+  inst.overlays.shadow.querySelector('[data-filter-col="0"]').click();
+  await settle();
+  const panel = inst.chrome.topShadow.querySelector("[data-filter-panel]");
+  const condition = panel.querySelector("[data-filter-condition]");
+  condition.value = "gte";
+  condition.dispatchEvent(new Event("change", { bubbles: true }));
+  const arg = panel.querySelector("[data-filter-arg]");
+  arg.value = "$15";
+  arg.dispatchEvent(new Event("input", { bubbles: true }));
+  panel.querySelector("[data-filter-apply]").click();
+  await settle();
+  const { filteredRows } = await import("../../../src/sheet/geometry.js");
+  expect([...filteredRows(root.querySelector("table[grid]"))]).toEqual(["r2"]);
+});
