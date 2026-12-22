@@ -32,7 +32,7 @@ export const loadExcel = () => import("../vendor/exceljs.vendor.js").then((m) =>
 const LOSS_LABELS = {
   functions: "Formulas using functions this sheet doesn't have, kept as their saved values",
   names: "Formulas using named ranges or other files, kept as their saved values",
-  differs: "Array formulas, and math on whole ranges outside SUMPRODUCT, kept as their saved values",
+  differs: "Formulas that fill several cells at once, or do math on whole ranges outside SUMPRODUCT, kept as their saved values",
   tables: "Excel tables, kept as plain cells",
   charts: "Charts",
   pictures: "Pictures",
@@ -731,7 +731,7 @@ const LEFT_OUT = {
   charts: ["chart", "charts"],
   checkboxes: ["checkbox range", "checkbox ranges"],
   dropdowns: ["dropdown", "dropdowns"],
-  rules: ["color rule", "color rules"],
+  rules: ["conditional formatting rule", "conditional formatting rules"],
 };
 const newLeftOut = () => ({ charts: 0, checkboxes: 0, dropdowns: 0, rules: 0, formulas: 0 });
 
@@ -739,8 +739,8 @@ const listed = (words) => (words.length < 2 ? words.join("") : `${words.slice(0,
 
 export function leftOutText(left) {
   const things = Object.entries(LEFT_OUT).filter(([key]) => left[key] > 0).map(([key, [one, many]]) => plural(left[key], one, many));
-  const out = things.length ? [`The Excel file leaves out ${listed(things)}.`] : [];
-  if (left.formulas > 0) out.push(`${plural(left.formulas, "formula", "formulas")} Excel doesn't have ${left.formulas === 1 ? "was" : "were"} saved as ${left.formulas === 1 ? "its value" : "values"}.`);
+  const out = things.length ? [`The Excel file leaves out ${listed(things)}. This sheet keeps everything.`] : [];
+  if (left.formulas > 0) out.push(left.formulas === 1 ? "1 formula using a function Excel doesn't have was saved as a plain value." : `${left.formulas} formulas using functions Excel doesn't have were saved as plain values.`);
   return out.join(" ");
 }
 

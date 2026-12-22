@@ -201,7 +201,7 @@ test("cells are not merged across a hidden row", async () => {
   await settle();
   expect(rowsOf(root)).toEqual([["a"], ["keep"], [""]]);
   expect(root.querySelector("td[rowspan]")).toBeNull();
-  expect(inst.chrome.noticeBar.textContent).toContain("Can't merge cells across rows the filter hides.");
+  expect(inst.chrome.noticeBar.textContent).toContain("Can't merge cells across rows your filter hides.");
 });
 
 // Bug: the panel sorted every column of the tab, so a table beside the filtered one was scrambled.

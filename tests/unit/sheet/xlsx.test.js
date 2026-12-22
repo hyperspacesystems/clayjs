@@ -657,7 +657,7 @@ test("export writes dropdowns and color rules, and counts what Excel cannot hold
   expect(ws.conditionalFormattings[0].rules[0].formulae[0]).toContain("A1>1000");
   expect(ws.conditionalFormattings[0].rules[0].style).toMatchObject({ font: { bold: true }, fill: { bgColor: { argb: "FFDCEBE7" } } });
   expect(left).toEqual({ charts: 1, checkboxes: 1, dropdowns: 1, rules: 1, formulas: 0 });
-  expect(leftOutText(left)).toBe("The Excel file leaves out 1 chart, 1 checkbox range, 1 dropdown and 1 color rule.");
+  expect(leftOutText(left)).toBe("The Excel file leaves out 1 chart, 1 checkbox range, 1 dropdown and 1 conditional formatting rule. This sheet keeps everything.");
   expect(leftOutText({ ...left, charts: 0, checkboxes: 0, dropdowns: 0, rules: 0 })).toBe("");
 });
 
@@ -697,5 +697,5 @@ test("the download says what the file leaves out, and nothing when it leaves out
   expect([hidden, notices]).toEqual([1, ["Making the file..."]]);
   gridOfTab("Budget").setRules({ set: [{ id: "c", pos: "V", kind: "check", range: "B1:B2" }] });
   await downloadXlsx(ctx, { loadExcelJS: async () => ExcelJS });
-  expect(notices.at(-1)).toBe("The Excel file leaves out 1 checkbox range.");
+  expect(notices.at(-1)).toBe("The Excel file leaves out 1 checkbox range. This sheet keeps everything.");
 });

@@ -415,7 +415,7 @@ export function createFindBar({
     if (outcome === "refused") {
       onNotice?.("1 formula would not be valid and was left alone.");
     } else if (outcome === "kept") {
-      onNotice?.("This cell shows its number rounded or shortened, so it was left alone. Change it in the cell.");
+      onNotice?.("This cell shows its number rounded or shortened, so it was left alone. Edit it in the cell.");
     } else if (outcome === "skipped" && target.formula && !formulaCheck.checked) {
       onNotice?.("That match is a formula's result. Turn on Search formulas to change the formula.");
     }

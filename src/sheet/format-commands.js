@@ -969,7 +969,7 @@ export function duplicateTableHtml(tabId, table, sapGrid) {
 
 export const FREEZE_MERGE_MESSAGE = "Merged cells can't cross the frozen columns. Unmerge them first, or freeze at another column.";
 export const MERGE_FREEZE_MESSAGE = "Merged cells can't cross the frozen columns. Merge on one side of the line, or unfreeze columns first.";
-const MERGE_FILTER_MESSAGE = "Can't merge cells across rows the filter hides.";
+const MERGE_FILTER_MESSAGE = "Can't merge cells across rows your filter hides.";
 
 // Whether a merged cell runs across the line after the first `cols` columns.
 export function mergeCrossesCol(view, cols) {
