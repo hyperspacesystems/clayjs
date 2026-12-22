@@ -60,6 +60,7 @@ export function install() {
   initInputs();
   initOnClick();
   initResources();
+  setTimeout(() => import('./mode-attr-hints.js').catch(() => {}), 2000);
   installation = { selector: SELECTOR };
   // A tab that boots in edit: the boot's own page-load helpers turned the served controls
   // on and there is no lease yet to watch for the ones that arrive afterwards.
