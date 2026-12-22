@@ -1953,10 +1953,14 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   }
 
   function boxSelection(view, current, coords) {
-    const top = Math.min(...coords.map((p) => p.r));
-    const left = Math.min(...coords.map((p) => p.c));
-    const bottom = Math.max(...coords.map((p) => p.r));
-    const right = Math.max(...coords.map((p) => p.c));
+    let { r: top, c: left } = coords[0];
+    let [bottom, right] = [top, left];
+    for (const { r, c } of coords) {
+      if (r < top) top = r;
+      if (r > bottom) bottom = r;
+      if (c < left) left = c;
+      if (c > right) right = c;
+    }
     const own = ownerOf(view, top, left);
     return {
       tab: current.tab,
@@ -2019,14 +2023,11 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     if (!res.ok) return;
     chrome.hideNotice();
     showStepTab(res.tab, tabsBefore, res.from);
-    const table = tabTable(workbook, sel.tab);
-    const coords = [];
-    for (const { row, col } of res.cells) {
-      const r = table ? rowIndex(table, row) : -1;
-      const c = table ? colIndex(table, col) : -1;
-      if (r >= 0 && c >= 0) coords.push({ r, c });
-    }
-    if (coords.length > 0) applyMove(boxSelection(viewOf(sel.tab), sel, coords));
+    const view = viewOf(sel.tab);
+    const places = (ids) => new Map(ids.map((id, i) => [id, i]));
+    const [rows, cols] = [places(view.rows), places(view.cols)];
+    const coords = res.cells.filter(({ row, col }) => rows.has(row) && cols.has(col)).map(({ row, col }) => ({ r: rows.get(row), c: cols.get(col) }));
+    if (coords.length > 0) applyMove(boxSelection(view, sel, coords));
     else {
       refreshStatus();
       syncUI({ announce: true });
@@ -2259,17 +2260,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       write.forEach((line, i) => (lines[down(i)] = line));
       return lines;
     };
-    // Typed-in text, a line at a time from the first cell on: one import per run of rows in sight.
-    const importLines = (lines, whole = null) => {
-      const options = { delimiter: "\t", formulas: !valuesOnly };
-      if (whole !== null && down(lines.length - 1) === lines.length - 1) return grid.importDelimited(whole, at, options);
-      for (let i = 0; i < lines.length; ) {
-        let end = i + 1;
-        while (end < lines.length && down(end) === down(end - 1) + 1) end += 1;
-        grid.importDelimited(win.Sap.grid.csv.writeDelimited(lines.slice(i, end), { delimiter: "\t" }), a1(box.top + down(i), box.left), options);
-        i = end;
-      }
-    };
+    const importLines = (lines) => grid.importDelimited(spread(lines), at, { formulas: !valuesOnly });
 
     let rows = 0;
     let cols = 0;
@@ -2357,8 +2348,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       }
       // A browser's plain text of a web table has no empty place where a merged cell reaches.
       const laid = parsed?.laid;
-      const fits = !laid || (lines.length === laid.length && lines.every((line, i) => line.length === laid[i].length));
-      if (!fits) lines = laid;
+      if (laid && (lines.length !== laid.length || lines.some((line, i) => line.length !== laid[i].length))) lines = laid;
       const matrix = transpose ? transposeMatrix(lines, "") : lines;
       const one = matrix.length === 1 && (matrix[0]?.length ?? 0) === 1;
       if (!one && matrix.some((line, i) => line.some((value, j) => value !== "" && view.cell(box.top + down(i), box.left + j)?.covered))) {
@@ -2379,7 +2369,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         const styles = !valuesOnly && parsed?.kind === "foreign" ? parsed.styles : null;
         wrote = writeGrid(() =>
           history.group(sel.tab, () => {
-            importLines(matrix, fits ? text : null);
+            importLines(matrix);
             if (googleFormulas) grid.setRange(at, spread(uncovered(googleFormulas.map((line) => line.map(typed)))), { formulas: true });
             if (!styles) return;
             // The styles another app wrote come with its values, in the same undo step.
@@ -2391,10 +2381,8 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
             ));
           }),
         );
-      } else if (typeof win.Sap?.grid?.csv?.writeDelimited === "function") {
-        wrote = writeGrid(() => history.group(sel.tab, () => importLines(matrix)));
       } else {
-        wrote = writeGrid(() => grid.setRange(at, spread(uncovered(filled)), options));
+        wrote = writeGrid(() => importLines(matrix));
       }
       if (!wrote) return false;
     } else {

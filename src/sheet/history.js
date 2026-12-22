@@ -1,4 +1,4 @@
-import { a1, colIndex, rowIndex, tabTable } from "./commit.js";
+import { a1, tabTable } from "./commit.js";
 
 const LIMIT = 200;
 const TAB_ACTIONS = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet", "changeSheet"]);
@@ -324,20 +324,24 @@ export function createHistory(root, gridOf) {
     }
   }
 
-  function addedHoldOnlyOurs(table, grid, part) {
-    const ours = (key, id) => part.cells.filter((cell) => cell[key] === id && cell.after !== null).length;
+  function addedHoldOnlyOurs(maps, grid, part) {
+    const ours = new Map();
+    for (const { row, col, after } of part.cells) {
+      if (after === null) continue;
+      for (const key of [`row ${row}`, `col ${col}`]) ours.set(key, (ours.get(key) ?? 0) + 1);
+    }
     const { rows, cols } = grid.size;
     for (const id of part.rows) {
-      const r = rowIndex(table, id);
+      const r = maps.rows.get(id)?.r ?? -1;
       let filled = 0;
       if (r !== -1) for (let c = 0; c < cols; c++) if (grid.cell(a1(r, c)).content !== null) filled += 1;
-      if (filled > ours("row", id)) return false;
+      if (filled > (ours.get(`row ${id}`) ?? 0)) return false;
     }
     for (const id of part.cols) {
-      const c = colIndex(table, id);
+      const c = maps.cols.get(id)?.c ?? -1;
       let filled = 0;
       if (c !== -1) for (let r = 0; r < rows; r++) if (grid.cell(a1(r, c)).content !== null) filled += 1;
-      if (filled > ours("col", id)) return false;
+      if (filled > (ours.get(`col ${id}`) ?? 0)) return false;
     }
     return true;
   }
@@ -358,7 +362,7 @@ export function createHistory(root, gridOf) {
       if (!el) return false;
       if ((el.getAttribute("fmt") ?? null) !== fmt || (el.getAttribute("style") ?? null) !== style) return false;
     }
-    return addedHoldOnlyOurs(table, grid, part);
+    return addedHoldOnlyOurs(maps, grid, part);
   }
 
   function replay(from, to) {

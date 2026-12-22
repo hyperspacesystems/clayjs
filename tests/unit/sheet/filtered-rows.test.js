@@ -206,6 +206,36 @@ test("formatting a filtered selection is one write however many rows are hidden 
   expect(styles(root).map((style) => style.includes("bold"))).toEqual([true, false, true, false, true, true]);
 });
 
+// Bug: text pasted into a filtered list was one write for each run of rows in sight, so 1,600 lines
+// took more than a minute.
+test("text pasted between hidden rows is one write", async () => {
+  const { root, inst, grid } = await start([["a"], ["keep"], ["c"], ["keep"], ["e"]], ["r2", "r4"]);
+  const writes = [];
+  grid.on("change", ({ source, action }) => source === "api" && writes.push(action.t));
+  clip(inst, "paste", { "text/plain": "1\t=1+1\n2\n3" });
+  await settle();
+  expect(writes).toEqual(["set"]);
+  expect(rowsOf(root).map((row) => row[0])).toEqual(["1", "keep", "2", "keep", "3"]);
+  expect(grid.cell("B1").content).toEqual({ f: "=1+1" });
+});
+
+test("dragging a row's edge sizes the selected rows in sight in one step", async () => {
+  const { root, inst } = await start([["a"], ["keep"], ["c"], ["d"]], ["r2"]);
+  mouse(header(inst, "data-row", 0), "mousedown");
+  mouse(window, "mouseup");
+  mouse(header(inst, "data-row", 2), "mousedown", { shiftKey: true });
+  mouse(window, "mouseup");
+  mouse(header(inst, "data-row-resize", 2), "mousedown", { clientY: 100 });
+  mouse(window, "mousemove", { clientY: 130 });
+  mouse(window, "mouseup", { clientY: 130 });
+  await settle();
+  const sized = () => [...root.querySelectorAll("tbody tr")].map((tr) => tr.hasAttribute("style") || tr.hasAttribute("height") || tr.hasAttribute("h"));
+  expect(sized()).toEqual([true, false, true, false]);
+  command(inst, "undo");
+  await settle();
+  expect(sized()).toEqual([false, false, false, false]);
+});
+
 // Bug: inserting checkboxes wrote FALSE into the empty cells of hidden rows too.
 test("checkboxes leave the hidden rows' cells empty", async () => {
   const { inst, grid } = await start([[null], [null], [null]], ["r2"]);

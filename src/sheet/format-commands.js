@@ -12,7 +12,6 @@ import {
   selectionArea,
   selectionBox,
   selectRowsAt,
-  shownRuns,
 } from "./selection.js";
 import { buildRangeSortAction, buildSheetSortAction, rangeAnchorCutAtRight } from "./sort.js";
 import { createHiding } from "./hiding.js";
@@ -1839,10 +1838,9 @@ export function createCommandActions({
     const view = viewOf(sel.tab);
     const span = axisSpan(view, sel);
     const multi = span?.axis === "rows" && r >= span.first && r <= span.last;
-    runFormat((grid) =>
-      history.group(sel.tab, () => {
-        for (const [first, last] of multi ? shownRuns(view, span.first, span.last) : [[r, r]]) grid.setRowHeight(`${first + 1}:${last + 1}`, Math.max(12, Math.round(px)));
-      }));
+    const height = Math.max(12, Math.round(px));
+    const rows = multi ? shownRowIds(view, span.first, span.last) : [view.rows[r]];
+    runFormat((grid) => grid.dispatch({ v: 1, t: "changeRows", sheet: sel.tab, rows: rows.map((id) => ({ id, height })) }));
     editor.focus();
   }
 
