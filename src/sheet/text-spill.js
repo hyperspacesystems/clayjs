@@ -52,7 +52,7 @@ export function readRow(tr, widths, measure = () => 0) {
     const filled = text !== "" || formula !== null;
     const merged = td.colSpan > 1 || td.rowSpan > 1;
     const plain = filled && !td.hasAttribute("n") && !td.hasAttribute("t");
-    const wraps = /wrap|normal/.test(td.style.whiteSpace);
+    const wraps = td.style.whiteSpace !== "nowrap" && /wrap|normal/.test(td.style.whiteSpace);
     // Rotated text runs down the cell, so it never spills sideways.
     const rotated = /(?:^|;)\s*writing-mode\s*:/i.test(td.getAttribute("style") ?? "");
     const spills = plain && !merged && !td.hidden && !wraps && !rotated;

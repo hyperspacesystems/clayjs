@@ -49,7 +49,9 @@ export function replaceNoticeText({ replaced, refused = 0, kept = 0, tabs = 1 })
 // "refused" (it would be a broken formula) or "kept". A number is replaced in the text it shows,
 // "$2,200.00", so it is changed only when that text stands for exactly the number the cell holds: a
 // rounded 1,234.57 would lose the rest of its decimals. A search with no digit in it, such as the
-// comma in "Smith, John", never takes the marks a number is shown with: 1,000 keeps its comma.
+// comma in "Smith, John", never takes the marks a number is shown with: 1,000 keeps its comma. The
+// new text is typed without its grouping marks, so $2,200.00 with "200" made "20" is $220.00 and not
+// the text "$2,20.00", and it is "kept" when it reads as no number and nobody typed letters.
 function replacedText(grid, cell, ref, { query, replacement, searchFormulas, matchCase, wholeCell }) {
   const options = { matchCase, wholeCell };
   const hit = textMatcher(query, options);
@@ -66,7 +68,11 @@ function replacedText(grid, cell, ref, { query, replacement, searchFormulas, mat
       const bare = String(cell.content);
       return hit(bare) ? { next: swap(bare) } : { outcome: "skipped" };
     }
-    return grid.readNumber(cell.text) === cell.content ? { next: swap(cell.text) } : { outcome: "kept" };
+    if (grid.readNumber(cell.text) !== cell.content) return { outcome: "kept" };
+    const bare = (text) => text.split(grid.region().group).join("").replace(/^(\D*)0+(?=\d)/, "$1");
+    // A German date's dots are not grouping marks.
+    const next = grid.readNumber(bare(cell.text)) === cell.content ? bare(swap(cell.text)) : swap(cell.text);
+    return next === "" || /\p{L}/u.test(replacement) || grid.readNumber(next) !== null ? { next } : { outcome: "kept" };
   }
   // Text the editor shows with an apostrophe, such as '0123, stays text.
   const mark = input === `'${cell.text}` ? "'" : "";

@@ -628,6 +628,23 @@ test("export keeps filled cells, fonts, places, turned text and hidden rows and 
   expect([ws.getColumn(1).hidden, ws.getColumn(2).hidden]).toEqual([false, true]);
   expect(left.formulas).toBe(2);
 });
+// Bug: Excel has no A2:A, so it offered to repair a file with one and dropped the formula. A list
+// whose quotes double past 255 characters did the same.
+test("export closes a range with an open end, and counts a list its quotes make too long", async () => {
+  const book = await mountBook();
+  const grid = book.gridOfTab("Budget");
+  grid.setRange("A1", [["=SUM(B2:B)+SUM($C$2:$C)", "=SUM(D:D)+SUM(D1:D9)"]], { grow: true });
+  grid.setRules({ set: [
+    { id: "1", pos: "a1", kind: "when", range: "A1:A2", test: "formula", f: "=COUNTIF(A$1:A,A1)>1", style: "font-weight:bold" },
+    { id: "2", pos: "a2", kind: "list", range: "B2", items: ['"'.repeat(130)] },
+  ] });
+  const left = { charts: 0, checkboxes: 0, dropdowns: 0, rules: 0, formulas: 0 };
+  const ws = (await exported(book, { left })).getWorksheet("Budget");
+  expect(["A1", "B1"].map((ref) => ws.getCell(ref).value.formula)).toEqual(["SUM(B2:B1048576)+SUM($C$2:$C1048576)", "SUM(D:D)+SUM(D1:D9)"]);
+  expect(ws.conditionalFormattings[0].rules[0].formulae[0]).toBe("COUNTIF(A$1:A1048576,A1)>1");
+  expect(left.dropdowns).toBe(1);
+});
+
 // Bug: only an array formula's own cell kept its format, so sorted dates came out as numbers below the
 // first. A text over 255 characters in a formula makes Excel offer to repair the file.
 test("export writes an array's dates as dates, and a formula Excel cannot hold as its value", async () => {

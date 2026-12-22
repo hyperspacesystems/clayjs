@@ -604,6 +604,49 @@ test("13. A page with rule_id_duplicate does not join and offers repair; after r
   expect(joinCalls).toBe(1);
 });
 
+// Bug: the interface started while the room's code was still being fetched, so an edit made in that gap
+// never reached the room and the room's copy replaced it.
+test("an edit made as soon as the interface shows is in the file after the join", async () => {
+  jest.resetModules();
+  window.sessionStorage.clear();
+  if (window.__clayMutation?._observer) window.__clayMutation._observer.disconnect();
+  for (const key of ["__clayMutation", "Sap", "sapPlugins", "clayEditMode"]) delete window[key];
+  let mounted;
+  window.clay = { ready: new Promise((resolve) => { mounted = resolve; }) };
+  document.head.innerHTML = "";
+  document.body.innerHTML = `<main sap plugins="grid"><div items="sheets" sheet-workbook>${INITIAL_INNER()}</div></main>`;
+  const Sap = (await import("../../../src/vendor/sap-core.vendor.js")).default;
+  window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
+  let host = null;
+  window.clay.liveRoom = (_name, { codec }) => {
+    useCodec(codec);
+    host = createReferenceHost({ codecs: { sheet: codec }, codec: "sheet", rooms: { limits: labLimits() } });
+    host.put("doc", saved);
+    const client = createRoomClient({ page: "doc", codec, clientId: "ana", fetch: host.fetch, subscribe: host.subscribe, limits: labLimits(), idleMs: 10, maxMs: 40, waitMs: 25 });
+    openClients.push(client);
+    return client;
+  };
+  const { sheet, ready } = await import("../../../src/sheet/sheet.js");
+  await ready;
+  Sap.mount();
+  const root = document.querySelector("[sheet-workbook]");
+  const saved = sheet.books.get(root).serialize({ purpose: "recovery" });
+  // The interface adds its own elements as it starts, so this runs before anything else can.
+  const typed = new Promise((resolve) => {
+    const watch = new MutationObserver(() => {
+      if (!sheet.ui) return;
+      watch.disconnect();
+      resolve(Sap.grid(root.querySelector("table[grid]")).set("B2", "5150"));
+    });
+    watch.observe(document, { childList: true, subtree: true, attributes: true });
+  });
+  mounted();
+  await typed;
+  await until(() => Boolean(sheet.room) && host.file("doc").bytes.includes("5150"));
+  expect(root.querySelector("table[grid]").rows[1].cells[1].textContent).toBe("5150");
+  await until(() => sheet.ui.of(root).chrome.roomChipSlot.children.length === 1);
+});
+
 // Case 14. Plant: pre-ready queue dropped.
 test("14. Ana's edit before ready is in her DOM at once and in the file after join, also when Ben saved first", async () => {
   const { host, ana, ben, assertNoDrift } = await setupPair({ autoStart: false });

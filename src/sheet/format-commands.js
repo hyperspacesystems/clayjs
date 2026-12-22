@@ -13,7 +13,7 @@ import {
   selectionBox,
   selectRowsAt,
 } from "./selection.js";
-import { buildRangeSortAction, buildSheetSortAction, rangeAnchorCutAtRight } from "./sort.js";
+import { buildRangeSortAction, buildSheetSortAction, runSort } from "./sort.js";
 import { createHiding } from "./hiding.js";
 import { createMoving } from "./moving.js";
 import { bevelBox, bevelInput, bevelText } from "../ui/bevel-controls.js";
@@ -1131,7 +1131,7 @@ export function createCommandActions({
       direction,
     });
     if (!action) return;
-    if (!writeGrid(() => grid.dispatch(action))) return;
+    if (!writeGrid(() => runSort(grid, action))) return;
     refreshStatus();
     syncUI({ announce: true });
     editor.focus();
@@ -1168,13 +1168,7 @@ export function createCommandActions({
           code: "bad_action",
         });
       }
-      if (action.cols !== null && rangeAnchorCutAtRight(view, sortBox)) {
-        throw Object.assign(new Error("Sort can't move part of a merged cell."), {
-          name: "GridRefused",
-          code: "merge_cut",
-        });
-      }
-      grid.dispatch(action);
+      runSort(grid, action);
     });
     if (!ok) return;
     if (!prevWhole && ar >= 0 && ac >= 0 && fr >= 0 && fc >= 0) {
@@ -1223,7 +1217,7 @@ export function createCommandActions({
       items: [
         { id: "insert-above", label: `Insert ${count} above`, onSelect: () => insertRowsAt(span.first, count, span.first + 1, true) },
         { id: "insert-below", label: `Insert ${count} below`, onSelect: () => insertRowsAt(span.last + 1, count, span.last + 1, true) },
-        { id: "delete-rows", label: `Delete ${rowsLabel(view, span.first, span.last)}`, onSelect: () => deleteRowsAt(span.first, span.last) },
+        { id: "delete-rows", label: `Delete ${rowsLabel(view, span.first, span.last)}`, disabled: shownRowIds(view, span.first, span.last).length === 0, onSelect: () => deleteRowsAt(span.first, span.last) },
         ...moving.menuItems("rows", span),
         ...hiding.menuItems("rows", span),
         { type: "separator" },
@@ -1994,7 +1988,7 @@ export function createCommandActions({
             label: "Delete",
             disabled: !canEdit,
             items: [
-              { id: "delete-rows", label: capital(rowsLabel(view, top, bottom)), onSelect: () => deleteRowsAt(top, bottom) },
+              { id: "delete-rows", label: capital(rowsLabel(view, top, bottom)), disabled: shownRowIds(view, top, bottom).length === 0, onSelect: () => deleteRowsAt(top, bottom) },
               { id: "delete-cols", label: capital(spanLabel("cols", left, right)), onSelect: () => deleteColsAt(left, right) },
             ],
           },

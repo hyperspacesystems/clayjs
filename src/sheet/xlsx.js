@@ -693,7 +693,11 @@ function excelLacks(text, tokenize) {
   return lacks;
 }
 
-// A formula as Excel's file stores it: no "=", newer functions prefixed, tab names as exported.
+// Excel's last row, for a range with an open end, which Excel has no way to write.
+const LAST_ROW = 1048576;
+
+// A formula as Excel's file stores it: no "=", newer functions prefixed, tab names as exported, and
+// A2:A closed as A2:A1048576.
 function excelFormula(text, tokenize, rename) {
   if (!tokenize) return text.replace(/^=/, "");
   const tokens = tokenize(text);
@@ -703,6 +707,7 @@ function excelFormula(text, tokenize, rename) {
     if (token.type === "name" && next?.type === "punct" && next.value === "(" && XLFN.has(token.value.toUpperCase())) {
       return { from: token.start, to: token.start, text: XLWS.has(token.value.toUpperCase()) ? "_xlfn._xlws." : "_xlfn." };
     }
+    if (token.type === "col" && tokens[i - 1]?.value === ":" && tokens[i - 2]?.type === "cell") return { from: token.end, to: token.end, text: String(LAST_ROW) };
     return tabs(token);
   });
   return out.replace(/^=/, "");
@@ -768,7 +773,7 @@ const overlaps = (a, b) => a.top <= b.bottom && b.top <= a.bottom && a.left <= b
 function listFormula(rule, { areaOf, sizeOf, nameOf }) {
   if (Array.isArray(rule.items)) {
     const text = rule.items.join(",");
-    return text.length <= MAX_QUOTED && !rule.items.some((item) => item.includes(",")) ? quoted(text) : null;
+    return quoted(text).length - 2 <= MAX_QUOTED && !rule.items.some((item) => item.includes(",")) ? quoted(text) : null;
   }
   const area = areaOf(rule.source);
   const size = area && sizeOf(area.sheet);
@@ -788,7 +793,7 @@ function ruleFormula(rule, box, { readNumber, tokenize, rename }) {
   const x = a1(box.top, box.left);
   const all = fixedRef(box);
   const [a, b] = [rule.a ?? "", rule.b ?? ""];
-  if (Math.max(a.length, b.length) > MAX_QUOTED) return null;
+  if ([a, b].some((text) => literal(text).length - 2 > MAX_QUOTED)) return null;
   const n = readNumber(a);
   switch (rule.test) {
     case "empty": return `LEN(${x})=0`;

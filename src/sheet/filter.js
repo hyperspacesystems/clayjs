@@ -3,7 +3,7 @@ import { selectionBox, selectCell } from "./selection.js";
 import { set } from "../lib/hostile-css.js";
 import { bevelBox, bevelButton, bevelInput, bevelSurface, bevelText, setShown } from "../ui/bevel-controls.js";
 import { FONT_SANS, TOKENS } from "../ui/bevel.js";
-import { buildRangeSortAction } from "./sort.js";
+import { buildRangeSortAction, runSort } from "./sort.js";
 
 export const CONDITIONS = [
   ["none", "None"],
@@ -368,7 +368,7 @@ export function openFilterPanel(ctx, tabId, colId, anchor) {
     const box = { top: rows[0], left: Math.min(...cols), bottom: rows[rows.length - 1], right: Math.max(...cols) };
     const action = buildRangeSortAction(grid, current, { sheet: tabId, box, col: liveColIndex, direction });
     if (action) {
-      ctx.writeGrid(() => grid.dispatch(action));
+      ctx.writeGrid(() => runSort(grid, action));
       ctx.refreshStatus();
       ctx.syncUI({ announce: true });
     }

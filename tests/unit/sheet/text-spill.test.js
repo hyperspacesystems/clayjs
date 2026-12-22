@@ -83,6 +83,12 @@ describe("reading a row from the DOM", () => {
     return [tr, (td) => overflow[td.cellIndex] ?? 0];
   }
   const read = ([tr, measure], widths) => readRow(tr, widths, measure);
+  // Bug: "nowrap", which Google writes on every cell it copies, was read as wrapped text, so a pasted
+  // long label was cut at its cell's edge.
+  test("text told not to wrap spills, and wrapped text does not", () => {
+    const [plain, wrapped] = read(row('<td style="white-space:nowrap">a long label</td><td style="white-space:pre-wrap">a long label</td>', { 0: 90, 1: 90 }), [100, 100]);
+    expect([plain.spills, wrapped.spills]).toEqual([true, false]);
+  });
   // Guards: the writer drops trailing empty cells, so the cells a row lacks count as empty.
   // Fails if a short row gives its last text cell no room to spill.
   test("a row shorter than the table has empty cells to its end", () => {

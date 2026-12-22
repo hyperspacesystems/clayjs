@@ -420,6 +420,8 @@ test("conflicting freeze undo rejects no-op revert cleanly without duplicate lab
 // opened duplicate drawers, and leaveRoom did not tear down the chip cleanly.
 test("joining a room mounts the save chip, downloads stored recovery copies cleanly, deduplicates recovery drawers, and tears down on leaveRoom", async () => {
   resetPage(BOOK());
+  let mounted;
+  window.clay.ready = new Promise((resolve) => { mounted = resolve; });
   const Sap = (await import("../../../src/vendor/sap-core.vendor.js")).default;
   window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
   const origGetHTML = window.clay.getHTML;
@@ -458,6 +460,7 @@ test("joining a room mounts the save chip, downloads stored recovery copies clea
     ({ sheet, ready } = await import("../../../src/sheet/sheet.js"));
     await ready;
     Sap.mount();
+    mounted();
     await turn();
     await turn();
     await turn();
@@ -509,6 +512,8 @@ test("joining a room mounts the save chip, downloads stored recovery copies clea
 test("codec-mismatch room error leaves the room and shows a Reload banner (with Download copy when unsaved)", async () => {
   const runCase = async ({ unsaved }) => {
     resetPage(BOOK());
+    let mounted;
+    window.clay.ready = new Promise((resolve) => { mounted = resolve; });
     const Sap = (await import("../../../src/vendor/sap-core.vendor.js")).default;
     window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
 
@@ -541,6 +546,7 @@ test("codec-mismatch room error leaves the room and shows a Reload banner (with 
     ({ sheet, ready } = await import("../../../src/sheet/sheet.js"));
     await ready;
     Sap.mount();
+    mounted();
     await turn();
     await turn();
     await turn();

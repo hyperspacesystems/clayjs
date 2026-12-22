@@ -297,6 +297,54 @@ test("sorting from the filter panel moves the filter's own columns and the rows 
   expect(rowsOf(root)).toEqual(shown);
 });
 
+// Bug: a sort of the filter's columns alone left a merged cell where it was and moved the text out of it.
+test("sorting from the filter panel refuses to pull a merged cell apart", async () => {
+  const { root, inst, grid } = await start([["Name", null, null, "Note"], ["Cy", null, null, "x"], ["Bo", null, null, "y"], ["Ada", null, null, "z"]]);
+  grid.merge("A2:B2");
+  const before = rowsOf(root);
+  command(inst, "filter");
+  await settle();
+  inst.overlays.shadow.querySelector('[data-filter-col="0"]').click();
+  await settle();
+  inst.chrome.topShadow.querySelector("[data-filter-sort-asc]").click();
+  await settle();
+  expect(rowsOf(root)).toEqual(before);
+  expect(inst.chrome.noticeBar.textContent).toContain("merged cell");
+});
+
+// Bug: the fill read the hidden rows between the ones it filled from, so their values came out below.
+test("a fill goes on from the rows in sight, and each formula moves to its own row", async () => {
+  const { root, grid } = await start([[10, "=A1*2"], [999, "keep"], [20, "=A3*2"], ["keep", "keep"], [null, null], [null, null]], ["r2", "r4"]);
+  const { executeFill } = await import("../../../src/sheet/fill.js");
+  const hidden = (r) => r === 1 || r === 3;
+  const view = { rows: ["r1", "r2", "r3", "r4", "r5", "r6"], cols: ["c1", "c2"], rowHidden: hidden, cell: (r, c) => grid.cell(`${"AB"[c]}${r + 1}`) };
+  executeFill(grid, view, { top: 0, left: 0, bottom: 2, right: 1 }, { top: 3, left: 0, bottom: 5, right: 1 }, { fmtKind: window.Sap.grid.fmtKind, tokenize: window.Sap.grid.tokenize });
+  expect(rowsOf(root)).toEqual([["10", "=A1*2"], ["999", "keep"], ["20", "=A3*2"], ["keep", "keep"], ["30", "=A5*2"], ["40", "=A6*2"]]);
+});
+
+// Bug: a row a filter hid came into sight when it was frozen, and commands still passed it over.
+test("a frozen row is in sight, whatever the filter says", async () => {
+  const { root, inst, grid } = await start([["Name"], ["Ada"], ["Ben"]]);
+  const { filteredRows, setFilteredRows } = await import("../../../src/sheet/geometry.js");
+  grid.freeze({ rows: 2, cols: 0 });
+  await settle();
+  setFilteredRows(root.querySelector("table[grid]"), new Set(["r2", "r3"]));
+  expect([...filteredRows(root.querySelector("table[grid]"))]).toEqual(["r3"]);
+});
+
+// Bug: a formula that shows nothing on a row past the last one was refused, after the values were
+// written, so every formula of the paste was lost.
+test("Google formulas past the last row add it, also when the last one shows nothing", async () => {
+  const { root, inst } = await start([[1, null], [2, null]]);
+  press(inst, "ArrowRight");
+  clip(inst, "paste", {
+    "text/plain": "2\n4\n",
+    "text/html": '<google-sheets-html-origin><table><tr><td data-sheets-formula="=R[0]C[-1]*2">2</td></tr><tr><td data-sheets-formula="=R[0]C[-1]*2">4</td></tr><tr><td data-sheets-formula="=IF(R[0]C[-1]=&quot;&quot;,&quot;&quot;,1)"></td></tr></table>',
+  });
+  await settle();
+  expect(rowsOf(root).map((row) => row[1])).toEqual(["=A1*2", "=A2*2", '=IF(A3="","",1)']);
+});
+
 // Bug: a typed "$15" or a date was not a number to the filter, so every row was hidden.
 test("a filter's number condition reads an amount as a cell does", async () => {
   const { root, inst } = await start([["Cost"], [10], [20], [15]]);

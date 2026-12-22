@@ -1,5 +1,4 @@
 import { a1 } from "./commit.js";
-import { ownerOf } from "./selection.js";
 
 const ERROR_CODES = new Set([
   "#NULL!",
@@ -62,13 +61,14 @@ export function sortRowOrder(entries, direction = "asc") {
 
 const unmoved = (rows, entries) => rows.every((id, i) => id === entries[i].id);
 
-export function rangeAnchorCutAtRight(view, box) {
-  if (!view || !box) return false;
-  for (let r = box.top; r <= box.bottom; r++) {
-    const own = ownerOf(view, r, box.right);
-    if (own.c === box.right && own.cols > 1 && own.rows === 1) return true;
+// Runs a sort, or refuses one that a merged cell is in the way of in words a person can use.
+export function runSort(grid, action) {
+  try {
+    return grid.dispatch(action);
+  } catch (error) {
+    if (error?.code !== "merge_cut") throw error;
+    throw Object.assign(new Error("Sort can't move part of a merged cell."), { name: "GridRefused", code: "merge_cut" });
   }
-  return false;
 }
 
 export function buildSheetSortAction(grid, view, { sheet, col, frozenRows = 0, direction = "asc" }) {

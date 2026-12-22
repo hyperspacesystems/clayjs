@@ -242,7 +242,8 @@ export function tableMetrics(table, win) {
   };
 }
 
-// Rows this viewer filtered out, per table: a view of the sheet, never saved and never shared.
+// Rows this viewer filtered out, per table: a view of the sheet, never saved and never shared. A
+// frozen row always shows, so freezing a row a filter hides brings it back.
 const filtered = new WeakMap();
 const NONE = new Set();
 
@@ -250,7 +251,9 @@ export const filteredRows = (table) => (table && filtered.get(table)) || NONE;
 
 export function setFilteredRows(table, ids) {
   if (!table) return;
-  if (ids && ids.size > 0) filtered.set(table, new Set(ids));
+  const hidden = new Set(ids ?? []);
+  for (const tr of table.tHead?.rows ?? []) hidden.delete(tr.getAttribute("data-id"));
+  if (hidden.size > 0) filtered.set(table, hidden);
   else filtered.delete(table);
 }
 

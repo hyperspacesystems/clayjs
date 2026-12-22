@@ -147,7 +147,7 @@ export function fillLine(
   sourceCells,
   count,
   direction = 1,
-  { axis = "vertical", fmtKind = fallbackFmtKind, tokenize, series = true } = {},
+  { axis = "vertical", fmtKind = fallbackFmtKind, tokenize, series = true, shift = null } = {},
 ) {
   const m = sourceCells.length;
   if (m === 0 || count <= 0) return [];
@@ -164,7 +164,7 @@ export function fillLine(
     if (stepSeries) {
       content = stepSeries(pos);
     } else if (src?.content !== null && typeof src?.content === "object" && typeof src.content.f === "string") {
-      const delta = pos - s;
+      const delta = shift ? shift(t, s) : pos - s;
       const dr = axis === "vertical" ? delta : 0;
       const dc = axis === "horizontal" ? delta : 0;
       content = { f: shiftFormula(src.content.f, dr, dc, tokenize) };
@@ -214,14 +214,17 @@ export function buildFillWrite(
   const block = Array.from({ length: rows }, () => Array.from({ length: cols }, () => undefined));
 
   if (vertical) {
+    // The rows in sight fill the rows in sight: a hidden row gives no value and takes none, and a
+    // series goes on from one visible row to the next.
+    const inSight = (box) => Array.from({ length: box.bottom - box.top + 1 }, (_, i) => box.top + i).filter((r) => !view.rowHidden?.(r));
+    const [from, onto] = [inSight(sourceBox), inSight(targetBox)];
     for (let dc = 0; dc < cols; dc++) {
       const c = sourceBox.left + dc;
-      const src = [];
-      for (let r = sourceBox.top; r <= sourceBox.bottom; r++) src.push(grid.cell(a1(r, c)));
-      const line = fillLine(src, rows, direction, { axis: "vertical", fmtKind, tokenize, series });
-      for (let dr = 0; dr < rows; dr++) {
-        if (!view.cell(targetBox.top + dr, c)?.covered && !view.rowHidden?.(targetBox.top + dr)) block[dr][dc] = line[dr];
-      }
+      const src = from.map((r) => grid.cell(a1(r, c)));
+      const line = fillLine(src, onto.length, direction, { axis: "vertical", fmtKind, tokenize, series, shift: (t, s) => onto[t] - from[s] });
+      onto.forEach((r, t) => {
+        if (line[t] !== undefined && !view.cell(r, c)?.covered) block[r - targetBox.top][dc] = line[t];
+      });
     }
   } else {
     for (let dr = 0; dr < rows; dr++) {

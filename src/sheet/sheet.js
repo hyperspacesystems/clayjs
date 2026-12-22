@@ -8,6 +8,7 @@ import { startInterface } from "./interface.js";
 const shell = startShell();
 let ui = null;
 let mounted = false;
+let roomCode = null;
 // While the first workbook is in its document's live room: the binding, and each Grid's original
 // dispatch and repair methods before the room wrapped them.
 let joined = null;
@@ -51,12 +52,16 @@ export const sheet = {
 // The mount waits for this: the workbook's Grids exist on one engine before the first pass. The
 // interface starts after the mount, on the Grids the page holds then.
 export const ready = books.ready;
+// The interface waits for the live room's code where the page has a room: an edit made while that
+// file was still on its way would never reach the room, and the room's copy would replace it.
 Promise.resolve(window.clay?.ready)
   .then(() => {
-    mounted = true;
-    return shell.followed;
+    const loading = typeof window.clay?.liveRoom === "function" ? import("./room.js").catch(() => null) : null;
+    return Promise.all([loading, shell.followed]);
   })
-  .then(() => {
+  .then(([loaded]) => {
+    roomCode = loaded;
+    mounted = true;
     ui = startInterface({ shell });
     startPresence();
     return joinRooms();
@@ -285,8 +290,8 @@ export async function joinRooms() {
       showRepairBanner(book);
       return null;
     }
-    const { createRoomBinding } = await import("./room.js");
-    const binding = createRoomBinding(book, {
+    roomCode ??= await import("./room.js");
+    const binding = roomCode.createRoomBinding(book, {
       notice: (text, action) => ui?.notice?.(text, action),
       onLive: () => ui?.wentLive?.(book.root),
       onLeave: (reason, detail) => leaveRoom(reason, detail),

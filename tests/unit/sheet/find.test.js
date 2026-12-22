@@ -226,6 +226,28 @@ describe("sheet find and go-to", () => {
     expect(grid.cell("C1")).toMatchObject({ content: 0.5, text: "50%" });
   });
 
+  // Bug: the new text was typed with its grouping marks, so $2,200.00 became the text "$2,20.00", which
+  // no total counts, and a German 1.120 became December 1.
+  test("Replace all keeps a number a number, or leaves it alone", async () => {
+    const { Sap, root } = await mountFindBook();
+    const grid = Sap.grid(tabTable(root, "s1"));
+    const run = (query, replacement) => replaceAllOnTab({ id: "s1", grid }, { query, replacement });
+    grid.setRange("A1", [[{ content: 2200, fmt: "$#,##0.00" }, { content: 2050, fmt: "$#,##0.00" }, "3/14/2026"]]);
+    expect(run("200", "20")).toMatchObject({ replaced: 1, kept: 0 });
+    expect(grid.cell("A1")).toMatchObject({ content: 220, text: "$220.00", fmt: "$#,##0.00" });
+    expect(run("2,", "")).toMatchObject({ replaced: 1 });
+    expect(grid.cell("B1")).toMatchObject({ content: 50, text: "$50.00" });
+    expect(run("14", "45")).toMatchObject({ replaced: 0, kept: 1 });
+    expect(grid.cell("C1").text).toBe("3/14/2026");
+    expect(run("$220.00", "none")).toMatchObject({ replaced: 1 });
+    expect(grid.cell("A1").content).toBe("none");
+
+    grid.setRegion("de");
+    grid.setRange("A1", [[{ content: 1120, fmt: "#,##0" }, { content: 1200, fmt: "#,##0.00" }, null]]);
+    expect(run("0", "")).toMatchObject({ replaced: 1, kept: 1 });
+    expect([grid.cell("A1"), grid.cell("B1")]).toMatchObject([{ content: 112, text: "112" }, { content: 1200, text: "1.200,00" }]);
+  });
+
   // Bug: in a German file Replace refused every formula with a ";" in it, Search formulas looked for
   // the English names nobody sees, and Insert link broke on its own comma.
   test("Replace and Insert link work in a German file", async () => {

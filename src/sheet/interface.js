@@ -2370,7 +2370,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
         wrote = writeGrid(() =>
           history.group(sel.tab, () => {
             importLines(matrix);
-            if (googleFormulas) grid.setRange(at, spread(uncovered(googleFormulas.map((line) => line.map(typed)))), { formulas: true });
+            if (googleFormulas) grid.setRange(at, spread(uncovered(googleFormulas.map((line) => line.map(typed)))), { grow: true });
             if (!styles) return;
             // The styles another app wrote come with its values, in the same undo step.
             const { rows: tall, cols: wide } = grid.size;
