@@ -41,6 +41,18 @@ test("hover: the edge darkens to faint and returns", () => {
   expect(out.some((c) => c.style === input.style && c.name === "border-color")).toBe(false);
 });
 
+// Bug: a themed page's `background` came after the chevron and cleared it, so the select had no arrow.
+test("select: a chevron replaces the browser's arrow, and a theme's background does not clear it", () => {
+  const theme = { bevel: false, scheme: "light", tokens: { surface: "#fefefe" }, parts: {} };
+  let select;
+  const calls = capture(() => { select = bevelInput("select", { theme }); });
+  const names = calls.filter((c) => c.style === select.style).map((c) => c.name);
+  expect(last(calls, select, "appearance")).toBe("none");
+  expect(last(calls, select, "align-items")).toBe("center");
+  expect(last(calls, select, "background")).toBe("#fefefe");
+  expect(names.lastIndexOf("background-image")).toBeGreaterThan(names.lastIndexOf("background"));
+});
+
 test("textarea: a height the person dragged to survives a repaint", () => {
   const area = bevelInput("textarea", { rules: ["min-height:3.2em", "resize:vertical"] });
   expect(area.tagName).toBe("TEXTAREA");

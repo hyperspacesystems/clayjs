@@ -237,7 +237,7 @@ export function openFilterPanel(ctx, tabId, colId, anchor) {
   const sep = bevelBox("div", ["display:block", "height:1px", `background:${TOKENS["line-2"]}`], { theme });
 
   const conditionLabel = bevelText("div", ["display:block", `font:600 12px/1.4 ${FONT_SANS}`], "Filter by condition", { theme });
-  const condition = bevelInput("select", { theme, rules: ["appearance:auto", "cursor:pointer"] });
+  const condition = bevelInput("select", { theme });
   condition.setAttribute("data-filter-condition", "");
   for (const [op, label] of CONDITIONS) {
     const option = doc.createElement("option");

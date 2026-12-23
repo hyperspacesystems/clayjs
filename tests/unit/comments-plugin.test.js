@@ -228,7 +228,7 @@ test("the moderation label sits above its dropdown, and the dropdown keeps its l
   expect(field.firstChild.textContent).toBe("Owner moderation");
   select.dispatchEvent(new Event("pointerenter"));
   expect(select.style.getPropertyValue("appearance")).toBe("none");
-  expect(select.style.getPropertyValue("padding")).toBe("6px 30px 6px 10px");
+  expect(select.style.getPropertyValue("padding")).toBe("6px 28px 6px 10px");
 });
 
 test("an invalid thread name mounts nothing", async () => {

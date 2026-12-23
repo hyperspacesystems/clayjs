@@ -25,17 +25,6 @@ export const CHART_TYPES = [
 const STACKABLE = new Set(["column", "bar", "area"]);
 const LEGEND_LABELS = { top: "Top", bottom: "Bottom", left: "Left", right: "Right", none: "None" };
 
-// A select with Bevel's chevron inset 10px from its right edge instead of the browser's arrow.
-const SELECT_RULES = [
-  "appearance:none",
-  "-webkit-appearance:none",
-  "padding-right:28px",
-  "cursor:pointer",
-  `background-image:linear-gradient(45deg, transparent 50%, ${TOKENS.muted} 50%), linear-gradient(135deg, ${TOKENS.muted} 50%, transparent 50%)`,
-  "background-position:calc(100% - 15px) 50%, calc(100% - 10px) 50%",
-  "background-size:5px 5px, 5px 5px",
-  "background-repeat:no-repeat",
-];
 const DATA_RANGE_NOTICE = "Enter a data range, like A1:C10.";
 const MAX_BOX_COL = 16383;
 const MAX_BOX_ROW = 9999998;
@@ -263,7 +252,7 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
   typeField.append(
     bevelText("span", [`font:500 11.5px/1.3 ${FONT_SANS}`, `color:${TOKENS.muted}`], "Chart type", { theme, role: "mutedText" }),
   );
-  const typeSelect = bevelInput("select", { theme, rules: SELECT_RULES });
+  const typeSelect = bevelInput("select", { theme });
   typeSelect.setAttribute("aria-label", "Chart type");
   typeSelect.setAttribute("data-chart-type", "");
   for (const entry of CHART_TYPES) {
@@ -317,7 +306,7 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
   const yTitleField = fieldOf(theme, "Vertical axis title", yTitleInput);
   const labels = makeSwitchRow(doc, theme, "Data labels", "data-chart-labels", Boolean(existing.labels));
   const vocab = win.Sap?.grid?.vocabulary ?? {};
-  const legendSelect = bevelInput("select", { theme, rules: SELECT_RULES });
+  const legendSelect = bevelInput("select", { theme });
   legendSelect.setAttribute("aria-label", "Legend");
   legendSelect.setAttribute("data-chart-legend", "");
   for (const [value, label] of [["", "Automatic"], ...(vocab.legendPlaces ?? []).map((place) => [place, LEGEND_LABELS[place] ?? place])]) {

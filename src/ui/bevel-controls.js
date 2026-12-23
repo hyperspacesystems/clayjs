@@ -314,6 +314,19 @@ export function bevelText(tag, rules = [], text, { theme = null, parts = [], rol
   return el;
 }
 
+// A select's own arrow sits at the edge, so it gets a chevron 10px in. It goes on last: a theme's
+// `background` would clear it. Chromium centres the text with `align-items`, which `all` resets.
+const SELECT = [
+  'appearance:none',
+  'align-items:center',
+  'cursor:pointer',
+  'padding-right:28px',
+  'background-image:conic-gradient(from -45deg at 50% 100%, currentColor 90deg, transparent 0)',
+  'background-position:right 10px center',
+  'background-size:10px 5px',
+  'background-repeat:no-repeat',
+];
+
 // A text field in Bevel's input material, on an element that already exists (markup a
 // dialog wrote) or a new one. Focus and hover live in flags, as on a button. A
 // textarea keeps the height a person dragged it to across every repaint.
@@ -338,6 +351,7 @@ export function paintInput(el, { rules = [], theme = null, parts = [] } = {}) {
       if (forced) list.push(...MEDIA.forcedColors);
       if (coarse) list.push(...floorRules(list, 'font-size', 16));
     }
+    if (el.localName === 'select') list.push(...SELECT);
     if (height) list.push(`height:${height}`);
     restyle(el, list);
   }

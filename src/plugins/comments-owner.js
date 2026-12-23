@@ -120,9 +120,7 @@ export async function attach(box, { load, render }) {
 
   function policySelect() {
     const select = bevelInput("select", { rules: [
-      "appearance:none", "field-sizing:content", "width:auto", "min-inline-size:180px", "block-size:auto", "padding:6px 30px 6px 10px", "line-height:20px",
-      "background-image:linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%)",
-      "background-position:calc(100% - 16px) 50%, calc(100% - 12px) 50%", "background-size:4px 4px, 4px 4px", "background-repeat:no-repeat",
+      "field-sizing:content", "width:auto", "min-inline-size:180px", "block-size:auto", "padding:6px 10px", "line-height:20px",
     ] });
     for (const [value, label] of [["auto-clean", COPY.autoClean], ["pre-moderate-all", COPY.holdAll]]) {
       const option = document.createElement("option");

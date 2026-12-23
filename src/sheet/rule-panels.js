@@ -676,7 +676,7 @@ export function openDropdownPanel(ctx, anchor = null) {
   rangeVal.setAttribute("data-dropdown-range", "");
   rangeRow.append(rangeLabel, rangeVal);
 
-  const modeSelect = bevelInput("select", { theme, rules: ["appearance:auto", "cursor:pointer"] });
+  const modeSelect = bevelInput("select", { theme });
   modeSelect.setAttribute("aria-label", "Dropdown source");
   modeSelect.setAttribute("data-dropdown-mode", "");
   for (const [val, label] of [
@@ -1143,7 +1143,7 @@ export function openConditionalPanel(ctx, anchor = null) {
     rangeInput.value = editingRule ? editingRule.range : defaultArea();
     rangeField.append(rangeInput);
 
-    const kindSelect = bevelInput("select", { theme, rules: ["appearance:auto", "cursor:pointer"] });
+    const kindSelect = bevelInput("select", { theme });
     kindSelect.setAttribute("aria-label", "Rule kind");
     kindSelect.setAttribute("data-cond-kind", "");
     for (const [val, label] of [
@@ -1159,7 +1159,7 @@ export function openConditionalPanel(ctx, anchor = null) {
 
     // Single color section
     const whenBox = bevelBox("div", ["display:flex", "flex-direction:column", "gap:8px"], { theme });
-    const testSelect = bevelInput("select", { theme, rules: ["appearance:auto", "cursor:pointer"] });
+    const testSelect = bevelInput("select", { theme });
     testSelect.setAttribute("aria-label", "Condition");
     testSelect.setAttribute("data-cond-test", "");
     for (const entry of WHEN_CONDITIONS) {
