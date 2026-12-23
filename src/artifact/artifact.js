@@ -5,7 +5,7 @@
  */
 import { createDb } from "./db.js";
 import { joinHost } from "./host.js";
-import { createShared, STORE } from "./shared.js";
+import { createShared, STORE, valueIn } from "./shared.js";
 import { createStorage } from "./storage.js";
 
 // null for every other name, as the page expects where a call cannot work.
@@ -37,7 +37,8 @@ async function save({ filename = "download", data }) {
 }
 
 function install(line) {
-  const shared = createShared(document.querySelector(`script[merge="${STORE}"][clay~="live"]`));
+  const dataTag = () => document.querySelector(`script[merge="${STORE}"][clay~="live"]`);
+  const shared = createShared(dataTag());
   window.claude = { use: answers(shared) };
 
   // A page that can use both tries window.storage first and then looks every few seconds, where db hears at once. The
@@ -50,7 +51,12 @@ function install(line) {
     get: () => (shared.keys("kv").length || !usesDb() ? storage : undefined),
     set: (value) => Object.defineProperty(window, "storage", { value, configurable: true, writable: true }),
   });
-  joinHost(shared);
+  if (dataTag() || document.readyState !== "loading") return joinHost(shared);
+  // Somebody put the tag further down. The browser has not read it yet, and it holds the only data a plain file has.
+  document.addEventListener("DOMContentLoaded", () => {
+    shared.store.rebase(valueIn(dataTag()));
+    joinHost(shared);
+  });
 }
 
 if (!window.claude) install(document.currentScript);

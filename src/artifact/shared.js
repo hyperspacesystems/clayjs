@@ -69,7 +69,7 @@ function withoutOps(known, before, ops) {
   return at(withOps(root(known), undo), [area, name]);
 }
 
-function valueIn(tag) {
+export function valueIn(tag) {
   try {
     const value = JSON.parse(tag.textContent);
     return isObject(value) ? value : {};

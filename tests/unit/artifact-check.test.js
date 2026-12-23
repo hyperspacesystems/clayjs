@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildServerArtifact } from '../../scripts/build-server-artifact.mjs';
-import { artifactIn } from '../../src/server/artifact/index.js';
+import { JSDOM } from 'jsdom';
+import { addArtifactLines, artifactIn, insertionPoint } from '../../src/server/artifact/index.js';
 
 const page = (body, head = '') => '<!doctype html><html><head><title>t</title>' + head + '</head><body>' + body + '</body></html>';
 const script = (code, attributes = '') => page('<script' + attributes + '>' + code + '</script>');
@@ -76,4 +77,53 @@ test('the built entry answers through import and through require, and stands alo
     expect([imported.artifactIn(poll), required.artifactIn(poll)]).toEqual([{ tag: false, calls: ['db'] }, { tag: false, calls: ['db'] }]);
     expect(Object.keys(required).sort()).toEqual(Object.keys(imported).sort());
   } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+describe('the two lines a host adds', () => {
+  const CALL = '<script>window.claude.use("db")</script>';
+  const linesOf = (html) => {
+    const { document } = new JSDOM(html.replace('\ufeff', '')).window;
+    return [...document.querySelectorAll('*')].filter((each) => /^(?:script|style|link)$/i.test(each.tagName)).slice(0, 2)
+      .map((each) => [each.parentElement.tagName, each.getAttribute('merge') ?? each.getAttribute('src')]);
+  };
+
+  // Bug: the script lands in the text of the page, or behind the page's own code, which then finds no window.claude.
+  test.each([
+    ['an ordinary page', page(CALL, '<style>p{}</style>')],
+    ['a page with no head', '<!doctype html>' + CALL],
+    ['a piece of a page', '<main>Poll</main>' + CALL],
+    ['a mark and a comment in front', '\ufeff<!-- made by Claude --><!DOCTYPE HTML>\n<HTML lang="en" data-a="1 > 0"><HEAD>\n<META charset="utf-8"><BASE href="/a/">' + CALL + '</HEAD>'],
+    ['the end of the head in its title', '<!doctype html><title></head> and </body> explained</title>' + CALL],
+    ['the start of a head in its code', '<!doctype html><script>const t = "<head><title>"; window.claude.use("db")</script>'],
+    ['a data block of its own first', page(CALL, '<script type="application/json" id="setup">{"a":"<head>"}</script>')],
+  ])('%s', (_case, html) => {
+    const { html: shown, added, blocked } = addArtifactLines(html);
+    expect(linesOf(shown.replace(/<script type="application\/json" id="setup">.*?<\/script>/, ''))).toEqual([['HEAD', 'claude'], ['HEAD', 'https://clayjs.com/v1/artifact.js']]);
+    expect([added, blocked]).toEqual([['data', 'script'], false]);
+    expect(shown.replace(/\n<script type="application\/json" merge="claude" clay="live kept">\{"docs":\{\}\}<\/script>\n<script src="https:\/\/clayjs\.com\/v1\/artifact\.js" data-calls="db"><\/script>/, '')).toBe(html);
+    expect(addArtifactLines(shown)).toEqual({ html: shown, added: [], blocked: false });
+  });
+
+  // Bug: a new version of the page makes other calls, and the script goes on answering for the old ones.
+  test('the names of the calls are written again, and data that is there stays', () => {
+    const full = addArtifactLines(page(CALL)).html.replace('{"docs":{}}', '{"docs":{"votes/ann":{"n":1}}}');
+    expect(addArtifactLines(full, { calls: ['db', 'user'] })).toEqual({ html: full.replace('data-calls="db"', 'data-calls="db user"'), added: [], blocked: false });
+    const below = page(CALL + '<script type="application/json" merge="claude" clay="live kept">{"docs":{}}</script>');
+    expect(addArtifactLines(below).added).toEqual(['script']);
+    expect(addArtifactLines(page(CALL), { calls: ['downloads'] }).added).toEqual(['script']);
+  });
+
+  const policy = (content) => page(CALL, `<meta http-equiv="Content-Security-Policy" content="${content}">`);
+  // Bug: two scripts keep the same data, or a script that the page forbids is announced as working.
+  test('a page that loads ClayJS, makes no call or forbids the script stays as it is', () => {
+    const as = (html, blocked) => expect(addArtifactLines(html)).toEqual({ html, added: [], blocked });
+    as(page(CALL, '<script src="https://clayjs.com/v1/clay.js?plugins=live"></script>'), false);
+    as(page('<p>Poll</p>', META), false);
+    for (const content of ["script-src 'unsafe-inline'", "default-src 'none'", "script-src 'strict-dynamic' https:", "default-src 'unsafe-inline' https://clayjs.com"]) as(policy(content), true);
+    for (const content of ["script-src 'unsafe-inline' https://clayjs.com", "default-src 'self' 'unsafe-inline' https:", 'img-src *']) expect(addArtifactLines(policy(content)).blocked).toBe(false);
+  });
+
+  test('a megabyte of blanks, comments or open tags is passed at once', () => {
+    for (const text of [' ', '<!-- ', '<meta ', '<title>', '<html a="', '<script type="application/json">']) expect(insertionPoint(text.repeat(Math.ceil((1024 * 1024) / text.length)))).toBeGreaterThanOrEqual(0);
+  });
 });

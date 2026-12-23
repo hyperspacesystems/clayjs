@@ -1,2 +1,2 @@
 export { artifactIn, scriptsIn } from './check.js';
-export { countsIn, insertionPoint } from './lines.js';
+export { addArtifactLines, countsIn, insertionPoint } from './lines.js';

@@ -274,6 +274,12 @@ describe("a page with no host that keeps its data", () => {
     expect(await all("board")).toEqual([["main", { title: "Trip", cards: { tom: 1 } }]]);
   });
 
+  // Bug: Claude moved the data tag to the end of the page, and a file opened from disk looks empty.
+  test("a data tag further down the page is found", async () => {
+    const tab = await openOn(hostOf({ tag: "", body: dataTag({ docs: { "votes/tom": { n: 1 } } }) }), { at: FILE });
+    expect((await tab.db.doc("votes/tom").get()).data()).toEqual({ n: 1 });
+  });
+
   // Bug: the browser refuses to keep anything, and the page says "saved".
   test("a browser that keeps nothing says so", async () => {
     const { db, window } = await openOn(hostOf(), { at: FILE });

@@ -1,4 +1,4 @@
-import { JSDOM, ResourceLoader, VirtualConsole } from "jsdom";
+import { JSDOM, VirtualConsole } from "jsdom";
 import { createRooms, ROOM_ERROR_STATUS } from "../../src/server/rooms/index.js";
 
 const SCRIPT = "https://clayjs.com/v1/artifact.js";
@@ -10,8 +10,7 @@ export const pageOf = ({ value, calls, tag = dataTag(value), body = "<p>poll</p>
  * A host with a real room for one page. `answer(request)` may return { status, body } or a promise of it in place of the
  * host's own answer, and undefined leaves it to the host.
  */
-export function createHost(html, { url = "https://poll.example/page.html", writable = true, answer = () => undefined } = {}) {
-  const rooms = createRooms();
+export function createHost(html, { url = "https://poll.example/page.html", writable = true, answer = () => undefined, rooms = createRooms() } = {}) {
   const host = {
     rooms,
     html,
@@ -43,13 +42,11 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     const virtualConsole = new VirtualConsole();
     virtualConsole.on("warn", (text) => warnings.push(String(text)));
     virtualConsole.on("jsdomError", (error) => warnings.push("error: " + (error.detail?.message ?? error.message)));
-    class Scripts extends ResourceLoader {
-      fetch() { return Promise.resolve(Buffer.from(host.script)); }
-    }
-    const { window } = new JSDOM(page, {
+    // Written into the page, because jsdom runs only such a script while the rest of the page is not there yet.
+    const inPlace = page.replace(new RegExp(`<script src="${SCRIPT}"([^>]*)></script>`), (_, names) => `<script${names}>${host.script.replaceAll("</script", "<\\/script")}</script>`);
+    const { window } = new JSDOM(inPlace, {
       url: at,
       runScripts: "dangerously",
-      resources: new Scripts(),
       virtualConsole,
       beforeParse(win) {
         win.TextEncoder = TextEncoder;

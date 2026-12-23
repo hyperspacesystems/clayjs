@@ -1,7 +1,7 @@
 const SCRIPT = /<script\b([^>]*)(?:>([\s\S]*?)(?:<\/script\s*>|$)|$)/gi;
 const CODE_TYPE = /^(?:|module|text\/babel|text\/jsx|(?:text|application)\/(?:java|ecma)script)$/i;
-const NOT_MARKUP = /<!--[\s\S]*?(?:-->|$)|<(script|style|template|textarea|title)\b[^>]*(?:>[\s\S]*?(?:<\/\1\s*>|$)|$)/gi;
-const META = /<meta\b[^>]*(?:>|$)/gi;
+export const NOT_MARKUP = /<!--[\s\S]*?(?:-->|$)|<(script|style|template|textarea|title)\b[^>]*(?:>[\s\S]*?(?:<\/\1\s*>|$)|$)/gi;
+export const META = /<meta\b[^>]*(?:>|$)/gi;
 const CLAUDE_NAME = /\bname\s*=\s*["']?claude:/i;
 
 const COMMENT = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/y;
