@@ -317,7 +317,7 @@ const OVERLAY_CSS = `
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid var(--sheet-line, #C5CCD8);
+  border: 1px solid var(--sheet-line-2);
   background: var(--sheet-surface);
   color: var(--sheet-sel);
   pointer-events: auto;
