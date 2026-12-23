@@ -42,6 +42,7 @@ const localMeta = () => ({ spec: null, extensions: ["blockeditor"], document: nu
 const inBrowser = fromDisk && !isDraftMode;
 const localOnly = (inst) => isDraftMode || fromDisk || inst?.copy === true;
 const DOWNLOAD_LABEL = "Download copy";
+const downloadLabel = (code) => (code === "revoked" ? "Download" : DOWNLOAD_LABEL);
 // The reason a held save returns while a copy is open. It is not shown on screen.
 const COPY_HOLD = "This page is a copy its host cannot save; download it to keep the changes.";
 const CLIENT_KEY = /^[ur][0-9a-z]+(-[0-9a-z]+){2}$/;
@@ -247,7 +248,7 @@ function showBlocked(inst, code, message, state = "blocked") {
   clearRetry(inst);
   dismissGeneric();
   inst.cannotSave = true;
-  showAction(inst, state, code, message, { label: DOWNLOAD_LABEL, onClick: downloadPageCopy });
+  showAction(inst, state, code, message, { label: downloadLabel(code), onClick: downloadPageCopy });
 }
 
 // A file opened from disk is saved into this browser, and the chip keeps saying so.
@@ -547,6 +548,20 @@ function holdTabCopy(inst) {
   });
 }
 
+// The host no longer opens this page for this person. The tab stays, read-only, so that they can
+// copy their words or download them, and leaving warns while some of them were never saved.
+function holdLostPage(inst, unsaved) {
+  if (unsaved) {
+    const held = registerUnsavedState({ id: "page:lost", isPending: () => true });
+    addDisposer(inst, () => held.dispose());
+    held.changed();
+  }
+  showAction(inst, "blocked", "revoked", "", { label: downloadLabel("revoked"), onClick: () => downloadTabCopy(inst) });
+}
+
+const NO_ACCESS = new Set([401, 403, 404, 410]);
+const pageRefused = () => fetch(globalThis.location.href, { cache: "no-store" }).then((response) => NO_ACCESS.has(response.status), () => false);
+
 // Does this tab hold anything the file it last saved does not: typing the room has not
 // confirmed, or confirmed typing no save has written yet.
 function holdsUnsaved(inst) {
@@ -560,7 +575,8 @@ function holdsUnsaved(inst) {
 // page is kept as a version or, failing that, its replaced words as a copy in this browser,
 // and the tab reloads onto the file. A second end within half a minute leaves the tab
 // read-only with Reload in the save chip. Only typing nothing kept holds the tab open with a
-// notice that offers its copy. `html` is the new file, when it arrived with the news.
+// notice that offers its copy. `html` is the new file, when it arrived with the news. Without it
+// the page may be one this person can no longer open, and a reload would show them that instead.
 async function leaveForNewFile(inst, html = null) {
   if (inst.replaced) return;
   inst.replaced = true;
@@ -583,7 +599,9 @@ async function leaveForNewFile(inst, html = null) {
     const version = replaced.base && modules ? { html: modules.keep.pageFileOf(replaced.base, replaced.state), state: replaced.state } : { state: replaced.state };
     kept = await keepReplaced(inst, modules, { key: replaced.key, version, html: replaced.file, blocks, reason: "changed-outside" }).catch(() => "memory");
   }
+  const refused = html === null && await pageRefused();
   if (active !== inst) return;
+  if (refused) return holdLostPage(inst, unsaved);
   if (kept === "memory") return holdTabCopy(inst);
   if (kept === "browser" && gone) return showReload(inst);
   if (reloadOnce()) return;
@@ -682,6 +700,10 @@ function listenForSaves(inst) {
     if (state !== "error") claimFailure(event);
     applySaveState(inst, state, event.detail?.code ?? null, event.detail?.msg ?? "");
   };
+  listen(inst, "clay:save-blocked", (event) => {
+    claimFailure(event);
+    applySaveState(inst, "blocked", "revoked", "");
+  });
   listen(inst, "clay:save-error", (event) => {
     const code = event.detail?.code ?? null;
     // The host holds exactly what this tab would have written: nothing to report.

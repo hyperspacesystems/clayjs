@@ -24,6 +24,10 @@
 - A tab whose host answered with an error page while it restarted gets its live connection back by itself, instead of staying disconnected until a reload.
 - A form sent with the `message` plugin shows its thank-you, or why it could not be sent, on a page that loads no `clay-ui.js`. Before, the page said nothing either way. Failed likes, public comment moderation and image uploads in `editable="blocks"` also say so there.
 - Open and save live data on HTML files holding pictures of several megabytes without using hundreds of megabytes of memory.
+- On a phone, the line that says a page opens in view mode has a "Switch to edit" button instead of naming keys a phone does not have.
+- A name with a bracket in it, such as "Priya (a friend of Jo)", gets the initials PA instead of "P(".
+- When you make an edit link for a page that is open in another tab, that tab moves to the page's new address by itself, instead of taking your typing without saving it.
+- When somebody loses the page they are typing in (they were taken out of a team, or a share or an edit link ended), their words stay on the screen beside "You can no longer edit this page. Download a copy to keep your changes." and a Download button. Before, the tab could load a "not found" page over them.
 
 ## [1.34.0] - 2026-12-19
 

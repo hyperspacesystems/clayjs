@@ -19,11 +19,12 @@ beforeAll(async () => {
 });
 
 test.each([
-  ["blocked", "Can't save here"],
-  ["unavailable", "Can't save changes"],
-])("a page that cannot save (%s) says so in the chip, with Download copy", async (state, label) => {
+  ["blocked", "unsupported-host", "Can't save here"],
+  ["unavailable", "unsupported-host", "Can't save changes"],
+  ["blocked", "revoked", "You can no longer edit this page. Download a copy to keep your changes."],
+])("a page that cannot save (%s, %s) says so in the chip, with its download", async (state, code, label) => {
   document.dispatchEvent(new CustomEvent("clay:blockeditor-save-state", {
-    detail: { state, code: "unsupported-host", message: "", action: { label: "Download copy", onClick: () => {} } },
+    detail: { state, code, message: "", action: { label: "Download copy", onClick: () => {} } },
   }));
   await drawn();
   expect(chip().dataset.state).toBe(state);

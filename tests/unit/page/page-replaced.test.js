@@ -118,6 +118,7 @@ async function load({ html = pageHtml(), head = "", liveData = false, meta = { e
     hostMeta: async () => ({ spec: 1, extensions, document: meta }),
     hostSupports: async (name) => extensions.includes(name),
     hostMetaOutcome: () => "ok",
+    hostMetaMoved: () => false,
     querySaveOutcome: () => null,
     resetHostMeta: () => ({}),
   }));
@@ -742,6 +743,37 @@ test("half a minute after the last reload, the tab reloads onto the new file by 
     location.restore();
     jest.useRealTimers();
   }
+});
+
+// The room is also gone for somebody who lost the page: they were removed from a team, or a share
+// ended. Loading it again would put the host's "not found" over words they can still copy.
+test.each([[404, 0], [200, 1]])("a tab whose room is gone and whose page answers %i loads again %i times", async (status, times) => {
+  const location = reloads();
+  try {
+    const value = seedValue(BLOCKS);
+    const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true, answer: () => ({ status }) });
+    await page.ready;
+    storeOf("blockeditor").deliver({ phase: "left", code: "no-store", n: 1 });
+    await until(() => location.calls.length === 1 || chip()?.dataset.state === "blocked", { what: "a reload or the save chip" });
+    expect(location.calls).toHaveLength(times);
+    expect(page.view.editable).toBe(false);
+    if (times === 0) expect(chip().textContent).toBe("You can no longer edit this page. Download a copy to keep your changes.Download");
+  } finally {
+    location.restore();
+  }
+});
+
+// The same person while they are not typing: the live connection closes and is refused before the
+// room can answer an edit.
+test("a tab whose live connection is refused for good offers its words as a download", async () => {
+  const value = seedValue(BLOCKS);
+  const { page } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true, answer: () => ({ status: 404 }) });
+  await page.ready;
+  const { onStreamRefused } = await import("../../../src/sync/stream-refused.js");
+  await onStreamRefused({ url: "https://example.com/_/sync" }, { lane: "live", stands: () => true });
+  await until(() => chip()?.dataset.state === "blocked", { what: "the save chip" });
+  await flushAsync();
+  expect(chip().textContent).toBe("You can no longer edit this page. Download a copy to keep your changes.Download");
 });
 
 // A browser with no session storage cannot remember the last reload, so it never reloads by itself.

@@ -37,6 +37,9 @@ const paths = new WeakMap();
 const orders = new WeakMap();
 let fetches = 0;
 
+// The answers that said this page has another address now (409, `moved`).
+const moves = new WeakSet();
+
 function settle(outcome, meta = bareHost(), asked = null, order = null) {
   outcomes.set(meta, outcome);
   if (asked !== null) paths.set(meta, asked);
@@ -52,6 +55,16 @@ function settle(outcome, meta = bareHost(), asked = null, order = null) {
  */
 export function hostMetaOutcome(meta) {
   return outcomes.get(meta) ?? "none";
+}
+
+/**
+ * True when the host said that this page has another address now, which loading it again leads to.
+ *
+ * @param {Object} meta - an answer from hostMeta()
+ * @returns {boolean}
+ */
+export function hostMetaMoved(meta) {
+  return moves.has(meta);
 }
 
 /**
@@ -332,7 +345,11 @@ async function fetchMeta() {
       redirect: "manual",
       signal: controller.signal
     });
-    if (!res.ok) return settle(res.status >= 500 ? "failed" : "none", bareHost(), asked, order);
+    if (!res.ok) {
+      const refused = settle(res.status >= 500 ? "failed" : "none", bareHost(), asked, order);
+      if (res.status === 409 && /"code"\s*:\s*"moved"/.test(await res.text())) moves.add(refused);
+      return refused;
+    }
     const text = await res.text();
     if (!text) return settle("none", bareHost(), asked, order);
 

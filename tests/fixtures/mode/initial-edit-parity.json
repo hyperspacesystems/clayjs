@@ -5,7 +5,7 @@
       "eventSources": 1,
       "listeners": {
         "window": 18,
-        "document": 108,
+        "document": 109,
         "Element": 80
       },
       "observers": 6,

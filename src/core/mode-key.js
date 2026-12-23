@@ -5,6 +5,8 @@ import { PERSIST, resolveRegionPolicy } from "../lib/region-policy.js";
 
 const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const chord = mac ? "⌘⇧E" : "Ctrl+Shift+E";
+// A phone has no keys to press.
+const touchOnly = () => typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
 
 const NOTE_CSS = `.clay-mode-note {
   position: fixed;
@@ -61,6 +63,9 @@ const NOTE_CSS = `.clay-mode-note {
   font-size: 13px;
   font-weight: 600;
   opacity: 1;
+}
+@media (pointer: coarse) {
+  .clay-mode-note button { min-width: 44px; height: 44px; }
 }
 @media (prefers-color-scheme: dark) {
   .clay-mode-note .clay-view-notice__edit { border-color: rgba(233, 233, 236, .22); }
@@ -198,10 +203,14 @@ function showNote(message) {
   note.setAttribute("clay", "editor-ui");
   note.setAttribute("role", "status");
   note.className = "clay-mode-note";
-  note.innerHTML = `<span>This page opens in view mode. Press <kbd>${chord}</kbd> to edit.</span><button type="button" aria-label="Dismiss">×</button>`;
+  const words = touchOnly()
+    ? '<span>This page opens in view mode.</span><button type="button" class="clay-view-notice__edit">Switch to edit</button>'
+    : `<span>This page opens in view mode. Press <kbd>${chord}</kbd> to edit.</span>`;
+  note.innerHTML = `${message ? "<span></span>" : words}<button type="button" aria-label="Dismiss">×</button>`;
   if (message) note.querySelector("span").textContent = message;
   const close = () => closeNote(note);
-  note.querySelector("button").addEventListener("click", close);
+  note.querySelector('[aria-label="Dismiss"]').addEventListener("click", close);
+  note.querySelector(".clay-view-notice__edit")?.addEventListener("click", () => { close(); switchTo("edit"); });
   addEventListener("keydown", (e) => { if (e.key === "Escape") close(); }, { once: true });
   setTimeout(close, 12000);
   mountNote(note);

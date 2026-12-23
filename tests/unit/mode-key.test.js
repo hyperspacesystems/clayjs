@@ -194,6 +194,25 @@ test("the note shows once for an owner in view", async () => {
   expect(storage.local.get("mode-note")).toBe(true);
 });
 
+test("on a phone the note brings a button and names no keys", async () => {
+  await prepare({ cookie: true });
+  window.matchMedia = (query) => ({ matches: query === "(hover: none) and (pointer: coarse)" });
+  try {
+    await load();
+    await tick();
+  } finally {
+    delete window.matchMedia;
+  }
+
+  expect(note().querySelector("kbd")).toBeNull();
+  await withFakeLocation(async (fake) => {
+    note().querySelector(".clay-view-notice__edit").click();
+    await tick();
+    expect(note()).toBeNull();
+    expect(fake.reload).toHaveBeenCalledTimes(1);
+  });
+});
+
 test("a second load on the same document shows no note", async () => {
   await prepare({ cookie: true });
   await load();

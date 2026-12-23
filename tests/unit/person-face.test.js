@@ -47,6 +47,7 @@ test("initialsOf is the first letter of the first two words", () => {
   expect(initialsOf("\u{1F600} Smile")).toBe("\u{1F600}S");
   expect(initialsOf("\u03A9mega")).toBe("\u03A9");
   expect(initialsOf("\u00E9douard manet")).toBe("\u00C9M");
+  expect(initialsOf("Priya (a friend of Jo)")).toBe("PA");
   expect(initialsOf("")).toBe("?");
 });
 

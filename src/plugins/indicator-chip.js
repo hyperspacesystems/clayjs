@@ -50,6 +50,10 @@ const ALARM = [
   `border-color:color-mix(in srgb, ${TOKENS.ox} 28%, ${TOKENS["ox-soft"]})`,
 ];
 
+// Somebody who may no longer edit: their link was turned off, or they were taken out of a team.
+const REVOKED = "You can no longer edit this page. Download a copy to keep your changes.";
+const wordsOf = (state, detail) => (state === "blocked" && detail?.code === "revoked" ? REVOKED : LABELS[state]);
+
 let el = null;
 let pinned = null;
 
@@ -60,7 +64,7 @@ function ensure() {
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   el = bevelSurface("div", [
     "position:fixed", "right:16px", "bottom:16px", "z-index:2147483000",
-    "display:flex", "align-items:center", "gap:10px",
+    "display:flex", "align-items:center", "gap:10px", "max-width:min(420px,calc(100vw - 32px))",
     "padding:4px 12px", `font:500 13px/1.6 ${FONT_SANS}`,
     "opacity:0", `transition:${reduced ? "none" : "opacity .25s"}`, "pointer-events:none",
     `color-scheme:${pageScheme()}`,
@@ -110,7 +114,7 @@ function draw(node, text, actions) {
 
 function paint(state, detail) {
   const node = ensure();
-  draw(node, LABELS[state], buttonsOf(detail));
+  draw(node, wordsOf(state, detail), buttonsOf(detail));
   node.dataset.state = state;
   style(node, CALM.has(state) ? CALM_LOOK : ALARM);
   paintLook(node, { background: null });
@@ -145,7 +149,7 @@ export function show(state, detail) {
   // does not matter. The block editor reports a failure it claimed as its own page state;
   // an offline save it claimed is still this chip's to say, and clay-ui leaves it alone.
   const claimed = Boolean(detail?.[FAILURE_CLAIMED]);
-  if (state === "error" && claimed) return;
+  if ((state === "error" || state === "blocked") && claimed) return;
   // A failed or offline save is the persistent toast's to report when clay-ui is loaded.
   // Blocked is the exception: the page cannot save at all, so the chip stays even beside
   // the generic toast.

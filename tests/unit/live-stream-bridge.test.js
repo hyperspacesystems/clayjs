@@ -175,10 +175,34 @@ describe("stream bridge", () => {
       expect(page.blocked).toHaveBeenCalledTimes(1);
       await page.wait(120000);
       expect(eventSourceInstances).toHaveLength(1);
+      const chip = document.querySelector("[data-clay-indicator]");
+      expect([chip.firstChild.textContent, chip.querySelector("button").textContent]).toEqual(["You can no longer edit this page. Download a copy to keep your changes.", "Download"]);
     } finally {
       page.done();
     }
   });
+
+  // Bug it catches: the owner makes an edit link, so the page gets an address of its own, and the
+  // owner's tab at the old address goes on taking words that are saved nowhere. The second row is a
+  // tab that still holds something: loading again would lose it.
+  test.each([["nothing unsaved loads again there", false, 1, 0], ["unsaved words says it cannot save", true, 0, 1]])(
+    "a page that got another address: a tab with %s", async (_, unsaved, loads, reports) => {
+      const { reloader } = await import("../../src/sync/stream-refused.js");
+      const reload = jest.spyOn(reloader, "reload").mockImplementation(() => {});
+      window.clay = { ...window.clay, hasUnsavedChanges: () => unsaved };
+      const page = await refusedStream([{ status: 404 }, { status: 409, body: { code: "moved" } }]);
+      try {
+        page.sse.onopen();
+        await page.refuse();
+        expect([reload.mock.calls.length, page.blocked.mock.calls.length]).toEqual([loads, reports]);
+        await page.wait(120000);
+        expect(eventSourceInstances).toHaveLength(1);
+      } finally {
+        page.done();
+        reload.mockRestore();
+        delete window.clay.hasUnsavedChanges;
+      }
+    });
 
   // Bug it catches: the same file is open in two windows, a newer one replaces this one's stream,
   // and this window says "Can't save here" while its saves go on landing. The second row is a host

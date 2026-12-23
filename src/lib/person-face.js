@@ -11,6 +11,7 @@ export function personColor(id) {
 }
 
 export function initialsOf(name) {
-  const letters = String(name).trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => Array.from(word)[0]);
+  const words = String(name).split(/\s+/).map((word) => word.replace(/^\p{P}+/u, "")).filter(Boolean);
+  const letters = words.slice(0, 2).map((word) => Array.from(word)[0]);
   return letters.join("").toUpperCase() || "?";
 }
