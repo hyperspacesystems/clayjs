@@ -45,12 +45,17 @@ export function opsShelf() {
   return { key, read, add: (ops) => write(ops.reduce(added, read())) };
 }
 
+// Chrome gives a script from another address no address of its own, so a relative import() finds nothing there.
+const here = document.currentScript?.src;
 let told = false;
 /** Says once that nobody else gets what is added here. ClayJS's toast is larger than this whole script, so it is fetched. */
-export function tellKeptHere() {
+export async function tellKeptHere() {
   if (told) return;
   told = true;
-  import("../ui/toast.js")
-    .then(({ toastPersistent }) => toastPersistent(NOTICE, "info"))
-    .catch(() => console.warn(NOTICE));
+  try {
+    const { toastPersistent } = await import(new URL("./src/ui/toast.js", here).href);
+    toastPersistent(NOTICE, "info");
+  } catch {
+    console.warn(NOTICE);
+  }
 }

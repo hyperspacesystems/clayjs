@@ -244,6 +244,10 @@ export function createShared(tag) {
     get where() {
       return where;
     },
+    /** Whether a write still waits for its answer. */
+    get unfinished() {
+      return waiting.size > 0;
+    },
     /** Resolves when it is known who keeps the data, and a second after the page opened at the latest. */
     soon: () => answered,
     keys: (area) => [

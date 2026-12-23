@@ -38,6 +38,21 @@ const chunkRoutes = {
   },
 };
 
+// clayjs.com for a page that loads a script from there: this build, at another address than the page, with the header
+// production sends for modules.
+const clayjsCom = {
+  name: 'clayjs-com',
+  async executeCommand({ command, session }) {
+    if (command !== 'clayjs-com') return undefined;
+    await session.browser.getPage(session.id).route('https://clayjs.com/v1/**', (route) => {
+      const name = new URL(route.request().url()).pathname.replace('/v1/', '');
+      const file = [path.join(ROOT, 'dist', name), path.join(ROOT, name)].find(existsSync);
+      return file ? route.fulfill({ path: file, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' } }) : notFound(route);
+    });
+    return { routed: true };
+  },
+};
+
 // A mixed page: clay.js from one release and a satellite from another, both built
 // on demand into scratch directories and served under these two paths. Nothing is
 // written inside the repository, so the two builds never disturb dist/.
@@ -131,6 +146,6 @@ export default {
   files: ['tests/browser/**/*.test.js', '!tests/browser/share-image-panel.test.js'],
   browsers: [playwrightLauncher({ product: 'chromium', launchOptions: chromeOptions() })],
   testFramework: { config: { timeout: '20000' } },
-  plugins: [chunkRoutes, mixedReleases, mixedFiles, staleSatellite],
+  plugins: [chunkRoutes, clayjsCom, mixedReleases, mixedFiles, staleSatellite],
   reporters: [summaryReporter(), defaultReporter()],
 };

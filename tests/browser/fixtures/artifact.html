@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Poll</title>
+<script type="application/json" merge="claude" clay="live kept">{"docs":{"votes/ann":{"n":1}}}</script>
+<script src="https://clayjs.com/v1/artifact.js" data-calls="db"></script>
+</head>
+<body>
+<p id="votes"></p>
+<script>
+window.claude.use("db").then((db) => {
+  window.db = db;
+  db.collection("votes").onSnapshot((all) => { document.getElementById("votes").textContent = all.docs.map((one) => one.id).sort().join(); });
+});
+</script>
+</body>
+</html>

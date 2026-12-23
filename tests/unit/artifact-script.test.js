@@ -379,7 +379,7 @@ describe("a write is kept, or the page hears that it is not", () => {
   }, 10_000);
 
   // Bug: the laptop slept, the connection is dead and nobody says so, and the page shows an old count until it is opened again.
-  test.each(["online", "pageshow"])("a connection that died without a word is made again: %s", async (type) => {
+  test.each([["online"], ["pagehide", "pageshow"]])("a connection that died without a word is made again: %s", async (...types) => {
     const host = hostOf();
     const [a, b] = await twoTabs(host);
     [...host.streams.values()][0].say = () => {};
@@ -387,10 +387,36 @@ describe("a write is kept, or the page hears that it is not", () => {
     await b.db.doc("votes/ben").set({ n: 1 });
     await pause(50);
     expect((await a.db.doc("votes/ben").get()).exists).toBe(false);
-    a.window.dispatchEvent(Object.assign(new a.window.Event(type), { persisted: true }));
+    for (const type of types) a.window.dispatchEvent(new a.window.Event(type));
     await write;
     expect((await a.db.collection("votes").get()).docs.map((one) => one.id).sort()).toEqual(["ann", "ben"]);
   });
+
+  // Bug: seven tabs of one folder are open, each holds one of the six connections a browser has for an address, and
+  // nothing is saved in any of them.
+  test("a tab nobody looks at gives its connection back, writes all the same, and catches up", async () => {
+    const host = hostOf();
+    const [a, b] = await twoTabs(host);
+    const show = (hidden) => {
+      Object.defineProperty(a.window.document, "hidden", { value: hidden, configurable: true });
+      a.window.document.dispatchEvent(new a.window.Event("visibilitychange"));
+    };
+    slowFirst(host, 5500);
+    const early = a.db.doc("votes/early").set({ n: 1 });
+    show(true);
+    await early;
+    expect(host.streams.size).toBe(2);
+    host.answer = () => undefined;
+    await until(() => host.streams.size === 1, { timeout: 10_000 });
+    await b.db.doc("votes/ben").set({ n: 1 });
+    expect((await a.db.doc("votes/ben").get()).exists).toBe(false);
+    await a.db.doc("votes/ann").set({ n: 1 });
+    expect(host.data.docs["votes/ann"]).toEqual({ n: 1 });
+    await until(() => host.streams.size === 1, { timeout: 10_000 });
+    await b.db.doc("votes/cem").set({ n: 1 });
+    show(false);
+    await until(async () => (await a.db.collection("votes").get()).size === 4);
+  }, 40_000);
 
   // Bug: a reader sees his own vote on his screen and thinks that it counts.
   test("a person who may only read hears it, also when the right to write ends while the page is open", async () => {

@@ -19,8 +19,6 @@ export async function buildArtifact(outfile = resolve(ROOT, 'dist/artifact.js'))
     legalComments: 'none',
     target: ['es2020'],
     metafile: true,
-    // The toast is larger than this whole script and few pages need it, so it is fetched from the same release.
-    plugins: [{ name: 'fetched', setup: (build) => build.onResolve({ filter: /^\.\.\/ui\// }, ({ path }) => ({ path: path.replace('../', './src/'), external: true })) }],
     banner: { js: `/* clayjs ${version} artifact.js: https://clayjs.com */` },
   });
   const foreign = Object.keys(metafile.inputs).filter((file) => !MAY_LOAD.test(file));

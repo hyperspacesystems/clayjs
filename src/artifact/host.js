@@ -9,6 +9,7 @@ const RETRY_MS = 1000;
 const RETRY_MAX_MS = 30_000;
 const LOOK_MS = 5000;
 const LOOK_QUIET_MS = 30_000;
+const HIDDEN_MS = 5000;
 const TICK_MS = 15_000;
 const ASLEEP_MS = 90_000; // a browser runs the timers of a hidden tab once a minute
 
@@ -64,6 +65,9 @@ export function joinHost(shared) {
   const clientId = newId();
   let lane = null;
   let source = null;
+  let turn = 0;
+  let resting = false;
+  let hiddenTimer = null;
 
   function onlyRead() {
     become("viewer");
@@ -83,18 +87,31 @@ export function joinHost(shared) {
         lane.stop();
       },
       onStop() {
-        source.close();
+        close();
         if (shared.where !== "browser") onlyRead();
       },
     });
     store.onDelivery(({ phase, code }) => { if (phase === "left") noStore = code === "no-store"; });
-    store.onLocal((ops) => lane.local(STORE, ops, store.mark));
+    store.onLocal((ops) => {
+      if (resting) open();
+      lane.local(STORE, ops, store.mark);
+    });
     lane.start();
   }
 
-  async function open(delay) {
-    const later = (ms = delay) => setTimeout(() => open(Math.min(ms * 2, RETRY_MAX_MS)), ms);
+  function close() {
+    turn += 1;
+    streamClosed();
+    source?.close();
+    source = null;
+  }
+
+  async function open(delay = RETRY_MS) {
+    const mine = (turn += 1);
+    resting = false;
+    const later = (ms = delay) => setTimeout(() => { if (mine === turn) open(Math.min(ms * 2, RETRY_MAX_MS)); }, ms);
     const meta = await askHost();
+    if (mine !== turn) return;
     if (meta === undefined || (meta === null && lane)) return later();
     if (meta === null) return become("browser");
     shared.owned = meta.document?.owner === true;
@@ -102,25 +119,40 @@ export function joinHost(shared) {
     if (!lane) join();
     let wait = delay;
     const query = new URLSearchParams({ "document-url": location.href, lane: "live", "resume-id": clientId, "client-id": clientId });
-    source = new EventSource("/_/sync?" + query);
-    source.onopen = () => {
+    const stream = new EventSource("/_/sync?" + query);
+    source = stream;
+    stream.onopen = () => {
       wait = RETRY_MS;
       streamOpened({ clientId, lane: "live" });
     };
     // A browser opens a stream again by itself, except after an answer such as 403 or 503.
-    source.onerror = () => {
+    stream.onerror = () => {
       streamClosed();
-      if (source.readyState === EventSource.CLOSED) later(wait);
+      if (stream.readyState === EventSource.CLOSED) later(wait);
     };
-    for (const type of LIVE_EVENTS) source.addEventListener(type, (event) => streamEvent(type, JSON.parse(event.data)));
+    for (const type of LIVE_EVENTS) stream.addEventListener(type, (event) => streamEvent(type, JSON.parse(event.data)));
+    if (document.hidden) shownOrHidden();
   }
 
-  // A stream can die without a word: while a laptop sleeps, when the network changes, or behind the back button.
+  function rest() {
+    if (!source) return;
+    close();
+    resting = true;
+  }
+
+  // Without HTTP/2 a browser has six connections for one address, and a stream holds one of them. So a tab nobody looks
+  // at gives its stream back, as live sync does, and reads what is new when it is shown.
+  function shownOrHidden() {
+    clearTimeout(hiddenTimer);
+    if (document.hidden) hiddenTimer = setTimeout(() => (shared.unfinished ? shownOrHidden() : rest()), HIDDEN_MS);
+    else if (resting) open();
+  }
+
+  // A stream can die without a word, while a laptop sleeps or when the network changes.
   function reopen() {
     if (source?.readyState !== EventSource.OPEN) return;
-    streamClosed();
-    source.close();
-    open(RETRY_MS);
+    close();
+    open();
   }
   let tick = Date.now();
   setInterval(() => {
@@ -129,7 +161,9 @@ export function joinHost(shared) {
     if (slept) reopen();
   }, TICK_MS);
   window.addEventListener("online", reopen);
-  window.addEventListener("pageshow", (event) => { if (event.persisted) reopen(); });
+  document.addEventListener("visibilitychange", shownOrHidden);
+  window.addEventListener("pagehide", rest);
+  window.addEventListener("pageshow", shownOrHidden);
 
-  open(RETRY_MS);
+  open();
 }
