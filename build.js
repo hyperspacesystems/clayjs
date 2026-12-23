@@ -50,6 +50,7 @@ import { buildServerRooms } from './scripts/build-server-rooms.mjs';
 import { buildServerCheckpoint } from './scripts/build-server-checkpoint.mjs';
 import { buildServerMarkdown } from './scripts/build-server-markdown.mjs';
 import { buildServerArtifact } from './scripts/build-server-artifact.mjs';
+import { buildArtifact } from './scripts/build-artifact.mjs';
 import { buildServerOfflineRuntime } from './scripts/build-server-offline-runtime.mjs';
 import { buildOfflineManifest, releaseFiles, walk } from './scripts/build-offline-manifest.mjs';
 
@@ -540,6 +541,7 @@ if (!/^\d+\.\d+\.\d+$/.test(pkg.version)) {
 // for a rebuild of that one file with no site and no registry lookup.
 const standaloneMeta = await emitStandalone();
 await emitAnalytics();
+await buildArtifact(join(DIST, 'artifact.js'));
 await buildServerRooms(join(DIST, 'server'));
 await buildServerCheckpoint(join(DIST, 'server'));
 await buildServerMarkdown(join(DIST, 'server'));
@@ -569,7 +571,7 @@ await buildOfflineManifest({ root: ROOT, dist: DIST });
 
 if (process.argv.includes('--standalone')) {
   console.log(
-    `built dist/${STANDALONE}, dist/${ANALYTICS}, dist/server/{rooms,checkpoint}.cjs, ` +
+    `built dist/${STANDALONE}, dist/${ANALYTICS}, dist/artifact.js, dist/server/{rooms,checkpoint}.cjs, ` +
       `dist/m (${Object.keys(chunks.manifest.files).length} files) and the bootstraps`
   );
   process.exit(0);

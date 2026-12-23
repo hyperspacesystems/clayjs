@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const marker = /(["'`>]|\\n)COPY: /;
+const marker = /(["'`>]|\\n)\[?COPY: /;
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
   entry.isDirectory() ? walk(join(dir, entry.name)) : /\.(m?js|html|css)$/.test(entry.name) ? [join(dir, entry.name)] : []);
 const found = [];

@@ -8,6 +8,7 @@ import { PAGE_FORMAT, PAGE_FORMAT_HEADER } from "../core/page-format.js";
 // blockeditor-writing paths, so each one carries the capability the floor decides on.
 
 const DATA_PATH = "/_/sync/data";
+const KEEPALIVE_CHARS = 20_000;
 
 function dataUrl() {
   return new URL(DATA_PATH, window.location.origin);
@@ -15,17 +16,21 @@ function dataUrl() {
 
 /**
  * Send one frame ({ name, n, ops }). Resolves { status, body, retryAfter }:
- * status 0 when the request never got an answer.
+ * status 0 when the request never got an answer. keepalive: the request goes on
+ * when the tab closes, for a page that does not save by itself.
  */
-export async function relayData(clientId, frame) {
+export async function relayData(clientId, frame, { keepalive = false } = {}) {
   const url = dataUrl();
   url.searchParams.set("client-id", clientId);
+  const text = JSON.stringify(frame);
   try {
     const response = await fetch(url.href, {
       method: "POST",
+      // A browser refuses more than 64 KB for all such requests of a page together, and a character is up to 3 bytes.
+      ...(keepalive && text.length < KEEPALIVE_CHARS && { keepalive }),
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", "Document-URL": window.location.href, [PAGE_FORMAT_HEADER]: String(PAGE_FORMAT) },
-      body: JSON.stringify(frame),
+      body: text,
     });
     let body = null;
     try {
@@ -75,7 +80,7 @@ export async function fetchLiveState(clientId, since = null, { signal } = {}) {
  * The fast-lane transport (fast-lane.js) for a host that advertises live-data:
  * frames go up by POST, and come down as named events on the live-lane stream.
  */
-export function serverTransport() {
+export function serverTransport({ keepalive = false } = {}) {
   return {
     start(handlers) {
       return onStream({
@@ -90,7 +95,7 @@ export function serverTransport() {
         },
       });
     },
-    send: relayData,
+    send: (clientId, frame) => relayData(clientId, frame, { keepalive }),
     fetchState: fetchLiveState,
   };
 }

@@ -1,0 +1,52 @@
+import { overlaps } from "../live/ops.js";
+
+const NOTICE = "[COPY: what you add on this page stays in this browser. The file and other people do not get it]";
+
+function shelf(name, empty) {
+  const key = `clay-artifact:${location.pathname}:${name}`;
+  return {
+    key,
+    read() {
+      try {
+        return JSON.parse(localStorage.getItem(key)) ?? empty;
+      } catch {
+        return empty;
+      }
+    },
+    write: (value) => localStorage.setItem(key, JSON.stringify(value)),
+  };
+}
+
+/** What only this person sees. A file that everybody can open is no place for it. */
+export function personalShelf() {
+  const { read, write } = shelf("personal", {});
+  return {
+    read,
+    set(key, value) {
+      const { [key]: _, ...others } = read();
+      write(value === undefined ? others : { ...others, [key]: value });
+    },
+  };
+}
+
+/** The changes made on this page in this browser, one or two for each place that changed. */
+export function opsShelf() {
+  const { key, read, write } = shelf("shared", []);
+  const covers = (path, other) => path.length <= other.length && overlaps(path, other);
+  const added = (list, op) => {
+    // "Set it, take it out again" is how an empty object is made (partsOf in shared.js), so a removal keeps the set.
+    const made = op.op === "del" && list.some((old) => old.op === "set" && old.path.length === op.path.length && covers(op.path, old.path));
+    return [...list.filter((old) => !covers(op.path, old.path)), ...(made ? [{ op: "set", path: op.path, value: null }] : []), op];
+  };
+  return { key, read, add: (ops) => write(ops.reduce(added, read())) };
+}
+
+let told = false;
+/** Says once that nobody else gets what is added here. ClayJS's toast is larger than this whole script, so it is fetched. */
+export function tellKeptHere() {
+  if (told) return;
+  told = true;
+  import("../ui/toast.js")
+    .then(({ toastPersistent }) => toastPersistent(NOTICE, "info"))
+    .catch(() => console.warn(NOTICE));
+}

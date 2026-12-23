@@ -158,7 +158,7 @@ const BOOTSTRAPS = ["all.js", "clay-dom.js", "clay-events.js", "clay-internals.j
 // part of the output and the unversioned-URL guard derives from this same listing.
 // offline-manifest.json is the release inventory local hosts package from (Document 09).
 test("writes exactly the files the unversioned-URL guard pins", () => {
-  expect(readdirSync(DIST).sort()).toEqual([...BOOTSTRAPS, "clay.standalone.js", "analytics.js", "m", "offline-manifest.json", "blockeditor", "server"].sort());
+  expect(readdirSync(DIST).sort()).toEqual([...BOOTSTRAPS, "clay.standalone.js", "analytics.js", "artifact.js", "m", "offline-manifest.json", "blockeditor", "server"].sort());
   for (const name of BOOTSTRAPS) {
     expect(readFileSync(join(DIST, name), "utf8")).toContain('"dir":"m/"');
   }

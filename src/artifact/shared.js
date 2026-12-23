@@ -1,0 +1,255 @@
+import { MAX_OPS, FRAME_BYTES } from "../live/fast-lane.js";
+import { applyOp, checkOp, cloneJson, diffOps, overlaps, sameLive, serializeLive } from "../live/ops.js";
+import { createStore } from "../live/store.js";
+import { opsShelf, personalShelf, tellKeptHere } from "./browser.js";
+
+export const STORE = "claude";
+const STORE_BYTES = 4 * 1024 * 1024; // LIVE_LIMITS.storeBytes in the room
+const FIRST_READ_MS = 1000;
+const PERSONAL = /^data\/users\//;
+const NEW_OBJECT = "clay:new";
+
+const encoder = new TextEncoder();
+const sizeOf = (value) => encoder.encode(serializeLive(value)).length;
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const at = (value, path) => path.reduce((node, key) => (node !== null && typeof node === "object" && Object.hasOwn(node, key) ? node[key] : undefined), value);
+
+export const failure = (code, message) => Object.assign(new Error(message), { code });
+// The code a page hears for a change that the host refused. Any other refusal means that the change no longer fits.
+const REFUSED = { "too-large": "quota_exceeded", revoked: "permission_denied" };
+const SAID = {
+  conflict: "[COPY: somebody else changed this at the same moment, and this change was not kept]",
+  permission_denied: "[COPY: only people who can edit this page can change its data]",
+  quota_exceeded: "[COPY: this page holds as much shared data as it can, 4 MB]",
+  unavailable: "[COPY: this browser does not let the page keep data]",
+};
+
+// What changes in a record, as changes to clay.live's data. A part that the page never saw goes as one change for each
+// value in it, so that two people who make the same record at the same moment both keep what they put in. All changes of
+// one part go in one frame: a tab that closes halfway leaves no half record.
+function changesOf(path, before, next) {
+  if (next === undefined) return [{ op: "del", path }];
+  const ops = before === undefined ? [{ op: "set", path, value: next }] : diffOps(before, next, path);
+  return ops.flatMap((op) => (op.op === "set" && at(before, op.path.slice(path.length)) === undefined ? partsOf(op) : [op]));
+}
+
+function partsOf({ path, value }, depth = 8) {
+  const walk = (part, into, deep) => {
+    if (!isObject(part) || !deep) return [{ op: "set", path: into, value: part }];
+    const keys = Object.keys(part);
+    if (keys.length) return keys.flatMap((key) => walk(part[key], [...into, key], deep - 1));
+    // Makes the object when it is missing, and leaves it alone when somebody already put something in it.
+    return [{ op: "set", path: [...into, NEW_OBJECT], value: 0 }, { op: "del", path: [...into, NEW_OBJECT] }];
+  };
+  const ops = walk(value, path, depth);
+  return depth && (ops.length > MAX_OPS || sizeOf(ops) > FRAME_BYTES * 0.9) ? partsOf({ path, value }, depth - 1) : ops;
+}
+
+/** `file` with the changes on top. A change that no longer fits is left out. */
+export function withOps(file, ops) {
+  return ops.reduce((value, op) => {
+    try {
+      checkOp(value, op);
+      return applyOp(value, op);
+    } catch {
+      return value;
+    }
+  }, cloneJson(file));
+}
+
+// What the page knows of a record without the changes that were refused. The page still believes in them and sends them
+// again with its next write, which is compared with this.
+function withoutOps(known, before, ops) {
+  const [area, name] = ops[0].path;
+  const root = (value) => ({ [area]: value === undefined ? {} : { [name]: value } });
+  const undo = ops.map(({ path }) => {
+    const missing = path.findIndex((_key, i) => i && at(root(before), path.slice(0, i + 1)) === undefined);
+    return missing < 0 ? { op: "set", path, value: at(before, path.slice(2)) } : { op: "del", path: path.slice(0, missing + 1) };
+  });
+  return at(withOps(root(known), undo), [area, name]);
+}
+
+function valueIn(tag) {
+  try {
+    const value = JSON.parse(tag.textContent);
+    return isObject(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The data of the page: `docs` by path and `kv` by key. `where` says who keeps it: "starting" while nobody knows,
+ * "room" (the host, for everybody), "viewer" (the host, and this person may only read) or "browser" (this browser only).
+ */
+export function createShared(tag) {
+  const store = createStore({ name: STORE, value: valueIn(tag) });
+  const personal = personalShelf();
+  // What the page last saw of each record. A write is compared with that and not with the newest value, or it would take
+  // back what others changed in between.
+  const seen = new Map();
+  const waiting = new Set();
+  const refusals = [];
+  const watchers = new Set();
+  let where = "starting";
+  let ordered = 0;
+  let telling = false;
+  let known;
+  const answered = Promise.race([new Promise((resolve) => { known = resolve; }), new Promise((resolve) => { setTimeout(resolve, FIRST_READ_MS); })]);
+
+  function tell() {
+    if (telling) return;
+    telling = true;
+    queueMicrotask(() => {
+      telling = false;
+      for (const watcher of [...watchers]) watcher();
+    });
+  }
+
+  const holds = (ops) => [...new Map(ops.map((op) => [JSON.stringify(op.path), op])).values()].every((op) => {
+    const value = at(store.authoritative, op.path);
+    return op.op === "del" ? value === undefined : value !== undefined && sameLive(value, op.value);
+  });
+  const askFirst = (event) => event.preventDefault();
+
+  function send(write) {
+    write.first = store.mark + 1;
+    try {
+      if (where === "viewer") write.code = "permission_denied";
+      else store.handle.update(() => {
+        for (const op of write.ops) op.op === "del" ? store.handle.delete(op.path) : store.handle.set(op.path, op.value);
+      });
+    } catch {
+      // The page changed an entry of a list that is shorter by now.
+      write.code = "conflict";
+    }
+    write.last = store.mark;
+    settleWrites();
+  }
+
+  // A write is done when none of its changes waits any more. It is kept when somebody put them in order, and goes out
+  // again when nobody knows: the request was lost, and the room has no record of it. To set a value twice does no harm.
+  function settleWrites() {
+    const open = new Set(store.pendingEntries().map((entry) => entry.id));
+    for (const write of [...waiting]) {
+      if (write.last === null || [...open].some((id) => id >= write.first && id <= write.last)) continue;
+      const code = write.code ?? refusals.find(({ from, through }) => from <= write.last && through >= write.first)?.code;
+      if (!code && write.last > ordered && !holds(write.ops)) {
+        write.last = null;
+        queueMicrotask(() => send(write));
+        continue;
+      }
+      waiting.delete(write);
+      if (!code) write.resolve();
+      else {
+        seen.set(write.key, withoutOps(seen.get(write.key), write.before, write.ops));
+        write.reject(failure(code, SAID[code]));
+      }
+    }
+    if (!waiting.size) refusals.length = 0;
+    if (waiting.size) window.addEventListener("beforeunload", askFirst);
+    else window.removeEventListener("beforeunload", askFirst);
+  }
+
+  const refuse = (code, from = 0, through = store.mark) => refusals.push({ code, from, through });
+  store.onDelivery(({ phase, code, from, through }) => {
+    if (phase === "echoed" || phase === "landed") ordered = Math.max(ordered, through);
+    if (phase === "refused") refuse(REFUSED[code] ?? "conflict", from, through);
+  });
+  store.onRebase(() => {
+    settleWrites();
+    tell();
+  });
+  store.handle.on("change", tell);
+
+  function become(next) {
+    if (where === next) return;
+    where = next;
+    if (next === "browser") keepHere();
+    if (next === "viewer") {
+      refuse("permission_denied");
+      store.rebase(store.authoritative, { through: store.mark });
+    }
+    known();
+    tell();
+  }
+
+  // Nobody else will keep what is added here. It goes on top of the file as single changes, so that a newer copy of the
+  // file shows both.
+  function keepHere() {
+    const file = cloneJson(store.authoritative);
+    const shelf = opsShelf();
+    const show = () => store.rebase(withOps(file, shelf.read()), { through: store.mark });
+    const keep = (ops) => {
+      try {
+        shelf.add(ops);
+        ordered = store.mark;
+        tellKeptHere();
+      } catch (error) {
+        refuse(error?.name === "QuotaExceededError" ? "quota_exceeded" : "unavailable");
+      }
+      show();
+    };
+    const early = store.pending;
+    if (early.length) keep(early);
+    else show();
+    store.onLocal(keep);
+    window.addEventListener("storage", (event) => { if (event.key === shelf.key) show(); });
+  }
+
+  const value = (area, key) => (PERSONAL.test(key) ? personal.read()[area + "/" + key] : at(store.value, [area, key]));
+
+  return {
+    store,
+    become,
+    /** Whether the page belongs to this person. The host says so. */
+    owned: false,
+    get where() {
+      return where;
+    },
+    /** Resolves when it is known who keeps the data, and a second after the page opened at the latest. */
+    soon: () => answered,
+    keys: (area) => [
+      ...Object.keys(store.value[area] ?? {}),
+      ...Object.keys(personal.read()).filter((key) => key.startsWith(area + "/")).map((key) => key.slice(area.length + 1)),
+    ],
+    has: (area, key) => value(area, key) !== undefined,
+    read(area, key) {
+      const found = value(area, key);
+      const copy = found === undefined ? undefined : cloneJson(found);
+      seen.set(area + "/" + key, copy);
+      return copy;
+    },
+    waits: (area, key) => !PERSONAL.test(key) && store.pending.some((op) => overlaps(op.path, [area, key])),
+    watch(watcher) {
+      watchers.add(watcher);
+      return () => watchers.delete(watcher);
+    },
+    /** `next` undefined takes the record out. Resolves when the change is kept, and throws a `code` when it is not. */
+    async write(area, name, next) {
+      const key = area + "/" + name;
+      if (PERSONAL.test(name)) {
+        try {
+          personal.set(key, next);
+        } catch (error) {
+          const code = error?.name === "QuotaExceededError" ? "quota_exceeded" : "unavailable";
+          throw failure(code, SAID[code]);
+        }
+        tell();
+        return;
+      }
+      const now = value(area, name);
+      if (now === undefined && next === undefined) return;
+      const before = now !== undefined && seen.has(key) ? seen.get(key) : now;
+      const ops = changesOf([area, name], before, next);
+      if (next !== undefined && sizeOf(store.value) + sizeOf(next) - (now === undefined ? 0 : sizeOf(now)) > STORE_BYTES) throw failure("quota_exceeded", SAID.quota_exceeded);
+      seen.set(key, next === undefined ? undefined : cloneJson(next));
+      if (!ops.length) return;
+      const write = { key, ops, before, last: null };
+      const done = new Promise((resolve, reject) => { Object.assign(write, { resolve, reject }); });
+      waiting.add(write);
+      send(write);
+      await done;
+    },
+  };
+}
