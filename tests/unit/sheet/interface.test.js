@@ -3883,6 +3883,22 @@ test("a phone-width sheet's status shows only the sum, with the full text as its
   ui.dispose();
 });
 
+test("a page's [clay-menubar-slot] holds the menu bar, and a page without one gets it above the toolbar", async () => {
+  const names = ["File", "Edit", "View", "Insert", "Format", "Data", "Help"];
+  const menusIn = (shadow) => [...shadow.querySelectorAll("[data-top-menu]")].map((btn) => btn.getAttribute("data-top-menu"));
+
+  const slotted = await start(`<header><div clay-menubar-slot></div></header>${BOOK()}`);
+  const host = document.querySelector("[clay-menubar-slot] > [data-clay-ui]");
+  expect(menusIn(host.shadowRoot)).toEqual(names);
+  expect(menusIn(slotted.inst.chrome.topShadow)).toEqual([]);
+  slotted.ui.dispose();
+  expect(document.querySelector("[clay-menubar-slot]").children).toHaveLength(0);
+
+  const plain = await start();
+  expect(menusIn(plain.inst.chrome.topShadow)).toEqual(names);
+  plain.ui.dispose();
+});
+
 // Bug: a person who knows Google Sheets looks for Bold under Format and for gridlines under View, and found neither.
 test("the menu bar's Format, Text, Bold bolds the selection, and View, Show, Gridlines hides gridlines in this browser only", async () => {
   window.localStorage.clear();

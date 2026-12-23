@@ -331,7 +331,7 @@ export function createChrome({
     if (layout) paintMore();
   }
 
-  // The menu bar: File to Help. A page places it with [sheet-menubar], beside the document's
+  // The menu bar: File to Help. A page places it with [clay-menubar-slot], beside the document's
   // name; a page without one gets it as the first row of the sheet's top UI.
   const menubar = bevelBox("div", [
     "display:flex",
@@ -368,7 +368,7 @@ export function createChrome({
   }
   if (!onTopMenu) setShown(menubar, false, "flex");
   const menuButton = (name) => [...menubar.children].find((btn) => btn.getAttribute("data-top-menu") === name) ?? null;
-  const menuSlot = doc.querySelector?.("[sheet-menubar]") ?? null;
+  const menuSlot = doc.querySelector?.("[clay-menubar-slot]") ?? null;
   const menubarRow = menuSlot
     ? null
     : bevelBox("div", ["display:flex", "align-items:center", "min-height:30px", "padding:0 4px", `background:${tone("background", TOKENS.ground)}`], { theme });
