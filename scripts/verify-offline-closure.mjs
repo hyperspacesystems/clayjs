@@ -23,6 +23,8 @@ const NONLITERAL = {
   'import(R.dir + R.manifest.entries["loader.js"])': "clay.js imports the loader chunk the manifest names",
 };
 const TREE_FALLBACK = /^import\(__clayChunks\.tree \+ "\/(src\/[^"]+)"\)$/;
+// artifact.js loads from its own address, which is the root of the release, also when it runs from its source file.
+const BESIDE_ARTIFACT = /^import\(new URL\("\.\/([^"]+)", ?[\w$]+\)\.href\)$/;
 
 const URL_REF = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*?))\s*\)/g;
 const IMPORT_REF = /@import\s+(?:"([^"]*)"|'([^']*)')/g;
@@ -229,10 +231,10 @@ export async function verifyOfflineClosure({ packageRoot, publishedRoot, baseURL
       if (spec === undefined) {
         const expression = code.slice(record.ss, record.se).replace(/\s+/g, " ").trim();
         if (NONLITERAL[expression]) continue;
-        const fallback = TREE_FALLBACK.exec(expression);
+        const fallback = TREE_FALLBACK.exec(expression) ?? BESIDE_ARTIFACT.exec(expression);
         if (fallback) {
           if (!listed.has(fallback[1])) {
-            problems.push(`${pub}: ${expression} falls back to ${fallback[1]}, which the release does not list`);
+            problems.push(`${pub}: ${expression} loads ${fallback[1]}, which the release does not list`);
           }
           continue;
         }
