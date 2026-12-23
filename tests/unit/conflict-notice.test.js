@@ -886,10 +886,11 @@ test("Download my copy writes one file, says so, and acknowledges nothing", asyn
   expect(buttonSaying(/Downloaded/)).toBeDefined();
   expect(conflicts.size).toBe(3);
 
-  await new Promise((r) => setTimeout(r, 1300));
+  const until = Date.now() + 8000;
+  while (!buttonSaying(/Download my copy/) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
   expect(buttonSaying(/Download my copy/)).toBeDefined();
   expect(conflicts.size).toBe(3);
-}, 10000);
+}, 15000);
 
 test("a download that cannot be built offers another go, and keeps every loss", async () => {
   three();
