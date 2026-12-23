@@ -1,6 +1,9 @@
+import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'parse5';
 import { parseJsonRelaxed } from 'hyper-morph/json-parse';
 import { cloneJson, formatBy, serializeLive, stampOf, textHash, unionRanges } from '../rooms/index.js';
+import { attr, scriptOf, scriptsIn, shortened, storeName, tokensOf } from '../rooms/live-data-tags.js';
+import { ARTIFACT_SCRIPT, countsIn, cut, insertionPoint } from '../artifact/lines.js';
 import { blocksFromYValue } from '../../page/ybind/decode.js';
 import { YDecodeError } from '../../page/ybind/provider.js';
 import { MARKS, OPAQUE, canon, fragmentCleaner, renderBlocks } from '../../page/projection.js';
@@ -11,8 +14,6 @@ import { documentTitle } from '../../page/document-title.js';
 
 const PAGE = /^blockeditor(\.[0-9]+)?$/;
 const TITLE_MODE = 'clay-seo-title-mode';
-const NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
-const attr = (node, name) => node.attrs.find((item) => item.name === name)?.value;
 const escapeAttr = (value) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
 function provenanceOf(room, store) {
@@ -34,7 +35,10 @@ export function captureCheckpoint(room, { nodeId, roomKey }) {
 }
 
 function inspect(html) {
-  const root = parse(html, { sourceCodeLocationInfo: true });
+  const { text, place } = shortened(html);
+  const root = parse(text, { sourceCodeLocationInfo: true });
+  const placed = (location) => Object.fromEntries(Object.entries(location).map(([key, value]) =>
+    [key, value !== null && typeof value === 'object' ? placed(value) : /Offset$/.test(key) ? place(value) : value]));
   const tags = new Map();
   const duplicates = new Set();
   const articles = [];
@@ -52,30 +56,30 @@ function inspect(html) {
       titleModes.push(attr(node, 'content'));
     }
     if (!blocked && node.tagName === 'article' && attr(node, 'data-blockeditor') !== undefined) articles.push(node);
-    if (!blocked && node.tagName === 'script' && attr(node, 'src') === undefined &&
-      (attr(node, 'clay') ?? '').split(/\s+/).includes('live')) {
-      const type = (attr(node, 'type') ?? '').split(';')[0].trim().toLowerCase();
-      const name = attr(node, 'merge');
-      if (name && NAME.test(name) && (type === 'application/json' || type.endsWith('+json'))) {
-        if (tags.has(name)) duplicates.add(name);
-        else tags.set(name, node);
-      }
+    const name = !blocked && node.tagName === 'script' ? storeName(node) : null;
+    if (name) {
+      if (tags.has(name)) duplicates.add(name);
+      else tags.set(name, scriptOf(node, html, place));
     }
     for (const child of node.childNodes ?? []) visit(child, blocked);
     if (node.content) visit(node.content, blocked);
   }
   visit(root);
   for (const name of duplicates) tags.delete(name);
+  if (text !== html) {
+    for (const node of new Set([head, body, title, ...articles, ...(head?.childNodes ?? []), ...(body?.childNodes ?? [])])) {
+      if (node?.sourceCodeLocation) node.sourceCodeLocation = placed(node.sourceCodeLocation);
+    }
+  }
   return { article: articles.length === 1 ? articles[0] : null, tags, head, body, title, titleModes };
 }
 
-function startTag(html, node, store) {
-  const loc = node.sourceCodeLocation.startTag;
-  const removed = Object.entries(node.sourceCodeLocation.attrs ?? {})
+function startTag(html, tag, store) {
+  const removed = Object.entries(tag.attrsAt)
     .filter(([name]) => name === 'live-at' || name === 'live-by')
-    .map(([, range]) => range).sort((a, b) => b.startOffset - a.startOffset);
-  let raw = html.slice(loc.startOffset, loc.endOffset);
-  for (const range of removed) raw = raw.slice(0, range.startOffset - loc.startOffset) + raw.slice(range.endOffset - loc.startOffset);
+    .map(([, range]) => range).sort((a, b) => b.start - a.start);
+  let raw = html.slice(tag.start, tag.textStart);
+  for (const range of removed) raw = raw.slice(0, range.start - tag.start) + raw.slice(range.end - tag.start);
   const insert = ` live-at="${escapeAttr(store.liveAt)}"${store.provenance ? ` live-by="${escapeAttr(store.provenance)}"` : ''}`;
   return raw.slice(0, -1) + insert + '>';
 }
@@ -98,43 +102,43 @@ function projection(capture) {
   }
 }
 
+const holdsStores = (tags, capture) => capture.stores.every(({ name }) => tags.get(name)?.closed && !tokensOf(tags.get(name)).includes('ephemeral'));
+
 function placements(html, capture) {
   const { article, tags, head, body, title, titleModes } = inspect(html);
   if (!article?.sourceCodeLocation?.startTag || !article.sourceCodeLocation.endTag ||
-    capture.stores.some((store) => !tags.get(store.name)?.sourceCodeLocation?.endTag ||
-      (attr(tags.get(store.name), 'clay') ?? '').split(/\s+/).includes('ephemeral'))) return null;
+    !holdsStores(tags, capture)) return null;
   const articleStart = article.sourceCodeLocation.startOffset;
   const articleEnd = article.sourceCodeLocation.endOffset;
   if (capture.stores.some((store) => {
-    const tag = tags.get(store.name).sourceCodeLocation;
-    return tag.startOffset < articleEnd && tag.endOffset > articleStart;
+    const tag = tags.get(store.name);
+    return tag.start < articleEnd && tag.end > articleStart;
   })) return null;
   return { article, tags, head, body, title, titleModes };
 }
 
 function storesOnly(html, capture) {
   if (capture.stores.some((store) => PAGE.test(store.name))) return null;
-  const { article, tags } = inspect(html);
-  if (article || capture.stores.some((store) => !tags.get(store.name)?.sourceCodeLocation?.endTag ||
-    (attr(tags.get(store.name), 'clay') ?? '').split(/\s+/).includes('ephemeral'))) return { kind: 'refused', reason: 'invalid-document' };
-  return { kind: 'ok', tags };
+  // Only the article of the block editor needs the whole tree, and that of a page of 2 MB does not fit in a Worker.
+  const { article, tags } = /data-blockeditor/i.test(html) ? inspect(html)
+    : { article: null, tags: new Map([...storesOf(html)].filter(([, same]) => same.length === 1).map(([name, [tag]]) => [name, tag])) };
+  return article || !holdsStores(tags, capture) ? { kind: 'refused', reason: 'invalid-document' } : { kind: 'ok', tags };
 }
 
 function storeEdits(html, tags, capture) {
   return capture.stores.flatMap((store) => {
-    const loc = tags.get(store.name).sourceCodeLocation;
+    const tag = tags.get(store.name);
     return [
-      { start: loc.startTag.startOffset, end: loc.startTag.endOffset, text: startTag(html, tags.get(store.name), store) },
-      { start: loc.startTag.endOffset, end: loc.endTag.startOffset, text: store.text },
+      { start: tag.start, end: tag.textStart, text: startTag(html, tag, store) },
+      { start: tag.textStart, end: tag.textEnd, text: store.text },
     ];
   });
 }
 
 function storesCurrent(html, tags, capture) {
   return capture.stores.every((store) => {
-    const loc = tags.get(store.name).sourceCodeLocation;
     try {
-      return canon(parseJsonRelaxed(html.slice(loc.startTag.endOffset, loc.endTag.startOffset))) === canon(store.value);
+      return canon(parseJsonRelaxed(textOf(html, tags.get(store.name)))) === canon(store.value);
     } catch { return false; }
   });
 }
@@ -210,14 +214,11 @@ function adoptionNeeded(html, createDocument) {
   const { article: node, tags } = inspect(html);
   const loc = node?.sourceCodeLocation;
   if (!loc?.startTag || !loc.endTag) return false;
-  const pageNodes = [...tags].filter(([name]) => PAGE.test(name)).map(([, tag]) => tag);
-  if (!pageNodes.length) return false;
+  const pageTags = [...tags].filter(([name]) => PAGE.test(name)).map(([, tag]) => tag);
+  if (!pageTags.length) return false;
   const doc = createDocument();
   try {
-    const values = pageNodes.map((tag) => {
-      const at = tag.sourceCodeLocation;
-      return parseJsonRelaxed(html.slice(at.startTag.endOffset, at.endTag.startOffset));
-    });
+    const values = pageTags.map((tag) => parseJsonRelaxed(textOf(html, tag)));
     const article = doc.createElement('article');
     const revision = attr(node, 'data-rev');
     if (revision !== undefined) article.setAttribute('data-rev', revision);
@@ -253,10 +254,7 @@ export function renderCheckpoint(currentHtml, capture, { createDocument, balance
     const revision = attr(placement.article, 'data-rev');
     if (revision !== undefined) article.setAttribute('data-rev', revision);
     article.innerHTML = currentHtml.slice(articleLoc.startTag.endOffset, articleLoc.endTag.startOffset);
-    const pageValues = [...placement.tags].filter(([name]) => PAGE.test(name)).map(([, node]) => {
-      const loc = node.sourceCodeLocation;
-      return parseJsonRelaxed(currentHtml.slice(loc.startTag.endOffset, loc.endTag.startOffset));
-    });
+    const pageValues = [...placement.tags].filter(([name]) => PAGE.test(name)).map(([, tag]) => parseJsonRelaxed(textOf(currentHtml, tag)));
     const found = classifyFile(article, pageValues);
     // A tab that merged this article says so on the frame that carried the
     // merge; otherwise the blocks must show the edit.
@@ -299,4 +297,121 @@ export function isCheckpointCurrent(currentHtml, capture) {
     currentHtml.slice(articleLoc.startTag.endOffset, articleLoc.endTag.startOffset) !== rendered.html) return false;
   if (!customTitleOf(placement.titleModes) && titleTextOf(placement.title) !== documentTitle(rendered.model, { currentTitle: titleTextOf(placement.title), keepWithoutHeading: true })) return false;
   return storesCurrent(currentHtml, placement.tags, capture);
+}
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const own = (value, key) => (isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined);
+const isKept = (tag) => tokensOf(tag).includes('kept');
+
+// One value out of three: `now` is stored, `sent` is in the new version, and `from` is what the sender started from.
+// Without `proved` nobody knows what the sender started from, so the new version can only add. A value that both sides
+// changed stays as it is stored: the new version is kept as a version of the file, and what people typed is nowhere else.
+function merged(now, sent, from, how, count) {
+  if (sent === undefined) {
+    if (now === undefined || !how.proved || from === undefined) return now;
+    if (how.tracked && isDeepStrictEqual(now, from)) {
+      count.removed += 1;
+      return undefined;
+    }
+    count[how.tracked ? 'notUsed' : 'missing'] += 1;
+    return now;
+  }
+  const isUntouched = () => how.proved && from !== undefined && isDeepStrictEqual(sent, from);
+  if (now === undefined) {
+    if (isUntouched()) return undefined;
+    count.added += 1;
+    return sent;
+  }
+  if (isObject(now) && isObject(sent)) {
+    const keys = new Set([...Object.keys(now), ...Object.keys(sent)]);
+    return Object.fromEntries([...keys].map((key) => [key, merged(own(now, key), own(sent, key), own(from, key), how, count)]).filter(([, value]) => value !== undefined));
+  }
+  if (isDeepStrictEqual(now, sent) || isUntouched()) return now;
+  if (how.proved && from !== undefined && isDeepStrictEqual(now, from)) {
+    count.added += 1;
+    return sent;
+  }
+  count.notUsed += 1;
+  return now;
+}
+
+const textOf = (html, tag) => html.slice(tag.textStart, tag.textEnd);
+
+// The live tags of a page by name. A name can stand in a file twice.
+function storesOf(html) {
+  const stores = new Map();
+  for (const script of html === null ? [] : scriptsIn(html)) {
+    const name = storeName(script);
+    if (name) stores.set(name, [...(stores.get(name) ?? []), script]);
+  }
+  return stores;
+}
+
+// The value of all tags of one name. Two tags of one name are joined, so that neither loses its entries.
+function valueOf(html, tags) {
+  return tags.reduce((all, tag) => {
+    try {
+      const value = cloneJson(parseJsonRelaxed(textOf(html, tag).trim() || '{}'));
+      if (value === null || typeof value !== 'object') return all;
+      return all === null ? value : merged(all, value, undefined, {}, {});
+    } catch {
+      return all;
+    }
+  }, null);
+}
+
+/**
+ * What a page becomes when a new version arrives: the new version, with the data of the stored one in every tag that is
+ * marked "live kept". Everything outside those tags is the new version, byte for byte.
+ *
+ * @param {object} options
+ * @param {string} options.html - the new version
+ * @param {string|null} options.stored - the page as it is stored
+ * @param {string|null} [options.base] - the version the sender says it started from. It counts for a tag that still
+ *   carries the live-at stamp of that version.
+ * @param {boolean} [options.tracked] - the new version was made out of `base` itself, by an edit of its text or by a
+ *   desktop that keeps count, so an entry that is not in it was taken out
+ * @returns {{ html: string, stores: Record<string, { kept: Record<string, number>, added: number, removed: number, missing: number, notUsed: number }> }}
+ */
+export function keepStores({ html, stored, base = null, tracked = false }) {
+  if (![html, stored].some((text) => /\bkept\b/.test(text ?? ''))) return { html, stores: {} };
+  const held = storesOf(stored);
+  const sent = storesOf(html);
+  const started = base === stored ? held : storesOf(base);
+  const stores = {};
+  const edits = [];
+  const absent = [];
+  for (const name of new Set([...held.keys(), ...sent.keys()])) {
+    const old = held.get(name) ?? [];
+    const tags = sent.get(name) ?? [];
+    const before = started.get(name) ?? [];
+    if (!old.some(isKept) && tags.filter(isKept).length < 2) continue;
+    const now = valueOf(stored, old);
+    const value = valueOf(html, tags);
+    const stamp = tags.length === 1 && before.length === 1 ? attr(tags[0], 'live-at') : undefined;
+    const proved = tags.length === 1 && before.length === 1 && (tracked || (stamp !== undefined && stamp === attr(before[0], 'live-at')));
+    const count = { added: 0, removed: 0, missing: 0, notUsed: 0 };
+    let next = now ?? value;
+    if (now !== null && value !== null) next = merged(now, value, proved ? valueOf(base, before) ?? undefined : undefined, { proved, tracked }, count);
+    else if (now !== null && tags.length) count.notUsed += 1;
+    stores[name] = { kept: countsIn(next), ...count };
+    // The start tag comes along with the data it belongs to: it carries the stamp that places the data in the room.
+    const [source, [tag, ...others], had] = old.length && (now !== null || value === null) ? [stored, old, now] : [html, tags, value];
+    const unchanged = next === null || (!others.length && isDeepStrictEqual(had, next));
+    const text = source.slice(tag.start, tag.textStart) + (unchanged ? textOf(source, tag) : serializeLive(next)) + (source.slice(tag.textEnd, tag.end) || '</script>');
+    if (!tags.length) absent.push(`\n${text}`);
+    tags.forEach((each, i) => edits.push(i ? cut(html, each) : { start: each.start, end: each.end, text }));
+  }
+  if (absent.length) {
+    const at = insertionPoint(html);
+    edits.push({ start: at, end: at, text: absent.join('') });
+  }
+  return { html: replace(html, edits), stores };
+}
+
+/** The page without its kept data and without the script line a host adds, to tell whether two versions are the same page. */
+export function pageOnly(html) {
+  if (!/\bkept\b|\/artifact\.js/.test(html)) return html;
+  const isLine = (script) => (storeName(script) !== null && isKept(script)) || ARTIFACT_SCRIPT.test(attr(script, 'src') ?? '');
+  return replace(html, scriptsIn(html).filter(isLine).map((script) => cut(html, script)));
 }

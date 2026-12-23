@@ -20,6 +20,11 @@
     "expected": "<body>\n  <p>Keep</p>\n</body>\n"
   },
   {
+    "name": "conditional-owner",
+    "input": "<head>\n  <script type=\"application/json\" merge=\"claude\" clay=\"live kept\">{\"docs\":{}}</script>\n  <script type=\"application/json\" merge=\"claude-visitors\" clay=\"live kept no-copy-unless:owner\">{\"docs\":{\"signups/1\":{\"name\":\"Ana\"}}}</script>\n</head>\n",
+    "expected": "<head>\n  <script type=\"application/json\" merge=\"claude\" clay=\"live kept\">{\"docs\":{}}</script>\n</head>\n"
+  },
+  {
     "name": "legacy-paid-only-forms",
     "input": "<body>\n  <div class=\"lead\" data-paid-only=\"forms\">\n    <form data-message-form=\"Subscribed!\"></form>\n  </div>\n  <p>Keep</p>\n</body>\n",
     "expected": "<body>\n  <p>Keep</p>\n</body>\n"

@@ -10,6 +10,7 @@ const CLAY = "clay";
 const PAID_ONLY = "data-paid-only";
 const NO_COPY = "no-copy";
 const CONDITIONAL_FORMS = "no-copy-unless:paid-forms";
+const CONDITIONAL_OWNER = "no-copy-unless:owner";
 const CLAY_TOKENS = /[\t\n\f\r ]+/;
 
 function attributeOf(node, name) {
@@ -133,12 +134,13 @@ function endOffsetFor(node) {
   return fallback;
 }
 
-function markedRanges(html, features) {
+function markedRanges(html, features, owner) {
   const ranges = [];
   eachElement(parse(html, { sourceCodeLocationInfo: true }), (node) => {
     const markers = paidMarkersOf(node);
+    const tokens = clayTokensOf(node);
     analyticsPluginRange(html, node, ranges);
-    const unconditional = clayTokensOf(node).includes(NO_COPY) || isAnalyticsElement(node);
+    const unconditional = tokens.includes(NO_COPY) || (!owner && tokens.includes(CONDITIONAL_OWNER)) || isAnalyticsElement(node);
     const conditional = features === null ? markers.length > 0 : markers.some((marker) => features.includes(marker));
     if (!unconditional && !conditional) return;
     const start = node.sourceCodeLocation?.startOffset;
@@ -172,8 +174,10 @@ function spliceRanges(html, ranges) {
 
 // `features` decides the conditional regions: null (the default, and the offline
 // destination) strips every one of them, while a list strips only the missing features
-// it names. Unconditional `no-copy` content always goes.
-export function stripCopyContent(html, features = null) {
+// it names. Unconditional `no-copy` content always goes. `no-copy-unless:owner` marks what
+// other people wrote into the page: it goes too, unless the caller knows that the copy is
+// for the page's owner.
+export function stripCopyContent(html, features = null, { owner = false } = {}) {
   if (typeof html !== "string" || !/clay|data-paid-only|analytics\.js/i.test(html)) return html;
-  return spliceRanges(html, markedRanges(html, features));
+  return spliceRanges(html, markedRanges(html, features, owner));
 }

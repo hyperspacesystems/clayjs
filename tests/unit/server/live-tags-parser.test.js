@@ -6,6 +6,7 @@ import { liveTags } from '../../../src/server/rooms/index.js';
 // ai-edit, upload) can produce.
 const page = (body, head = '') => `<!DOCTYPE html><html><head>${head}</head><body>${body}</body></html>`;
 const live = (name, json, attrs = '') => `<script type="application/json" merge="${name}" clay="live"${attrs}>${json}</script>`;
+const LONG = JSON.stringify({ text: 'word '.repeat(1000) });
 const found = (html) => liveTags(html).map((t) => [t.name, t.text]);
 
 describe('liveTags reads tags as a browser does', () => {
@@ -24,6 +25,9 @@ describe('liveTags reads tags as a browser does', () => {
     ['inside <textarea>', page(`<textarea>${live('ta', '{}')}</textarea>${live('after', '{}')}`), [['after', '{}']]],
     ['inside <plaintext>', page(`<plaintext>${live('p', '{}')}`), []],
     ['in a comment', page(`<!-- ${live('c', '{}')} -->${live('real', '{}')}`), [['real', '{}']]],
+    // Bug: a long run is left out before parsing, and every place behind it is counted without it.
+    ['behind a picture and behind long data', page(`<img src="data:image/png;base64,${'A'.repeat(3000)}">${live('long', LONG)}${live('last', '{"z":1}')}`), [['long', LONG], ['last', '{"z":1}']]],
+    ['behind a comment that names a data tag', page(`<!-- <script type="application/json"> --> ${'word '.repeat(1000)}</script>${live('real', '{}')}`), [['real', '{}']]],
     ['a name used twice', page(live('dup', '{"a":1}') + live('dup', '{"a":2}') + live('ok', '{}')), [['ok', '{}']]],
   ])('%s', (_, html, expected) => {
     expect(found(html)).toEqual(expected);

@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import * as Y from '../../src/vendor/yjs.vendor.js';
-import { createRooms, parseBy, serializeLive } from '../../src/server/rooms/index.js';
-import { captureCheckpoint, isCheckpointCurrent, needsAdoption, renderCheckpoint } from '../../src/server/checkpoint/index.js';
+import { createRooms, liveTags, parseBy, serializeLive, stampOf } from '../../src/server/rooms/index.js';
+import { captureCheckpoint, isCheckpointCurrent, keepStores, needsAdoption, pageOnly, renderCheckpoint } from '../../src/server/checkpoint/index.js';
 import { buildServerCheckpoint } from '../../scripts/build-server-checkpoint.mjs';
 import { buildServerRooms } from '../../scripts/build-server-rooms.mjs';
 import { blocksFromYValue } from '../../src/page/ybind/decode.js';
@@ -253,7 +253,7 @@ test('built CJS and ESM entries load in plain Node without DOM globals', async (
     console.log(JSON.stringify([Object.keys(cjs).sort(), ['captureCheckpoint', 'renderCheckpoint', 'isCheckpointCurrent', 'needsAdoption'].every((name) => typeof esm[name] === 'function')]));
   `;
   const loaded = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: process.cwd(), encoding: 'utf8' }));
-  expect(loaded[0]).toEqual(['captureCheckpoint', 'isCheckpointCurrent', 'needsAdoption', 'renderCheckpoint']);
+  expect(loaded[0]).toEqual(['captureCheckpoint', 'isCheckpointCurrent', 'keepStores', 'needsAdoption', 'pageOnly', 'renderCheckpoint']);
   expect(loaded[1]).toBe(true);
 });
 
@@ -318,4 +318,141 @@ test('a room whose writer merged an edit to the same words it changed checkpoint
   r.rooms.fileWritten('/test.html', handEdited);
   expect(r.room.adopted).toBeNull();
   expect(renderCheckpoint(handEdited, r.capture(), { createDocument })).toEqual({ kind: 'refused', reason: 'needs-adoption' });
+});
+
+// A page made with Claude: its data stands in a kept tag, and a new version of the page arrives.
+const keptTag = (value, { epoch = 'web', seq = 0, name = 'claude', words = 'live kept', stamped = true } = {}) => {
+  const text = typeof value === 'string' ? value : serializeLive(value);
+  return `\n<script type="application/json" merge="${name}" clay="${words}"${stamped ? ` live-at="${stampOf(epoch, seq, text)}"` : ''}>${text}</script>`;
+};
+const poll = (title, ...tags) => `<!doctype html>\n<html><head><meta charset="utf-8"><title>${title}</title>${tags.join('')}\n<style>p{}</style></head><body><p>poll</p></body></html>`;
+const votes = (...names) => ({ docs: Object.fromEntries(names.map((name) => ['votes/' + name, { n: 1 }])) });
+const kept = (html, name = 'claude') => {
+  const tags = liveTags(html, { includeDuplicates: true }).filter((tag) => tag.name === name);
+  return tags.length === 1 ? JSON.parse(tags[0].text) : `${tags.length} tags`;
+};
+const people = (html, name) => Object.keys(kept(html, name).docs).map((path) => path.split('/')[1]).join(' ');
+const outside = (html) => html.replace(/\n<script type="application\/json" merge="claude"[\s\S]*?(?:<\/script>|$)/g, '');
+const at10 = poll('Poll', keptTag(votes('a', 'b'), { seq: 2 }));
+const at11 = poll('Poll', keptTag(votes('a', 'b', 'c', 'd'), { seq: 4 }));
+const counted = { added: 0, removed: 0, missing: 0, notUsed: 0 };
+
+describe('a new version of a page keeps the data people added', () => {
+  // Each line is one way to lose or to bring back entries. Four people voted, and the title changes in every new version.
+  test.each([
+    ['Claude sends its own file, which has no tag', { html: poll('New') }, 'a b c d', {}],
+    ['Claude sends its own file with an empty tag', { html: poll('New', keptTag({}, { stamped: false })) }, 'a b c d', {}],
+    ['the word kept is lost on the way', { html: poll('New', keptTag(votes('a'), { words: 'live', stamped: false })) }, 'a b c d', {}],
+    ['an agent reads at 10, is told the stamp of 11, and sends the page of 10 with it', { html: at10.replace('Poll', 'New'), base: at11 }, 'a b c d', {}],
+    ['a model writes the page again with a shorter list, and copies the stamp', { html: at11.replace(/"votes\/b".*?\}\}</, '"votes/x":{"n":1}}}<').replace('Poll', 'New'), base: at11 }, 'a b c d x', { added: 1, missing: 3 }],
+    ['an agent takes one entry out of the stored text', { html: at11.replace('"votes/b":{"n":1},', '').replace('Poll', 'New'), base: at11, tracked: true }, 'a c d', { removed: 1 }],
+    ['a file from 10 with an entry added on a desktop is uploaded', { html: poll('New', keptTag(votes('a', 'b', 'offline'), { epoch: 'desk', seq: 7 })) }, 'a b c d offline', { added: 1 }],
+    ['a desktop that keeps count added one and took one out since 10', { html: poll('New', keptTag(votes('a', 'desk'), { epoch: 'desk', seq: 9 })), base: at10, tracked: true }, 'a c d desk', { added: 1, removed: 1 }],
+    ['the tag stands in the new version twice', { html: poll('New', keptTag(votes('a', 'x'), { seq: 4 }), keptTag(votes('y'), { seq: 4 })), base: at11 }, 'a b c d x y', { added: 2 }],
+    ['the new version stops in the middle of the tag', { html: poll('New', keptTag(votes('a', 'b'), { stamped: false })).split('"votes/b"')[0] }, 'a b c d', { notUsed: 1 }],
+  ])('%s', (_case, sent, left, count) => {
+    const { html, stores } = keepStores({ stored: at11, ...sent });
+    expect(people(html)).toBe(left);
+    expect(stores).toEqual({ claude: { ...counted, ...count, kept: { votes: left.split(' ').length } } });
+    expect(html).toContain('<title>New</title>');
+    expect(outside(html)).toBe(outside(sent.html));
+  });
+
+  // Bug: everybody's cards are gone because an old file brings its own copy of the one record that holds them all.
+  test('a record both sides wrote to is joined, and a value or a list both sides changed stays as it is stored', () => {
+    const board = (cards, order, title) => poll('Board', keptTag({ docs: { 'board/main': { cards, order, title } } }, { epoch: 'desk', seq: 3 }));
+    const base = board({ a: 1 }, ['a'], 'Plan');
+    const stored = board({ a: 1, web: 1 }, ['a', 'web'], 'Plan');
+    const desktop = board({ a: 1, desk: 1 }, ['a', 'desk'], 'New plan');
+    const joined = (options) => keepStores({ html: desktop, stored, ...options });
+    expect(kept(joined({ base, tracked: true }).html).docs['board/main']).toEqual({ cards: { a: 1, web: 1, desk: 1 }, order: ['a', 'web'], title: 'New plan' });
+    expect(joined({ base, tracked: true }).stores.claude).toEqual({ ...counted, added: 2, notUsed: 1, kept: { board: 1 } });
+    expect(kept(joined({}).html).docs['board/main']).toEqual({ cards: { a: 1, web: 1, desk: 1 }, order: ['a', 'web'], title: 'Plan' });
+    expect(joined({}).stores.claude).toEqual({ ...counted, added: 1, notUsed: 2, kept: { board: 1 } });
+  });
+
+  // Bug: the etag of the newest version is taken as proof that the sender read it, and somebody's change is taken back.
+  test('a page of 10 that names version 11 changes nothing back', () => {
+    const plan = (title, seq) => poll('Plan', keptTag({ docs: { 'plan/main': { title } } }, { seq }));
+    const { html, stores } = keepStores({ html: plan('Trip', 2), stored: plan('Trip to Rome', 4), base: plan('Trip to Rome', 4) });
+    expect(kept(html).docs['plan/main'].title).toBe('Trip to Rome');
+    expect(stores.claude).toEqual({ ...counted, notUsed: 1, kept: { plan: 1 } });
+  });
+
+  // Bug: the first entries of a collection were made on both sides, and one side's wipe the other's.
+  test('a part that is new on both sides holds both', () => {
+    const value = (kv) => poll('Poll', keptTag({ docs: {}, ...(kv && { kv }) }));
+    const { html } = keepStores({ html: value({ desk: '1' }), stored: value({ web: '2' }), base: value(), tracked: true });
+    expect(kept(html)).toEqual({ docs: {}, kv: { web: '2', desk: '1' } });
+  });
+
+  test('a second kept tag is a store of its own, and a live tag without the word belongs to the new version', () => {
+    const page = (...names) => poll('Sheet', keptTag(votes('owner')), keptTag(votes(...names), { name: 'claude-visitors', words: 'live kept no-copy-unless:owner' }), keptTag({ score: names.length }, { name: 'game', words: 'live' }));
+    const { html, stores } = keepStores({ html: page('late'), stored: page('ana', 'tom') });
+    expect([people(html), people(html, 'claude-visitors'), kept(html, 'game')]).toEqual(['owner', 'ana tom late', { score: 1 }]);
+    expect(Object.keys(stores)).toEqual(['claude', 'claude-visitors']);
+    expect(html).toContain('clay="live kept no-copy-unless:owner"');
+  });
+
+  // Bug: a tag somebody broke by hand keeps the good data of every later version out.
+  test('a stored tag that cannot be read gives way to one that can, and stays when nothing better comes', () => {
+    const broken = poll('Poll', keptTag('{"docs":{"votes/a":', { stamped: false }));
+    expect(people(keepStores({ html: at10, stored: broken }).html)).toBe('a b');
+    expect(keepStores({ html: poll('New'), stored: broken }).html).toContain('>{"docs":{"votes/a":</script>');
+  });
+
+  test('a page without kept data comes back as it was sent', () => {
+    const html = poll('New', keptTag({ score: 1 }, { name: 'game', words: 'live' }));
+    expect(keepStores({ html, stored: poll('Poll') })).toEqual({ html, stores: {} });
+  });
+
+  // Bug: the room places the new version at the wrong moment of its history, and a change that is not in the file yet is gone.
+  test('the room takes what the new version brings and keeps what came after the last save', () => {
+    const rooms = createRooms({ newEpoch: () => 'room' });
+    const room = rooms.open('/poll.html', at10, { nodeId: 'n' });
+    const vote = (n, who, value) => rooms.apply(room, 'tab', { name: 'claude', n, ops: [{ op: 'set', path: ['docs', 'votes/' + who], value: { n: value } }], epoch: room.epoch });
+    vote(1, 'a', 2);
+    vote(2, 'saved', 1);
+    const written = renderCheckpoint(at10, captureCheckpoint(room, { nodeId: 'n', roomKey: '/poll.html' }), {});
+    rooms.fileWritten('/poll.html', written.html);
+    vote(3, 'a', 3);
+    vote(4, 'late', 1);
+    const arrives = (html, options) => rooms.fileWritten('/poll.html', keepStores({ html, stored: written.html, ...options }).html);
+    const edited = written.html.replace('"votes/saved"', '"votes/agent":{"n":1},"votes/saved"').replace('"votes/b":{"n":1},', '');
+    arrives(edited, { base: written.html, tracked: true });
+    arrives(at10);
+    expect(room.stores.get('claude').value.docs).toEqual({ 'votes/a': { n: 3 }, 'votes/agent': { n: 1 }, 'votes/late': { n: 1 }, 'votes/saved': { n: 1 } });
+  });
+});
+
+// Bug: the save counts places in the page it parsed, which stands without its long pictures, and writes in the wrong place.
+test('a save beside long pictures writes where it writes without them', () => {
+  const { source, render } = roomOf(seedValue([{ id: 'p', t: 'paragraph', text: 'abc' }]));
+  const picture = `<img src="data:image/png;base64,${'A'.repeat(3000)}">`;
+  const beside = (html) => html.replace('<article', picture + '<article').replace('<footer>', picture + '<footer>');
+  expect(render(beside(source)).html).toBe(beside(render().html));
+});
+
+// Bug: the host keeps the whole tree of a large page to find one tag in it, dies, and takes the last votes along.
+test('a host with 128 MB opens and saves a page of 4 MB', async () => {
+  await buildServerRooms();
+  await buildServerCheckpoint();
+  const script = `
+    const { createRooms } = require('@panphora/clayjs/server/rooms');
+    const { captureCheckpoint, renderCheckpoint } = require('@panphora/clayjs/server/checkpoint');
+    const html = process.argv[1] + '<p class="row">word <b>word</b></p>'.repeat(117_000);
+    const room = createRooms().open('/a', html, { nodeId: 'n' });
+    console.log(html.length > 4e6 && renderCheckpoint(html, captureCheckpoint(room, { nodeId: 'n', roomKey: '/a' }), {}).kind);
+  `;
+  const run = spawnSync(process.execPath, ['--max-old-space-size=128', '-e', script, poll('Poll', keptTag(votes('a')))], { cwd: process.cwd(), encoding: 'utf8' });
+  expect(run.stdout.trim()).toBe('ok');
+});
+
+// Bug: a vote that lands while Claude writes its new version makes the host answer that the page changed.
+test('two versions that differ in kept data and in the lines of the host are the same page', () => {
+  const line = '\n<script src="https://clayjs.com/v1/artifact.js" data-calls="db"></script>';
+  const bare = poll('Poll');
+  expect([at10, at11, bare.replace('</title>', '</title>' + keptTag(votes('z')) + line)].map(pageOnly)).toEqual([bare, bare, bare]);
+  expect(pageOnly(at11.replace('Poll', 'New'))).not.toBe(bare);
+  expect(pageOnly(poll('Poll', keptTag({ score: 1 }, { name: 'game', words: 'live' })))).not.toBe(bare);
 });

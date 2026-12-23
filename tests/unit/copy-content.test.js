@@ -26,7 +26,7 @@ const blobText = (blob) => new Promise((resolve, reject) => {
 test("the conformance fixtures are all here", () => {
   expect(Array.isArray(CASES)).toBe(true);
   expect(CASES.length).toBeGreaterThan(0);
-  expect(CASES.length).toBe(33);
+  expect(CASES.length).toBe(34);
 });
 
 for (const { name, input, expected } of CASES) {
@@ -65,6 +65,14 @@ test("a feature list keeps the conditional region and still drops the unconditio
   expect(stripCopyContent(html)).toBe('<body>\n</body>\n');
   expect(stripCopyContent(html, [])).toBe('<body>\n  <div clay="no-copy-unless:paid-forms">B</div>\n</body>\n');
   expect(stripCopyContent(html, ["forms"])).toBe('<body>\n</body>\n');
+});
+
+// Bug: a stranger's copy of a sign-up sheet holds the names of everybody who signed up, or the owner's own copy has lost them.
+test("what other people wrote into a page stays in the owner's copy and leaves everybody else's", () => {
+  const html = '<body>\n  <div clay="no-copy">A</div>\n  <ul clay="live kept no-copy-unless:owner"><li>Ana</li></ul>\n</body>\n';
+
+  expect(stripCopyContent(html, null, { owner: true })).toBe('<body>\n  <ul clay="live kept no-copy-unless:owner"><li>Ana</li></ul>\n</body>\n');
+  for (const features of [undefined, null, [], ["forms"]]) expect(stripCopyContent(html, features)).toBe('<body>\n</body>\n');
 });
 
 test("a copy drops the analytics plugin from a standalone clay bundle as well as clay.js and clay.min.js", () => {
