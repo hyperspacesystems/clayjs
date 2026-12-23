@@ -418,6 +418,36 @@ describe("a write is kept, or the page hears that it is not", () => {
     await until(async () => (await a.db.collection("votes").get()).size === 4);
   }, 40_000);
 
+  // Bug: somebody brings back last week's entries, and a tab that is open since before writes today's over them. Many
+  // pages put back what they miss.
+  test.each([["in front", false], ["behind another tab", true]])("a tab %s is loaded again when older entries were put in the place of what it holds", async (_, hidden) => {
+    const host = hostOf();
+    host.replaced = 2;
+    const [a, b] = await twoTabs(host);
+    await a.db.doc("votes/ann").set({ n: 1 });
+    await a.db.doc("votes/ben").set({ n: 1 });
+    const reloads = () => a.warnings.filter((text) => text.includes("navigation")).length;
+    const show = (value) => {
+      Object.defineProperty(a.window.document, "hidden", { value, configurable: true });
+      a.window.document.dispatchEvent(new a.window.Event("visibilitychange"));
+    };
+    a.db.collection("votes").onSnapshot((all) => { if (all.size < 2) a.db.doc("votes/ben").set({ n: 1 }).catch(() => {}); });
+    if (hidden) {
+      show(true);
+      await until(() => host.streams.size === 1, { timeout: 10_000 });
+    }
+    expect(reloads()).toBe(0);
+    host.replace({ docs: { "votes/ann": { n: 1 } } });
+    if (hidden) show(false);
+    await until(() => reloads() === 1);
+    await pause(1500);
+    expect([host.data.docs, reloads()]).toEqual([{ "votes/ann": { n: 1 } }, 1]);
+    b.close();
+    const later = await joined(await openOn(host));
+    await later.db.doc("votes/cem").set({ n: 1 });
+    expect([Object.keys(host.data.docs), later.warnings]).toEqual([["votes/ann", "votes/cem"], []]);
+  }, 30_000);
+
   // Bug: a reader sees his own vote on his screen and thinks that it counts.
   test("a person who may only read hears it, also when the right to write ends while the page is open", async () => {
     const reader = await openOn(hostOf({}, { writable: false }));

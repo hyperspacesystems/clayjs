@@ -16,6 +16,7 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     html,
     writable,
     tellsReaders: false,
+    replaced: 0,
     answer,
     room: rooms.open("/page.html", html, { nodeId: "n" }),
     requests: [],
@@ -29,6 +30,14 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     if (result.ops) tell({ name: frame.name, seq: result.seq, epoch: result.epoch, from: client, n: frame.n, ops: result.ops, checkpoint: result.checkpoint });
     return { status: 200, body: { seq: result.seq, epoch: result.epoch, ...(result.stale && { stale: true }) } };
   };
+  const stateFor = (client) => ({ ...rooms.state(host.room, client, null), ...(host.replaced && { replaced: host.replaced }) });
+  /** Somebody puts back an older version with its own entries. */
+  host.replace = (value) => {
+    host.replaced += 1;
+    host.html = pageOf({ value });
+    host.room = rooms.reset("/page.html", host.html, { nodeId: "n" });
+    for (const [client, source] of [...host.streams]) source.say("data-state", stateFor(client));
+  };
   const own = ({ path, method, client, body, query, headers }) => {
     if (path === "/_/meta") return { status: 200, body: { spec: 1, extensions: ["sync", "live-data"], document: { writable: host.writable } } };
     if (path !== "/_/sync/data") return { status: 404, body: null };
@@ -37,7 +46,7 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
       return headers["If-None-Match"] === text ? { status: 304 } : { status: 200, body: JSON.parse(text), etag: text };
     }
     if (!host.writable) return { status: 403, body: { code: "forbidden" } };
-    return method === "GET" ? { status: 200, body: { ...rooms.state(host.room, client, null), conn: 1 } } : host.receive(client, body);
+    return method === "GET" ? { status: 200, body: { ...stateFor(client), conn: 1 } } : host.receive(client, body);
   };
 
   /** Opens the page in a browser of its own. `kept` is what that browser has in localStorage. */

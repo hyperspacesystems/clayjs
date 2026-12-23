@@ -10,6 +10,7 @@ const RETRY_MAX_MS = 30_000;
 const LOOK_MS = 5000;
 const LOOK_QUIET_MS = 30_000;
 const HIDDEN_MS = 5000;
+const RELOAD_MS = 10_000;
 const TICK_MS = 15_000;
 const ASLEEP_MS = 90_000; // a browser runs the timers of a hidden tab once a minute
 
@@ -59,6 +60,33 @@ function lookAgain({ store }) {
   look();
 }
 
+// Somebody put other data in the place of what this tab holds, such as an older version with its own entries. Many pages
+// write back what they miss, and that would undo it, so the page is loaded again. The host counts such changes in
+// `replaced`. A person may stay when the browser asks, and is then asked again.
+function loadsAgain(transport) {
+  let known = null;
+  let asked = 0;
+  function isOver(state) {
+    if (typeof state?.epoch !== "string") return false;
+    const now = state.replaced ?? 0;
+    known ??= now;
+    if (now <= known) return false;
+    if (Date.now() - asked > RELOAD_MS) {
+      asked = Date.now();
+      location.reload();
+    }
+    return true;
+  }
+  return {
+    ...transport,
+    start: (handlers) => transport.start({ ...handlers, state: (state) => isOver(state) || handlers.state(state) }),
+    async fetchState(...args) {
+      const state = await transport.fetchState(...args);
+      return isOver(state) ? null : state;
+    },
+  };
+}
+
 /** Finds out who keeps the data of this page, and joins the room that puts its changes in order. */
 export function joinHost(shared) {
   const { store, become } = shared;
@@ -77,7 +105,7 @@ export function joinHost(shared) {
   function join() {
     let noStore = false;
     lane = createFastLane({
-      transport: serverTransport({ keepalive: true }),
+      transport: loadsAgain(serverTransport({ keepalive: true })),
       entries: new Map([[STORE, { store }]]),
       taken: () => become("room"),
       // The host has a room for this page and no such tag in it, or none any more, so it cannot keep this data.
