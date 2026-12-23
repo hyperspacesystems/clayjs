@@ -15,6 +15,7 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     rooms,
     html,
     writable,
+    tellsReaders: false,
     answer,
     room: rooms.open("/page.html", html, { nodeId: "n" }),
     requests: [],
@@ -28,9 +29,13 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     if (result.ops) tell({ name: frame.name, seq: result.seq, epoch: result.epoch, from: client, n: frame.n, ops: result.ops, checkpoint: result.checkpoint });
     return { status: 200, body: { seq: result.seq, epoch: result.epoch, ...(result.stale && { stale: true }) } };
   };
-  const own = ({ path, method, client, body }) => {
+  const own = ({ path, method, client, body, query, headers }) => {
     if (path === "/_/meta") return { status: 200, body: { spec: 1, extensions: ["sync", "live-data"], document: { writable: host.writable } } };
     if (path !== "/_/sync/data") return { status: 404, body: null };
+    if (query.get("store") && host.tellsReaders) {
+      const text = JSON.stringify(host.data);
+      return headers["If-None-Match"] === text ? { status: 304 } : { status: 200, body: JSON.parse(text), etag: text };
+    }
     if (!host.writable) return { status: 403, body: { code: "forbidden" } };
     return method === "GET" ? { status: 200, body: { ...rooms.state(host.room, client, null), conn: 1 } } : host.receive(client, body);
   };
@@ -47,6 +52,7 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     const { window } = new JSDOM(inPlace, {
       url: at,
       runScripts: "dangerously",
+      pretendToBeVisual: true,
       virtualConsole,
       beforeParse(win) {
         win.TextEncoder = TextEncoder;
@@ -54,12 +60,13 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
         Object.defineProperty(win, "localStorage", { value: { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, String(value)) } });
         win.fetch = async (address, { method = "GET", body, ...rest } = {}) => {
           const { pathname: path, searchParams } = new URL(address, at);
-          const request = { path, method, client: searchParams.get("client-id"), body: body && JSON.parse(body), headers: rest.headers, keepalive: rest.keepalive ?? false, text: body ?? "" };
+          const request = { path, method, client: searchParams.get("client-id"), query: searchParams, body: body && JSON.parse(body), headers: rest.headers, keepalive: rest.keepalive ?? false, text: body ?? "" };
           host.requests.push(request);
-          const { status, body: said } = await (host.answer(request, own) ?? own(request));
+          const { status, body: said, etag = null } = await (host.answer(request, own) ?? own(request));
+          request.status = status;
           if (status === 0) throw new TypeError("Failed to fetch");
           const text = JSON.stringify(said);
-          return { status, ok: status >= 200 && status < 300, headers: { get: () => null }, json: async () => win.JSON.parse(text) };
+          return { status, ok: status >= 200 && status < 300, headers: { get: (name) => (name === "ETag" ? etag : null) }, json: async () => win.JSON.parse(text) };
         };
         win.EventSource = class {
           static CLOSED = 2;

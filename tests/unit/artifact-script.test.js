@@ -255,6 +255,33 @@ describe("a write is kept, or the page hears that it is not", () => {
   });
 });
 
+describe("somebody who may only read", () => {
+  // Bug: the count on a reader's screen stands still until the page is opened again, or 4 MB come down every five seconds.
+  test("sees what others add, and asks a host that does not tell only once", async () => {
+    const host = hostOf();
+    const writer = await joined(await openOn(host));
+    host.writable = false;
+    host.tellsReaders = true;
+    const reader = await openOn(host);
+    const seen = [];
+    reader.db.collection("votes").onSnapshot((all) => seen.push(all.size));
+    await until(() => seen.length);
+    host.writable = true;
+    await writer.db.doc("votes/ann").set({ n: 1 });
+    const looks = () => host.requests.filter(({ query }) => query?.get("store")).map(({ status }) => status);
+    reader.window.document.dispatchEvent(new reader.window.Event("visibilitychange"));
+    await until(() => seen.at(-1) === 1);
+    await until(() => looks().length === 3, { timeout: 7000 });
+    expect([looks(), seen]).toEqual([[200, 200, 304], [0, 1]]);
+    const other = hostOf({}, { writable: false });
+    const alone = await openOn(other);
+    await until(() => other.requests.length === 2);
+    alone.window.document.dispatchEvent(new alone.window.Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(other.requests).toHaveLength(2);
+  }, 10_000);
+});
+
 describe("a page with no host that keeps its data", () => {
   // Bug: a newer copy of the file is hidden behind what this browser kept, or the other way round.
   test("a file from disk keeps what this browser adds, on top of a newer copy of the file", async () => {
