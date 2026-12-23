@@ -483,6 +483,17 @@ test('a save into a page with two tags of one name is refused', () => {
   expect(renderCheckpoint(twice, captureCheckpoint(room, { nodeId: 'n', roomKey: '/poll.html' }), {})).toEqual({ kind: 'refused', reason: 'invalid-document' });
 });
 
+// Bug: every save adds a space to the data tag. A busy page grows for ever, and a save of another tag looks like a change to this one.
+test('a save changes nothing in a data tag but its data and its stamp', () => {
+  const rooms = createRooms();
+  const page = poll('Poll', keptTag(votes('a'), { seq: 1 }), keptTag({ score: 1 }, { name: 'game', words: 'live', stamped: false }));
+  const room = rooms.open('/poll.html', page, { nodeId: 'n' });
+  const save = (html) => renderCheckpoint(html, captureCheckpoint(room, { nodeId: 'n', roomKey: '/poll.html' }), {}).html;
+  const bare = (html) => html.replace(/ live-(?:at|by)="[^"]*"/g, '');
+  expect(save(save(page))).toBe(save(page));
+  expect(bare(save(page))).toBe(bare(page));
+});
+
 // Bug: one page that is badly nested, or made to be slow, stops the host for everybody. The time limit ends a host that hangs.
 test('every page gets an answer, also an odd one', async () => {
   await buildServerRooms();

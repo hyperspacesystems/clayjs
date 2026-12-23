@@ -79,7 +79,10 @@ function startTag(html, tag, store) {
     .filter(([name]) => name === 'live-at' || name === 'live-by')
     .map(([, range]) => range).sort((a, b) => b.start - a.start);
   let raw = html.slice(tag.start, tag.textStart);
-  for (const range of removed) raw = raw.slice(0, range.start - tag.start) + raw.slice(range.end - tag.start);
+  for (const range of removed) {
+    const at = range.start - tag.start;
+    raw = raw.slice(0, /\s/.test(raw[at - 1]) ? at - 1 : at) + raw.slice(range.end - tag.start);
+  }
   const insert = ` live-at="${escapeAttr(store.liveAt)}"${store.provenance ? ` live-by="${escapeAttr(store.provenance)}"` : ''}`;
   return raw.slice(0, -1) + insert + '>';
 }
