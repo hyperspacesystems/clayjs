@@ -1,3 +1,4 @@
+import { parse } from 'parse5';
 import { liveTags } from '../../../src/server/rooms/index.js';
 
 // liveTags must find what a browser finds: the server seeds rooms and merges
@@ -28,8 +29,48 @@ describe('liveTags reads tags as a browser does', () => {
     // Bug: a long run is left out before parsing, and every place behind it is counted without it.
     ['behind a picture and behind long data', page(`<img src="data:image/png;base64,${'A'.repeat(3000)}">${live('long', LONG)}${live('last', '{"z":1}')}`), [['long', LONG], ['last', '{"z":1}']]],
     ['behind a comment that names a data tag', page(`<!-- <script type="application/json"> --> ${'word '.repeat(1000)}</script>${live('real', '{}')}`), [['real', '{}']]],
+    // Bug: the ">" in a value is taken for the end of the tag, and the data is cut away with the rest of the value.
+    ['a value with ">" in it, and long data', page(live('gt', LONG, ' data-label="Score > 10"') + live('last', '{}')), [['gt', LONG], ['last', '{}']]],
+    ['a null character', page(live('nul', '{"a":"x\0"}')), [['nul', '{"a":"x\ufffd"}']]],
     ['a name used twice', page(live('dup', '{"a":1}') + live('dup', '{"a":2}') + live('ok', '{}')), [['ok', '{}']]],
   ])('%s', (_, html, expected) => {
     expect(found(html)).toEqual(expected);
   });
+});
+
+// Bug: the reader lets most of the tree go while it parses, and loses its way in a page that is badly nested. It has to
+// find what parse5 finds with the whole tree, on pages put together from pieces at random.
+test('finds the same tags as a parser that keeps the whole page', () => {
+  let seed = 1;
+  const random = (count) => (seed = (seed * 48271) % 2147483647) % count;
+  const names = ['a', 'b', 'p', 'div', 'strong', 'table', 'tr', 'td', 'ul', 'li', 'template', 'svg', 'select', 'button', 'h1', 'form', 'body', 'title'];
+  const pieces = [
+    () => `<${names[random(names.length)]}${random(4) ? '' : ' title="a > b"'}>`,
+    () => `<${names[random(names.length)]}>`,
+    () => `</${names[random(names.length)]}>`,
+    () => `</${names[random(names.length)]}>`,
+    () => ['text ', '\r\n', '\u{1f600}', '&amp;', '<!-- <b> -->', '<!-->', '<br>', '\0'][random(8)],
+    () => `<img src="data:image/png;base64,${'A'.repeat(random(2) * 2100)}">`,
+    () => live('s' + random(6), random(2) ? LONG : '{"n":1}', ['', ' title="1 > 0"', " data-x='y'"][random(3)]),
+  ];
+  const whole = (html) => {
+    const all = [];
+    const visit = (node) => {
+      const attr = (name) => node.attrs?.find((each) => each.name === name)?.value;
+      const at = node.sourceCodeLocation;
+      if (node.nodeName === 'script' && attr('merge')) all.push([attr('merge'), html.slice(at.startTag.endOffset, at.endTag?.startOffset).replaceAll('\0', '\ufffd')]);
+      (node.childNodes ?? []).forEach(visit);
+    };
+    visit(parse(html, { sourceCodeLocationInfo: true }));
+    return all.sort();
+  };
+  let tags = 0;
+  for (let i = 0; i < 1500; i++) {
+    const html = (random(5) ? '<!doctype html><html><head>' : '') + Array.from({ length: 3 + random(25) }, () => pieces[random(pieces.length)]()).join('');
+    const mine = liveTags(html, { includeDuplicates: true }).map(({ name, text }) => [name, text]).sort();
+    const theirs = whole(html);
+    if (JSON.stringify(mine) !== JSON.stringify(theirs)) throw new Error('another answer for ' + JSON.stringify(html));
+    tags += mine.length;
+  }
+  expect(tags).toBeGreaterThan(1000);
 });

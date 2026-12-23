@@ -2,18 +2,22 @@ import { overlaps } from "../live/ops.js";
 
 const NOTICE = "[COPY: what you add on this page stays in this browser. The file and other people do not get it]";
 
+// People keep these for years, so each says in which form it is.
+const FORM = 1;
+
 function shelf(name, empty) {
   const key = `clay-artifact:${location.pathname}:${name}`;
   return {
     key,
     read() {
       try {
-        return JSON.parse(localStorage.getItem(key)) ?? empty;
+        const { v, data } = JSON.parse(localStorage.getItem(key));
+        return v === FORM ? data : empty;
       } catch {
         return empty;
       }
     },
-    write: (value) => localStorage.setItem(key, JSON.stringify(value)),
+    write: (data) => localStorage.setItem(key, JSON.stringify({ v: FORM, data })),
   };
 }
 

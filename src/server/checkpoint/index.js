@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'parse5';
 import { parseJsonRelaxed } from 'hyper-morph/json-parse';
-import { cloneJson, formatBy, serializeLive, stampOf, textHash, unionRanges } from '../rooms/index.js';
-import { attr, scriptOf, scriptsIn, shortened, storeName, tokensOf } from '../rooms/live-data-tags.js';
+import { LIVE_LIMITS, cloneJson, formatBy, serializeLive, stampOf, textHash, unionRanges } from '../rooms/index.js';
+import { attr, scriptOf, scriptTagsIn, shortened, storeName, textOf, tokensOf } from '../rooms/live-data-tags.js';
 import { ARTIFACT_SCRIPT, countsIn, cut, insertionPoint } from '../artifact/lines.js';
 import { blocksFromYValue } from '../../page/ybind/decode.js';
 import { YDecodeError } from '../../page/ybind/provider.js';
@@ -299,6 +299,7 @@ export function isCheckpointCurrent(currentHtml, capture) {
   return storesCurrent(currentHtml, placement.tags, capture);
 }
 
+const encoder = new TextEncoder();
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const own = (value, key) => (isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined);
 const isKept = (tag) => tokensOf(tag).includes('kept');
@@ -313,7 +314,7 @@ function merged(now, sent, from, how, count) {
       count.removed += 1;
       return undefined;
     }
-    count[how.tracked ? 'notUsed' : 'missing'] += 1;
+    count[how.tracked ? 'notUsed' : 'putBack'] += 1;
     return now;
   }
   const isUntouched = () => how.proved && from !== undefined && isDeepStrictEqual(sent, from);
@@ -335,14 +336,13 @@ function merged(now, sent, from, how, count) {
   return now;
 }
 
-const textOf = (html, tag) => html.slice(tag.textStart, tag.textEnd);
-
 // The live tags of a page by name. A name can stand in a file twice.
 function storesOf(html) {
   const stores = new Map();
-  for (const script of html === null ? [] : scriptsIn(html)) {
+  for (const script of html === null ? [] : scriptTagsIn(html)) {
     const name = storeName(script);
-    if (name) stores.set(name, [...(stores.get(name) ?? []), script]);
+    if (stores.has(name)) stores.get(name).push(script);
+    else if (name) stores.set(name, [script]);
   }
   return stores;
 }
@@ -354,7 +354,8 @@ function valueOf(html, tags) {
       const value = cloneJson(parseJsonRelaxed(textOf(html, tag).trim() || '{}'));
       if (value === null || typeof value !== 'object') return all;
       return all === null ? value : merged(all, value, undefined, {}, {});
-    } catch {
+    } catch (error) {
+      if (error instanceof RangeError) throw error;
       return all;
     }
   }, null);
@@ -371,7 +372,11 @@ function valueOf(html, tags) {
  *   carries the live-at stamp of that version.
  * @param {boolean} [options.tracked] - the new version was made out of `base` itself, by an edit of its text or by a
  *   desktop that keeps count, so an entry that is not in it was taken out
- * @returns {{ html: string, stores: Record<string, { kept: Record<string, number>, added: number, removed: number, missing: number, notUsed: number }> }}
+ * @returns {{ html: string, stores: Record<string, { kept: Record<string, number>, added: number, removed: number, putBack: number, notUsed: number, tooLarge?: true }> }}
+ *   For each tag: how many entries every collection holds now (`kept`), and how many places in the data the new version
+ *   changed (`added`), took out (`removed`), had left out and got back (`putBack`), or brought in vain because the stored
+ *   page had changed there too (`notUsed`). `tooLarge`: both together are too large for a room, or nested too deep to
+ *   join, so all of what is stored stays and nothing of the new data is used.
  */
 export function keepStores({ html, stored, base = null, tracked = false }) {
   if (![html, stored].some((text) => /\bkept\b/.test(text ?? ''))) return { html, stores: {} };
@@ -386,19 +391,37 @@ export function keepStores({ html, stored, base = null, tracked = false }) {
     const tags = sent.get(name) ?? [];
     const before = started.get(name) ?? [];
     if (!old.some(isKept) && tags.filter(isKept).length < 2) continue;
-    const now = valueOf(stored, old);
-    const value = valueOf(html, tags);
     const stamp = tags.length === 1 && before.length === 1 ? attr(tags[0], 'live-at') : undefined;
-    const proved = tags.length === 1 && before.length === 1 && (tracked || (stamp !== undefined && stamp === attr(before[0], 'live-at')));
-    const count = { added: 0, removed: 0, missing: 0, notUsed: 0 };
-    let next = now ?? value;
-    if (now !== null && value !== null) next = merged(now, value, proved ? valueOf(base, before) ?? undefined : undefined, { proved, tracked }, count);
-    else if (now !== null && tags.length) count.notUsed += 1;
-    stores[name] = { kept: countsIn(next), ...count };
+    const proved = tags.length === 1 && before.length === 1 && (tracked || (Boolean(stamp) && stamp === attr(before[0], 'live-at')));
+    let count = { added: 0, removed: 0, putBack: 0, notUsed: 0 };
+    let now = null;
+    let value = null;
+    let next = null;
+    let fits = true;
+    let same = true;
+    try {
+      now = valueOf(stored, old);
+      value = valueOf(html, tags);
+      next = now ?? value;
+      if (now !== null && value !== null) {
+        next = merged(now, value, proved ? valueOf(base, before) ?? undefined : undefined, { proved, tracked }, count);
+        fits = encoder.encode(serializeLive(next)).length <= LIVE_LIMITS.storeBytes;
+        same = isDeepStrictEqual(now, next);
+      } else if (now !== null && tags.length) count.notUsed += 1;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      fits = false;
+    }
+    if (!fits) {
+      next = now;
+      same = true;
+      count = { added: 0, removed: 0, putBack: 0, notUsed: 1 };
+    }
+    stores[name] = { kept: countsIn(next), ...count, ...(!fits && { tooLarge: true }) };
     // The start tag comes along with the data it belongs to: it carries the stamp that places the data in the room.
-    const [source, [tag, ...others], had] = old.length && (now !== null || value === null) ? [stored, old, now] : [html, tags, value];
-    const unchanged = next === null || (!others.length && isDeepStrictEqual(had, next));
-    const text = source.slice(tag.start, tag.textStart) + (unchanged ? textOf(source, tag) : serializeLive(next)) + (source.slice(tag.textEnd, tag.end) || '</script>');
+    const [source, [tag, ...others]] = old.length && (now !== null || value === null || !fits) ? [stored, old] : [html, tags];
+    const unchanged = next === null || (!others.length && same);
+    const text = source.slice(tag.start, tag.textStart) + (unchanged ? source.slice(tag.textStart, tag.textEnd) : serializeLive(next)) + (source.slice(tag.textEnd, tag.end) || '</script>');
     if (!tags.length) absent.push(`\n${text}`);
     tags.forEach((each, i) => edits.push(i ? cut(html, each) : { start: each.start, end: each.end, text }));
   }
@@ -413,5 +436,5 @@ export function keepStores({ html, stored, base = null, tracked = false }) {
 export function pageOnly(html) {
   if (!/\bkept\b|\/artifact\.js/.test(html)) return html;
   const isLine = (script) => (storeName(script) !== null && isKept(script)) || ARTIFACT_SCRIPT.test(attr(script, 'src') ?? '');
-  return replace(html, scriptsIn(html).filter(isLine).map((script) => cut(html, script)));
+  return replace(html, scriptTagsIn(html).filter(isLine).map((script) => cut(html, script)));
 }

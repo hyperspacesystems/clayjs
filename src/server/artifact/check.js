@@ -1,6 +1,6 @@
-const SCRIPT = /<script\b([^>]*)(?:>([\s\S]*?)(?:<\/script\s*>|$)|$)/gi;
+const SCRIPT = /<script(?=[\s/>]|$)([^>]*)(?:>([\s\S]*?)(?:<\/script(?=[\s/>])[^>]*(?:>|$)|$)|$)/gi;
 const CODE_TYPE = /^(?:|module|text\/babel|text\/jsx|(?:text|application)\/(?:java|ecma)script)$/i;
-export const NOT_MARKUP = /<!--[\s\S]*?(?:-->|$)|<(script|style|template|textarea|title)\b[^>]*(?:>[\s\S]*?(?:<\/\1\s*>|$)|$)/gi;
+export const NOT_MARKUP = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|template|textarea|title)(?=[\s/>]|$)[^>]*(?:>[\s\S]*?(?:<\/\1(?=[\s/>])[^>]*(?:>|$)|$)|$)/gi;
 export const META = /<meta\b[^>]*(?:>|$)/gi;
 const CLAUDE_NAME = /\bname\s*=\s*["']?claude:/i;
 
@@ -29,6 +29,14 @@ export function codeOnly(code) {
   const out = [];
   let last = '';
   let at = 0;
+  // A line on which one regular expression has no end has no other one after it. Without this, every slash on a long line reads the line to its end.
+  let unended = -1;
+  const regex = () => {
+    if (at < unended) return '';
+    const text = take(REGEX);
+    if (!text) unended = code.indexOf('\n', at) < 0 ? code.length : code.indexOf('\n', at);
+    return text;
+  };
   const put = (text) => {
     out.push(text);
     last = (last + text).slice(-16);
@@ -58,7 +66,7 @@ export function codeOnly(code) {
       put(argument && WORD.test(text) ? text : char + char);
     } else if (char === '/') {
       if (take(COMMENT)) put(' ');
-      else if (BEFORE_REGEX.test(last) && take(REGEX)) put('/x/');
+      else if (BEFORE_REGEX.test(last) && regex()) put('/x/');
       else put(code[at++]);
     } else if (char === '`') {
       at += 1;

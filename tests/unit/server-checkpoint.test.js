@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom';
 import * as Y from '../../src/vendor/yjs.vendor.js';
 import { createRooms, liveTags, parseBy, serializeLive, stampOf } from '../../src/server/rooms/index.js';
 import { captureCheckpoint, isCheckpointCurrent, keepStores, needsAdoption, pageOnly, renderCheckpoint } from '../../src/server/checkpoint/index.js';
+import { buildServerArtifact } from '../../scripts/build-server-artifact.mjs';
 import { buildServerCheckpoint } from '../../scripts/build-server-checkpoint.mjs';
 import { buildServerRooms } from '../../scripts/build-server-rooms.mjs';
 import { blocksFromYValue } from '../../src/page/ybind/decode.js';
@@ -335,7 +336,7 @@ const people = (html, name) => Object.keys(kept(html, name).docs).map((path) => 
 const outside = (html) => html.replace(/\n<script type="application\/json" merge="claude"[\s\S]*?(?:<\/script>|$)/g, '');
 const at10 = poll('Poll', keptTag(votes('a', 'b'), { seq: 2 }));
 const at11 = poll('Poll', keptTag(votes('a', 'b', 'c', 'd'), { seq: 4 }));
-const counted = { added: 0, removed: 0, missing: 0, notUsed: 0 };
+const counted = { added: 0, removed: 0, putBack: 0, notUsed: 0 };
 
 describe('a new version of a page keeps the data people added', () => {
   // Each line is one way to lose or to bring back entries. Four people voted, and the title changes in every new version.
@@ -344,10 +345,14 @@ describe('a new version of a page keeps the data people added', () => {
     ['Claude sends its own file with an empty tag', { html: poll('New', keptTag({}, { stamped: false })) }, 'a b c d', {}],
     ['the word kept is lost on the way', { html: poll('New', keptTag(votes('a'), { words: 'live', stamped: false })) }, 'a b c d', {}],
     ['an agent reads at 10, is told the stamp of 11, and sends the page of 10 with it', { html: at10.replace('Poll', 'New'), base: at11 }, 'a b c d', {}],
-    ['a model writes the page again with a shorter list, and copies the stamp', { html: at11.replace(/"votes\/b".*?\}\}</, '"votes/x":{"n":1}}}<').replace('Poll', 'New'), base: at11 }, 'a b c d x', { added: 1, missing: 3 }],
+    ['a model writes the page again with a shorter list, and copies the stamp', { html: at11.replace(/"votes\/b".*?\}\}</, '"votes/x":{"n":1}}}<').replace('Poll', 'New'), base: at11 }, 'a b c d x', { added: 1, putBack: 3 }],
     ['an agent takes one entry out of the stored text', { html: at11.replace('"votes/b":{"n":1},', '').replace('Poll', 'New'), base: at11, tracked: true }, 'a c d', { removed: 1 }],
     ['a file from 10 with an entry added on a desktop is uploaded', { html: poll('New', keptTag(votes('a', 'b', 'offline'), { epoch: 'desk', seq: 7 })) }, 'a b c d offline', { added: 1 }],
     ['a desktop that keeps count added one and took one out since 10', { html: poll('New', keptTag(votes('a', 'desk'), { epoch: 'desk', seq: 9 })), base: at10, tracked: true }, 'a c d desk', { added: 1, removed: 1 }],
+    // Bug: somebody changed an entry while the sender took it out, and the change goes with it.
+    ['an entry that was taken out has changed since', { html: at11.replace('"votes/b":{"n":1},', '').replace('Poll', 'New'), base: at11.replace('"votes/b":{"n":1}', '"votes/b":{"n":5}'), tracked: true }, 'a b c d', { notUsed: 1 }],
+    // Bug: an entry that was deleted online comes back with every old copy of the file.
+    ['an old copy still has an entry that was deleted since', { html: poll('New', keptTag(votes('a', 'gone'), { seq: 1 })), base: poll('Poll', keptTag(votes('a', 'gone'), { seq: 1 })) }, 'a b c d', {}],
     ['the tag stands in the new version twice', { html: poll('New', keptTag(votes('a', 'x'), { seq: 4 }), keptTag(votes('y'), { seq: 4 })), base: at11 }, 'a b c d x y', { added: 2 }],
     ['the new version stops in the middle of the tag', { html: poll('New', keptTag(votes('a', 'b'), { stamped: false })).split('"votes/b"')[0] }, 'a b c d', { notUsed: 1 }],
   ])('%s', (_case, sent, left, count) => {
@@ -401,6 +406,43 @@ describe('a new version of a page keeps the data people added', () => {
     expect(keepStores({ html: poll('New'), stored: broken }).html).toContain('>{"docs":{"votes/a":</script>');
   });
 
+  // Bug: one quote too many in a description, and the entries of everybody stand in the middle of the page's own script.
+  test.each([
+    ['a quote too many', '<meta name="description" content="Pick the best 27" monitor for your desk">'],
+    ['a comment that is empty', '<!--><meta name="a" content="b">'],
+    ['a line for XML in front', '', '<?xml version="1.0"?>\n'],
+    ['a title that ends in an odd way', '<title>Desk</title foo>'],
+  ])('the data stands where the page can read it: %s', (_case, head, front = '') => {
+    const sent = `${front}<!doctype html><html><head>${head}<script>const a = "</title>", b = 'x" y > z';</script></head><body><p title="a">poll</p></body></html>`;
+    const { html } = keepStores({ html: sent, stored: at11 });
+    expect(people(html)).toBe('a b c d');
+    expect(outside(html)).toBe(sent);
+    expect(html.indexOf('<!doctype')).toBeLessThan(html.indexOf('merge="claude"'));
+    expect(people(keepStores({ html: poll('Third'), stored: html }).html)).toBe('a b c d');
+  });
+
+  // Bug: a vote with a piece of HTML in it ends the data tag, and runs as a script for everybody who opens the page.
+  test('what people write cannot leave the data tag', () => {
+    const vote = { docs: { 'votes/eve': { text: '</script><img src=x onerror=alert(1)><!--<script>' } } };
+    const { html } = keepStores({ html: poll('New', keptTag(votes('x'))), stored: poll('Poll', keptTag(vote)) });
+    expect(kept(html).docs['votes/eve']).toEqual(vote.docs['votes/eve']);
+    expect(html).not.toMatch(/<img|<!--/);
+  });
+
+  // Bug: the owner's new data and the data of the people are too large together, the room leaves both out, and nobody can add or delete.
+  test('data that is too large together, or nested too deep to join, stays as it is stored', () => {
+    const large = (letter) => ({ docs: Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`votes/${letter}${i}`, { text: letter.repeat(40_000) }])) });
+    const { html, stores } = keepStores({ html: poll('New', keptTag(large('b'))), stored: poll('Poll', keptTag(large('a'))) });
+    expect(stores.claude).toEqual({ ...counted, notUsed: 1, tooLarge: true, kept: { votes: 60 } });
+    expect(createRooms().open('/poll.html', html, { nodeId: 'n' }).stores.get('claude').value).toEqual(large('a'));
+    for (const depth of [2000, 4000, 30_000]) {
+      const deep = '{"docs":{"votes/ann":{"n":1},"votes/deep":' + '{"a":'.repeat(depth) + '1' + '}'.repeat(depth + 2);
+      const stored = poll('Poll', keptTag(deep));
+      expect(keepStores({ html: stored.replace('Poll', 'New'), stored }).html).toBe(stored.replace('Poll', 'New'));
+      expect(keepStores({ html: poll('New', keptTag(votes('x'))), stored }).html).toContain('"votes/ann":{"n":1}');
+    }
+  });
+
   test('a page without kept data comes back as it was sent', () => {
     const html = poll('New', keptTag({ score: 1 }, { name: 'game', words: 'live' }));
     expect(keepStores({ html, stored: poll('Poll') })).toEqual({ html, stores: {} });
@@ -432,6 +474,37 @@ test('a save beside long pictures writes where it writes without them', () => {
   const beside = (html) => html.replace('<article', picture + '<article').replace('<footer>', picture + '<footer>');
   expect(render(beside(source)).html).toBe(beside(render().html));
 });
+
+// Bug: two data tags have one name, the host saves into the first, and the page reads the other.
+test('a save into a page with two tags of one name is refused', () => {
+  const rooms = createRooms();
+  const room = rooms.open('/poll.html', at10, { nodeId: 'n' });
+  const twice = poll('Poll', keptTag(votes('a')), keptTag(votes('b')));
+  expect(renderCheckpoint(twice, captureCheckpoint(room, { nodeId: 'n', roomKey: '/poll.html' }), {})).toEqual({ kind: 'refused', reason: 'invalid-document' });
+});
+
+// Bug: one page that is badly nested, or made to be slow, stops the host for everybody. The time limit ends a host that hangs.
+test('every page gets an answer, also an odd one', async () => {
+  await buildServerRooms();
+  await buildServerArtifact();
+  const script = `
+    const { createRooms, liveTags } = require('@panphora/clayjs/server/rooms');
+    const { artifactIn } = require('@panphora/clayjs/server/artifact');
+    const tag = '<script type="application/json" merge="claude" clay="live">{"a":1}</script>';
+    const pages = [
+      '<a href="/x"><div>Card</a></div>' + tag,
+      '<b><p>x</b>' + tag,
+      '<strong>List<ul><li>one</strong></li></ul>' + tag,
+      '<p>' + tag + '<script ' + 'application/json '.repeat(120_000),
+      tag + '<script type="application/json"'.repeat(60_000),
+      Array.from({ length: 60_000 }, (_, i) => '<script type="application/json" merge="s' + i + '" clay="live">{}</script>').join('') + tag,
+    ];
+    for (const html of pages) console.log(liveTags(html).some(({ name }) => name === 'claude'), createRooms().open('/a', html, { nodeId: 'n' }).stores.size > 0);
+    for (const code of ['(/a[', '(/[(', '(/[a]', '(/a']) console.log(artifactIn('<script>window.claude.use("db");' + code.repeat(500_000) + '</script>').calls.join());
+  `;
+  const run = spawnSync(process.execPath, ['-e', script], { cwd: process.cwd(), encoding: 'utf8', timeout: 40_000 });
+  expect(run.stdout.trim().split('\n')).toEqual([...Array(6).fill('true true'), ...Array(4).fill('db')]);
+}, 60_000);
 
 // Bug: the host keeps the whole tree of a large page to find one tag in it, dies, and takes the last votes along.
 test('a host with 128 MB opens and saves a page of 4 MB', async () => {

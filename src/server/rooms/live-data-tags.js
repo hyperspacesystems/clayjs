@@ -5,7 +5,8 @@ import { parseBy } from './live-provenance.js';
 const NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
 // Long runs that cannot change how the rest of a page is read: base64, and the JSON of a data tag. parse5 takes text one
 // character at a time and needs about 30 bytes for each, so a picture of 4 MB inside a page took 400 MB.
-const LONG = /(;base64,)[A-Za-z0-9+/=]{2048,}|(<script\b[^<>]*\bapplication\/json\b[^<>]*>)[^<]{2048,}(?=<\/script)/gi;
+// Only a tag with plain attributes counts, because a ">" inside a value does not end the tag.
+const LONG = /(;base64,)[A-Za-z0-9+/=]{2048,}|(<script(?=[^<>]{0,500}\bapplication\/json\b)(?:\s+[\w:.-]+(?:=(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>=`]+))?){1,40}\s*>)[^<]{2048,}(?=<\/script)/gi;
 
 export const attr = (node, name) => node.attrs.find((item) => item.name === name)?.value;
 export const tokensOf = (node) => (attr(node, 'clay') ?? '').split(/\s+/);
@@ -24,7 +25,7 @@ export function shortened(html) {
   let gone = 0;
   const text = html.replace(LONG, (run, base64, opening, at) => {
     const head = (base64 ?? opening).length + 1;
-    if (run.includes('-->')) return run;
+    if (/--!?>/.test(run)) return run;
     cuts.push([at + head - gone, run.length - head]);
     gone += run.length - head;
     return run.slice(0, head);
@@ -52,7 +53,7 @@ export function scriptOf({ attrs, sourceCodeLocation: { startOffset, startTag, e
  * open elements and the last child of each, so the rest of the tree is let go: the whole tree of a page of 4 MB does not
  * fit in a Worker.
  */
-export function scriptsIn(html) {
+export function scriptTagsIn(html) {
   const { text, place } = shortened(html);
   const nodes = [];
   const thin = {
@@ -69,7 +70,11 @@ export function scriptsIn(html) {
     insertBefore(parentNode, node) { node.parentNode = parentNode; },
     insertText(parentNode) { thin.appendChild(parentNode, thin.createTextNode('')); },
     insertTextBefore() {},
-    detachNode(node) { node.parentNode = null; },
+    // parse5 takes the first child out again and again until none is left, so the parent has to let go of it.
+    detachNode(node) {
+      if (node.parentNode) node.parentNode.childNodes = [];
+      node.parentNode = null;
+    },
     getNodeSourceCodeLocation: (node) => node?.sourceCodeLocation,
     setNodeSourceCodeLocation(node, location) { if (node) node.sourceCodeLocation = location; },
   };
@@ -83,6 +88,9 @@ export function scriptsIn(html) {
   return shown.map((node) => scriptOf(node, html, place));
 }
 
+/** The text of a script. A browser reads a null character as U+FFFD. */
+export const textOf = (html, { textStart, textEnd }) => html.slice(textStart, textEnd).replaceAll('\0', '\ufffd');
+
 /**
  * The live tags in a document: inline JSON scripts with a valid merge name and
  * the live token, outside <template> and <noscript>. A name used twice is skipped
@@ -92,12 +100,15 @@ export function scriptsIn(html) {
  * @returns {{ name: string, ephemeral: boolean, text: string, at: { epoch: string, seq: number, hash: string } | null, by: { client: string, n: number } | null }[]}
  */
 export function liveTags(html, { includeDuplicates = false } = {}) {
-  const tags = scriptsIn(html).filter(storeName).map((script) => ({
+  const tags = scriptTagsIn(html).filter(storeName).map((script) => ({
     name: storeName(script),
     ephemeral: tokensOf(script).includes('ephemeral'),
-    text: html.slice(script.textStart, script.textEnd),
+    text: textOf(html, script),
     at: parseStamp(attr(script, 'live-at')),
     by: parseBy(attr(script, 'live-by')),
   }));
-  return includeDuplicates ? tags : tags.filter(({ name }) => tags.filter((tag) => tag.name === name).length === 1);
+  if (includeDuplicates) return tags;
+  const counts = new Map();
+  for (const { name } of tags) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return tags.filter(({ name }) => counts.get(name) === 1);
 }

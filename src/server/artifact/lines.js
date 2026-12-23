@@ -2,13 +2,16 @@ import { artifactIn, META, NOT_MARKUP } from './check.js';
 
 // Where the host's lines go: after the byte order mark, the doctype and html, head, meta, title and base, and before the
 // first script, style or link. The page is read tag by tag from its start, because a page can hold the words <head> and
-// </body> in its own code. Data blocks are passed too, so that the lines that are there already are found in front.
+// </body> in its own code. Data blocks are passed too, so that the lines that are there already are found in front. One
+// with "<!--" in it is not passed: a browser may look for its end somewhere else.
 const SPACE = /\s*/y;
-const COMMENT = /<!--[\s\S]*?-->/y;
+// "<?xml ...?>" is a comment too for a browser, and "<!-->" is a whole one.
+const COMMENT = /<!--(?:-?>|[\s\S]*?--!?>)|<[?!](?!--|doctype)[^>]*>/iy;
 const DOCTYPE = /<!doctype[^>]*>/iy;
-const OPENING = /<(html|head|meta|title|base|script)((?:"[^"]*"|'[^']*'|[^"'>])*)>/iy;
+// A quote counts only right after "=": content="a 27" screen" ends at the second quote, and the third is a letter like any other.
+const OPENING = /<(html|head|meta|title|base|script)(?=[\s/>])((?:=\s*(?:"[^"]*"|'[^']*')|(?!=\s*["'])[^>])*)>/iy;
 const DATA = /\btype\s*=\s*["']?application\/json\b/i;
-const CLOSING = { title: /<\/title\s*>/gi, script: /<\/script\s*>/gi };
+const CLOSING = { title: /<\/title(?=[\s/>])[^>]*(?:>|$)/gi, script: /<\/script(?=[\s/>])[^>]*(?:>|$)/gi };
 
 export function insertionPoint(html) {
   let at = html.charCodeAt(0) === 0xfeff ? 1 : 0;
@@ -29,7 +32,7 @@ export function insertionPoint(html) {
     if (name.toLowerCase() === 'script' && !DATA.test(attributes)) return at;
     const closing = CLOSING[name.toLowerCase()];
     const end = closing ? take(closing, next + tag.length) : null;
-    if (closing && !end) return at;
+    if (closing && (!end || (name.toLowerCase() === 'script' && html.slice(next, end.index).includes('<!--')))) return at;
     at = end ? end.index + end[0].length : next + tag.length;
   }
 }
@@ -37,7 +40,7 @@ export function insertionPoint(html) {
 // How many entries each collection holds: "votes/ann" counts for votes, and "polls/p1/votes/ann" for polls/votes.
 export function countsIn(value) {
   const counts = {};
-  const add = (name) => { counts[name] = (counts[name] ?? 0) + 1; };
+  const add = (name) => { counts[name] = (Object.hasOwn(counts, name) ? counts[name] : 0) + 1; };
   for (const path of Object.keys(value?.docs ?? {})) add(path.split('/').filter((_part, i) => i % 2 === 0).join('/'));
   for (const _key of Object.keys(value?.kv ?? {})) add('window.storage');
   return counts;

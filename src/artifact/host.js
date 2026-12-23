@@ -9,6 +9,11 @@ const RETRY_MS = 1000;
 const RETRY_MAX_MS = 30_000;
 const LOOK_MS = 5000;
 const LOOK_QUIET_MS = 30_000;
+const TICK_MS = 15_000;
+const ASLEEP_MS = 90_000; // a browser runs the timers of a hidden tab once a minute
+
+// An answer that says nothing about this page: the host is busy, starting, or was not reached in time.
+const isPassing = (status) => status >= 500 || status === 408 || status === 425 || status === 429;
 
 // What the host says about this page. null: there is no host here that knows live data. undefined: it did not answer, and
 // it may have the data of this page, so nobody may take over.
@@ -16,7 +21,7 @@ async function askHost() {
   if (!/^https?:$/.test(location.protocol)) return null;
   try {
     const response = await fetch("/_/meta", { headers: { "Document-URL": location.href }, credentials: "same-origin", redirect: "manual", signal: AbortSignal.timeout?.(META_MS) });
-    if (response.status >= 500 || response.status === 429) return undefined;
+    if (isPassing(response.status)) return undefined;
     if (!response.ok) return null;
     const meta = await response.json().catch(() => null);
     return typeof meta?.spec === "number" && meta.extensions?.includes("live-data") ? meta : null;
@@ -38,7 +43,7 @@ function lookAgain({ store }) {
     let wait = LOOK_QUIET_MS;
     try {
       const response = await fetch("/_/sync/data?store=" + STORE, { headers: { "Document-URL": location.href, ...(etag && { "If-None-Match": etag }) }, credentials: "same-origin", redirect: "manual" });
-      if (response.status >= 400 && response.status < 500 && response.status !== 429) return document.removeEventListener("visibilitychange", look);
+      if (response.status >= 400 && !isPassing(response.status)) return document.removeEventListener("visibilitychange", look);
       if (response.status === 200) {
         const value = await response.json();
         etag = response.headers.get("ETag");
@@ -66,19 +71,23 @@ export function joinHost(shared) {
   }
 
   function join() {
+    let noStore = false;
     lane = createFastLane({
       transport: serverTransport({ keepalive: true }),
       entries: new Map([[STORE, { store }]]),
       taken: () => become("room"),
-      // The host has a room for this page and no such tag in it, so it cannot keep this data.
+      // The host has a room for this page and no such tag in it, or none any more, so it cannot keep this data.
       onLeave(name, { epoch }) {
-        if (!epoch || shared.where !== "starting") return;
+        if (!epoch || lane.status.stopped || (shared.where !== "starting" && lane.roomBound(name) && !noStore)) return;
         become("browser");
         lane.stop();
-        source.close();
       },
-      onStop: () => { if (shared.where !== "browser") onlyRead(); },
+      onStop() {
+        source.close();
+        if (shared.where !== "browser") onlyRead();
+      },
     });
+    store.onDelivery(({ phase, code }) => { if (phase === "left") noStore = code === "no-store"; });
     store.onLocal((ops) => lane.local(STORE, ops, store.mark));
     lane.start();
   }
@@ -105,6 +114,22 @@ export function joinHost(shared) {
     };
     for (const type of LIVE_EVENTS) source.addEventListener(type, (event) => streamEvent(type, JSON.parse(event.data)));
   }
+
+  // A stream can die without a word: while a laptop sleeps, when the network changes, or behind the back button.
+  function reopen() {
+    if (source?.readyState !== EventSource.OPEN) return;
+    streamClosed();
+    source.close();
+    open(RETRY_MS);
+  }
+  let tick = Date.now();
+  setInterval(() => {
+    const slept = Date.now() - tick > ASLEEP_MS;
+    tick = Date.now();
+    if (slept) reopen();
+  }, TICK_MS);
+  window.addEventListener("online", reopen);
+  window.addEventListener("pageshow", (event) => { if (event.persisted) reopen(); });
 
   open(RETRY_MS);
 }

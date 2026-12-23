@@ -47,14 +47,20 @@ test.each([
   ['somebody else\'s use()', script('window.claude?.hot; app.use("cors"); app.use(false)')],
   ['a use("db") that is not Claude\'s', script('const storage = open(); app.use("db")')],
   ['a tag that is only shown', page('<pre>&lt;meta name="claude:search"&gt;</pre>', '<!-- ' + META + ' --><script>const s = \'' + META + '\'</script>')],
+  ['a sample behind an end tag with something in it', script('start()</script x>\n<pre>Like\nwindow.claude.use("db")</pre>')],
   ['nothing at all', null],
 ])('%s is not an artifact', (_name, html) => {
   expect(artifactIn(html)).toBe(null);
 });
 
 // Bug: a page of one megabyte that opens the same tag over and over holds a host for a minute.
-test.each(['<script ', '<script>', '<style ', '<meta ', '<!--', '</script'])('a megabyte of %s is read at once', (opening) => {
+test.each(['<script ', '<script>', '<style ', '<meta ', '<!--', '</script', '<script></script '])('a megabyte of %s is read at once', (opening) => {
   expect(artifactIn('window.claude ' + opening.repeat(Math.ceil((1024 * 1024) / opening.length)))).toBe(null);
+});
+
+// Bug: every slash on a long line is taken for the start of a pattern and reads the line to its end.
+test.each(['(/a[', '(/[(', '(/[a]', '(/a'])('half a million times %s on one line are read at once', (code) => {
+  expect(artifactIn('<script>window.claude.use("db");' + code.repeat(500_000) + '\nq = /["]/; await claude.use("user")</script>')).toEqual({ tag: false, calls: ['db', 'user'] });
 });
 
 test('ten megabytes in one string are read', () => {
@@ -95,6 +101,12 @@ describe('the two lines a host adds', () => {
     ['a mark and a comment in front', '\ufeff<!-- made by Claude --><!DOCTYPE HTML>\n<HTML lang="en" data-a="1 > 0"><HEAD>\n<META charset="utf-8"><BASE href="/a/">' + CALL + '</HEAD>'],
     ['the end of the head in its title', '<!doctype html><title></head> and </body> explained</title>' + CALL],
     ['the start of a head in its code', '<!doctype html><script>const t = "<head><title>"; window.claude.use("db")</script>'],
+    ['a quote too many', page('<script>const a = "</title>"; window.claude.use("db")</script>', '<meta name="description" content="The best 27" monitor for your desk">')],
+    ['a comment that is empty', '<!doctype html><!--><script>const a = "-->"; window.claude.use("db")</script>'],
+    ['a header and no head', '<!doctype html><header>Poll</header>' + CALL],
+    ['a line for XML in front', '<?xml version="1.0"?>\n<!doctype html><html><head><meta charset="utf-8">' + CALL + '</head></html>'],
+    ['a title that ends in an odd way', '<!doctype html><title>Desk</title foo><script>const a = "</title>"; window.claude.use("db")</script>'],
+    ['a data block with a script in its text', page(CALL, '<script type="application/json" id="sample">{"a":"<!--<script>"}</script>"}</script>')],
     ['a data block of its own first', page(CALL, '<script type="application/json" id="setup">{"a":"<head>"}</script>')],
   ])('%s', (_case, html) => {
     const { html: shown, added, blocked } = addArtifactLines(html);
@@ -124,6 +136,6 @@ describe('the two lines a host adds', () => {
   });
 
   test('a megabyte of blanks, comments or open tags is passed at once', () => {
-    for (const text of [' ', '<!-- ', '<meta ', '<title>', '<html a="', '<script type="application/json">']) expect(insertionPoint(text.repeat(Math.ceil((1024 * 1024) / text.length)))).toBeGreaterThanOrEqual(0);
+    for (const text of [' ', '<!-- ', '<meta ', '<title>', '<html a="', '<script type="application/json">', '<script type="application/json"></script ', '<title></title ']) expect(insertionPoint(text.repeat(Math.ceil((1024 * 1024) / text.length)))).toBeGreaterThanOrEqual(0);
   });
 });

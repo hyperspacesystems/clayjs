@@ -49,6 +49,12 @@ export function createDb(shared) {
     };
   }
 
+  // Many pages skip a snapshot, or a whole list of them, while their own write is under way.
+  function give(snapshot, sure = !snapshot.metadata.hasPendingWrites) {
+    for (const one of snapshot.docs ?? [snapshot]) shared.gave(one.path, one.data(), sure);
+    return snapshot;
+  }
+
   // Calls `next` with what `take` finds, now and whenever that is something else. A write that is done counts: a page
   // that skips its own unfinished writes would hear nothing more.
   function watch(take, args) {
@@ -60,6 +66,7 @@ export function createDb(shared) {
       const text = serializeLive([snapshot.metadata, (snapshot.docs ?? [snapshot]).map((one) => [one.path, one.data() ?? null])]);
       if (text === last || !watching) return;
       last = text;
+      give(snapshot);
       try {
         next(snapshot);
       } catch (error) {
@@ -77,7 +84,7 @@ export function createDb(shared) {
 
   const read = async (take) => {
     await shared.soon();
-    return take();
+    return give(take(), true);
   };
 
   function doc(path) {
@@ -92,7 +99,7 @@ export function createDb(shared) {
         const changes = recordOf(part);
         await shared.soon();
         if (!shared.has("docs", at)) throw failure("not_found", `There is no record "${at}"`);
-        return shared.write("docs", at, { ...shared.read("docs", at), ...changes });
+        return shared.write("docs", at, { ...shared.known(at), ...changes });
       },
       delete: async () => shared.write("docs", at, undefined),
       onSnapshot: (...args) => watch(take, args),

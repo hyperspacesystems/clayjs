@@ -69,6 +69,7 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
           return { status, ok: status >= 200 && status < 300, headers: { get: (name) => (name === "ETag" ? etag : null) }, json: async () => win.JSON.parse(text) };
         };
         win.EventSource = class {
+          static OPEN = 1;
           static CLOSED = 2;
           readyState = 0;
           heard = {};

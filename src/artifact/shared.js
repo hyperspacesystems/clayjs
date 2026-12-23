@@ -88,12 +88,17 @@ export function createShared(tag) {
   // What the page last saw of each record. A write is compared with that and not with the newest value, or it would take
   // back what others changed in between.
   const seen = new Map();
+  // What the page was given while its own write was under way. Many pages skip that, so nobody knows whether it was used.
+  const maybeSeen = new Map();
   const waiting = new Set();
+  // Every write since the oldest one that still waits.
+  const written = [];
   const refusals = [];
   const watchers = new Set();
   let where = "starting";
   let ordered = 0;
   let telling = false;
+  let count = 0;
   let known;
   const answered = Promise.race([new Promise((resolve) => { known = resolve; }), new Promise((resolve) => { setTimeout(resolve, FIRST_READ_MS); })]);
 
@@ -111,6 +116,26 @@ export function createShared(tag) {
     return op.op === "del" ? value === undefined : value !== undefined && sameLive(value, op.value);
   });
   const askFirst = (event) => event.preventDefault();
+
+  const covers = (path, other) => path.length <= other.length && overlaps(path, other);
+  // A write that was lost goes out after later ones of this tab, and must not undo them: what they replaced is left out,
+  // and what they put inside of it is set again.
+  function sendAgain(write) {
+    const later = written.filter((other) => other.no > write.no && !other.code).flatMap((other) => other.ops);
+    const left = write.ops.filter((op) => !later.some(({ path }) => covers(path, op.path)));
+    write.ops = [...left, ...later.filter(({ path }) => left.some((op) => covers(op.path, path)))];
+    send(write);
+  }
+
+  // What the page wrote before the room answered, about a record the file does not have, adds what the room does not have
+  // either. Or a poll goes back to 0 because one person's connection was slow.
+  function addOnly() {
+    const isThere = (op) => at(store.authoritative, op.path) !== undefined;
+    const early = [...waiting].filter((write) => write.early);
+    for (const write of early) write.ops = write.ops.filter((op) => !isThere(op));
+    const dropIds = store.pendingEntries().filter(({ id, op }) => isThere(op) && early.some(({ first, last }) => id >= first && id <= last)).map(({ id }) => id);
+    if (dropIds.length) store.rebase(store.authoritative, { dropIds });
+  }
 
   function send(write) {
     write.first = store.mark + 1;
@@ -136,16 +161,19 @@ export function createShared(tag) {
       const code = write.code ?? refusals.find(({ from, through }) => from <= write.last && through >= write.first)?.code;
       if (!code && write.last > ordered && !holds(write.ops)) {
         write.last = null;
-        queueMicrotask(() => send(write));
+        queueMicrotask(() => sendAgain(write));
         continue;
       }
       waiting.delete(write);
       if (!code) write.resolve();
       else {
+        write.code = code;
         seen.set(write.key, withoutOps(seen.get(write.key), write.before, write.ops));
         write.reject(failure(code, SAID[code]));
       }
     }
+    const [oldest] = waiting;
+    while (written.length && !(oldest?.no <= written[0].no)) written.shift();
     if (!waiting.size) refusals.length = 0;
     if (waiting.size) window.addEventListener("beforeunload", askFirst);
     else window.removeEventListener("beforeunload", askFirst);
@@ -157,6 +185,7 @@ export function createShared(tag) {
     if (phase === "refused") refuse(REFUSED[code] ?? "conflict", from, through);
   });
   store.onRebase(() => {
+    if (where === "starting") addOnly();
     settleWrites();
     tell();
   });
@@ -197,7 +226,15 @@ export function createShared(tag) {
     window.addEventListener("storage", (event) => { if (event.key === shelf.key) show(); });
   }
 
+  const waits = (area, key) => !PERSONAL.test(key) && store.pending.some((op) => overlaps(op.path, [area, key]));
   const value = (area, key) => (PERSONAL.test(key) ? personal.read()[area + "/" + key] : at(store.value, [area, key]));
+  // What the page may have started from when it writes a record.
+  function basesOf(area, name) {
+    const now = value(area, name);
+    const key = area + "/" + name;
+    const known = now === undefined ? [] : [seen, maybeSeen].filter((map) => map.has(key)).map((map) => map.get(key));
+    return known.length ? known : [now];
+  }
 
   return {
     store,
@@ -216,11 +253,17 @@ export function createShared(tag) {
     has: (area, key) => value(area, key) !== undefined,
     read(area, key) {
       const found = value(area, key);
-      const copy = found === undefined ? undefined : cloneJson(found);
-      seen.set(area + "/" + key, copy);
-      return copy;
+      return found === undefined ? undefined : cloneJson(found);
     },
-    waits: (area, key) => !PERSONAL.test(key) && store.pending.some((op) => overlaps(op.path, [area, key])),
+    /** The page was given the record `path`. Not `sure`: it came while the page had a write under way. */
+    gave(path, found, sure) {
+      const key = "docs/" + path;
+      if (sure) maybeSeen.delete(key);
+      (sure ? seen : maybeSeen).set(key, found);
+    },
+    /** The record as the page knows it. */
+    known: (path) => basesOf("docs", path)[0],
+    waits,
     watch(watcher) {
       watchers.add(watcher);
       return () => watchers.delete(watcher);
@@ -240,14 +283,17 @@ export function createShared(tag) {
       }
       const now = value(area, name);
       if (now === undefined && next === undefined) return;
-      const before = now !== undefined && seen.has(key) ? seen.get(key) : now;
-      const ops = changesOf([area, name], before, next);
+      // The page started from the one that makes the fewest changes. When both do, nobody's change is taken back.
+      const { before, ops } = basesOf(area, name).map((base) => ({ before: base, ops: changesOf([area, name], base, next) })).reduce((best, each) => (each.ops.length < best.ops.length ? each : best));
       if (next !== undefined && sizeOf(store.value) + sizeOf(next) - (now === undefined ? 0 : sizeOf(now)) > STORE_BYTES) throw failure("quota_exceeded", SAID.quota_exceeded);
       seen.set(key, next === undefined ? undefined : cloneJson(next));
+      maybeSeen.delete(key);
       if (!ops.length) return;
-      const write = { key, ops, before, last: null };
+      const early = where === "starting" && at(store.authoritative, [area, name]) === undefined;
+      const write = { no: (count += 1), key, ops, before, early, last: null };
       const done = new Promise((resolve, reject) => { Object.assign(write, { resolve, reject }); });
       waiting.add(write);
+      written.push(write);
       send(write);
       await done;
     },

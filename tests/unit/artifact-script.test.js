@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildArtifact } from "../../scripts/build-artifact.mjs";
+import { createRooms } from "../../src/server/rooms/index.js";
 import { createHost, dataTag, pageOf } from "../helpers/artifact-page.js";
 import { until } from "../helpers/until.js";
 
@@ -36,6 +37,12 @@ const joined = async (tab) => {
 const twoTabs = async (host) => [await joined(await openOn(host)), await joined(await openOn(host))];
 const failsWith = (promise) => promise.then(() => "kept", (error) => error.code);
 const FILE = "file:///Users/ana/poll.html";
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The writes of the tab that opened first take a while. */
+const slowFirst = (host, ms) => {
+  const slow = host.requests.find(({ client }) => client).client;
+  host.answer = (request, own) => (request.method === "POST" && request.client === slow ? pause(ms).then(() => own(request)) : undefined);
+};
 
 describe("the calls of the page", () => {
   // Bug: a page waits forever, or throws, because a call that this host cannot make is missing.
@@ -67,6 +74,11 @@ describe("the calls of the page", () => {
     expect(await failsWith(b.window.storage.get("draft"))).toBe("not_found");
     expect(await failsWith(a.window.storage.set("board", { a: 1 }, true))).toBe("invalid_argument");
     expect(host.data).toEqual({ docs: {}, kv: { board: "one" } });
+    // Bug: the page writes the text it wrote before, somebody else's stays, and the page hears "kept".
+    await b.window.storage.set("board", "two", true);
+    await until(async () => (await a.window.storage.get("board", true)).value === "two");
+    await a.window.storage.set("board", "one", true);
+    expect(host.data.kv).toEqual({ board: "one" });
   });
 
   test("a collection answers where, orderBy and limit", async () => {
@@ -139,8 +151,78 @@ describe("what goes to the host", () => {
     host.requests.length = 0;
     const large = { rows: Object.fromEntries(Array.from({ length: 300 }, (_, i) => ["r" + i, { a: i, b: "x".repeat(300) }])) };
     await db.doc("sheet/main").set(large);
-    expect(host.requests.filter(({ method }) => method === "POST")).toHaveLength(1);
+    // A browser refuses such a request when it is larger than 64 KB.
+    expect(host.requests.filter(({ method }) => method === "POST").map(({ keepalive }) => keepalive)).toEqual([false]);
     expect(host.data.docs["sheet/main"]).toEqual(large);
+  });
+
+  // Bug: a page skips what it hears while its own write is under way, that counts as read, and its next write deletes a card.
+  test.each([["skips", false], ["takes", true]])("a page that %s the news during its own writes deletes nobody's card", async (_name, takes) => {
+    const host = hostOf({ value: { docs: { "board/main": { note: "", cards: { one: 1 } } } } });
+    const [a, b] = await twoTabs(host);
+    slowFirst(host, 60);
+    let board = null;
+    a.db.doc("board/main").onSnapshot((one) => { if (takes || !one.metadata.hasPendingWrites) board = one.data(); });
+    await until(() => board);
+    let last = null;
+    for (const note of ["h", "he", "hel", "hell", "hello", "hello t", "hello th"]) {
+      board = { ...board, note };
+      last = a.db.doc("board/main").set(board);
+      if (note === "hel") await b.db.doc("board/main").update({ cards: { one: 1, ben: 1 } });
+      await pause(30);
+    }
+    await last;
+    expect(host.data.docs["board/main"]).toEqual({ note: "hello th", cards: { one: 1, ben: 1 } });
+    // Bug: it sends his card back as it saw it, and undoes what he changes next.
+    expect(host.requests.flatMap(({ body }) => body?.ops ?? []).filter(({ path }) => path.at(-1) === "ben")).toHaveLength(1);
+  });
+
+  // Bug: the same, for a page that listens to a whole list and skips it while one entry of it is under way.
+  test("a list that was skipped does not count as read, and an entry the page was not given does not either", async () => {
+    const host = hostOf({ value: { docs: { "notes/a": { n: 1 }, "notes/b": { n: 2 } } } });
+    const [a, b] = await twoTabs(host);
+    slowFirst(host, 150);
+    let notes = null;
+    a.db.collection("notes").onSnapshot((all) => { if (!all.metadata.hasPendingWrites) notes ??= Object.fromEntries(all.docs.map((one) => [one.id, one.data()])); });
+    a.db.collection("notes").orderBy("n").limit(1).onSnapshot(() => {});
+    await until(() => notes);
+    const own = a.db.doc("notes/a").set({ n: 1, ann: 1 });
+    await b.db.doc("notes/b").update({ ben: 1 });
+    await pause(40);
+    await a.db.doc("notes/b").set({ ...notes.b, ann: 1 });
+    await own;
+    expect(host.data.docs).toEqual({ "notes/a": { n: 1, ann: 1 }, "notes/b": { n: 2, ben: 1, ann: 1 } });
+  });
+
+  // Bug: a page that renames its board counts as having read all of it, and its next write deletes what others added.
+  test("a page that updates one field and later sends its board deletes nobody's card", async () => {
+    const host = hostOf({ value: { docs: { "board/main": { title: "Trip", cards: { one: 1 } } } } });
+    const [a, b] = await twoTabs(host);
+    const board = (await a.db.doc("board/main").get()).data();
+    await b.db.doc("board/main").update({ cards: { one: 1, ben: 1 } });
+    await pause(20);
+    board.title = "Trip to Rome";
+    await a.db.doc("board/main").update({ title: board.title });
+    board.cards.two = 1;
+    await a.db.doc("board/main").set(board);
+    expect(host.data.docs["board/main"]).toEqual({ title: "Trip to Rome", cards: { one: 1, ben: 1, two: 1 } });
+  });
+
+  // Bug: a visitor's connection needs longer than a second, the page starts a new poll, and 57 votes are 0 again.
+  test("what a page writes before the host has answered adds, and takes nothing back", async () => {
+    const host = hostOf();
+    const first = await joined(await openOn(host));
+    await first.db.doc("counter/main").set({ n: 57, by: { ann: 1 } });
+    host.answer = (request, own) => (request.path === "/_/sync/data" && request.method === "GET" ? pause(1400).then(() => own(request)) : undefined);
+    const slow = await openOn(host);
+    const poll = slow.db.doc("counter/main");
+    expect((await poll.get()).exists).toBe(false);
+    const writes = [poll.set({ n: 0, by: {}, title: "Lunch" }), slow.db.doc("votes/tom").set({ n: 1 })];
+    await pause(20);
+    expect([(await poll.get()).data().n, slow.window.dispatchEvent(new slow.window.Event("beforeunload", { cancelable: true }))]).toEqual([0, false]);
+    await Promise.all(writes);
+    expect(host.data.docs).toEqual({ "counter/main": { n: 57, by: { ann: 1 }, title: "Lunch" }, "votes/tom": { n: 1 } });
+    expect((await poll.get()).data()).toEqual({ n: 57, by: { ann: 1 }, title: "Lunch" });
   });
 });
 
@@ -195,10 +277,10 @@ describe("a write is kept, or the page hears that it is not", () => {
   });
 
   // Bug: while the host restarts, the page takes over, and everything typed in that minute stays in one browser.
-  test("a host that does not answer yet gets the write later, and until then the page is not told that it is kept", async () => {
+  test.each([503, 408, 425])("a host that answers %d gets the write later, and until then the page is not told that it is kept", async (status) => {
     const host = hostOf({ value: { docs: { "votes/tom": { n: 1 } } } });
     let down = true;
-    host.answer = ({ path }) => (down && path === "/_/meta" ? { status: 503, body: null } : undefined);
+    host.answer = ({ path }) => (down && path === "/_/meta" ? { status, body: null } : undefined);
     const { db, kept } = await openOn(host);
     const read = await db.doc("votes/tom").get();
     expect([read.data(), read.metadata.fromCache]).toEqual([{ n: 1 }, true]);
@@ -240,6 +322,74 @@ describe("a write is kept, or the page hears that it is not", () => {
     };
     await tab.db.doc("votes/ann").set({ n: 1 });
     expect([lost, host.data.docs["votes/ann"]]).toEqual([1, { n: 1 }]);
+  });
+
+  // Bug: the first of two writes is lost, goes out again after the second, and the older text stays.
+  test.each([
+    ["a text", (doc) => doc.set({ text: "At 5", by: "ann" }), (doc) => doc.set({ text: "At 5, bring the keys", by: "ann" }), { text: "At 5, bring the keys", by: "ann" }],
+    ["a record that was taken out and made again", (doc) => doc.delete(), (doc) => doc.set({ text: "New" }), { text: "New" }],
+  ])("a write that was lost does not undo a later one: %s", async (_case, first, second, left) => {
+    const host = hostOf({ value: { docs: { "note/main": { text: "", by: "ann" } } } });
+    const tab = await joined(await openOn(host));
+    let sent = 0;
+    host.answer = ({ method }) => (method !== "POST" || (sent += 1) > 1 ? undefined : pause(60).then(() => {
+      for (const source of [...host.streams.values()]) source.fail();
+      return { status: 0 };
+    }));
+    const doc = tab.db.doc("note/main");
+    await doc.get();
+    const writes = [first(doc)];
+    await pause(20);
+    writes.push(second(doc));
+    await Promise.all(writes);
+    expect([host.data.docs["note/main"], (await doc.get()).data()]).toEqual([left, left]);
+  });
+
+  // Bug: a new version of the page came without the data tag, and the votes of an open tab wait for ever or go nowhere.
+  test.each([["after a restart", true], ["while the tab is open", false]])("a room that has no place for the data any more: %s", async (_when, restarts) => {
+    const host = hostOf({ value: { docs: { "votes/ann": { n: 1 } } } });
+    const tab = await joined(await openOn(host));
+    const rooms = createRooms();
+    const room = rooms.open("/page.html", pageOf({ tag: "" }), { nodeId: "n" });
+    host.answer = ({ path, method, client }) => {
+      if (path !== "/_/sync/data") return undefined;
+      return method === "GET" ? { status: 200, body: { ...rooms.state(room, client, null), conn: 1 } } : { status: 404, body: { code: "no-store" } };
+    };
+    if (restarts) for (const source of [...host.streams.values()]) source.fail();
+    await tab.db.doc("votes/ben").set({ n: 1 });
+    expect(Object.values(tab.kept()).join()).toContain("votes/ben");
+    await until(() => tab.warnings.some((text) => text.includes("[COPY:")));
+    expect((await tab.db.collection("votes").get()).size).toBe(2);
+  });
+
+  // Bug: the server answers with its error page for a minute, and what people add in that minute stays in one browser.
+  test("a host that is gone after the page has joined is waited for", async () => {
+    const host = hostOf();
+    const tab = await joined(await openOn(host));
+    let gone = true;
+    host.answer = ({ path }) => (!gone ? undefined : path === "/_/meta" ? { status: 404, body: null } : { status: 0 });
+    for (const source of [...host.streams.values()]) source.fail();
+    await until(() => host.requests.filter(({ path }) => path === "/_/meta").length === 2);
+    const write = tab.db.doc("votes/ann").set({ n: 1 });
+    await pause(50);
+    expect(tab.kept()).toEqual({});
+    gone = false;
+    await write;
+    expect(host.data.docs["votes/ann"]).toEqual({ n: 1 });
+  }, 10_000);
+
+  // Bug: the laptop slept, the connection is dead and nobody says so, and the page shows an old count until it is opened again.
+  test.each(["online", "pageshow"])("a connection that died without a word is made again: %s", async (type) => {
+    const host = hostOf();
+    const [a, b] = await twoTabs(host);
+    [...host.streams.values()][0].say = () => {};
+    const write = a.db.doc("votes/ann").set({ n: 1 });
+    await b.db.doc("votes/ben").set({ n: 1 });
+    await pause(50);
+    expect((await a.db.doc("votes/ben").get()).exists).toBe(false);
+    a.window.dispatchEvent(Object.assign(new a.window.Event(type), { persisted: true }));
+    await write;
+    expect((await a.db.collection("votes").get()).docs.map((one) => one.id).sort()).toEqual(["ann", "ben"]);
   });
 
   // Bug: a reader sees his own vote on his screen and thinks that it counts.
