@@ -49,6 +49,10 @@
       "import": "./dist/server/markdown.mjs",
       "require": "./dist/server/markdown.cjs"
     },
+    "./server/artifact": {
+      "import": "./dist/server/artifact.mjs",
+      "require": "./dist/server/artifact.cjs"
+    },
     "./offline-runtime": {
       "import": "./dist/server/offline-runtime.mjs",
       "require": "./dist/server/offline-runtime.cjs"

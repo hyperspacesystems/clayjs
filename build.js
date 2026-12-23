@@ -49,6 +49,7 @@ import { compileTheme } from './scripts/build-themes.mjs';
 import { buildServerRooms } from './scripts/build-server-rooms.mjs';
 import { buildServerCheckpoint } from './scripts/build-server-checkpoint.mjs';
 import { buildServerMarkdown } from './scripts/build-server-markdown.mjs';
+import { buildServerArtifact } from './scripts/build-server-artifact.mjs';
 import { buildServerOfflineRuntime } from './scripts/build-server-offline-runtime.mjs';
 import { buildOfflineManifest, releaseFiles, walk } from './scripts/build-offline-manifest.mjs';
 
@@ -542,6 +543,7 @@ await emitAnalytics();
 await buildServerRooms(join(DIST, 'server'));
 await buildServerCheckpoint(join(DIST, 'server'));
 await buildServerMarkdown(join(DIST, 'server'));
+await buildServerArtifact(join(DIST, 'server'));
 await buildServerOfflineRuntime(join(DIST, 'server'));
 for (const file of Object.keys(standaloneMeta.inputs)) {
   if (file.includes('src/server/rooms/') || file.includes('src/server/checkpoint/') ||
