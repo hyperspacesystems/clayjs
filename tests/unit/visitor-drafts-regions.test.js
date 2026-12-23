@@ -46,16 +46,16 @@ function world() {
 const pageSource = (w, inner) =>
   `<!DOCTYPE html><html visitor-drafts="${w.slot}"><head><script type="application/json" data-rules-name="api" data-rules-version="2">${RULES}</script></head><body><h1 id="docName">Served</h1><div items="sheets">${inner}</div></body></html>`;
 
-function page(w) {
+function page(w, served = SERVED) {
   const doc = document.implementation.createHTMLDocument("sheet");
   doc.documentElement.setAttribute("visitor-drafts", w.slot);
   doc.head.innerHTML = `<script type="application/json" data-rules-name="api" data-rules-version="2">${RULES}</script>`;
-  doc.body.innerHTML = `<h1 id="docName">Served</h1><div items="sheets">${SERVED}</div>`;
+  doc.body.innerHTML = `<h1 id="docName">Served</h1><div items="sheets">${served}</div>`;
   return doc;
 }
 
-async function openTab(w, { restore = true, database = true } = {}) {
-  const doc = page(w);
+async function openTab(w, { restore = true, database = true, served } = {}) {
+  const doc = page(w, served);
   let edits = 0;
   const store = createStore({
     doc,
@@ -157,6 +157,22 @@ test("an untouched region is not recorded even when canonical markup differs fro
   expect(w.parsed()).toEqual({ ...record, w: { rev: 1, reset: "" } });
   expect(w.parsed().v).toBe(1);
   expect(w.parsed().full).toBeUndefined();
+});
+
+// Bug: a long tab's rows were split into groups when the page opened, and that counted as an edit:
+// a reload stored a draft nobody made, and the tab stopped taking in what another tab saved.
+test("rows the engine split into groups are no edit", async () => {
+  const w = world();
+  const line = (text) => `<tr><td>${text}</td></tr>\n`;
+  const long = (text, split) => `<section data-id="s1"><table grid><tbody>\n${line(text)}${split ? "</tbody><tbody>\n" : ""}${line("two")}</tbody></table></section>`;
+  const tab = await openTab(w, { database: false, served: long("one", false) });
+  tab.region().innerHTML = long("one", true);
+  tab.use();
+  expect(tab.store.changed()).toBe(false);
+  expect(tab.capture()).toBe(null);
+
+  tab.cell(0, "edited");
+  expect(tab.store.changed()).toBe(true);
 });
 
 test("editing a cell writes a version 2 record with its parts and a head, and a part keeps its non-breaking space", async () => {

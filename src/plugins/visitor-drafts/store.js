@@ -341,6 +341,8 @@ function servedRegionMark(inner) {
       .replace(/<(?:"[^"]*"|'[^']*'|[^>"'])+>/g, (tag) =>
         tag.replace(/\s(grid|item|sheet-commit|rules|stale|hidden|n|t|open|stacked|spill|labels)=""(?=[\s/>])/gi, " $1"),
       )
+      // The sheet engine splits a long tab's rows into groups when it opens, which is no edit.
+      .replaceAll("</tbody><tbody>\n", "")
       .trim(),
   );
 }
