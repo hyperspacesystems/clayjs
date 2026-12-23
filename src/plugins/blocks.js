@@ -11,6 +11,7 @@
 import { startsAtImport } from "../core/is-edit-mode.js";
 import { createMenu } from "../ui/bevel-menu.js";
 import { startDrag } from "../ui/drag-gesture.js";
+import { say } from "../ui/toast-lazy.js";
 import { borrow, host } from "./blocks/host.js";
 import { BLOCKS, CHROME, atTop, blockOf, blocksIn, canRepeat, clearWords, family, firstTextBlock, imageIn, imageNear, isBlockField, isLocked, isUnit, lookOf, rowOf, siblingRow, siblingUnits, unitOf } from "./blocks/rules.js";
 import { duplicate, edge, enter, imageRow, insertRows, join, pasteParagraphs, pointAt, removeUnit, setLink, setSource, textOffset } from "./blocks/edit.js";
@@ -468,7 +469,7 @@ function copyUnit(record, unit) {
   record.copying = null;
   if (wrote) return;
   const clip = navigator.clipboard;
-  const refused = () => window.clay?.toast?.("This browser didn't let the page use the clipboard.", "error");
+  const refused = () => say("This browser didn't let the page use the clipboard.", "error");
   if (!clip) return refused();
   const html = clipboardHTML(unit);
   const text = unitText(unit);

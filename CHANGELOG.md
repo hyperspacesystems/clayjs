@@ -17,6 +17,7 @@
 ### Fixed
 - When somebody's edit link is turned off, or they are removed or made a viewer while the page is open, the page says "Can't save here" instead of taking their typing without a word.
 - A tab whose host answered with an error page while it restarted gets its live connection back by itself, instead of staying disconnected until a reload.
+- A form sent with the `message` plugin shows its thank-you, or why it could not be sent, on a page that loads no `clay-ui.js`. Before, the page said nothing either way. Failed likes, public comment moderation and image uploads in `editable="blocks"` also say so there.
 
 ## [1.34.0] - 2026-12-19
 

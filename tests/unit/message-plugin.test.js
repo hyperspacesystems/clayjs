@@ -121,6 +121,22 @@ test("a refused token is replaced once, silently", async () => {
   expect(messageCalls()).toHaveLength(4);
 });
 
+const shown = () => document.querySelector('clay-editor-ui[data-clay-ui="toasts"]')?.shadowRoot.textContent ?? "";
+async function untilShown(words) {
+  for (let tries = 0; tries < 100 && !shown().includes(words); tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+  return shown();
+}
+
+test("the answer shows on a page that loads only this plugin", async () => {
+  window.clay = {};
+  contactForm().requestSubmit();
+  expect(await untilShown("Thanks!")).toContain("Thanks!");
+
+  messageResponse = () => respond(403, { error: "This form isn't accepting messages right now." });
+  contactForm().requestSubmit();
+  expect(await untilShown("isn't accepting")).toContain("This form isn't accepting messages right now.");
+});
+
 test("cancelling the outcome event skips the toast", async () => {
   const form = contactForm();
   form.addEventListener("clay:message-sent", (e) => e.preventDefault());

@@ -218,7 +218,7 @@ export class SyncStream extends EventTarget {
       this._emit('error');
       // Closed by the browser: the host answered the reconnect with a refusal, and the browser
       // never asks again. A host that never opened a stream has none to lose.
-      if (this.readyState === 2 && this._everOpen) this._emit('refused');
+      if (this.readyState === 2 && this._everOpen) this._refused(source);
     };
     source.onmessage = event => {
       if (this._source !== source) return;
@@ -274,6 +274,16 @@ export class SyncStream extends EventTarget {
     if (notify) this._emit('error');
     this._disconnect();
     this._open();
+  }
+
+  // Rare, so its handler is fetched on the first one. A host that is down may be the one that
+  // serves it: the stream opens again either way.
+  _refused(source) {
+    const stands = () => this._source === source;
+    import('./stream-refused.js').then(
+      (m) => m.onStreamRefused(this, { lane: this._lane, stands }),
+      () => setTimeout(() => { if (stands()) this.reopen(); }, 5000)
+    );
   }
 
   /** Open again after a refusal; whatever the gap held is repaired. */

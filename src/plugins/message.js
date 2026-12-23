@@ -21,6 +21,7 @@
  */
 
 import getDataFromForm from "../dom/form-data.js";
+import { preload, say } from "../ui/toast-lazy.js";
 
 const MESSAGE_PATH = "/_/message";
 const TOKEN_PATH = "/_/form-token";
@@ -129,10 +130,8 @@ async function onSubmit(event) {
       detail: result,
     });
     if (!form.dispatchEvent(outcome)) return;
-    const toast = window.clay?.toast;
-    if (!toast) return;
-    if (result.ok) toast(form.getAttribute("message-form") || "Sent", "success");
-    else toast(result.error, "error");
+    if (result.ok) say(form.getAttribute("message-form") || "Sent", "success");
+    else say(result.error, "error");
   } finally {
     sending.delete(form);
   }
@@ -141,7 +140,10 @@ async function onSubmit(event) {
 function warmToken(event) {
   if (token || tokenRequest) return;
   const form = event.target?.closest?.("form");
-  if (form && isMessageForm(form)) fetchToken();
+  if (!form || !isMessageForm(form)) return;
+  fetchToken();
+  // The answer has to show even when the connection is gone by the time the visitor sends.
+  preload();
 }
 
 if (typeof document !== "undefined") {

@@ -6,6 +6,7 @@
 import { request } from "./public-lane.js";
 import { bevelButton, bevelInput, bevelSurface, bevelText, setShown } from "../ui/bevel-controls.js";
 import { FONT_MONO, TOKENS } from "../ui/bevel.js";
+import { say } from "../ui/toast-lazy.js";
 
 export const COPY = {
   all: (n) => `All (${n})`,
@@ -51,7 +52,7 @@ export async function attach(box, { load, render }) {
 
   async function act(body) {
     const result = await request(ACTION, "POST", body, CREDENTIALS);
-    if (!result.ok) window.clay?.toast?.(result.error || COPY.failed, "error");
+    if (!result.ok) say(result.error || COPY.failed, "error");
     else {
       box.el.dispatchEvent(new CustomEvent("clay:comment-moderated", { bubbles: true, composed: true,
         detail: { thread: box.thread, op: body.op, ids: body.ids ?? [] } }));

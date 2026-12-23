@@ -24,6 +24,8 @@
  * `toggle` never rejects, matching message and upload.
  */
 
+import { say } from "../ui/toast-lazy.js";
+
 const PATH = "/_/reactions";
 const VISITOR_KEY = "clay-like-visitor";
 const OFFLINE = "Couldn't reach the server. Check your connection and try again.";
@@ -210,7 +212,7 @@ async function onClick(event) {
   }
   if (!result.error) return;
   const failed = new CustomEvent("clay:like-failed", { bubbles: true, cancelable: true, detail: { item, error: result.error } });
-  if (el.dispatchEvent(failed)) window.clay?.toast?.(result.error, "error");
+  if (el.dispatchEvent(failed)) say(result.error, "error");
 }
 
 function addedLikes(records) {

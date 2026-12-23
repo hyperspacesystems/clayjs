@@ -128,62 +128,95 @@ describe("stream bridge", () => {
     }
   });
 
+  // A stream that opened and was then closed for good. `answers` is what the host says next, in
+  // order: the stream's own address first, and /_/meta when that was a refusal.
+  async function refusedStream(answers, lane = "live") {
+    const blocked = jest.fn();
+    document.addEventListener("clay:save-blocked", blocked);
+    const { sync, sse } = await started(lane);
+    await import("../../src/sync/stream-refused.js");
+    const realTimeout = setTimeout;
+    jest.useFakeTimers();
+    const asked = [];
+    global.fetch = jest.fn(async (url) => {
+      asked.push(new URL(url, location.href).pathname);
+      const { status, body } = answers.shift() ?? { status: 502 };
+      return { ok: status < 300, status, text: async () => (body ? JSON.stringify(body) : "") };
+    });
+    const settle = () => new Promise((resolve) => realTimeout(resolve, 20));
+    return {
+      sync, sse, blocked, asked,
+      refuse: async (source = sse) => {
+        source.readyState = 2;
+        source.onerror();
+        await settle();
+      },
+      wait: async (ms) => { jest.advanceTimersByTime(ms); await settle(); },
+      done: () => {
+        jest.useRealTimers();
+        document.removeEventListener("clay:save-blocked", blocked);
+        sync.stop();
+      },
+    };
+  }
+  const meta = (writable) => ({ status: 200, body: { spec: 1, extensions: [], document: { writable } } });
+
   // Bug it catches: an edit link is turned off while its guest types. The host closes the stream
   // and refuses the reconnect, every later edit waits for a stream that never comes, and the page
   // goes on looking saved.
-  test.each([401, 403, 404, 410])("a stream refused for good (%i) says the page cannot be saved", async (status) => {
-    const blocked = jest.fn();
-    document.addEventListener("clay:save-blocked", blocked);
-    const { sync, sse } = await started();
+  test.each([
+    [401, { status: 401 }], [403, meta(false)], [404, { status: 404 }], [410, { status: 410 }],
+  ])("a stream refused for good (%i) says the page cannot be saved", async (status, answer) => {
+    const page = await refusedStream([{ status }, answer]);
     try {
-      sse.onopen();
-      global.fetch = jest.fn(async () => ({ ok: false, status, text: async () => "" }));
-      sse.readyState = 2;
-      sse.onerror();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(String(global.fetch.mock.calls[0][0])).toBe(sse.url);
-      expect(blocked).toHaveBeenCalledTimes(1);
+      page.sse.onopen();
+      await page.refuse();
+      expect(page.asked).toEqual([new URL(page.sse.url).pathname, "/_/meta"]);
+      expect(page.blocked).toHaveBeenCalledTimes(1);
+      await page.wait(120000);
       expect(eventSourceInstances).toHaveLength(1);
     } finally {
-      document.removeEventListener("clay:save-blocked", blocked);
-      sync.stop();
+      page.done();
     }
   });
 
+  // Bug it catches: the same file is open in two windows, a newer one replaces this one's stream,
+  // and this window says "Can't save here" while its saves go on landing. The second row is a host
+  // whose database hiccuped: it refused the stream and could not say who may save.
+  test.each([["still takes saves", meta(true)], ["could not say", { status: 503 }]])(
+    "a refused stream on a host that %s opens again and reports nothing", async (_, answer) => {
+      const page = await refusedStream([{ status: 404 }, answer]);
+      try {
+        page.sse.onopen();
+        await page.refuse();
+        await page.wait(2000);
+        expect(eventSourceInstances).toHaveLength(2);
+        expect(page.blocked).not.toHaveBeenCalled();
+      } finally {
+        page.done();
+      }
+    });
+
   // Bug it catches: a host answers one reconnect with an error page while it restarts, and the tab
-  // stays without a stream until somebody reloads it.
-  test("a host that was only restarting gets its stream back, and nothing is reported", async () => {
-    await import("../../src/sync/stream-refused.js");
-    const blocked = jest.fn();
-    document.addEventListener("clay:save-blocked", blocked);
-    const { sync, sse } = await started();
-    const realTimeout = setTimeout;
-    jest.useFakeTimers();
+  // stays without a stream until somebody reloads it. A reader's tab loses its updates the same way.
+  test.each(["live", "saved"])("a host that was only restarting gets its %s stream back, and nothing is reported", async (lane) => {
+    const page = await refusedStream([{ status: 502 }, { status: 200 }], lane);
     try {
-      sse.onopen();
-      const answers = [502, 200];
-      global.fetch = jest.fn(async () => ({ ok: false, status: answers.shift(), text: async () => "" }));
-      const refuse = async (source) => {
-        source.readyState = 2;
-        source.onerror();
-        await new Promise((resolve) => realTimeout(resolve, 20));
-      };
-      await refuse(sse);
+      page.sse.onopen();
+      await page.refuse();
       expect(eventSourceInstances).toHaveLength(1);
-      jest.advanceTimersByTime(2000);
+      await page.wait(2000);
       expect(eventSourceInstances).toHaveLength(2);
-      await refuse(eventSourceInstances[1]);
-      jest.advanceTimersByTime(3999);
+      await page.refuse(eventSourceInstances[1]);
+      await page.wait(3999);
       expect(eventSourceInstances).toHaveLength(2);
-      jest.advanceTimersByTime(1);
+      await page.wait(1);
       expect(eventSourceInstances).toHaveLength(3);
       eventSourceInstances[2].onopen();
-      expect(bridge.currentStream()).toEqual({ clientId: sync.clientId, lane: "live" });
-      expect(blocked).not.toHaveBeenCalled();
+      expect(bridge.currentStream()).toEqual({ clientId: page.sync.clientId, lane });
+      expect(page.blocked).not.toHaveBeenCalled();
     } finally {
-      jest.useRealTimers();
-      document.removeEventListener("clay:save-blocked", blocked);
-      sync.stop();
+      page.done();
     }
   });
 

@@ -1,3 +1,4 @@
+import { hostMeta, hostMetaOutcome } from "../core/host-meta.js";
 import { saveFeedback } from "../core/save-feedback.js";
 
 const NO_ACCESS = new Set([401, 403, 404, 410]);
@@ -14,22 +15,35 @@ const waits = new WeakMap();
  * other answer is a host that is restarting or busy: the stream opens again after a wait that
  * doubles until it does.
  *
- * @param {object} sync - the LiveSync that owns the stream
  * @param {SyncStream} stream
+ * @param {Object} options
+ * @param {string} options.lane - "live" for a tab that edits, "saved" for a reader
+ * @param {() => boolean} options.stands - false once the stream closed or opened by another way
  */
-export async function onStreamRefused(sync, stream) {
+export async function onStreamRefused(stream, { lane, stands }) {
   const ask = new AbortController();
   const status = await fetch(stream.url, { cache: "no-store", signal: ask.signal }).then((response) => response.status, () => 0);
   ask.abort();
-  if (sync.sse !== stream) return;
   if (NO_ACCESS.has(status)) {
-    if (sync.lane === "live") reportBlocked();
-    return;
+    if (lane !== "live") return;
+    if (!(await maySave())) {
+      if (stands()) reportBlocked();
+      return;
+    }
   }
+  if (!stands()) return;
   if (!waits.has(stream)) stream.addEventListener("open", () => waits.set(stream, FIRST_WAIT));
   const wait = waits.get(stream) ?? FIRST_WAIT;
   waits.set(stream, Math.min(wait * 2, LONGEST_WAIT));
-  setTimeout(() => { if (sync.sse === stream) stream.reopen(); }, wait);
+  setTimeout(() => { if (stands()) stream.reopen(); }, wait);
+}
+
+// A host can refuse the stream and still take the saves (Hyperclay does, once a newer window of
+// the same file replaced this one), so the host's own word on saving decides. A host that failed
+// to answer has not said no.
+async function maySave() {
+  const meta = await hostMeta({ fresh: true });
+  return hostMetaOutcome(meta) === "failed" || meta.document?.writable === true;
 }
 
 // The save chip says it, on a page that loaded the indicator plugin and on one that did not.

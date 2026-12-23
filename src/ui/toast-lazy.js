@@ -8,7 +8,10 @@ const load = () => (loading ??= import("./toast.js").catch((error) => {
 }));
 const later = (name) => (...args) => { load().then((m) => (name ? m[name] : m.default)(...args)); };
 
-export default later(null);
+const toast = later(null);
+export default toast;
+// The page's own `clay.toast` when it has one, the stack above when nothing put one there.
+export const say = (...args) => (window.clay?.toast ?? toast)(...args);
 export const toastPersistent = later("toastPersistent");
 // Fetches the stack ahead of the first toast, for a toast that may have to show offline.
 export const preload = () => { load().catch(() => {}); };

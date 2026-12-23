@@ -5,6 +5,7 @@
 // then uploaded through clay.upload.
 import { FONT_SANS, TOKENS } from "../../ui/bevel.js";
 import { bevelBox, bevelButton, bevelInput, bevelSurface, bevelText } from "../../ui/bevel-controls.js";
+import { say } from "../../ui/toast-lazy.js";
 import { imageParts } from "./rules.js";
 
 // The types the cropper writes back as they came. Any other picture (an animated GIF,
@@ -44,7 +45,7 @@ export function linkHref(value) {
 export async function store(file, aspect) {
   const clay = window.clay;
   if (!SHOWN.includes(file.type)) {
-    clay.toast?.("Most browsers can't show this kind of image. Save it as a JPEG or PNG, then try again.", "error");
+    say("Most browsers can't show this kind of image. Save it as a JPEG or PNG, then try again.", "error");
     return null;
   }
   let picked = file;
@@ -53,7 +54,7 @@ export async function store(file, aspect) {
     try {
       crop = await clay.quickcrop(file, { aspect, maxWidth: 2048, maxHeight: 2048 });
     } catch {
-      clay.toast?.("This image couldn't be cropped. Try another file.", "error");
+      say("This image couldn't be cropped. Try another file.", "error");
       return null;
     }
     if (!crop) return null;
@@ -61,7 +62,7 @@ export async function store(file, aspect) {
   }
   const result = await clay.upload(picked);
   if (result.ok) return result.uploads[0].url;
-  clay.toast?.(result.msg, "error");
+  say(result.msg, "error");
   return null;
 }
 
