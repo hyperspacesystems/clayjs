@@ -18,10 +18,10 @@ export const failure = (code, message) => Object.assign(new Error(message), { co
 // The code a page hears for a change that the host refused. Any other refusal means that the change no longer fits.
 const REFUSED = { "too-large": "quota_exceeded", revoked: "permission_denied" };
 const SAID = {
-  conflict: "[COPY: somebody else changed this at the same moment, and this change was not kept]",
-  permission_denied: "[COPY: only people who can edit this page can change its data]",
-  quota_exceeded: "[COPY: this page holds as much shared data as it can, 4 MB]",
-  unavailable: "[COPY: this browser does not let the page keep data]",
+  conflict: "Somebody else changed this at the same moment, so your change was not kept.",
+  permission_denied: "Only people who can edit this page can add or change anything here.",
+  quota_exceeded: "This page has reached its 4 MB limit and cannot keep anything new.",
+  unavailable: "This browser cannot keep anything on the page, often because browser storage is turned off.",
 };
 
 // What changes in a record, as changes to clay.live's data. A part that the page never saw goes as one change for each

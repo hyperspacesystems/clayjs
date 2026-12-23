@@ -398,6 +398,8 @@ Satellites do not wait for `clay.ready` and work without `clay.js`, including in
 
 `clay.standalone.js` bundles the loader, every plugin, and every satellite into one file of about 5 MB for offline use. `plugins=` still decides what runs. With it, remove the satellite tags and always `await clay.loaded.sap` or `.data` before use.
 
+`artifact.js` is a separate script of about 16 KB compressed for pages that Claude made. It answers `window.claude` and `window.storage`, and it works without `clay.js`. A host adds the `<script>` line when serving the page, so nobody has to write it, and HTML Clay serves its own copy when it has one. `clay.standalone.js` does not include `artifact.js`. See [Pages made with Claude](https://clayjs.com/docs/claude-pages/).
+
 In Hyperclay Local and HTML Clay, an HTML file needs no special loading to work offline. Keep the ordinary `https://clayjs.com/v1/` tags and the host serves them from its bundled release. Use `clay.standalone.js` for a file opened with no host at all. [Offline in a local host](https://clayjs.com/docs/guide/hosts/#offline-in-a-local-host) covers the route and what a host must do.
 
 ### 2.4 `clay.ready`
@@ -990,6 +992,7 @@ Save and sync tokens govern the working HTML file; copy-policy tokens on `clay` 
 - **Explicit copies strip `no-copy` content, even for the owner.** Copies, duplicates, forks, HTML downloads, and ZIP exports remove `clay="no-copy"` elements (including inside `<template>` contents). User-requested recovery downloads filter visible HTML and embedded earlier HTML pages while preserving recovery records and edits.
 - **Authored loaders vs runtime scripts.** An authored loader marked `clay="no-copy"` stays in original saves and disappears from copies. Any SDK `<script>` added at runtime uses `clay="no-save no-snapshot no-watch no-copy"` so it is not persisted. ClayJS core knows only generic copy policy, not any analytics provider.
 - **Conditional paid forms.** `clay="no-copy-unless:paid-forms"` aliases legacy `data-paid-only="forms"` (still supported). Hosted copy/create checks the destination's existing `paid-forms` (`forms`) entitlement; offline downloads have no destination entitlement and strip optional conditional content. Reusable templates retain conditional regions for creation-time filtering, while unconditional `no-copy` regions are removed before owned template outputs. Exact case-sensitive matching fails closed, so an unknown conditional spelling cannot disguise a required paid feature.
+- **Parts for the owner only.** `clay="no-copy-unless:owner"` keeps an element out of every copy of the HTML file unless a host makes that copy for the owner of the page. ClayJS in the browser does not know who the owner is, so a download made in the page leaves that part out.
 - **Supporting hosts and raw file limits.** Enforced in ClayJS client downloads and recovery exports, Hyperclay hosted copy/create/download flows, and Hyperclay Local / HTML Clay copies and exports. Finder, `cp`, and browser Save Page As bypass app hooks and copy raw file bytes unchanged.
 
 ### 4.4 `persist`: form controls
@@ -1715,6 +1718,10 @@ Two rules for the proxy:
 **What gets saved, and when.** A live change never marks the page unsaved, never starts autosave, and never raises the close warning. A checkpoint writes the current value into the file 8 seconds after the first change, and again when the tab is hidden or closed. Up to 8 seconds of play can be lost. The close save uses `keepalive`, which browsers only honor for bodies under about 60 KB, so a large page may lose its last few seconds. Every checkpoint is a save, with a version in the host's history. A game page needs no `autosave` attribute for its live data.
 
 **Never-saved stores.** `clay="live ephemeral"` shares the value like any store but never writes it into the file: the tag keeps the text you authored. Use it for cursors, lobbies, and presence. Anyone who can open the file can read the authored text, so keep secrets out of it.
+
+**Kept in every new version.** `clay="live kept"` tells a host to carry that tag's data into every new version of the HTML file. Only hosts read `kept`; a page in a browser does nothing with the word. When a new file lacks the tag, the host puts it back. Entries that a whole new file leaves out stay, and entries it brings are added. Where the stored file and the new file hold different values for the same entry, the stored value stays unless the new file proves which version it was made from. Without `kept`, a new version of the file brings its own data.
+
+A page that calls `window.claude` or `window.storage` reaches this same kind of `live kept` JSON tag through `artifact.js`. `artifact.js` runs on its own and has no save function, no edit mode, and no `clay` object.
 
 **How it travels.** Which lane a store uses depends on the host:
 

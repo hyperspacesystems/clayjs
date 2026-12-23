@@ -1,6 +1,6 @@
 import { overlaps } from "../live/ops.js";
 
-const NOTICE = "[COPY: what you add on this page stays in this browser. The file and other people do not get it]";
+const NOTICE = "What you type or add here stays only in this browser. Other people do not get it, and it is not in the file.";
 
 // People keep these for years, so each says in which form it is.
 const FORM = 1;

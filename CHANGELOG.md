@@ -13,11 +13,17 @@
 
 ### Added
 - Warn in the browser console about two seconds after a page is ready in edit mode when an element has `editmode:onclick` without `inert-onclick`, or an unknown `editmode:` or `viewmode:` attribute. Each bad attribute is named once with the markup to write instead.
+- Run pages made with Claude on a host with `artifact.js`, which answers `claude.use("db")`, `claude.use("user")`, `claude.use("downloads")`, and `window.storage` so what people add is shared and kept in the HTML file.
+- Carry live JSON data into every new version of an HTML file with `clay="live kept"`: hosts put the tag back when a new file omits it, keep omitted entries, and preserve stored values on conflicts.
+- Keep private elements out of copies and browser downloads of an HTML file with `clay="no-copy-unless:owner"`, unless the host makes the copy for the page's owner.
+- Carry stored `live kept` data into a new version of an HTML file with `keepStores` from `@panphora/clayjs/server/checkpoint`, and strip that data with `pageOnly` to check whether two versions are the same page.
+- Inspect and prepare claude.ai pages with `@panphora/clayjs/server/artifact`: `artifactIn` detects whether an HTML file was made for claude.ai and lists its calls, and `addArtifactLines` inserts the data and script lines.
 
 ### Fixed
 - When somebody's edit link is turned off, or they are removed or made a viewer while the page is open, the page says "Can't save here" instead of taking their typing without a word.
 - A tab whose host answered with an error page while it restarted gets its live connection back by itself, instead of staying disconnected until a reload.
 - A form sent with the `message` plugin shows its thank-you, or why it could not be sent, on a page that loads no `clay-ui.js`. Before, the page said nothing either way. Failed likes, public comment moderation and image uploads in `editable="blocks"` also say so there.
+- Open and save live data on HTML files holding pictures of several megabytes without using hundreds of megabytes of memory.
 
 ## [1.34.0] - 2026-12-19
 

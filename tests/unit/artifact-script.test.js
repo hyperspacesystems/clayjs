@@ -358,7 +358,7 @@ describe("a write is kept, or the page hears that it is not", () => {
     if (restarts) for (const source of [...host.streams.values()]) source.fail();
     await tab.db.doc("votes/ben").set({ n: 1 });
     expect(Object.values(tab.kept()).join()).toContain("votes/ben");
-    await until(() => tab.warnings.some((text) => text.includes("[COPY:")));
+    await until(() => tab.warnings.some((text) => text.includes("stays only in this browser")));
     expect((await tab.db.collection("votes").get()).size).toBe(2);
   });
 
@@ -499,7 +499,7 @@ describe("a page with no host that keeps its data", () => {
     await first.db.doc("votes/gone").set({ n: 1 });
     await first.db.doc("votes/gone").delete();
     expect(host.requests).toEqual([]);
-    expect(first.warnings.filter((text) => text.includes("[COPY:"))).toHaveLength(1);
+    expect(first.warnings.filter((text) => text.includes("stays only in this browser"))).toHaveLength(1);
     const newer = pageOf({ value: { docs: { "board/main": { title: "Old", cards: { tom: 1 } }, "votes/tom": { n: 1 } } } });
     const second = await openOn(host, { at: FILE, page: newer, kept: first.kept() });
     const all = async (path) => (await second.db.collection(path).get()).docs.map((one) => [one.id, one.data()]);
@@ -530,7 +530,7 @@ describe("a page with no host that keeps its data", () => {
       const tab = await joined(await openOn(host));
       await tab.db.doc("votes/ann").set({ n: 1 });
       expect(Object.values(tab.kept()).join()).toContain("votes/ann");
-      expect(tab.warnings.join()).toContain("[COPY:");
+      expect(tab.warnings.join()).toContain("stays only in this browser");
       expect(host.requests.filter(({ method }) => method === "POST")).toEqual([]);
     }
   });
