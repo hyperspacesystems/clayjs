@@ -1100,6 +1100,13 @@ class LiveSync {
       this._fetchServedDocument(undefined, { repair: true });
     }
 
+    // Rare, so its handler is fetched on the first one. A host that is down may be the one that
+    // serves it: the stream opens again either way.
+    const stream = this.sse;
+    stream.addEventListener('refused', () => {
+      import('./stream-refused.js').then((m) => m.onStreamRefused(this, stream), () => setTimeout(() => stream.reopen(), 5000));
+    });
+
     this.sse.onopen = () => {
       console.log('[LiveSync] Connected');
       if (this._editing) this._editing.reconnected();

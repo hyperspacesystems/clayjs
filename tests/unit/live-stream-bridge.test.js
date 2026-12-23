@@ -128,6 +128,65 @@ describe("stream bridge", () => {
     }
   });
 
+  // Bug it catches: an edit link is turned off while its guest types. The host closes the stream
+  // and refuses the reconnect, every later edit waits for a stream that never comes, and the page
+  // goes on looking saved.
+  test.each([401, 403, 404, 410])("a stream refused for good (%i) says the page cannot be saved", async (status) => {
+    const blocked = jest.fn();
+    document.addEventListener("clay:save-blocked", blocked);
+    const { sync, sse } = await started();
+    try {
+      sse.onopen();
+      global.fetch = jest.fn(async () => ({ ok: false, status, text: async () => "" }));
+      sse.readyState = 2;
+      sse.onerror();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(String(global.fetch.mock.calls[0][0])).toBe(sse.url);
+      expect(blocked).toHaveBeenCalledTimes(1);
+      expect(eventSourceInstances).toHaveLength(1);
+    } finally {
+      document.removeEventListener("clay:save-blocked", blocked);
+      sync.stop();
+    }
+  });
+
+  // Bug it catches: a host answers one reconnect with an error page while it restarts, and the tab
+  // stays without a stream until somebody reloads it.
+  test("a host that was only restarting gets its stream back, and nothing is reported", async () => {
+    await import("../../src/sync/stream-refused.js");
+    const blocked = jest.fn();
+    document.addEventListener("clay:save-blocked", blocked);
+    const { sync, sse } = await started();
+    const realTimeout = setTimeout;
+    jest.useFakeTimers();
+    try {
+      sse.onopen();
+      const answers = [502, 200];
+      global.fetch = jest.fn(async () => ({ ok: false, status: answers.shift(), text: async () => "" }));
+      const refuse = async (source) => {
+        source.readyState = 2;
+        source.onerror();
+        await new Promise((resolve) => realTimeout(resolve, 20));
+      };
+      await refuse(sse);
+      expect(eventSourceInstances).toHaveLength(1);
+      jest.advanceTimersByTime(2000);
+      expect(eventSourceInstances).toHaveLength(2);
+      await refuse(eventSourceInstances[1]);
+      jest.advanceTimersByTime(3999);
+      expect(eventSourceInstances).toHaveLength(2);
+      jest.advanceTimersByTime(1);
+      expect(eventSourceInstances).toHaveLength(3);
+      eventSourceInstances[2].onopen();
+      expect(bridge.currentStream()).toEqual({ clientId: sync.clientId, lane: "live" });
+      expect(blocked).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+      document.removeEventListener("clay:save-blocked", blocked);
+      sync.stop();
+    }
+  });
+
   test("a throwing handler does not stop the others", () => {
     const err = jest.spyOn(console, "error").mockImplementation(() => {});
     const event = jest.fn();

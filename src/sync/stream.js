@@ -29,6 +29,7 @@ export class SyncStream extends EventTarget {
     this._since = 0;
     this._closed = false;
     this._suspended = false;
+    this._everOpen = false;
     // Two different questions, asked once each at the first subscription and
     // never again: `_repair` is a real reconnect whose replay the host could not
     // retain, and `_startup` is the caller's own check of a page that was served
@@ -200,6 +201,7 @@ export class SyncStream extends EventTarget {
       // had said `resync`. A host that sends cursors decides that itself.
       if (opened && !hostSentCursor) this._repair = true;
       opened = true;
+      this._everOpen = true;
       this.readyState = 1;
       this._emit('open');
       if (this._repair || this._startup) {
@@ -214,6 +216,9 @@ export class SyncStream extends EventTarget {
       if (this._source !== source) return;
       this.readyState = source.readyState;
       this._emit('error');
+      // Closed by the browser: the host answered the reconnect with a refusal, and the browser
+      // never asks again. A host that never opened a stream has none to lose.
+      if (this.readyState === 2 && this._everOpen) this._emit('refused');
     };
     source.onmessage = event => {
       if (this._source !== source) return;
@@ -269,6 +274,12 @@ export class SyncStream extends EventTarget {
     if (notify) this._emit('error');
     this._disconnect();
     this._open();
+  }
+
+  /** Open again after a refusal; whatever the gap held is repaired. */
+  reopen() {
+    this._repair = true;
+    this._reopen();
   }
 
   _suspend(pageExit = false) {

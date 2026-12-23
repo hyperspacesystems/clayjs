@@ -14,6 +14,10 @@
 ### Added
 - Warn in the browser console about two seconds after a page is ready in edit mode when an element has `editmode:onclick` without `inert-onclick`, or an unknown `editmode:` or `viewmode:` attribute. Each bad attribute is named once with the markup to write instead.
 
+### Fixed
+- When somebody's edit link is turned off, or they are removed or made a viewer while the page is open, the page says "Can't save here" instead of taking their typing without a word.
+- A tab whose host answered with an error page while it restarted gets its live connection back by itself, instead of staying disconnected until a reload.
+
 ## [1.34.0] - 2026-12-19
 
 ### Added

@@ -50,3 +50,31 @@ test('a host that sends cursors decides the repair itself', () => {
   expect(seen).toEqual([{ seq: 3 }]);
   stream.close();
 });
+
+// Bug it catches: a host that ends a stream and answers the reconnect with a refusal leaves the
+// tab with no stream and nobody told, because the browser never asks again.
+test('a stream the host will not open again says so; one that never opened does not', () => {
+  const stream = new SyncStream('http://localhost/_/sync?lane=live', { lane: 'live' });
+  const refused = [];
+  stream.addEventListener('refused', () => refused.push(sources.length));
+
+  sources[0].readyState = 2;
+  sources[0].onerror();
+  expect(refused).toEqual([]);
+
+  sources[0].onopen();
+  sources[0].readyState = 0;
+  sources[0].onerror();
+  expect(refused).toEqual([]);
+
+  sources[0].readyState = 2;
+  sources[0].onerror();
+  expect(refused).toEqual([1]);
+
+  const seen = cursors(stream);
+  stream.reopen();
+  expect(sources).toHaveLength(2);
+  sources[1].onopen();
+  expect(seen).toEqual([{ resync: true, startup: false }]);
+  stream.close();
+});
