@@ -134,12 +134,12 @@ const loadFailureNotice = () => {
 };
 
 // A save fails offline most of all, when nothing more can be downloaded. So the notice and
-// the toast stack it needs arrive at the person's first input, as the indicator's chip
-// does, never at boot.
+// the toast stack it needs arrive just after boot, or at the first input.
 const warmFailureNotice = () => { loadFailureNotice().then((m) => m.warm(), () => {}); };
 for (const type of ['beforeinput', 'keydown', 'pointerdown']) {
   document.addEventListener(type, warmFailureNotice, { once: true, capture: true });
 }
+setTimeout(warmFailureNotice, 2000);
 
 function reportIfUnheard(state, detail) {
   if (state === 'saved') {
@@ -147,7 +147,7 @@ function reportIfUnheard(state, detail) {
     return;
   }
   if ((state !== 'error' && state !== 'offline') || detail?.[FAILURE_CLAIMED]) return;
-  loadFailureNotice().then((m) => m.reportFailure(state), (error) => {
+  loadFailureNotice().then((m) => m.reportFailure(state, detail), (error) => {
     console.error('clayjs: a save failed and the notice for it could not be downloaded', error);
   });
 }
@@ -1898,11 +1898,7 @@ async function flushBytes(keepalive, deadline, permit, run = { over: false }) {
 /**
  * Keep this tab's version, over the one the host is holding.
  *
- * The only exit from a conflict that keeps what is on screen. It asks the host for
- * the document's current stamp and force-saves with it, so the save that follows
- * carries a value the host will accept. If the host answers with no stamp at all,
- * the save goes out unconditional, which is last write wins, which is what the
- * person just asked for by name.
+ * The only exit from a conflict that keeps what is on screen; save-over.js sends it.
  *
  * Deliberately not automatic, and deliberately not what a second Cmd+S does. A
  * person pressing Save again has not been shown the other version, and reading
@@ -1920,8 +1916,15 @@ export async function saveOverwritingConflict(callback = () => {}) {
     if (typeof callback === 'function') callback(refused);
     return refused;
   }
-  await seedEtag({ fresh: true });
-  return savePageForce(callback);
+  let over;
+  try {
+    over = await import('./save-over.js');
+  } catch {
+    const failed = { ok: false, msg: 'Save failed', msgType: 'error', code: null, etag: null };
+    if (typeof callback === 'function') callback(failed);
+    return failed;
+  }
+  return over.saveOver(savePageForce, callback);
 }
 
 /**

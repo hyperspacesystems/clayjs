@@ -21,7 +21,10 @@
  * conflict, which is still the person's copy in this tab.
  */
 
+import { keepLostWords } from "../core/keep-version.js";
+import { wholeText } from "../sync/conflict-text.js";
 import { storage } from "../lib/doc-storage.js";
+import { autosaveActive } from "../lib/autosave-state.js";
 
 export const CONFLICTS_CHANNEL = "clay.conflicts";
 export const CONFLICTS_VERSION = 1;
@@ -151,12 +154,18 @@ export function storedContext(context) {
  * @param {Object} spec
  * @param {Object} spec.apply - the ledger's apply, without its DOM roots
  * @param {?string} spec.root - the pre-apply root as saved bytes
- * @param {Object[]} spec.conflicts - plain conflict entries
+ * @param {Object[]} spec.conflicts - plain conflict entries, and the ledger's `recovery`
+ *   of each, which is read here and not stored
  * @returns {{id: *, revision: number}[]}
  */
 export function recordConflicts({ apply = {}, root = null, conflicts = [] } = {}) {
+  // The words have left the screen: the page that held them becomes a version too. A version
+  // is for everyone who may edit the file, so only a page that saves by itself makes one
+  // unasked: anywhere else its other words are still this tab's own.
+  if (autosaveActive()) keepLostWords(root, conflicts);
   const entries = [];
-  for (const conflict of conflicts) {
+  for (const { recovery, ...conflict } of conflicts) {
+    if (recovery?.text) conflict.whole = wholeText(recovery.text.local);
     const dropped = [];
     const entry = plainCopy(conflict, dropped, "");
     if (!entry || typeof entry !== "object" || !entry.id) continue;
@@ -199,6 +208,7 @@ function usableConflict(conflict) {
     sentence: textOf(conflict.sentence),
     yours: textOf(conflict.yours),
     now: textOf(conflict.now),
+    whole: textOf(conflict.whole),
     context,
     dropped: Array.isArray(conflict.dropped) ? conflict.dropped.map(textOf) : [],
   };

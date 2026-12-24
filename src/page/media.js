@@ -189,16 +189,16 @@ export function mediaPlugin({ upload, features = null }) {
         const files = [...(input.files ?? [])];
         const picker = mediaKey.getState(view.state).picker;
         view.dispatch(view.state.tr.setMeta(mediaKey, { picker: null }));
-        if (files.length && picker) {
-          const { remove } = picker;
+        if (files.length) {
+          const remove = picker?.remove;
           if (remove && view.state.doc.textBetween(remove.from, remove.to) === remove.text) {
             view.dispatch(asStep(view.state.tr.delete(remove.from, remove.to)));
           }
-          const index = indexOfId(view.state.doc, picker.place.hostId);
-          if (!picker.place.hostId || index >= 0) {
-            insertFiles(view, files, index >= 0 ? hostPlace(view.state, index) : picker.place);
-            showBookmark(view);
-          }
+          // The place may be gone: somebody else deleted that block or changed its words while the chooser was open. The
+          // files a person chose then go where they are typing.
+          const index = picker ? indexOfId(view.state.doc, picker.place.hostId) : -1;
+          insertFiles(view, files, index >= 0 ? hostPlace(view.state, index) : picker && !picker.place.hostId ? picker.place : undefined);
+          showBookmark(view);
         }
         input.value = "";
         view.focus();

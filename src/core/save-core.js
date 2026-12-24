@@ -1009,6 +1009,7 @@ function runSave(html, captureId, callback, conversion, capture = null, blockedi
     }
 
     sendSave(html, { captureId, conversionHeader: formatted.header, attempts, gateToken })
+      .catch((err) => import('./save-failure-notice.js').then((m) => m.whyLost(err), () => { throw err; }))
       .then(successResult, errorResult)
       // Clear the flag BEFORE handing the result back, so a caller that queues a
       // follow-up save can start it immediately rather than being told the lane

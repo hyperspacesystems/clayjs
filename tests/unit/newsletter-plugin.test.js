@@ -163,6 +163,14 @@ test("a refusal fires a cancelable clay:newsletter-failed, and preventing it hid
   expect(status().textContent).toBe("");
 });
 
+test("a full list is said in the server's own words", async () => {
+  await load(FORM);
+  responses = lane({ post: () => respond(409, { ok: false, code: "list-full", error: "This list is full." }) });
+  emailField().value = "ada@example.com";
+  await submit();
+  expect(status().textContent).toBe("This list is full.");
+});
+
 test("an empty div newsletter gets a Bevel form inside one editor-ui box", async () => {
   await load(DIV);
   const el = element();
@@ -200,9 +208,18 @@ test("a visitor never triggers the status GET; an editor sees the not-live note 
 
   mode.canEdit = true;
   await load(FORM);
+  // Without the cookie the dashboard's frame sends the question to the sign-in page, and a paying person reads "not live".
+  expect(calls.find((call) => call.url === "/_/subscribe").options.credentials).toBe("same-origin");
   const note = element().nextElementSibling;
   expect(note.getAttribute("clay")).toBe("editor-ui");
   expect(note.textContent).toBe((await import("../../src/plugins/newsletter.js")).COPY.notLive);
+});
+
+test("an editor of a private page is told that it is private, and nothing about plans", async () => {
+  mode.canEdit = true;
+  responses = lane({ get: () => respond(404, { ok: false, code: "not-found" }) });
+  const { COPY } = await load(FORM);
+  expect(element().nextElementSibling.textContent).toBe(COPY.whilePrivate);
 });
 
 const EMPTY_FORM = "<form newsletter></form>";

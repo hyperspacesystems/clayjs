@@ -46,8 +46,8 @@ export async function onStreamRefused(stream, { lane, stands }) {
 
 // A host can refuse the stream and still take the saves (Hyperclay does, once a newer window of
 // the same file replaced this one), so the host's own word on saving decides. A host that failed
-// to answer has not said no.
-const maySave = (meta) => hostMetaOutcome(meta) === "failed" || meta.document?.writable === true;
+// to answer, or that wants a sign-in first, has not said no.
+const maySave = (meta) => ["failed", "signed-out"].includes(hostMetaOutcome(meta)) || meta.document?.writable === true;
 
 // The save chip says it, on a page that loaded the indicator plugin and on one that did not. The
 // Block editor claims it, because its download leaves out what only its own store needs.

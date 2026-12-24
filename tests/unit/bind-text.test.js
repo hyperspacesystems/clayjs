@@ -159,6 +159,15 @@ describe("mapCaret", () => {
     const merged = BASE.replace("Walk by the river.", "Walk by the quiet river.");
     expect(mapCaret(typed, merged, 3)).toBe(3);
   });
+
+  // Bug: the last letters of both texts are alike, so what is typed on lands in the other edit's last word.
+  test("in words that are gone, goes behind the new words and never into one of them", () => {
+    const typed = "Alpha line. Buy carrots Omega line.";
+    const caret = typed.indexOf(" Omega");
+    const other = "Zzz entirely different words here.";
+    expect(other.slice(0, mapCaret(typed, other, caret))).toBe("Zzz entirely different words here");
+    expect(mapCaret("Alpha beta", "Alha beta", 2)).toBe(2);
+  });
 });
 
 test("a peer frame changing another paragraph keeps both edits, the textarea and the caret", async () => {

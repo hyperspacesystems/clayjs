@@ -97,15 +97,15 @@ function cssTokens() {
 
 // "page": the root's declared scheme, else <meta name="color-scheme">, else the scheme
 // of a sampled or given surface colour, else both, as unthemed ClayJS UI has always used.
+// A page that declares both shows one of them now, and its surface says which.
 function scheme(choice, tokens) {
   if (choice !== "page") return choice;
   const s = getComputedStyle(document.documentElement).colorScheme;
-  if (s && s !== "normal") return s;
   const meta = document.querySelector('meta[name="color-scheme"]')?.getAttribute("content")?.trim();
-  if (meta && /\b(light|dark)\b/.test(meta)) return meta;
+  const declared = s && s !== "normal" ? s : /\b(light|dark)\b/.test(meta ?? "") ? meta : "light dark";
   const surface = parseColor(tokens.surface || "");
-  if (surface) return luminance(surface) < 0.2 ? "dark" : "light";
-  return "light dark";
+  if (!surface || !/light/.test(declared) || !/dark/.test(declared)) return declared;
+  return luminance(surface) < 0.2 ? "dark" : "light";
 }
 
 function onColor(fill, t) {

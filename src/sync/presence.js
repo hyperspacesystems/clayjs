@@ -1,8 +1,9 @@
 /**
  * presence.js — who else is on this document.
  *
- * A fixed-corner stack of squares, one per participant the host chose to name,
- * plus a count of everyone it did not. The host decides who is named, per
+ * A stack of squares in a corner, one per participant the host chose to name,
+ * plus a count of everyone it did not. It stands at the top right, and in the next
+ * corner where the page has something to press there. The host decides who is named, per
  * recipient, from that recipient's own access; nothing here asks for a name and
  * nothing here can widen what arrived.
  *
@@ -51,6 +52,13 @@ import { presence as store } from './presence-store.js';
 // leave that much clear or the neighbouring square eats the second letter.
 const SIZE = 30;
 const OVERLAP = 6;
+
+const EDGE = 12;
+const CORNERS = [['top', 'right'], ['bottom', 'right'], ['bottom', 'left'], ['top', 'left']];
+const OPPOSITE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+const PRESSED = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="tab"],[role="menuitem"],[role="switch"]';
+// Smaller than the smallest button a page is likely to draw, so none is missed between two looks.
+const LOOK_EVERY = 10;
 
 // The palette, the marking token and the two faces are the Bevel subset, which is a
 // first-use download: a reader alone on a document never draws a square, so it never
@@ -112,6 +120,7 @@ class Presence {
     this.stack = null;
     this.count = null;
     this.tip = null;
+    this.corner = CORNERS[0];
     this._gate = null;
   }
 
@@ -181,6 +190,11 @@ class Presence {
       return;
     }
     if (!(await uiReady())) return;
+    // The page menu may have come while the look was on its way.
+    if (window.clay?.menu) {
+      this.hide();
+      return;
+    }
     if (!this.build()) return;
 
     this.hideTip();
@@ -201,6 +215,43 @@ class Presence {
     }
     set(this.root, 'display', 'flex');
     ui.paintLook(this.root);
+    this.place();
+  }
+
+  /** Stays in its corner until a button of the page lies under it, and stays there too when no corner is free. */
+  place() {
+    if (!this.root || this.root.style.display === 'none' || typeof document.elementsFromPoint !== 'function') return;
+    const before = this.corner;
+    if (!this.covers()) return;
+    for (const corner of CORNERS) {
+      this.moveTo(corner);
+      if (!this.covers()) return;
+    }
+    this.moveTo(before);
+  }
+
+  covers() {
+    const { left, right, top, bottom } = this.root.getBoundingClientRect();
+    for (let y = top + 1; y < bottom + LOOK_EVERY; y += LOOK_EVERY)
+      for (let x = left + 1; x < right + LOOK_EVERY; x += LOOK_EVERY) {
+        const under = document.elementsFromPoint(Math.min(x, right - 1), Math.min(y, bottom - 1)).find((el) => !this.root.contains(el));
+        if (under?.closest(PRESSED)) return true;
+      }
+    return false;
+  }
+
+  moveTo(corner) {
+    this.corner = corner;
+    for (const side of corner) {
+      set(this.root, side, `calc(${EDGE}px + env(safe-area-inset-${side},0px))`);
+      set(this.root, OPPOSITE[side], 'auto');
+    }
+    const [up, across] = corner;
+    set(this.tip, OPPOSITE[up], '100%');
+    set(this.tip, up, 'auto');
+    set(this.tip, across, '0');
+    set(this.tip, OPPOSITE[across], 'auto');
+    set(this.tip, 'margin', up === 'top' ? '6px 0 0' : '0 0 6px');
   }
 
   hide() {
@@ -219,11 +270,9 @@ class Presence {
       ...RESET,
       `color-scheme:${ui.pageScheme()}`,
       'position:fixed',
-      'top:calc(12px + env(safe-area-inset-top,0px))',
-      'right:calc(12px + env(safe-area-inset-right,0px))',
       'z-index:2147483000',
       'display:flex', 'align-items:center', 'gap:8px',
-      'max-width:calc(100vw - 24px)',
+      `max-width:calc(100vw - ${2 * EDGE}px)`,
       `font:${ui.LABEL_FONT}`, `color:${ui.TOKENS.ink}`,
       // Only the squares take a pointer. A fixed corner that swallowed clicks
       // would take a bite out of whatever the page put underneath it.
@@ -254,7 +303,7 @@ class Presence {
     // snapshot. It carries the marking of its own too.
     this.tip = runtimeRoot(make('span', [
       ...RESET,
-      'position:absolute', 'top:100%', 'right:0', 'margin-top:6px',
+      'position:absolute',
       'box-sizing:border-box', 'white-space:nowrap', 'pointer-events:none',
       'padding:5px 9px', 'border-radius:0',
       `background:${ui.TOKENS.ink}`, `color:${ui.TOKENS.ground}`,
@@ -265,6 +314,7 @@ class Presence {
     this.tip.setAttribute('data-clay-presence-tip', '');
 
     this.root.append(this.stack, this.count, this.tip);
+    this.moveTo(CORNERS[0]);
     document.body.appendChild(this.root);
     return true;
   }
@@ -309,7 +359,10 @@ class Presence {
 }
 
 const presence = new Presence();
-if (typeof document !== 'undefined') document.addEventListener('clay:menu-ready', () => presence.render());
+if (typeof document !== 'undefined') {
+  document.addEventListener('clay:menu-ready', () => presence.render());
+  window.addEventListener('resize', () => presence.place());
+}
 
 export { presence, Presence };
 export default presence;

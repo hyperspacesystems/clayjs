@@ -21,8 +21,9 @@ class FakeEventSource extends EventTarget {
   close() {}
 }
 
-const META = { spec: 1, extensions: ["sync", "conditional"], document: { etag: "E0" } };
+const META = { spec: 1, extensions: ["sync", "conditional"], document: { etag: "E0", keepVersion: { href: "/_/keep-version" } } };
 const relayPosts = [];
+const keptPosts = [];
 const savePosts = [];
 let saveResponse = () => ({ status: 200, body: { msg: "Saved", etag: "E1" } });
 
@@ -66,6 +67,10 @@ beforeAll(async () => {
       relayPosts.push(JSON.parse(options.body));
       return respond(200, { success: true });
     }
+    if (method === "POST" && u.includes("/_/keep-version")) {
+      keptPosts.push(JSON.parse(options.body));
+      return respond(200, { ok: true, version: `v${keptPosts.length}` });
+    }
     if (method === "POST" && u.includes("/_/save")) {
       savePosts.push(String(options.body || ""));
       const r = saveResponse(options);
@@ -101,6 +106,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   relayPosts.length = 0;
+  keptPosts.length = 0;
   savePosts.length = 0;
   saveResponse = () => ({ status: 200, body: { msg: "Saved", etag: "E1" } });
   if (save.isSaveConflicted()) await save.savePageForce();
@@ -527,7 +533,6 @@ test("a blocked id keeps its row, with the reason under it, and the toast counts
   await frame();
   expect(shown()).toContain("Another edit replaced 1 change.");
   buttonSaying(/Review/).click();
-  buttonSaying(/See the edits/).click();
   const text = shown();
   expect(text.split("This spot changed again. Review the latest edit or download your copy.").length - 1).toBe(1);
 
@@ -791,6 +796,126 @@ test("O5 a revert that writes one text node twice (a mark this tab added) leaves
 
     ctrlZ();
     expect(body()).toBe(`<p id="p">One <b>slow</b> fox</p>`);
+  } finally {
+    undo.stop();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A rewrite of the whole text: what the dialog shows, offers and gives to copy
+// ---------------------------------------------------------------------------
+
+const NOTE = "Monday: two new sketches for the bakery, one with the oven and one with the whole street in the morning. Kim liked the second one, and wants it larger, for the window, before the end of March. Changed by the AI app. Still going";
+const MINE = `${NOTE} My PRECIOUS new sentence`;
+const THEIRS = "AI rewrote this whole note.";
+const REWRITE = [NOTE, MINE, THEIRS].map((text) => `<p id="p">${text}</p>`);
+
+test("a rewritten note is shown whole on both sides, and the heavy button is the one that keeps the person's words", async () => {
+  const sync = makeSync();
+  await lose(sync, ...REWRITE);
+  await frame();
+  buttonSaying(/Review/).click();
+  buttonSaying(/See the edits/).click();
+  expect(shown()).toContain(MINE);
+  expect(shown()).toContain(THEIRS);
+  const heavy = buttons().filter((b) => b.matches('[data-clay-part~="button.primary"]'));
+  expect(heavy.map((b) => b.textContent)).toEqual(["Revert to mine"]);
+});
+
+test("words another edit replaced are in a version of the file before anyone chooses, on a page that saves by itself", async () => {
+  autosaveState.setAutosaveActive(true);
+  const sync = makeSync();
+  await lose(sync, ...REWRITE);
+  await until(() => keptPosts.length === 1, { what: "the kept version" });
+  expect(keptPosts[0].html).toContain(MINE);
+  expect(keptPosts[0].label).toMatch(/^Replaced typing from \d\d:\d\d$/);
+
+  // A changed link address is no typing: it makes no version.
+  await lose(sync, `<a id="a" href="/a">Go</a>`, `<a id="a" href="/mine">Go</a>`, `<a id="a" href="/theirs">Go</a>`, 6);
+  await wait(50);
+  expect(keptPosts).toHaveLength(1);
+});
+
+test("on a page without autosave a clash sends nothing, and the dialog has its words", async () => {
+  const sync = makeSync();
+  await lose(sync, ...REWRITE);
+  await wait(50);
+  expect([keptPosts, savePosts, relayPosts]).toEqual([[], [], []]);
+  await frame();
+  buttonSaying(/Review/).click();
+  buttonSaying(/See the edits/).click();
+  expect(shown()).toContain(MINE);
+});
+
+test("text that cannot go back is not offered, and its row gives the whole text to copy", async () => {
+  const copied = [];
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { copied.push(text); } } });
+  const sync = makeSync();
+  await lose(sync, ...REWRITE);
+  await frame();
+  // Words typed inside the other edit's text since then are nobody's to drop.
+  document.getElementById("p").firstChild.data = "AI rewrote and I changed this whole note.";
+  buttonSaying(/Review/).click();
+  await frame();
+
+  expect(buttonSaying(/Revert to mine/)).toBeUndefined();
+  expect(buttonSaying(/Accept theirs/)).toBeDefined();
+  const copy = (name) => buttons().find((b) => b.getAttribute("aria-label") === name).click();
+  copy("Copy yours");
+  await until(() => copied.length === 1, { what: "the copy" });
+  copy("Copy the text there now");
+  await until(() => copied.length === 2, { what: "the other copy" });
+  expect(copied).toEqual([MINE, "AI rewrote and I changed this whole note."]);
+  delete navigator.clipboard;
+});
+
+test("a row whose button the other edit took away offers its whole text to copy, and is not said to have changed again", async () => {
+  const sync = makeSync();
+  const row = (text, button = "<button>x</button>") => `<ul><li><input type="checkbox"> ${text} ${button}</li></ul>`;
+  await lose(sync, row(NOTE), row(MINE), row(THEIRS, ""));
+  await frame();
+  buttonSaying(/Review/).click();
+  await frame();
+  expect(buttonSaying(/Revert to mine/)).toBeUndefined();
+  expect(buttonSaying(/^Copy$/)).toBeDefined();
+  expect(shown()).toContain(revert.CANNOT);
+  expect(shown()).not.toContain("This spot changed again");
+});
+
+const MARKED = (text) => `<p id="p"><b>Monday</b>: see <a href="/kim">Kim</a>. ${text}</p>`;
+const TODO = (text) => `<ul><li><input type="checkbox"> ${text} <button>x</button></li></ul>`;
+const PLAIN = (text) => `<p id="p">${text}</p>`;
+
+test.each([
+  ["a plain note", PLAIN, PLAIN],
+  ["a note with bold words and a link", MARKED, (text) => `<p id="p"><i>AI</i> did it. ${text}</p>`],
+  ["a to-do row", TODO, TODO],
+])("Ctrl+Z right after Revert to mine takes only the revert back, and redo brings the words again: %s", async (_, mine, theirs) => {
+  const undo = await withUndo();
+  try {
+    const sync = makeSync();
+    const page = (html, other) => `${html}<p id="q">${other}</p>`;
+    const words = NOTE.replace("Still", "PRECIOUS");
+    const ids = await lose(sync, page(mine(NOTE), "one"), page(mine(words), "one"), page(theirs(THEIRS), "one"));
+    await tick();
+    undo.flush();
+    undo.clear();
+    document.getElementById("q").firstChild.data = "one two";
+    await tick();
+    undo.flush();
+
+    expect((await revert.revertConflicts(ids)).blockedIds).toEqual([]);
+    await tick();
+    undo.flush();
+    expect(body()).toBe(page(mine(words), "one two"));
+
+    ctrlZ();
+    expect(body()).toBe(page(theirs(THEIRS), "one two"));
+    undo.redo();
+    expect(body()).toBe(page(mine(words), "one two"));
+    ctrlZ();
+    ctrlZ();
+    expect(body()).toBe(page(theirs(THEIRS), "one"));
   } finally {
     undo.stop();
   }

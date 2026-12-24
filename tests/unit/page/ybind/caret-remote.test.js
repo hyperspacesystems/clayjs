@@ -1,8 +1,15 @@
+import { webcrypto } from "node:crypto";
 import * as Y from "../../../../src/vendor/yjs.vendor.js";
 import { createStore } from "../../../../src/live/store.js";
 import { identityPlugin } from "../../../../src/page/model.js";
 import { state, view, commands } from "../../../../src/vendor/prosemirror.vendor.js";
-import { createYPageBinding, seedValue, docFromValue, enc } from "../../../../src/page/ybind/index.js";
+import { createYPageBinding, seedValue, docFromValue, enc, NET } from "../../../../src/page/ybind/index.js";
+import { readYValue, writeYValue } from "../../../../src/page/ybind/external.js";
+import { yValueOf } from "../../../../src/page/ybind/provider.js";
+import seedWindowHelpers from "../../../helpers/seed-window.cjs";
+
+Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true, writable: true });
+globalThis.structuredClone = (value) => JSON.parse(JSON.stringify(value));
 
 globalThis.ClipboardEvent ??= class ClipboardEvent extends Event {};
 
@@ -111,4 +118,78 @@ test("merged nonadjacent remote edits keep the caret and type there", () => {
   expect(after.doc).toBe("aXbcdefgYhij");
   expect(after.pos).toBe(6);
   expect(afterTyping).toBe("aXbcd!efgYhij");
+});
+
+const select = ({ editor }, from, to = from) => editor.dispatch(editor.state.tr.setSelection(state.TextSelection.create(editor.state.doc, from, to)));
+const type = ({ editor }, text) => { for (const ch of text) editor.dispatch(editor.state.tr.insertText(ch)); };
+const send = (from, to) => Y.applyUpdateV2(to.binding.ydoc, Y.encodeStateAsUpdateV2(from.binding.ydoc), NET);
+const dropBelow = ({ editor }) => { const { doc } = editor.state; editor.dispatch(editor.state.tr.delete(doc.child(0).nodeSize, doc.content.size)); };
+const close = (tab) => { tab.editor.destroy(); tab.binding.dispose(); tab.binding.ydoc.destroy(); };
+const page = (text) => seedValue([{ id: "p", text }, { id: "z", text: "Old" }]);
+const LINE = "Meet at noon.";
+
+test.each([
+  ["the sentence before the typed words", "", " Bring the", "The assistant rewrote this paragraph. Bring the red"],
+  ["the whole line", " Bring the", "", "The assistant rewrote this paragraph. red"],
+])("an app rewrites %s after the block below was deleted: the next word goes at the end", async (_name, known, unknown, expected) => {
+  const tab = open(page(LINE));
+  dropBelow(tab);
+  select(tab, 1 + LINE.length);
+  type(tab, known);
+  const read = yValueOf(tab.binding.ydoc);
+  type(tab, unknown);
+  const { revision } = await readYValue(read);
+  const written = await writeYValue(read, { expectedRevision: revision, changes: [{ id: "p", content: { c: "The assistant rewrote this paragraph." } }] });
+  Y.applyUpdateV2(tab.binding.ydoc, Y.encodeStateAsUpdateV2(docFromValue(written.value)), NET);
+  type(tab, " red");
+  expect(tab.editor.state.doc.textContent).toBe(expected);
+  close(tab);
+});
+
+test("two people type at the same place at once: the words of each stay whole", () => {
+  const words = [" one two three four", " TOTALLY NEW WORDS"];
+  const { seeds, label } = seedWindowHelpers.seedWindow({ name: "two people at one place", full: 60, routine: 12, keep: [1, 2] });
+  for (const seed of seeds) {
+    let n = seed;
+    const pick = () => (n = (Math.imul(n, 1103515245) + 12345) >>> 1) % 7;
+    const tabs = [open(page(LINE)), open(page(LINE))];
+    const left = [...words];
+    for (const tab of tabs) select(tab, 1 + LINE.length);
+    while (left[0] || left[1]) {
+      const at = pick(), who = at % 2;
+      if (at > 4) send(tabs[who], tabs[1 - who]);
+      else { type(tabs[who], left[who].slice(0, 1)); left[who] = left[who].slice(1); }
+    }
+    send(tabs[0], tabs[1]);
+    send(tabs[1], tabs[0]);
+    const text = tabs[0].editor.state.doc.child(0).textContent;
+    const whole = tabs[1].editor.state.doc.child(0).textContent === text && words.every((word) => text.includes(word));
+    expect({ seed, label, text, whole }).toMatchObject({ whole: true });
+    tabs.forEach(close);
+  }
+});
+
+test("what another person types at an edge of a selected word is not replaced by the next letter", () => {
+  const sam = open(page(LINE)), theo = open(page(LINE));
+  select(sam, 6, 8);
+  select(theo, 6);
+  type(theo, "right ");
+  select(theo, 14);
+  type(theo, " about");
+  send(theo, sam);
+  type(sam, "by");
+  expect(sam.editor.state.doc.child(0).textContent).toBe("Meet right by about noon.");
+  [sam, theo].forEach(close);
+});
+
+test("another person presses Enter at the end of the line: the next word stays in this line", () => {
+  const sam = open(page(LINE)), theo = open(page(LINE));
+  select(sam, 1 + LINE.length);
+  select(theo, 1 + LINE.length);
+  commands.splitBlock(theo.editor.state, theo.editor.dispatch);
+  type(theo, "Bring keys.");
+  send(theo, sam);
+  type(sam, " Sharp.");
+  expect(desc(sam).block).toBe("Meet at noon. Sharp.");
+  [sam, theo].forEach(close);
 });

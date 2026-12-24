@@ -42,7 +42,16 @@ function response(body, code) {
   };
 }
 
+let refusal = null;
+let signInAhead = false;
+let hostGone = false;
 async function route(url, options = {}) {
+  if (hostGone) throw new TypeError("Failed to fetch");
+  if (signInAhead) {
+    if (options.redirect === "manual") return { ok: false, status: 0, type: "opaqueredirect", headers: { get: () => null }, text: async () => "" };
+    throw new TypeError("Failed to fetch");
+  }
+  if (refusal && options.method === "POST") return response(refusal, status);
   if ((options.method || "GET") === "POST") {
     return status < 400 ? response({ msg: "Saved" }, status) : response({ msg: "Server error" }, status);
   }
@@ -105,6 +114,33 @@ test("a failure with nothing listening shows one Couldn't save toast", async () 
   expect(texts()).toEqual([expect.stringContaining("Couldn't save")]);
   expect(feedback.saveFeedback.toasts).toBe(false); // clay-ui itself never loaded
 });
+
+// Bug: a person whose access or session ended reads only "Couldn't save", reloads, and loses what they wrote.
+test("says what the host said, and leads to the sign-in when the session ended", async () => {
+  const opened = jest.spyOn(window, "open").mockImplementation(() => null);
+  const shown = async () => {
+    const result = await failSave();
+    await sleep(500);
+    const [toast] = toasts("error");
+    return { code: result.code, says: toast.textContent, buttons: [...toast.querySelectorAll("button")].filter((b) => b.textContent.includes("Sign in")) };
+  };
+  [status, refusal] = [403, { msg: "Your account was removed.", code: "forbidden" }];
+  expect(await shown()).toMatchObject({ says: expect.stringContaining("Your account was removed."), buttons: [] });
+  [status, refusal] = [401, { msg: "Your session has ended.", code: "unauthorized" }];
+  expect(await shown()).toMatchObject({ says: expect.stringContaining("Your session has ended."), buttons: [expect.anything()] });
+  [status, refusal, signInAhead] = [500, null, true];
+  const led = await shown();
+  signInAhead = false;
+  expect(led).toMatchObject({ code: "signed-out", says: expect.stringContaining("Your session has ended"), buttons: [expect.anything()] });
+  led.buttons[0].click();
+  expect(opened).toHaveBeenCalledWith(location.href, "_blank", "noopener");
+  opened.mockRestore();
+  hostGone = true;
+  const lost = await shown();
+  hostGone = false;
+  expect(lost.says).not.toContain("session"); // a host nobody can reach is no ended session
+  expect((await shown()).says).not.toContain("session");
+}, 20000);
 
 test("a second failure does not stack a second toast", async () => {
   await failSave();

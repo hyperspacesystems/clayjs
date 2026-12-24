@@ -76,14 +76,28 @@ export function headingAbove(node) {
   return found ? cut(found.textContent) : null;
 }
 
+// "under Pricing": where an element stands, by the heading above it. One the page keeps out
+// of sight has no heading that means it, so its own first line, or its record's, names it.
+function whereOf(el) {
+  if (!el.isConnected) return "";
+  if (el.checkVisibility?.() !== false) {
+    const under = headingAbove(el);
+    return under ? ` under ${under}` : "";
+  }
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    const first = n.textContent.trim().split("\n")[0];
+    if (first) return ` in ${cut(first)}`;
+  }
+  return "";
+}
+
 function nameOfElement(el, attrName) {
   if (!el) return attrName ? `"${attrName}" attribute` : "Edit";
   if (attrName) {
     const label = attrName === "src"
       ? (el.localName === "img" || el.localName === "video" ? "Image address" : "Address")
       : ATTR[attrName] || `"${attrName}" attribute`;
-    const under = el.isConnected ? headingAbove(el) : null;
-    return under ? `${label} under ${under}` : label;
+    return label + whereOf(el);
   }
   if (HIDDEN.has(el.localName)) return kindName(el);
   if (/^h[1-6]$/.test(el.localName)) {
@@ -94,9 +108,9 @@ function nameOfElement(el, attrName) {
     const own = el.querySelector(OWN_HEADING);
     if (own && own.textContent.trim()) return `${cut(own.textContent)} section`;
   }
-  const kind = kindName(el);
-  const under = el.isConnected ? headingAbove(el) : null;
-  return under ? `${kind} under ${under}` : kind;
+  const where = whereOf(el);
+  // How hidden text is marked up says nothing to the person who typed it somewhere else.
+  return (where.startsWith(" in ") ? "Text" : kindName(el)) + where;
 }
 
 // Up to 40 characters either side of the clash, cut back to a word boundary, with

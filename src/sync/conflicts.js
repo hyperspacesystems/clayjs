@@ -59,12 +59,18 @@ function changed(detail) {
   }));
 }
 
+// A time a person picks ends on a whole minute; a clock's hardly ever does.
+const isMoment = (value) => /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)?|1\d{12})$/.test(value);
+const secondsOf = (value) => (Number(value) || Date.parse(value)) % 60000;
+
 // A report is a loss unless the engine says this tab's operation survived, or a
 // hook kept the incoming change off the page. One the engine could not map to the
 // live page ("missing-output") still replaced this tab's work: it shows, without
 // a place to point at. A region whose incoming version always wins (no-dirty,
-// no-watch) held nothing to keep, so replacing it is never a loss.
+// no-watch) held nothing to keep, so replacing it is never a loss. Nor is a clock time a
+// script wrote on both sides ("last changed at"): it says which write came last.
 function isLoss(c) {
+  if (isMoment(c.local) && isMoment(c.remote) && (secondsOf(c.local) || secondsOf(c.remote))) return false;
   if (c.kind === 'structure' && c.detail === 'remote-wins') return false;
   const r = c.recovery;
   if (!r) return true;

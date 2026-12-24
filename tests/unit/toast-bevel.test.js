@@ -198,3 +198,30 @@ test("a persistent toast's detail and buttons start where its title text does, n
   expect(button.style.getPropertyValue("padding")).toBe("4px 8px");
   expect(button.style.getPropertyValue("border-width") || button.style.getPropertyValue("border-left-width") || "2px").toMatch(/^2px/);
 });
+
+// Bug: the menu lies over the corner of a message that stays, and a click on "Dismiss" lands on the menu.
+test("messages start below a menu that floats in their corner, and at the top otherwise", () => {
+  const menu = (rect) => {
+    const dock = document.createElement("div");
+    dock.className = "clay-menu-dock";
+    dock.append(document.createElement("button"));
+    dock.getBoundingClientRect = () => rect;
+    return { button: dock.firstChild };
+  };
+  const right = window.innerWidth - 12;
+  const before = window.clay;
+  const topWith = (shown) => {
+    window.clay = { ...before, menu: shown };
+    toastPersistent("Couldn't save", "error");
+    return stack().style.getPropertyValue("top");
+  };
+  try {
+    expect(topWith(menu({ top: 12, bottom: 46, right }))).toBe("54px");
+    expect(topWith(menu({ top: 700, bottom: 734, right }))).toBe("18px");
+    expect(topWith(menu({ top: 12, bottom: 46, right: 80 }))).toBe("18px");
+    expect(topWith({ ...menu({ top: 12, bottom: 46, right }), embedded: true })).toBe("18px");
+    expect(topWith(undefined)).toBe("18px");
+  } finally {
+    window.clay = before;
+  }
+});

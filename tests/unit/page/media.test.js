@@ -441,6 +441,26 @@ test("F10 a file chooser follows its host through a remote insertion", async () 
   } finally { view.destroy(); }
 });
 
+// Bug: a chosen file is dropped without a word when its place went away while the chooser was open.
+test("a chosen file still lands when somebody else deleted or changed its line meanwhile", async () => {
+  const deleted = (view) => view.dispatch(view.state.tr.delete(0, view.state.doc.firstChild.nodeSize).setMeta(REMOTE, true));
+  const changed = (view) => view.dispatch(view.state.tr.insertText("xx", 3).setMeta(REMOTE, true));
+  const typed = { from: 1, to: 7 };
+  for (const [meanwhile, query, left] of [[deleted, typed, ["B", "/a.png"]], [deleted, null, ["B", "/a.png"]], [changed, typed, ["/ixxmage", "/a.png", "B"]]]) {
+    const { view, up } = page([["a", "paragraph", "/image"], ["b", "paragraph", "B"]]);
+    try {
+      pickFiles(view, "image/*", hostPlace(view.state, 0), query);
+      meanwhile(view);
+      const input = view.dom.parentElement.querySelector(".blockeditor-file-input");
+      Object.defineProperty(input, "files", { value: [file()] });
+      input.dispatchEvent(new Event("change"));
+      up.calls[0].resolve(ok("/a.png"));
+      await tick();
+      expect(names(view)).toEqual(left);
+    } finally { view.destroy(); }
+  }
+});
+
 test("F10 accepting a chooser removes only its mapped slash query", async () => {
   const { view, up } = page([["a", "paragraph", "/image"], ["b", "paragraph", "B"]]);
   try {

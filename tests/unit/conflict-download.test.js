@@ -40,6 +40,9 @@ beforeAll(async () => {
   window.scrollTo = () => {};
   global.fetch = jest.fn(() => Promise.resolve({ ok: false, status: 404, statusText: "404", text: async () => "", json: async () => ({}) }));
   ({ conflicts, beginApply, completeApply, failApply } = await import("../../src/sync/conflicts.js"));
+  // The ledger fetches these on its own: they are in before live sync asks for the same files.
+  await import("../../src/sync/conflicts-edit.js");
+  await import("../../src/recovery/conflicts.js");
   const liveSyncModule = await import("../../src/sync/live-sync.js");
   ({ LiveSync } = liveSyncModule);
   liveSyncModule.liveSync.stop();

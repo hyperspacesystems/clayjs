@@ -14,7 +14,7 @@
  * your own message. Owners and editors see a short note when signups are not live on this host.
  */
 import { canEdit } from "../core/is-edit-mode.js";
-import { request, warmFormToken } from "./public-lane.js";
+import { request, takesVisitors, warmFormToken } from "./public-lane.js";
 import { bevelButton, bevelInput, bevelSurface, bevelText, setShown } from "../ui/bevel-controls.js";
 import { TOKENS } from "../ui/bevel.js";
 
@@ -28,6 +28,8 @@ export const COPY = {
   offline: "Could not reach the server. Check your connection and try again.",
   unavailable: "Signups are not available on this page right now.",
   notLive: "<form newsletter> · Signups go live when hosted on a Hyperclay Personal or Maker plan with a newsletter set up in the dashboard.",
+  noVisitors: "<form newsletter> · This site does not take signups. Only people who can edit see this note.",
+  whilePrivate: "<form newsletter> · Nobody can sign up here while this HTML file is private. Make it public in Share.",
   notReady: "<form newsletter> · Signups are saved now. Confirmation emails send once your sending domain is verified in Newsletters.",
 };
 
@@ -61,6 +63,7 @@ function messageFor(result) {
   if (result.offline) return COPY.offline;
   if (result.code === "invalid") return result.error || COPY.invalid;
   if (result.code === "rate-limited") return COPY.rateLimited;
+  if (result.code === "list-full") return result.error || COPY.unavailable;
   return COPY.unavailable;
 }
 
@@ -171,11 +174,13 @@ function drawIntoForm(el) {
 
 async function editHint(el) {
   if (!canEdit) return;
-  hint ??= request("subscribe");
+  // The dashboard shows the page in a frame that answers only the person it is for, so this question names them.
+  hint ??= takesVisitors().then((open) => (open ? request("subscribe", "GET", null, { credentials: "same-origin" }) : { ok: false, code: "no-visitors" }));
   const state = await hint;
   if (state.ok && state.enabled && state.ready) return;
-  const note = editorUi(bevelText("p", ["margin:6px 0 0", "font-size:12.5px", `color:${TOKENS.muted}`],
-    state.ok && state.enabled ? COPY.notReady : COPY.notLive));
+  const missing = { "no-visitors": COPY.noVisitors, "not-found": COPY.whilePrivate }[state.code] ?? COPY.notLive;
+  const note = editorUi(bevelText("p", ["display:block", "margin:6px 0 0", "font-size:12.5px", `color:${TOKENS.muted}`],
+    state.ok && state.enabled ? COPY.notReady : missing));
   note.setAttribute("data-clay-newsletter-hint", "1");
   if (el.nextElementSibling?.getAttribute?.("data-clay-newsletter-hint") === "1") el.nextElementSibling.remove();
   el.after(note);

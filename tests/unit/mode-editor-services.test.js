@@ -28,6 +28,12 @@ jest.unstable_mockModule("../../src/recovery/conflicts.js", () => ({
   dismissConflicts: async () => ({ ok: true }),
 }));
 
+// The losses here are stand-ins, with no live sync behind them to put anything back.
+jest.unstable_mockModule("../../src/sync/conflict-revert.js", () => ({
+  prepareRevert: () => ({ blocked: new Map() }),
+  revertConflicts: jest.fn(),
+}));
+
 window.clayEditMode = true;
 
 const PAGE = '<section data-edit-id="hero"><h1>Old heading</h1><p>Old paragraph</p></section>';

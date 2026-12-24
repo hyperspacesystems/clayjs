@@ -3,7 +3,7 @@
 import { set, style } from "../lib/hostile-css.js";
 import { bevelButton, bevelSurface, bevelText, pageScheme, paintLook } from "../ui/bevel-controls.js";
 import { TOKENS, FONT_SANS } from "../ui/bevel.js";
-import { saveFeedback, FAILURE_CLAIMED } from "../core/save-feedback.js";
+import { saidByHost, saveFeedback, FAILURE_CLAIMED } from "../core/save-feedback.js";
 
 // No 'conflict' here on purpose. core/conflict-notice.js owns that state now,
 // and it ships in every document rather than only the ones that turned this chip on.
@@ -52,7 +52,7 @@ const ALARM = [
 
 // Somebody who may no longer edit: their link was turned off, or they were taken out of a team.
 const REVOKED = "You can no longer edit this page. Download a copy to keep your changes.";
-const wordsOf = (state, detail) => (state === "blocked" && detail?.code === "revoked" ? REVOKED : LABELS[state]);
+const wordsOf = (state, detail) => (state === "blocked" && detail?.code === "revoked" ? REVOKED : (state === "error" && saidByHost(detail).detail) || LABELS[state]);
 
 let el = null;
 let pinned = null;
@@ -95,8 +95,9 @@ export function standDown() {
 // the chip's button keeps the desktop floor.
 const touchSized = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse), (max-width: 760px)").matches;
 
-function buttonsOf(detail) {
+function buttonsOf(state, detail) {
   if (Array.isArray(detail?.actions)) return detail.actions.filter(Boolean);
+  if (state === "error") return saidByHost(detail).actions;
   return detail?.action ? [detail.action] : [];
 }
 
@@ -114,7 +115,7 @@ function draw(node, text, actions) {
 
 function paint(state, detail) {
   const node = ensure();
-  draw(node, wordsOf(state, detail), buttonsOf(detail));
+  draw(node, wordsOf(state, detail), buttonsOf(state, detail));
   node.dataset.state = state;
   style(node, CALM.has(state) ? CALM_LOOK : ALARM);
   paintLook(node, { background: null });

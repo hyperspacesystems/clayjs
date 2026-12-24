@@ -34,8 +34,11 @@ beforeEach(async () => {
   insertionLive.querySelector("body").innerHTML = "<section><div><p>mine</p><p>mine</p></div><p>mine</p></section><aside></aside>";
 });
 
-afterEach(() => {
+afterEach(async () => {
   document.removeEventListener("clay:sync-conflicts-changed", onConflictsChanged);
+  // The ledger fetches these on its own: they are in before the next reset of the modules.
+  await import("../../src/sync/conflicts-edit.js");
+  await import("../../src/recovery/conflicts.js");
 });
 
 /** A plain engine conflict, the shape a merge hands the ledger. */
@@ -103,6 +106,25 @@ test("a conflict that lost nothing of this tab's is not recorded, and leaves no 
   // The apply is gone, not parked: a later report against it installs nothing.
   expect(ledger.completeApply(applyId, [engineConflict({ recovery: { key: "k3", localLost: true } })], { ticket: 8 })).toEqual([]);
   expect(ledger.conflicts.size).toBe(0);
+});
+
+// "Last changed at" and its like: a script wrote both, so no person lost one.
+test("a clock time the page wrote on both sides is not a loss, and a time a person set is", () => {
+  const attr = (local, remote) => installOne(engineConflict({ kind: "attr", name: "data-when", local, remote }));
+
+  expect(attr("2026-12-24T09:03:56", "2026-12-24T09:04:11")).toBeUndefined();
+  expect(attr("2026-12-24T14:03:56.120Z", "2026-12-24T14:04:00.000Z")).toBeUndefined();
+  expect(attr("1782309836120", "1782309851004")).toBeUndefined();
+  expect(ledger.conflicts.size).toBe(0);
+
+  expect(attr("2026-12-24T09:30:00", "2026-12-24T10:00:00")).toBeDefined();
+  expect(attr("2026-12-24", "2026-12-25")).toBeDefined();
+  expect(attr("2026-12-24T09:03:56", null)).toBeDefined();
+  // Bug: words typed behind a time are replaced by a newer time, and nobody hears of it.
+  expect(attr("2026-12-24T09:03:56 called Ana", "2026-12-24T09:04:11")).toBeDefined();
+  expect(attr("2026-12-24T09:03:56.120Z", "2026-12-24T09:04:11.480+01:00")).toBeUndefined();
+  expect(attr("1200", "1250")).toBeDefined();
+  expect(ledger.conflicts.size).toBe(5);
 });
 
 test("a peer frame replacing a remote-wins region is not a loss", () => {

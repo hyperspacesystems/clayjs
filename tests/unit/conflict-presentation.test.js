@@ -33,6 +33,17 @@ test("a name says what the thing is and where it sits on the page", () => {
   expect(under.name).toBe("Paragraph under Team plan");
 });
 
+// A Journal keeps every entry in a hidden list and shows one of them in an editor elsewhere.
+test("text the page keeps out of sight is named by its own first line, never by a heading that is not its own", () => {
+  document.body.innerHTML = '<h2>Notes from the workshop</h2><div id="kept"><article data-updated="1"><pre><code>Kitchen notes\nRed chair.</code></pre></article></div>';
+  for (const el of document.querySelectorAll("#kept, #kept *")) el.checkVisibility = () => false;
+  const code = document.querySelector("code");
+  const name = (record) => rowOf({ id: "1", local: "a", remote: "b", ...record }).name;
+
+  expect(name({ kind: "text", node: code })).toBe("Text in Kitchen notes");
+  expect(name({ kind: "attr", el: code.closest("article"), name: "title" })).toMatch(/ in Kitchen notes$/);
+});
+
 test("with no heading above it, an element is named by its kind alone", () => {
   document.body.innerHTML = '<p id="x">hi</p>';
 

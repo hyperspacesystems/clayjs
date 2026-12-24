@@ -18,7 +18,7 @@
  * from disk, HTML Clay) answer without them and the boxes stay empty for readers.
  */
 import { canEdit, isDraftMode, isOwner } from "../core/is-edit-mode.js";
-import { request, warmFormToken } from "./public-lane.js";
+import { request, takesVisitors, warmFormToken } from "./public-lane.js";
 import { bevelButton, bevelInput, bevelSurface, bevelText, setShown } from "../ui/bevel-controls.js";
 import { FONT_MONO, TOKENS } from "../ui/bevel.js";
 
@@ -45,9 +45,11 @@ export const COPY = {
   offline: "Could not reach the server. Check your connection and try again.",
   failed: "Could not post your comment. Try again.",
   editNote: "<div comments> · Public comments appear when hosted on a Hyperclay Personal or Maker plan.",
+  noVisitors: "<div comments> · This site does not take comments from visitors. Only people who can edit see this note.",
   saveFirst: "Save this HTML file to turn on comments here.",
 };
 
+const NOTES = { "unknown-thread": COPY.saveFirst, "no-visitors": COPY.noVisitors };
 const AUTHOR_KEY = "clay-comments-author";
 const VISITOR_KEY = "clay-like-visitor";
 const THREAD_KEY = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -234,8 +236,8 @@ function render(box) {
     return;
   }
   if (state.supported === false || state.code === "unknown-thread" || (!state.enabled && state.comments.length === 0)) {
-    if (canEdit) root.append(text("p", [`color:${TOKENS.muted}`, "font-size:12.5px", "padding:10px 14px", "margin:0"],
-      state.code === "unknown-thread" ? COPY.saveFirst : COPY.editNote));
+    if (canEdit) root.append(text("p", [`color:${TOKENS.muted}`, "font-size:12.5px", "display:block", "padding:10px 14px", "margin:0"],
+      NOTES[state.code] ?? COPY.editNote));
     setShown(root, canEdit, "block");
     return;
   }
@@ -284,8 +286,14 @@ function render(box) {
 }
 
 export async function load(box, { more = false } = {}) {
+  if (canEdit && !(await takesVisitors())) {
+    box.state = { ...box.state, supported: false, code: "no-visitors" };
+    render(box);
+    return box.state;
+  }
   const after = more && box.state.next ? `&after=${encodeURIComponent(box.state.next)}` : "";
-  const result = await request(`public-comments?thread=${encodeURIComponent(box.thread)}${after}`);
+  // The dashboard shows an editor the page in a frame that answers only the person it is for.
+  const result = await request(`public-comments?thread=${encodeURIComponent(box.thread)}${after}`, "GET", null, { credentials: canEdit ? "same-origin" : "omit" });
   if (result.unsupported) box.state.supported = false;
   else if (result.ok) {
     box.state = {

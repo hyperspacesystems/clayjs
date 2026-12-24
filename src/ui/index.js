@@ -1,7 +1,7 @@
 import toast, { toastPersistent, dismissPersistent } from "./toast.js";
 import themodal from "./modal.js";
 import { ask, consent, tell, snippet } from "./dialogs.js";
-import { saveFeedback, FAILURE_CLAIMED } from "../core/save-feedback.js";
+import { saidByHost, saveFeedback, FAILURE_CLAIMED } from "../core/save-feedback.js";
 import { initTheme } from "./theme.js";
 
 // Attach the public surface explicitly (§2.3). We do NOT rely on toast.js /
@@ -46,7 +46,7 @@ document.addEventListener("clay:save-saved", (e) => {
 // is made while the event is still being dispatched, so it is read once every listener
 // has seen it.
 const unclaimed = (event, show) => queueMicrotask(() => { if (!event.detail?.[FAILURE_CLAIMED]) show(); });
-document.addEventListener("clay:save-error", (e) => unclaimed(e, () => toastPersistent("Couldn't save", "error")));
+document.addEventListener("clay:save-error", (e) => unclaimed(e, () => toastPersistent("Couldn't save", "error", saidByHost(e.detail))));
 document.addEventListener("clay:save-offline", (e) => unclaimed(e, () => toastPersistent("Offline, will retry", "warning")));
 document.addEventListener("clay:live-notice", (e) => {
   if (e.detail?.code === "save-uncertain") toastPersistent(e.detail.message, "warning");

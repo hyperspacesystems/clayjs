@@ -29,6 +29,21 @@
 - A name with a bracket in it, such as "Priya (a friend of Jo)", gets the initials PA instead of "P(".
 - When you make an edit link for a page that is open in another tab, that tab moves to the page's new address by itself, instead of taking your typing without saving it.
 - When somebody loses the page they are typing in (they were taken out of a team, or a share or an edit link ended), their words stay on the screen beside "You can no longer edit this page. Download a copy to keep your changes." and a Download button. Before, the tab could load a "not found" page over them.
+- When another person's or an AI's edit replaces a paragraph somebody is typing in, Revert to mine puts the whole paragraph back with its links and bold words instead of only a part, while checkboxes, buttons and pictures in the same row stay as they are. When the text cannot go back by itself, the list shows all of it with a Copy button.
+- A page that loses its network before the first keystroke shows "Offline, will retry". Before, it showed nothing.
+- Closing a tab while typing keeps the words in the browser up to about half a second before the tab closed. Before, the last few seconds could be lost.
+- When the browser's storage does not open the first time, the page tries again and keeps what was typed since. Before, nothing more was kept locally until a reload.
+- Revert to mine appears only when it is certain where the words belong, and when somebody went on typing in the new text, the list shows both whole texts, each with a Copy button. Before, words typed after the other edit could be dropped or land in a wrong place.
+- In the Block editor, when two people type at the same place, each person's letters stay together instead of mixing. An edit by an AI no longer moves the cursor into the middle of its sentence, and typing over a selected word no longer deletes what another person typed right behind it.
+- The list of replaced edits uses the colours of the page, so it can be read on a dark page. It no longer counts a clock time that a script on the page wrote.
+- A message starts below the floating menu when both are in the same corner. Before, the menu covered its Dismiss button.
+
+### Changed
+- On a page with `autosave`, when an incoming edit replaces typed words, the page as it was is kept as a version where the host keeps versions.
+- After a refused save, Accept theirs first keeps this tab's page as a version where the host keeps versions, and then reloads the page.
+- When somebody moves the open page to the Trash, a save says so, and Keep mine brings the page back with this tab's words where the host supports it. When the tab may hold a different page than the one in the Trash at that address, the host refuses and writes nothing.
+- When somebody is signed out while a page is open, saving says so and shows a Sign in button that opens the sign-in page in a new tab.
+- On a host that takes no visitors, the `comments` and `newsletter` plugins say so in a note that only people who can edit see. Under a signup form on a private page, a note tells editors to make the page public first.
 
 ## [1.34.0] - 2026-12-19
 

@@ -19,6 +19,8 @@ const TONES = {
 
 const CLOSE_ICON = GLYPHS.toastClose;
 
+const STACK_TOP = 18;
+
 const HIDDEN = ["opacity:0", "transform:translateX(24px)"];
 
 // The detail line and the action row start where the title's text does: after the 16px
@@ -40,7 +42,7 @@ function stack(theme) {
   const existing = document.querySelector('clay-editor-ui[data-clay-ui="toasts"]')?.shadowRoot.querySelector("[data-clay-toasts]");
   if (existing) return existing;
   const box = bevelBox("div", [
-    "position:fixed", "top:18px", "right:18px", "z-index:9999",
+    "position:fixed", `top:${STACK_TOP}px`, "right:18px", "z-index:9999",
     "display:flex", "flex-direction:column", "align-items:flex-end", "gap:10px",
     "width:min(330px, calc(100vw - 36px))", "pointer-events:none",
   ], { theme, parts: ["toast.stack"] });
@@ -138,8 +140,17 @@ function closeButton(onClick, theme) {
   return b;
 }
 
+// The Clay menu can float in the toasts' corner, above everything, where it would cover a toast's close button.
+function belowMenu() {
+  const { button, embedded } = window.clay?.menu ?? {};
+  const menu = embedded ? null : button?.closest?.(".clay-menu-dock")?.getBoundingClientRect();
+  return menu && menu.top < STACK_TOP + 24 && menu.right > window.innerWidth - 60 ? Math.max(STACK_TOP, Math.round(menu.bottom) + 8) : STACK_TOP;
+}
+
 function reveal(el, theme) {
-  stack(theme).append(el);
+  const box = stack(theme);
+  set(box, "top", `${belowMenu()}px`);
+  box.append(el);
   if (themed(theme)) set(el, "color-scheme", theme.scheme === "light dark" ? "light" : theme.scheme);
   else paintLook(el, { background: TOKENS.surface });
   setTimeout(() => {

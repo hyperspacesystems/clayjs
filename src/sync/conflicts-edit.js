@@ -55,9 +55,9 @@ function drainDurable() {
   }
 }
 
-// The losing text a reload has to keep, as the notice already words it. Everything
-// here is plain text: the row's own name, the sentence that explains it, and the two
-// sides, with the rest of the copy in the stored root.
+// The losing text a reload has to keep, as the notice already words it: the row's own
+// name, the sentence that explains it, and the two sides, with the rest of the copy in
+// the stored root. The store reads `recovery` and keeps only plain text of it.
 function conflictEntry(rec, context) {
   let row = null;
   try {
@@ -72,6 +72,7 @@ function conflictEntry(rec, context) {
     sentence: row?.sentence ? String(row.sentence) : '',
     yours: full(row?.yours),
     now: full(row?.now),
+    recovery: rec.recovery,
     context,
   };
 }

@@ -46,6 +46,25 @@ test("anything short of a named version keeps nothing", async () => {
   for (const [fetch, code] of cases) expect(await keepVersion({ ...request, href: HREF, fetch })).toEqual({ ok: false, code });
 });
 
+test("a host that has enough versions for now gets no page until the time it named has passed", async () => {
+  const now = jest.spyOn(Date, "now").mockReturnValue(1_000_000);
+  try {
+    const full = { ...answer(429, { error: "too-many-versions" }), headers: { get: (name) => (name === "Retry-After" ? "600" : null) } };
+    const fetch = jest.fn(async () => full);
+    const send = () => keepVersion({ ...request, href: HREF, fetch });
+    expect(await send()).toEqual({ ok: false, code: "unavailable" });
+    now.mockReturnValue(1_000_000 + 599_000);
+    expect(await send()).toEqual({ ok: false, code: "unavailable" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(1_000_000 + 600_000);
+    fetch.mockResolvedValue(answer(200, { ok: true, version: "v2" }));
+    expect(await send()).toEqual({ ok: true, version: "v2" });
+  } finally {
+    now.mockRestore();
+  }
+});
+
 test("no route, another origin or a missing key sends nothing", async () => {
   const fetch = jest.fn(async () => answer(200, { ok: true, version: "v" }));
   expect(await keepVersion({ ...request, href: null, fetch })).toEqual({ ok: false, code: "no-keep-version" });

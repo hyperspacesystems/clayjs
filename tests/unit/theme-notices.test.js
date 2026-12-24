@@ -1,6 +1,6 @@
 import { jest } from "@jest/globals";
 import toast, { toastPersistent } from "../../src/ui/toast.js";
-import { _resetTheme, parseColor, theme } from "../../src/ui/theme.js";
+import { _resetTheme, contrast, parseColor, theme } from "../../src/ui/theme.js";
 import { TOKENS } from "../../src/ui/bevel.js";
 import { capture, captureAsync, last } from "./helpers/injected-ui.js";
 import { toastStack, $$ } from "./helpers/editor-ui.js";
@@ -8,6 +8,12 @@ import * as conflictNotice from "../../src/core/conflict-notice-ui.js";
 import * as saveSizeNotice from "../../src/core/save-size-notice.js";
 import { commitModeFacts } from "../../src/core/is-edit-mode.js";
 import { captureForSave } from "../../src/core/snapshot.js";
+
+// The losses here are stand-ins, with no live sync behind them to put anything back.
+jest.unstable_mockModule("../../src/sync/conflict-revert.js", () => ({
+  prepareRevert: () => ({ blocked: new Map() }),
+  revertConflicts: jest.fn(),
+}));
 
 /**
  * Toasts, the stale-host notice and the conflict notice take the page's theme the way the
@@ -242,15 +248,15 @@ test("the conflict toast, bar and panel take the page's theme", () => {
   expect(partsOf(dialog, "conflict.button").length).toBeGreaterThan(0);
   expect(partsOf(dialog, "conflict.buttonLabel").length).toBeGreaterThan(0);
 
-  const accept = buttonSaying(dialog, /Accept theirs/);
-  expect(accept).toBeDefined();
-  expect(accept.getAttribute("data-clay-part")).toContain("conflict.button");
-  expect(shown(accept, "background")).toEqual(parseColor(CONFLICT.tokens.accent));
-  expect(shown(accept, "color")).toEqual(parseColor(CONFLICT.tokens.accentText));
+  const revert = buttonSaying(dialog, /Revert to mine/);
+  expect(revert).toBeDefined();
+  expect(revert.getAttribute("data-clay-part")).toContain("conflict.button");
+  expect(shown(revert, "background")).toEqual(parseColor(CONFLICT.tokens.accent));
+  expect(shown(revert, "color")).toEqual(parseColor(CONFLICT.tokens.accentText));
 });
 
 test("a themed row carries its location, its labels and both sides of the edit", () => {
-  theme(CONFLICT);
+  theme({ ...CONFLICT, tokens: { ...CONFLICT.tokens, mutedText: "#a4acb8" } });
   const dialog = showPanel(2);
 
   const see = buttonSaying(dialog, /See the edits/);
@@ -275,6 +281,22 @@ test("a themed row carries its location, its labels and both sides of the edit",
   expect(theirs.textContent).toContain("theirs c0");
   expect(partOf(mine, "conflict.value")).not.toBeNull();
   expect(shown(mine, "color")).toEqual(parseColor("#00ff00"));
+
+  // Read on the page's own surface: ink from Bevel would be dark on dark.
+  const surface = partOf(conflictPanel(), "conflict.well");
+  expect(contrast(shown(partOf(rows[0], "conflict.location"), "color"), shown(surface, "background"))).toBeGreaterThan(4.5);
+  expect(contrast(shown(theirs, "color"), shown(surface, "background"))).toBeGreaterThan(4.5);
+});
+
+test("a page that declares both schemes gets the one its surface shows", () => {
+  document.documentElement.style.colorScheme = "light dark";
+  const drawnIn = (surface, text) => {
+    theme({ tokens: { surface, text } });
+    toast("Saved");
+    return panel().style.getPropertyValue("color-scheme");
+  };
+  expect(drawnIn("#202530", "#eef0f4")).toBe("dark");
+  expect(drawnIn("#f4f1ea", "#22242a")).toBe("light");
 });
 
 test("the conflict panel keeps the theme it was drawn with, and the next draw takes the new one", () => {

@@ -18,6 +18,8 @@
  * Local answer an HTML page or a plain 404), and `offline: true` when the network failed.
  */
 
+import { hostMeta } from "../core/host-meta.js";
+
 const TOKEN_PATH = "/_/form-token";
 // The host accepts a token for two hours; refetch well before that.
 const TOKEN_MAX_AGE_MS = 90 * 60 * 1000;
@@ -127,6 +129,9 @@ export function createPublicLane({
 
   return { request, warm };
 }
+
+// False when the host said that it keeps nothing from visitors, as on a company's own installation. Nobody has to ask it then.
+export const takesVisitors = async () => (await hostMeta()).document?.visitors !== false;
 
 const lane = createPublicLane();
 export const request = lane.request;

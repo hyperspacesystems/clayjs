@@ -1,5 +1,8 @@
 import { isEditMode } from "./is-edit-mode.js";
 import { rowOf, plain } from "./conflict-presentation.js";
+import { lostBlockTexts, wholeText, CANNOT } from "../sync/conflict-text.js";
+import { keepReplacedPage } from "./keep-version.js";
+import { captureRecoveryPage } from "./snapshot.js";
 import { downloadRecovery, downloadStored } from "./conflict-download.js";
 import { pendingConflicts, listConflicts, dismissConflicts } from "../recovery/conflicts.js";
 import { set, make, style } from "../lib/hostile-css.js";
@@ -29,16 +32,15 @@ const DOUBLE_PRESS_MS = 500;
 // The host names what moved the file when it knows. Anything unrecognised falls
 // back to the phrase that is true in every case.
 const SOURCES = {
-  "another-tab": "in another tab",
-  "another-person": "by someone else",
-  "an-agent": "by an agent",
+  "another-tab": "changed in another tab",
+  "another-person": "was changed by someone else",
+  "an-agent": "was changed by an agent",
 };
 
 const MINIMIZE_SVG = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 9.5h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/></svg>';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-const BLOCKED_ROW = "This spot changed again. Review the latest edit or download your copy.";
 const DATA_BLOCKED_ROW = "A data value can't be put back from here. Download your copy to keep yours.";
 
 let view = "hidden";
@@ -77,6 +79,7 @@ let root = null;
 // The theme every surface is drawn with: captured once, when the notice draws, and
 // carried into each control it builds.
 let theme = null;
+let ink = inkOf();
 let wellEl = null;
 let keyed = new Map();
 
@@ -93,6 +96,24 @@ const undoApi = () => {
   return api && typeof api.kept === "function" ? api : null;
 };
 const losses = () => ledger()?.list().filter((r) => !r.claimedBy && r.kind !== "apply-incomplete") ?? [];
+// Which of these losses Revert to mine could not put back now, asked of the module that
+// does it. It is fetched with the first replaced edit, so it can answer before the panel opens.
+let reverter = null;
+let fetchingReverter = false;
+function fetchReverter() {
+  if (reverter || fetchingReverter) return;
+  fetchingReverter = true;
+  import("../sync/conflict-revert.js").then((module) => {
+    reverter = module;
+    if (view === "panel") schedule();
+  }, () => {}).finally(() => { fetchingReverter = false; });
+}
+function cannotRevert(records) {
+  if (!reverter || busy || ledger()?.hasPendingApply()) return new Map();
+  return reverter.prepareRevert(records.map((r) => r.id)).blocked;
+}
+let stuckRows = new Map();
+const blockedText = (record, why = CANNOT) => (record?.kind === "json" ? DATA_BLOCKED_ROW : why);
 const failures = () => ledger()?.list().filter((r) => !r.claimedBy && r.kind === "apply-incomplete") ?? [];
 
 // A refused save goes first: saving is blocked until it is answered.
@@ -139,11 +160,19 @@ function place() {
   if (panelEl) set(panelEl, "max-height", `${Math.max(160, (vv?.height || window.innerHeight) - 32)}px`);
 }
 
+// What the list, the lines and the small print are drawn in: the page's own colours when its
+// theme has them, else Bevel's.
+function inkOf({ tokens: t = {} } = {}) {
+  return t.text && t.surface
+    ? { text: t.text, soft: t.text, muted: t.mutedText, faint: t.mutedText, line: t.border, edge: t.border, sunk: t.background || t.surface }
+    : { text: TOKENS.ink, soft: TOKENS["ink-2"], muted: TOKENS.muted, faint: TOKENS.faint, line: TOKENS.line, edge: TOKENS["line-2"], sunk: TOKENS.sunk };
+}
+
 function build() {
   root = el("div", [
     "all:initial", "position:fixed", "left:50%", "transform:translateX(-50%)",
     "z-index:2147483001", "display:none", "flex-direction:column", "align-items:center",
-    "max-width:calc(100vw - 24px)", `font:14px/1.5 ${FONT_SANS}`, `color:${TOKENS.ink}`,
+    "max-width:calc(100vw - 24px)", `font:14px/1.5 ${FONT_SANS}`, `color:${ink.text}`,
     "text-align:left",
   ]);
   root.setAttribute("data-clay-conflict", "");
@@ -162,11 +191,13 @@ export function schedule() {
 
 function render() {
   theme = resolveTheme();
+  ink = inkOf(theme);
   if (checkRefusal) {
     checkRefusal = false;
     if (refused && !isSaveConflicted()) refused = null;
   }
   const m = mode();
+  if (m === "replaced") fetchReverter();
   if (!m) {
     view = "hidden";
     listOpen = false;
@@ -232,11 +263,12 @@ function refusedSource() {
 function barMessage(m, n) {
   if (m === "upgraded") return upgraded;
   if (m === "refused") {
+    if (refused.trashed) return "This page was moved to the Trash. Your edits here are safe. Keep mine brings it back.";
     const named = refusedSource();
     if (!named && refused.afterTimeout) {
       return "This page changed elsewhere, possibly by your own save that timed out. Your edits here are safe.";
     }
-    return `This page changed ${named || "elsewhere"}. Your edits here are safe.`;
+    return `This page ${named || "changed elsewhere"}. Your edits here are safe.`;
   }
   if (m === "failed") return "A sync update did not finish. Your edits here are safe.";
   if (m === "recovered") return `${plural(n, "change")} replaced before this page loaded ${n === 1 ? "is" : "are"} still here.`;
@@ -245,7 +277,7 @@ function barMessage(m, n) {
 
 function titleOf(m, n) {
   if (m === "upgraded") return upgraded;
-  if (m === "refused") return `This page changed ${refusedSource() || "elsewhere"}`;
+  if (m === "refused") return refused.trashed ? "This page was moved to the Trash" : `This page ${refusedSource() || "changed elsewhere"}`;
   if (m === "failed") return "A sync update did not finish";
   if (m === "recovered") return `${plural(n, "change")} kept from before this page loaded`;
   return `Another edit replaced ${plural(n, "change")}`;
@@ -286,7 +318,7 @@ function action(label, name, { variant = "default", onClick, push = false } = {}
 }
 
 function lede(text) {
-  return bevelText("div", ["display:block", "padding:0 16px 12px", `color:${TOKENS["ink-2"]}`, "font-size:13.5px"], text, { theme, parts: ["conflict.text"] });
+  return bevelText("div", ["display:block", "padding:0 16px 12px", `color:${ink.soft}`, "font-size:13.5px"], text, { theme, parts: ["conflict.text"] });
 }
 
 function drawPanel(m) {
@@ -303,14 +335,14 @@ function drawPanel(m) {
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", title);
 
-  const head = part(el("div", ["all:initial", "display:flex", "align-items:center", "gap:8px", "padding:12px 12px 8px 16px", `font:14px/1.5 ${FONT_SANS}`, `color:${TOKENS.ink}`]), ["conflict.header"]);
+  const head = part(el("div", ["all:initial", "display:flex", "align-items:center", "gap:8px", "padding:12px 12px 8px 16px", `font:14px/1.5 ${FONT_SANS}`, `color:${ink.text}`]), ["conflict.header"]);
   const t = key(bevelText("b", ["font-weight:600", "font-size:14.5px", "outline:none"], title, { theme, parts: ["conflict.title"] }), "title");
   t.setAttribute("tabindex", "-1");
   head.append(dot(), t);
   if (m === "replaced" && freshIds.size) {
     head.append(bevelText("span", [
       `font:600 10.5px/1 ${FONT_MONO}`, "letter-spacing:.12em", "text-transform:uppercase", "padding:3px 6px",
-      `color:color-mix(in srgb, ${TOKENS.brass} 80%, ${TOKENS.ink})`, `background:${TOKENS["brass-soft"]}`,
+      `color:color-mix(in srgb, ${TOKENS.brass} 80%, ${ink.text})`, `background:${TOKENS["brass-soft"]}`,
     ], `${freshIds.size} new`));
   }
   const minimizeWrap = el("span", ["all:initial", "display:inline-flex", "margin-left:auto"]);
@@ -326,7 +358,8 @@ function drawPanel(m) {
   }
 
   if (m === "refused") {
-    panel.append(lede("Your edits here are safe and not saved yet; nothing will be overwritten until you choose. Their version is not on this page, so there is no list of edits to compare. Keep yours, which saves over theirs, or accept theirs, which reloads the page and drops your unsaved edits."));
+    if (refused.trashed) panel.append(lede("Your edits here are not saved yet. Choose Keep mine to bring the page back from the Trash with your version, or choose Download my copy."));
+    else panel.append(lede("Your edits here are safe and not saved yet; nothing will be overwritten until you choose. Their version is not on this page, so there is no list of edits to compare. Keep yours, which saves over theirs, or accept theirs, which reloads the page and drops your unsaved edits."));
     if (held.length) {
       panel.append(lede(`${plural(held.length, "earlier replaced edit")} ${held.length === 1 ? "is" : "are"} also held in this tab. Download my copy includes them.`));
     }
@@ -336,7 +369,7 @@ function drawPanel(m) {
       const warn = part(el("div", [
         "all:initial", "display:block", "margin:0 16px 12px", "padding:8px 10px",
         `background:color-mix(in srgb, ${WARN} 14%, transparent)`,
-        `color:${TOKENS.ink}`, `font:13px/1.5 ${FONT_SANS}`,
+        `color:${ink.text}`, `font:13px/1.5 ${FONT_SANS}`,
       ]), ["conflict.warning"]);
       warn.append(el("b", ["all:initial", "font:inherit", "font-weight:700", "color:inherit"], "This drops your unsaved edits."), document.createTextNode(" Download your copy first if you might want them. Press again to confirm."));
       panel.append(warn);
@@ -361,21 +394,25 @@ function drawPanel(m) {
   if (m === "refused") {
     const keep = action(busy === "overwrite" ? "Saving…" : keepFailed ? "Try again" : "Keep mine", "keep", { onClick: onKeep });
     keep.setDisabled(busy === "overwrite");
-    actions.append(keep, action(armed ? "Yes, drop my edits" : "Accept theirs", "accept", { variant: "primary", onClick: onRefusedAccept, push: true }));
+    actions.append(keep);
+    const accept = refused.trashed ? null : action(armed ? "Yes, drop my edits" : "Accept theirs", "accept", { onClick: onRefusedAccept, push: true });
+    accept?.setDisabled(busy === "reload");
+    if (accept) actions.append(accept);
   } else {
     if (m === "replaced") {
       const pending = ledger().hasPendingApply();
-      const put = action(pending ? "Finishing the incoming edit…" : busy === "revert" ? "Putting back…" : "Revert to mine", "revert", { onClick: onRevert });
+      const put = action(pending ? "Finishing the incoming edit…" : busy === "revert" ? "Putting back…" : "Revert to mine", "revert", { variant: "primary", onClick: onRevert });
       put.setDisabled(pending || busy === "revert");
-      actions.append(put);
+      stuckRows = cannotRevert(rows);
+      if (stuckRows.size < rows.length) actions.append(put);
     }
-    actions.append(action("Accept theirs", "accept", { variant: "primary", onClick: onAccept, push: true }));
+    actions.append(action("Accept theirs", "accept", { onClick: onAccept, push: true }));
   }
   panel.append(actions);
 
   if (m === "replaced") {
     if (!listOpen) {
-      const more = el("div", ["all:initial", "display:flex", "align-items:center", "gap:8px", `border-top:1px solid ${TOKENS.line}`, "padding:8px 10px 8px 16px", `color:${TOKENS.muted}`, `font:13px/1.5 ${FONT_SANS}`]);
+      const more = el("div", ["all:initial", "display:flex", "align-items:center", "gap:8px", `border-top:1px solid ${ink.line}`, "padding:8px 10px 8px 16px", `color:${ink.muted}`, `font:13px/1.5 ${FONT_SANS}`]);
       const seeWrap = el("span", ["all:initial", "display:inline-flex", "margin-left:auto"]);
       seeWrap.append(key(bevelButton("See the edits", { small: true, onClick: toggleList, theme, parts: ["conflict.button"], labelParts: ["conflict.buttonLabel"] }), "list"));
       more.append(el("span", ["all:initial", "font:inherit", "color:inherit"], plural(rows.length, "edit")), seeWrap);
@@ -392,8 +429,8 @@ function drawPanel(m) {
 
 function drawWell(rows) {
   // The sunk ground, not the recess: the recess's lighter blue glares against the panel in dark mode.
-  const well = bevelWell(["flex:1 1 auto", "margin:0 16px 12px", "min-height:0", "overflow:auto", `background:${TOKENS.sunk}`, `border:1px solid ${TOKENS["line-2"]}`], { theme, parts: ["conflict.well", "conflict.list"] });
-  const head = el("div", ["all:initial", "position:sticky", "top:0", "z-index:1", "display:flex", "align-items:center", "gap:8px", "padding:8px 12px", `background:${TOKENS.sunk}`, `border-bottom:1px solid ${TOKENS["line-2"]}`, `color:${TOKENS.muted}`, `font:600 10.5px/1 ${FONT_MONO}`, "letter-spacing:.12em", "text-transform:uppercase"]);
+  const well = bevelWell(["flex:1 1 auto", "margin:0 16px 12px", "min-height:0", "overflow:auto", `background:${ink.sunk}`, `border:1px solid ${ink.edge}`], { theme, parts: ["conflict.well", "conflict.list"] });
+  const head = el("div", ["all:initial", "position:sticky", "top:0", "z-index:1", "display:flex", "align-items:center", "gap:8px", "padding:8px 12px", `background:${ink.sunk}`, `border-bottom:1px solid ${ink.edge}`, `color:${ink.muted}`, `font:600 10.5px/1 ${FONT_MONO}`, "letter-spacing:.12em", "text-transform:uppercase"]);
   const hideWrap = el("span", ["all:initial", "display:inline-flex", "margin-left:auto"]);
   hideWrap.append(key(bevelButton("Hide", { small: true, variant: "quiet", onClick: toggleList, theme, parts: ["conflict.button"], labelParts: ["conflict.buttonLabel"] }), "list"));
   head.append(el("span", ["all:initial", "font:inherit", "color:inherit", "letter-spacing:inherit", "text-transform:inherit"], "Replaced edits"), hideWrap);
@@ -507,12 +544,12 @@ const storedSide = (text) => ({ before: "", hit: text, after: "", cutBefore: fal
 
 function storedRow(entry) {
   const box = bevelText("div", ["display:block", "padding:8px 12px 10px"], undefined, { theme, parts: ["conflict.row"], role: null });
-  const where = bevelText("div", ["display:flex", "align-items:center", "gap:8px", "font-size:12.5px", "font-weight:600", `color:${TOKENS["ink-2"]}`, "margin-bottom:4px"], undefined, { theme, parts: ["conflict.location"], role: null });
+  const where = bevelText("div", ["display:flex", "align-items:center", "gap:8px", "font-size:12.5px", "font-weight:600", `color:${ink.soft}`, "margin-bottom:4px"], undefined, { theme, parts: ["conflict.location"], role: null });
   // No eye: there is no live element to ring, and an old recovery path may name a
   // place today's page no longer has.
-  where.append(bevelText("span", [], storedName(entry)));
+  where.append(bevelText("span", ["color:inherit"], storedName(entry)));
   box.append(where);
-  if (entry.sentence) box.append(bevelText("div", ["display:block", "font-size:13px", `color:${TOKENS["ink-2"]}`], entry.sentence));
+  if (entry.sentence) box.append(bevelText("div", ["display:block", "font-size:13px", `color:${ink.soft}`], entry.sentence));
   if (entry.yours) {
     const grid = bevelText("div", ["display:grid", "grid-template-columns:44px 1fr", "gap:3px 10px", "align-items:start", `font:12.5px/1.5 ${FONT_MONO}`, ...(entry.sentence ? ["margin-top:4px"] : [])]);
     grid.append(...valueLine("Yours", storedSide(entry.yours), { mine: true }));
@@ -537,7 +574,7 @@ function drawRecovered(panel) {
     ? "These copies were replaced before this page loaded. The page never puts them back on its own. Copy or download the ones you want; dismiss one when you no longer need it."
     : "These copies were kept because an undo could not be put back or the page set them aside. The page never puts them back on its own. Copy or download the ones you want; dismiss one when you no longer need it."));
   if (actionFailed) panel.append(lede("That action did not run. The copy is still here."));
-  const well = bevelWell(["flex:1 1 auto", "margin:0 16px 12px", "min-height:0", "overflow:auto", `background:${TOKENS.sunk}`, `border:1px solid ${TOKENS["line-2"]}`], { theme, parts: ["conflict.well", "conflict.list"] });
+  const well = bevelWell(["flex:1 1 auto", "margin:0 16px 12px", "min-height:0", "overflow:auto", `background:${ink.sunk}`, `border:1px solid ${ink.edge}`], { theme, parts: ["conflict.well", "conflict.list"] });
   for (const record of recovered) for (const entry of record.conflicts) well.append(storedRow(entry));
   for (const entry of recoveredUndo) well.append(storedRow(entry));
   wellEl = well;
@@ -549,48 +586,66 @@ function drawRecovered(panel) {
 }
 
 function valueLine(label, value, { mine }) {
-  const cells = [bevelText("span", [`color:${TOKENS.faint}`, `font-family:${FONT_SANS}`], label, { theme, parts: ["conflict.valueLabel"], role: null })];
+  const cells = [bevelText("span", [`color:${ink.faint}`, `font-family:${FONT_SANS}`], label, { theme, parts: ["conflict.valueLabel"], role: null })];
   const box = bevelText("span", [
-    "display:-webkit-box", "-webkit-line-clamp:2", "-webkit-box-orient:vertical", "overflow:hidden",
+    ...(value.whole
+      ? ["display:block", "max-height:9.75em", "overflow:auto", "white-space:pre-line"]
+      : ["display:-webkit-box", "-webkit-line-clamp:2", "-webkit-box-orient:vertical", "overflow:hidden"]),
     "overflow-wrap:anywhere",
     ...(mine
-      ? [`color:${TOKENS.ink}`]
-      : [`color:${TOKENS.muted}`]),
+      ? [`color:${ink.text}`]
+      : [`color:${ink.muted}`]),
   ], undefined, { theme, parts: [mine ? "conflict.mine" : "conflict.theirs", "conflict.value"], role: null });
   const full = (value.cutBefore ? "…" : "") + value.before + value.hit + value.after + (value.cutAfter ? "…" : "");
   box.title = full;
-  if (value.before) box.append(bevelText("span", [`color:${TOKENS.faint}`], (value.cutBefore ? "…" : "") + value.before, { theme, parts: ["conflict.before"], role: null }));
+  if (value.before) box.append(bevelText("span", [`color:${ink.faint}`], (value.cutBefore ? "…" : "") + value.before, { theme, parts: ["conflict.before"], role: null }));
   const hit = bevelText("span", mine
-    ? [`background:color-mix(in srgb, ${WARN} 18%, transparent)`, "padding:0 4px"]
+    ? ["color:inherit", "white-space:inherit", `background:color-mix(in srgb, ${WARN} 18%, transparent)`, "padding:0 4px"]
     : (value.before || value.after
-      ? ["text-decoration:underline", `text-decoration-color:color-mix(in srgb, ${WARN} 70%, transparent)`, "text-underline-offset:3px"]
-      : []), value.hit || "(empty)", { theme, parts: ["conflict.value"], role: null });
+      ? ["color:inherit", "white-space:inherit", "text-decoration:underline", `text-decoration-color:color-mix(in srgb, ${WARN} 70%, transparent)`, "text-underline-offset:3px"]
+      : ["color:inherit", "white-space:inherit"]), value.hit || "(empty)", { theme, parts: ["conflict.value"], role: null });
   box.append(hit);
-  if (value.after) box.append(bevelText("span", [`color:${TOKENS.faint}`], value.after + (value.cutAfter ? "…" : ""), { theme, parts: ["conflict.after"], role: null }));
+  if (value.after) box.append(bevelText("span", [`color:${ink.faint}`], value.after + (value.cutAfter ? "…" : ""), { theme, parts: ["conflict.after"], role: null }));
   cells.push(box);
   return cells;
 }
 
 function buildRow(record, index) {
   const row = rowOf(record);
-  const box = bevelText("div", ["display:block", "padding:8px 12px 10px", ...(index ? [`border-top:1px solid ${TOKENS.line}`] : [])], undefined, { theme, parts: ["conflict.row"], role: null });
-  const where = bevelText("div", ["display:flex", "align-items:center", "gap:4px", "font-size:12.5px", "font-weight:600", `color:${TOKENS["ink-2"]}`, "margin-bottom:4px"], undefined, { theme, parts: ["conflict.location"], role: null });
-  where.append(bevelText("span", [], row.name));
-  if (row.target && row.target.isConnected) where.append(key(eyeButton(row), `eye:${record.id}`));
+  const box = bevelText("div", ["display:block", "padding:8px 12px 10px", ...(index ? [`border-top:1px solid ${ink.line}`] : [])], undefined, { theme, parts: ["conflict.row"], role: null });
+  const where = bevelText("div", ["display:flex", "align-items:center", "gap:4px", "font-size:12.5px", "font-weight:600", `color:${ink.soft}`, "margin-bottom:4px"], undefined, { theme, parts: ["conflict.location"], role: null });
+  where.append(bevelText("span", ["color:inherit"], row.name));
+  if (row.target?.isConnected && row.target.checkVisibility?.() !== false) where.append(key(eyeButton(row), `eye:${record.id}`));
   box.append(where);
-  if (row.sentence) box.append(bevelText("div", ["display:block", "font-size:13px", `color:${TOKENS["ink-2"]}`], row.sentence));
-  if (blockedRows.has(record.id)) box.append(bevelText("div", ["display:block", "font-size:13px", "margin-top:4px", `color:${WARN}`], blockedRows.get(record.id)));
+  if (row.sentence) box.append(bevelText("div", ["display:block", "font-size:13px", `color:${ink.soft}`], row.sentence));
+  const stuck = stuckRows.has(record.id) ? blockedText(record, stuckRows.get(record.id)) : blockedRows.get(record.id);
+  if (stuck) box.append(bevelText("div", ["display:block", "font-size:13px", "margin-top:4px", `color:${WARN}`], stuck));
+  const lost = lostBlockTexts(record, ledger());
+  const whole = (hit) => ({ before: "", hit, after: "", whole: true });
+  // What cannot go back is here in full to copy, with all of the text that stands there now:
+  // the words typed since are in that one.
+  const mine = stuck ? wholeText(record.recovery?.text?.local) : "";
+  const today = mine && reverter?.textNow(record.id);
+  if (lost || mine) Object.assign(row, { yours: whole(mine || lost.yours), now: row.now && whole(today || lost?.now || wholeText(record.recovery.text.merged)) });
   if (row.yours) {
-    const grid = bevelText("div", ["display:grid", "grid-template-columns:44px 1fr", "gap:3px 10px", "align-items:start", `font:12.5px/1.5 ${FONT_MONO}`, ...(row.sentence ? ["margin-top:4px"] : [])]);
+    const grid = bevelText("div", ["display:grid", `grid-template-columns:44px 1fr${mine ? " auto" : ""}`, "gap:3px 10px", "align-items:start", `font:12.5px/1.5 ${FONT_MONO}`, ...(row.sentence || stuck ? ["margin-top:4px"] : [])]);
     grid.append(...valueLine("Yours", row.yours, { mine: true }));
+    if (mine) grid.append(copyButton(`${record.id}:yours`, "Copy yours", mine));
     if (row.now) grid.append(...valueLine("Now", row.now, { mine: false }));
+    if (mine && row.now) grid.append(copyButton(`${record.id}:now`, "Copy the text there now", row.now.hit));
     box.append(grid);
   }
   return box;
 }
 
+function copyButton(id, name, text) {
+  const button = key(bevelButton(copiedId === id ? "Copied" : "Copy", { small: true, onClick: () => onCopy(id, text), theme, parts: ["conflict.button"], labelParts: ["conflict.buttonLabel"] }), `copy:${id}`);
+  button.setAttribute("aria-label", name);
+  return button;
+}
+
 function eyeButton(row) {
-  const base = ["all:initial", "color-scheme:inherit", "box-sizing:border-box", "cursor:pointer", "display:inline-grid", "place-items:center", "width:22px", "height:20px", `color:${TOKENS.ink}`];
+  const base = ["all:initial", "color-scheme:inherit", "box-sizing:border-box", "cursor:pointer", "display:inline-grid", "place-items:center", "width:22px", "height:20px", `color:${ink.text}`];
   const b = el("button", base);
   b.type = "button";
   b.innerHTML = GLYPHS.conflictEye;
@@ -666,6 +721,11 @@ function ring(target) {
 function openPanel() {
   if (upgraded) return;
   view = "panel";
+  // Text that cannot go back is there to copy: its row is in sight at once.
+  if (mode() === "replaced") {
+    const stuck = cannotRevert(losses());
+    if (losses().some((r) => stuck.has(r.id) && wholeText(r.recovery?.text?.local))) listOpen = true;
+  }
   pendingFocus = "title";
   render();
 }
@@ -721,7 +781,7 @@ async function onRevert() {
     document.removeEventListener("focus", track, true);
   }
   busy = null;
-  for (const id of result.blockedIds) blockedRows.set(id, ledger()?.get(id)?.kind === "json" ? DATA_BLOCKED_ROW : BLOCKED_ROW);
+  for (const id of result.blockedIds) blockedRows.set(id, blockedText(ledger()?.get(id)));
   view = mode() ? "bar" : "hidden";
   pendingFocus = stayed ? "review" : null;
   const saving = result.saveResult && (result.saveResult.ok || result.saveResult.msg === "Save already in progress");
@@ -811,14 +871,16 @@ async function copyText(text) {
 
 // Copying is not acknowledging: the copy stays until the person dismisses it, and the
 // notice stays on screen rather than standing a toast in for itself.
-async function onCopyStored(entry) {
-  const text = entry.record ? entry.yours : `${storedName(entry)}\n\nYours:\n${entry.yours}\n\nNow:\n${entry.now}`;
+const onCopyStored = (entry) =>
+  onCopy(entry.id, entry.record ? entry.yours : `${storedName(entry)}\n\nYours:\n${entry.whole || entry.yours}\n\nNow:\n${entry.now}`);
+
+async function onCopy(id, text) {
   const ok = await copyText(text);
   if (!ok) {
     toast("Could not copy. Select the text instead.");
     return;
   }
-  copiedId = entry.id;
+  copiedId = id;
   clearTimeout(copiedTimer);
   copiedTimer = setTimeout(() => { copiedId = null; schedule(); }, 1200);
   render();
@@ -935,11 +997,12 @@ async function onKeep() {
   schedule();
 }
 
-// Two presses. The first is a choice, not a confirmation, and this is the one
-// control here that throws away work nothing can bring back. The second only
-// counts if nothing changed in between: a new refusal, a new loss or new typing
-// each disarm it.
-function onRefusedAccept() {
+// Two presses. The first is a choice, not a confirmation: this is the one control
+// here that takes the person's unsaved work off the page. The second only counts if
+// nothing changed in between: a new refusal, a new loss or new typing each disarm it.
+// The page is kept as a version first, where the host keeps versions.
+async function onRefusedAccept() {
+  if (busy === "reload") return;
   if (!armed) {
     armed = { refusalGeneration, ledgerRevision, dirtyGeneration: gateCaptureToken().gen };
     armedAt = Date.now();
@@ -957,6 +1020,17 @@ function onRefusedAccept() {
     token.refusalGeneration === refusalGeneration &&
     token.ledgerRevision === ledgerRevision &&
     token.dirtyGeneration === gateCaptureToken().gen;
+  clearTimeout(armTimer);
+  busy = "reload";
+  render();
+  let html = null;
+  try {
+    html = captureRecoveryPage();
+  } catch (err) {
+    console.error("[clay] The page could not be kept as a version before the reload", err);
+  }
+  await keepReplacedPage(html);
+  if (busy === "reload") busy = null;
   if (!reloadAfterDiscard({ isCurrent: current, reload: () => window.location.reload() })) {
     disarm();
     armLost = true;
@@ -998,7 +1072,9 @@ function onUpgraded(e) {
 
 function onSaveConflict(e) {
   const d = e?.detail || {};
-  refused = { generation: ++refusalGeneration, changedBy: d.changedBy, afterTimeout: !!d.afterTimeout, etag: d.etag ?? null };
+  // The network answered a moment ago; it may be gone when the person presses Keep mine.
+  import("./save-over.js").catch(() => {});
+  refused = { generation: ++refusalGeneration, changedBy: d.changedBy, afterTimeout: !!d.afterTimeout, trashed: d.reason === "trashed", etag: d.etag ?? null };
   // The refusal answers the save a toast may still be announcing; it replaces the
   // toast at once.
   toastText = null;
@@ -1021,6 +1097,7 @@ function onSaveSettled(e) {
     return;
   }
   const keptMine = busy === "overwrite" && e.type === "clay:save-saved";
+  const cameBack = refused?.trashed;
   if (refused || busy) {
     refused = null;
     busy = null;
@@ -1028,7 +1105,7 @@ function onSaveSettled(e) {
     armLost = false;
     disarm();
   }
-  if (keptMine) toast("Saved your version over theirs.");
+  if (keptMine) toast(cameBack ? "The page is back from the Trash, with your version." : "Saved your version over theirs.");
   else schedule();
 }
 

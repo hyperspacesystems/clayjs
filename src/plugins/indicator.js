@@ -4,9 +4,10 @@ import { saveFeedback } from "../core/save-feedback.js";
 
 const SAVE_EVENTS = ["saving", "saved", "error", "offline", "retrying", "blocked"];
 
-// The drawing arrives on demand; states that come before it are shown in order once it has.
+// The drawing arrives on demand, and core/save.js fetches it ahead of a lost network; states
+// that come before it are shown in order once it has. A failed load is tried again.
 let chip = null;
-const loadChip = () => (chip ??= import("./indicator-chip.js"));
+const loadChip = () => (chip ??= import("./indicator-chip.js").catch((error) => { chip = null; throw error; }));
 const show = (state, detail) => {
   loadChip().then((m) => { if (listeners) m.show(state, detail); }, () => {});
 };
@@ -25,10 +26,6 @@ function arm() {
   if (listeners) return;
   listeners = new AbortController();
   const { signal } = listeners;
-  // Typing is the first sign a save is coming: fetch the drawing then, not at boot.
-  for (const type of ["beforeinput", "keydown", "pointerdown"]) {
-    document.addEventListener(type, loadChip, { signal, once: true, capture: true });
-  }
   for (const state of SAVE_EVENTS) {
     document.addEventListener("clay:save-" + state, (event) => show(state, event.detail), { signal });
   }

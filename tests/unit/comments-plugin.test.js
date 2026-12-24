@@ -170,6 +170,15 @@ test("the name and email are remembered for the next comment", async () => {
   expect(inputs[1].value).toBe("grace@example.com");
 });
 
+// Bug: a page in a company tells its editor to buy a plan of hyperclay.com, and its request for comments goes to the sign-in.
+test("a host that keeps nothing from visitors is not asked, and its editor reads no word about plans", async () => {
+  mode.canEdit = true;
+  responses = (url) => (String(url).includes("/_/meta") ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ spec: 1, extensions: [], document: { visitors: false } })) }) : htmlResponse(404));
+  const { COPY } = await load("<div comments></div>");
+  expect(root().textContent).toBe(COPY.noVisitors);
+  expect(calls.filter(({ url }) => String(url).includes("public-comments"))).toEqual([]);
+});
+
 test("a host without comments leaves readers nothing and shows editors the plan note", async () => {
   responses = () => htmlResponse(404);
   const { COPY } = await load("<div comments></div>");
@@ -260,6 +269,16 @@ test("a save keeps the empty comments box and drops the owner strip and visitor 
   expect(html).toContain("<p>Body</p>");
   expect(html).not.toContain("grace@example.com");
   expect(html).not.toContain("clay-comments");
+});
+
+test("an editor asks with the cookie, which the dashboard's frame needs, and a reader asks without one", async () => {
+  const asked = () => calls.find((call) => call.url.startsWith("/_/public-comments?")).options.credentials;
+  await load("<div comments></div>");
+  expect(asked()).toBe("omit");
+  calls.length = 0;
+  mode.canEdit = true;
+  await load("<div comments></div>");
+  expect(asked()).toBe("same-origin");
 });
 
 test("a free page with no comments stays hidden for readers and shows editors the plan note", async () => {

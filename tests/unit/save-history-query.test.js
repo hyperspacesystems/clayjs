@@ -59,7 +59,7 @@ const hang = (n, headers, options) =>
 
 beforeAll(async () => {
   metaMod = await import("../../src/core/host-meta.js");
-  queryMod = metaMod;
+  queryMod = await import("../../src/live/save-history.js");
   etagMod = await import("../../src/core/etag.js");
 });
 

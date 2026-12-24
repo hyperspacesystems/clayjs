@@ -382,6 +382,53 @@ describe("a 412", () => {
   });
 });
 
+// Bug: the save that keeps this tab's version of a page in the Trash says nothing of which page it was, so the host makes a second one.
+describe("keeping this tab's version of a page the host has no more", () => {
+  test("names the version this tab holds, again after a failed try, and never on a later save", async () => {
+    responses.meta = { spec: 1, extensions: ["conditional"], document: { etag: "opened-1" } };
+    await rediscover();
+    responses.save = refused;
+    await edit("kept over the Trash");
+    await saveMod.savePage();
+    expect(saveMod.isSaveConflicted()).toBe(true);
+
+    responses.meta = null;
+    responses.save = () => ({ status: 503, body: { msg: "Restarting", code: "server" } });
+    expect((await saveMod.saveOverwritingConflict()).ok).toBe(false);
+    responses.save = accepted("back-2");
+    expect((await saveMod.saveOverwritingConflict()).ok).toBe(true);
+    const last = calls.save.length - 1;
+    expect([headerOf(last, "Save-Over"), ifMatchOf(last)]).toEqual(["opened-1", undefined]);
+
+    await edit("typed later");
+    await saveMod.savePage();
+    expect(headerOf(calls.save.length - 1, "Save-Over")).toBeUndefined();
+  });
+
+  // Bug: another page has the address now. Its stamp passes for this tab's own, so the next try writes these words into it.
+  test("names the version this tab holds when another page answers, and goes on holding it after a refusal", async () => {
+    responses.meta = { spec: 1, extensions: ["conditional"], document: { etag: "opened-1" } };
+    await rediscover();
+    responses.save = refused;
+    await edit("typed in the page that is in the Trash");
+    await saveMod.savePage();
+
+    responses.meta = { spec: 1, extensions: ["conditional"], document: { etag: "other-page-7" } };
+    responses.save = () => ({ status: 409, body: { msg: "In the Trash", code: "in-trash" } });
+    for (let i = 0; i < 2; i += 1) {
+      expect(await saveMod.saveOverwritingConflict()).toMatchObject({ ok: false, code: "in-trash" });
+      const last = calls.save.length - 1;
+      expect([headerOf(last, "Save-Over"), ifMatchOf(last)]).toEqual(["opened-1", "other-page-7"]);
+    }
+    expect(document.body.textContent).toContain("typed in the page that is in the Trash");
+
+    responses.meta = null;
+    responses.save = accepted("back-8");
+    expect((await saveMod.saveOverwritingConflict()).ok).toBe(true);
+    expect(saveMod.isSaveConflicted()).toBe(false);
+  });
+});
+
 // htmlclay refuses a save that arrives while an outside process is truncating the
 // file, and that refusal lifts itself within a second. Reading its 409 as §6's
 // conflict suspended autosave until a person intervened, over a condition that had

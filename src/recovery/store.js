@@ -210,7 +210,7 @@ function upgrade(db) {
  * @param {?IDBFactory} factory
  * @returns {Promise<{ok: boolean, code?: string, db?: IDBDatabase}>}
  */
-export function openDatabase(factory = globalThis.indexedDB, { name = DB_NAME, version = DB_VERSION } = {}) {
+export function openDatabase(factory = globalThis.indexedDB, { name = DB_NAME, version = DB_VERSION, onClosed = () => {} } = {}) {
   return new Promise((resolve) => {
     if (!factory || typeof factory.open !== "function") {
       resolve({ ok: false, code: "unavailable" });
@@ -234,13 +234,20 @@ export function openDatabase(factory = globalThis.indexedDB, { name = DB_NAME, v
     req.onupgradeneeded = () => upgrade(req.result);
     req.onsuccess = () => {
       const db = req.result;
+      // Too late for the caller, who has been told and opens again at the next write.
+      if (settled) {
+        db.close();
+        return;
+      }
       // Another tab opening a newer version needs this connection to stand aside,
       // or its upgrade sits blocked for as long as this page stays open.
       db.onversionchange = () => {
         try {
           db.close();
         } catch (_) {}
+        onClosed();
       };
+      db.onclose = onClosed;
       finish({ ok: true, db });
     };
     req.onerror = () => finish({ ok: false, code: codeFor(req.error) });
@@ -280,11 +287,18 @@ export function createStore({
     usage: { ...usage },
   });
 
+  // Only a working connection is remembered: a database that was slow once, or that closed
+  // under the page, is opened again by the next call.
   async function open() {
     if (!opening) {
-      opening = openDatabase(factory).then((answer) => {
+      const forget = () => {
+        db = null;
+        opening = null;
+      };
+      opening = openDatabase(factory, { onClosed: forget }).then((answer) => {
         openAnswer = answer.ok ? { ok: true } : { ok: false, code: answer.code };
         if (answer.ok) db = answer.db;
+        else forget();
         return answer;
       });
     }

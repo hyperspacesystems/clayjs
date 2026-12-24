@@ -2,6 +2,7 @@ import { HyperMorph } from "../vendor/hyper-morph.vendor.js";
 import { conflicts } from "./conflicts.js";
 import { protectionOf, protectionGeneration, captureFootprintWitnesses, footprintWitnessesValid } from "./conflict-footprints.js";
 import { SYNC_IGNORE_SELECTOR, REMOTE_WINS_SELECTOR, unfoldArrived } from "./live-sync.js";
+import { blockOf, lostBlock, wholeText, BLOCKED, CANNOT } from "./conflict-text.js";
 import { savePage } from "../core/save.js";
 import { gateMarkDirty } from "../lib/dirty-gate.js";
 import { repaintDerived } from "../lib/derived.js";
@@ -26,7 +27,7 @@ import { enableAdminResources } from "../core/admin-resources.js";
 // "mine"; nothing here touches a sync base, a ticket or a saved baseline: a revert is
 // typing.
 
-export const BLOCKED = "This spot changed again. Review the latest edit or download your copy.";
+export { BLOCKED, CANNOT };
 
 // The engine's flat convention (hyper-morph inline-merge.js): one U+FFFC per atom,
 // one U+001E per block break, marks descended, ignored elements skipped. Kept in step
@@ -35,12 +36,15 @@ const ATOM = "￼";
 const BREAK = "\u001E";
 const MARK_TAGS = new Set("A ABBR B BDI BDO CITE CODE DATA DEL DFN EM FONT I INS KBD MARK Q S SAMP SMALL SPAN STRIKE STRONG SUB SUP TIME TT U VAR".split(" "));
 const ATOM_TAGS = new Set(["BR", "WBR", "IMG"]);
+const LINE_BREAKS = new Set(["BR", "WBR"]);
 const BLOCK_TAGS = new Set("ADDRESS ARTICLE ASIDE AUDIO BLOCKQUOTE BODY CANVAS CAPTION CENTER COL COLGROUP DD DETAILS DIALOG DIR DIV DL DT FIELDSET FIGCAPTION FIGURE FOOTER FORM FRAME FRAMESET H1 H2 H3 H4 H5 H6 HEAD HEADER HGROUP HR HTML IFRAME LEGEND LI MAIN MATH MENU NAV NOSCRIPT OBJECT OL OPTGROUP OPTION P PRE SCRIPT SECTION SELECT STYLE SUMMARY SVG TABLE TBODY TD TEMPLATE TEXTAREA TFOOT TH THEAD TITLE TR UL VIDEO".split(" "));
 const TEXT_BLOCK_TAGS = new Set("P H1 H2 H3 H4 H5 H6 DIV LI DD DT BLOCKQUOTE FIGCAPTION SUMMARY ADDRESS".split(" "));
 // Text blocks whose content model is phrasing only: a block inside one is a broken
 // page. DIV, LI, DD, DT, BLOCKQUOTE, FIGCAPTION and ADDRESS hold blocks by design.
 const INLINE_ONLY_TAGS = new Set("P H1 H2 H3 H4 H5 H6 SUMMARY".split(" "));
 const STRUCTURAL = /[￼\u001E]/;
+// What has to stand between two places for one not to be at the edge of the other.
+const APART = /[\p{L}\p{N}\uFFFC\u001E]/u;
 const OBSERVE = { subtree: true, childList: true, characterData: true, characterDataOldValue: true, attributes: true, attributeOldValue: true };
 
 const isEl = (n) => !!n && n.nodeType === 1;
@@ -275,27 +279,35 @@ function trim(old, h) {
   return { bs: h.bs + p, be: h.be - s, text: h.text.slice(p, h.text.length - s) };
 }
 
-// [S, E) in the old projection as an interval of the current one. A change before
-// the range shifts it; an insertion exactly at the start is before it; an insertion
-// exactly at the end stays outside; a change inside belongs to this spot. A hunk
-// crossing a boundary, or an atom or break changing inside, gives null: the spot is
-// not this record's any more.
+// [S, E) in the old projection as an interval of the current one. A change before the
+// range shifts it and a change inside belongs to it. `before` says that text was put in
+// right in front of it, `after` that some was put in behind it in the same block. A hunk
+// crossing a boundary gives null: the spot is not this record's any more.
 function rebase(oldText, newText, S, E) {
-  if (oldText === newText) return { s: S, e: E };
-  let shift = 0;
-  let inner = 0;
-  const hunks = HyperMorph.diff(oldText, newText).map((h) => trim(oldText, h)).sort((a, b) => a.bs - b.bs);
-  for (const h of hunks) {
+  const span = { s: S, e: E, before: false, after: false };
+  if (oldText === newText) return span;
+  for (const h of HyperMorph.diff(oldText, newText).map((hunk) => trim(oldText, hunk))) {
     if (h.bs === h.be && !h.text) continue;
     const d = h.text.length - (h.be - h.bs);
-    if (h.be <= S) shift += d;
-    else if (h.bs >= E) continue;
-    else if (h.bs >= S && h.be <= E) {
-      if (STRUCTURAL.test(oldText.slice(h.bs, h.be) + h.text)) return null;
-      inner += d;
-    } else return null;
+    if (h.be <= S) {
+      span.s += d;
+      span.e += d;
+      span.before ||= !!h.text && !APART.test(oldText.slice(h.be, S));
+    } else if (h.bs >= E) span.after ||= !!h.text && !oldText.slice(E, h.bs).includes(BREAK);
+    else if (h.bs >= S && h.be <= E) span.e += d;
+    else return null;
   }
-  return { s: S + shift, e: E + shift + inner };
+  return span;
+}
+
+// Where an offset of the old text stands in the new one, near enough to read around it.
+function near(oldText, newText, i) {
+  let at = i;
+  for (const h of HyperMorph.diff(oldText, newText)) {
+    if (h.be <= i) at += h.text.length - (h.be - h.bs);
+    else if (h.bs < i) at -= i - h.bs;
+  }
+  return at;
 }
 
 // Where the record's scope text begins in the subject now: the scope start the
@@ -394,17 +406,180 @@ function plainOf(op) {
   return kids.length === 1 && kids[0].nodeType === 3 ? kids[0].data : null;
 }
 
-function planText(rec, apply) {
+// The children of one element that hold a span of its text, and the live elements among
+// them: a control, a picture, an icon, whatever is more than text and its marks. `head` and
+// `tail` are the words around the span in its first and last text node. Null when the span
+// begins or ends inside a mark, or when a live element sits inside one.
+function childRun(f, s, e) {
+  const edge = (i, side) => {
+    const [node, off] = hoist(pointAt(f, i, side), f.root, []);
+    if (node.nodeType !== 3) return { parent: node, at: off };
+    const inside = off > 0 && off < node.data.length;
+    return { parent: node.parentNode, at: indexOf(node) + (off && (side === "end" || !inside) ? 1 : 0), node: inside ? node : null, off };
+  };
+  const first = edge(s, "start");
+  const last = s === e ? first : edge(e, "end");
+  const parent = first.parent;
+  if (parent !== last.parent || (s === e && first.node)) return null;
+  const kids = [...parent.childNodes];
+  const nodes = kids.slice(first.at, last.at);
+  const live = f.atoms.filter((a) => a.i >= s && a.i < e && !LINE_BREAKS.has(a.el.tagName)).map((a) => a.el);
+  if (live.some((el) => !nodes.includes(el))) return null;
+  if (nodes.some((n) => isEl(n) && (ignored(n) || n.querySelector(SYNC_IGNORE_SELECTOR)))) return null;
+  return {
+    parent, nodes, live, from: first.at, next: kids[last.at] ?? null,
+    head: first.node ? first.node.data.slice(0, first.off) : "",
+    tail: last.node ? last.node.data.slice(last.off) : "",
+  };
+}
+
+// The same run in the clone the merge read as "mine", or null when the clone does not read
+// as the engine recorded it.
+function localRun(rec, apply, { start, end }) {
   const t = rec.recovery.text;
+  const path = rec.recovery.subject.local[0];
+  const root = path && nodeAt(apply.root, path);
+  const scope = t.local.scope?.start;
+  const first = scope && nodeAt(apply.root, scope.path);
+  if (!isEl(root) || !first) return null;
+  const f = project(root);
+  const from = offsetOf(f, first, scope.offset);
+  if (from === null || f.text.slice(from, from + t.local.text.length) !== t.local.text) return null;
+  return childRun(f, from + start, from + end);
+}
+
+// Whether the live elements of two runs are the same ones in the same order, as far as
+// their tags, ids and markup tell: one that reads like another's old self has moved, unless
+// that other one still stands where it did.
+function sameLive(now, mine) {
+  return now.length === mine.length && now.every((el, i) => {
+    const own = mine[i];
+    if (el.tagName !== own.tagName || el.type !== own.type || authored(el) !== authored(own)) return false;
+    return el.isEqualNode(own) || !mine.some((other, j) => el.isEqualNode(other) && !now[j].isEqualNode(other));
+  });
+}
+
+// What to write between the live elements: for each stretch the nodes that go, the nodes
+// that come and the node they stand before. Equal nodes at either end of a stretch stay.
+function stretches(now, mine) {
+  const split = (run) => run.nodes.reduce((out, n) => {
+    if (run.live.includes(n)) out.push([]);
+    else out[out.length - 1].push(n);
+    return out;
+  }, [[]]);
+  const theirs = split(now);
+  const own = split(mine);
+  if (now.head) own[0].unshift(document.createTextNode(now.head));
+  if (now.tail) own[own.length - 1].push(document.createTextNode(now.tail));
+  return theirs.map((out, i) => {
+    const come = own[i];
+    let from = 0;
+    while (from < out.length && from < come.length && out[from].isEqualNode(come[from])) from++;
+    let [a, b] = [out.length, come.length];
+    while (a > from && b > from && out[a - 1].isEqualNode(come[b - 1])) [a, b] = [a - 1, b - 1];
+    return { go: out.slice(from, a), come: come.slice(from, b), next: out[a] ?? now.live[i] ?? now.next };
+  }).filter((part) => part.go.length || part.come.length);
+}
+
+// A whole text block: this tab's text and marks go back between the live elements, which
+// stay the elements they are, with the state and the listeners they have now.
+function planBlock(op, mine, live, f, s, e) {
+  const now = childRun(f, s, e);
+  if (!now || !mine || mine.head || mine.tail || !sameLive(now.live, mine.live)) return null;
+  op.range.setStart(now.parent, now.from);
+  op.range.setEnd(now.parent, now.from + now.nodes.length);
+  op.parts = stretches(now, mine);
+  op.live = now.live;
+  for (const part of op.parts) for (const n of part.come) idsIn(n, op.ids);
+  const scope = scopeOf(op.range, live);
+  const block = f.blocks.find((b) => b.el === scope);
+  if (scope !== live && !block) return null;
+  const before = scope === live ? f.text : project(scope).text;
+  const bs = scope === live ? s : s - block.from;
+  const be = bs + e - s;
+  if (before.slice(bs, be) !== f.text.slice(s, e)) return null;
+  return { ...op, root: live, f, s, e, scope, before, bs, be };
+}
+
+function applyBlock(op) {
+  const parent = op.range.startContainer;
+  const fresh = [];
+  for (const { go, come, next } of op.parts) {
+    if (go.length === 1 && come.length === 1 && go[0].nodeType === 3 && come[0].nodeType === 3) {
+      go[0].data = come[0].data;
+      continue;
+    }
+    const arrived = document.createDocumentFragment();
+    for (const n of come) arrived.append(document.importNode(n, true));
+    unfoldArrived(arrived);
+    fresh.push(...arrived.childNodes);
+    for (const n of go) n.remove();
+    parent.insertBefore(arrived, next);
+  }
+  op.check = () => fresh.every(onPage) && op.live.every((el) => el.parentNode === parent);
+}
+
+// What goes back for a text loss: its spot, or the whole text block when the other edit
+// changed more of that block than the spot. Null when the block cannot be put back whole:
+// half of a person's text is never put back as if it were all of it.
+function textToRestore(rec) {
+  const t = rec.recovery.text;
+  const block = lostBlock(rec, conflicts);
+  if (!block) return t;
+  if (!block.fits) return null;
+  const fragment = t.local.text.slice(block.local.start, block.local.end);
+  return { ...t, whole: true, base: t.base && { ...t.base, ...blockOf(t.base) }, local: { ...t.local, ...block.local, fragment }, merged: { ...t.merged, ...block.merged } };
+}
+
+// Whether this tab was typing at the end of its text when the other edit took it.
+function typedAtEnd({ base, local }) {
+  if (!base) return false;
+  const was = base.text.slice(base.start, base.end);
+  return HyperMorph.diff(was, local.text.slice(local.start, local.end)).some((h) => h.be === was.length);
+}
+
+// Where a loss's text is in today's text. It goes back only over what the other edit left
+// there: words typed into that since are nobody's to drop. Words typed on behind it stay
+// there when this tab was typing at the end of its own text. After typing in the middle they
+// would stand behind the rest of the sentence, and right in front they are never in place.
+function spanNow(t, text) {
+  const { local, merged } = t;
+  const span = rebase(merged.text, text, merged.start, merged.end);
+  if (!span || span.before || (span.after && !typedAtEnd(t))) return null;
+  const now = text.slice(span.s, span.e);
+  return now === merged.text.slice(merged.start, merged.end) || now === local.text.slice(local.start, local.end) ? span : null;
+}
+
+const boxOf = (live) => (live.nodeType === 3 && live.parentNode?.localName === "textarea" ? live.parentNode : live);
+
+/** The whole text block a text loss stands in, as the page reads now, or "" when nothing can tell. */
+export function textNow(id) {
+  const { subject, text: t } = conflicts.get(id)?.recovery ?? {};
+  const apply = t && conflicts.recoveryOf(id);
+  const live = apply ? liveOf(subject, apply, subject.nodeType) : null;
+  if (!live) return "";
+  const box = boxOf(live);
+  if (box.nodeType === 8 || box.localName === "textarea") return box.data ?? box.value;
+  const f = project(live);
+  const from = scopeStart(t, live, f);
+  if (from === null) return "";
+  const at = from + near(t.merged.text, f.text.slice(from), t.merged.start);
+  return wholeText({ text: f.text, start: at, end: at });
+}
+
+function planText(rec, apply) {
+  const t = textToRestore(rec);
+  if (!t) return null;
   const subject = rec.recovery.subject;
   const live = liveOf(subject, apply, subject.nodeType);
   if (!live) return null;
-  const box = live.nodeType === 3 && live.parentNode?.localName === "textarea" ? live.parentNode : live;
+  const box = boxOf(live);
   const local = t.local.text.slice(t.local.start, t.local.end);
-  if (STRUCTURAL.test(t.merged.text.slice(t.merged.start, t.merged.end)) || local.includes(BREAK)) return null;
-  const op = { kind: "text", id: rec.id, ticket: apply.ticket, key: subject.key, fragment: t.local.fragment, encoding: t.encoding, local, ids: new Set(), range: document.createRange() };
+  const replaced = t.merged.text.slice(t.merged.start, t.merged.end);
+  if ((t.whole ? replaced.includes(BREAK) : STRUCTURAL.test(replaced)) || local.includes(BREAK)) return null;
+  const op = { kind: "text", whole: !!t.whole, id: rec.id, ticket: apply.ticket, key: subject.key, fragment: t.local.fragment, encoding: t.encoding, local, ids: new Set(), range: document.createRange() };
   if (live.nodeType === 8) {
-    const span = rebase(t.merged.text, live.data, t.merged.start, t.merged.end);
+    const span = spanNow(t, live.data);
     if (!span) return null;
     op.range.setStart(live, span.s);
     op.range.setEnd(live, span.e);
@@ -414,7 +589,7 @@ function planText(rec, apply) {
   // spot is found in the value and both are written.
   if (box.localName === "textarea") {
     if (op.encoding !== "plain") return null;
-    const span = rebase(t.merged.text, box.value, t.merged.start, t.merged.end);
+    const span = spanNow(t, box.value);
     if (!span) return null;
     op.range.selectNodeContents(box);
     return { ...op, root: box, field: box, scope: box, f: { text: box.value }, s: span.s, e: span.e, before: box.value, bs: span.s, be: span.e };
@@ -422,10 +597,11 @@ function planText(rec, apply) {
   const f = project(live);
   const from = scopeStart(t, live, f);
   if (from === null) return null;
-  const span = rebase(t.merged.text, f.text.slice(from), t.merged.start, t.merged.end);
+  const span = spanNow(t, f.text.slice(from));
   if (!span) return null;
   const s = from + span.s;
   const e = from + span.e;
+  if (t.whole && op.encoding === "html") return planBlock(op, localRun(rec, apply, t.local), live, f, s, e);
   let start = pointAt(f, s, "start");
   let end = s === e ? start : pointAt(f, e, "end");
   op.parsed = op.encoding === "html" ? parse(op.fragment) : null;
@@ -447,6 +623,10 @@ function planText(rec, apply) {
 }
 
 function applyText(op) {
+  if (op.parts) {
+    applyBlock(op);
+    return;
+  }
   if (op.owner) {
     const d = op.owner.data;
     op.owner.data = d.slice(0, op.s) + op.fragment + d.slice(op.e);
@@ -743,6 +923,7 @@ function meetIds(a, b) {
 }
 
 function attrMeets(a, b) {
+  if (b.parts) return b.parts.some((part) => part.go.some((n) => within(a.el, n)));
   if (b.kind === "text") return inRange(b.range, a.el);
   return owned(b).some((n) => within(a.el, n)) || b.ids.has(authored(a.el));
 }
@@ -793,8 +974,10 @@ function touchesNode(op, c) {
 }
 
 // The newer op (k) achieves the older's local state: the same live node, and the
-// older's whole range inside the newer's. Nothing else covers.
+// older's whole range inside the newer's. Nothing else covers. A whole block reads as this
+// tab had it at its own merge, so it never stands for a loss of an earlier one.
 function covers(k, op) {
+  if (k.whole && k.ticket !== op.ticket) return false;
   return k.kind === "text" && op.kind === "text" && !k.field && k.root === op.root && contains(k.range, op.range);
 }
 
@@ -846,6 +1029,19 @@ function planOne(rec, apply) {
   if (r.text) return planText(rec, apply);
   if (r.attribute) return planAttr(rec, apply);
   return null;
+}
+
+// A loss that cannot be planned: whether the page moved on at its spot, or it never could
+// go back. Only a change that shows is called one.
+function whyNot(rec, apply) {
+  const { subject, text, attribute } = rec.recovery;
+  if (!apply || !(text || attribute)) return CANNOT;
+  const live = liveOf(subject, apply, subject.nodeType);
+  if (!live) return BLOCKED;
+  if (!text) return CANNOT;
+  const box = boxOf(live);
+  const now = box.nodeType !== 1 ? box.data : box.localName === "textarea" ? box.value : project(box).text;
+  return now.includes(text.merged.text) ? CANNOT : BLOCKED;
 }
 
 const revisionNow = () => `${protectionGeneration()}|${conflicts.hasPendingApply() ? 1 : 0}|${conflicts.list().map((r) => r.id).join(",")}`;
@@ -1006,7 +1202,7 @@ export function prepareRevert(ids) {
     seen.add(id);
     const rec = conflicts.get(id);
     if (!rec) continue;
-    if (rec.claimedBy || rec.kind === "apply-incomplete" || rec.kind === "json" || !rec.recovery) blocked.set(id, BLOCKED);
+    if (rec.claimedBy || rec.kind === "apply-incomplete" || rec.kind === "json" || !rec.recovery) blocked.set(id, CANNOT);
     else selected.push(rec);
   }
   if (conflicts.hasPendingApply()) {
@@ -1026,7 +1222,7 @@ export function prepareRevert(ids) {
   for (const rec of selected) {
     const op = plan(rec);
     if (op) ops.push(op);
-    else blocked.set(rec.id, BLOCKED);
+    else blocked.set(rec.id, whyNot(rec, conflicts.recoveryOf(rec.id)));
   }
   const others = [];
   for (const rec of conflicts.list()) {
@@ -1040,13 +1236,18 @@ export function prepareRevert(ids) {
   ops.sort((a, b) => b.ticket - a.ticket);
   const kept = [];
   const shadow = [];
-  const block = (op) => {
-    blocked.set(op.id, BLOCKED);
+  const block = (op, why) => {
+    blocked.set(op.id, why);
     shadow.push(op);
   };
+  const later = (list, op, meets) => list.some((o) => o.ticket > op.ticket && meets(o));
   for (const op of ops) {
-    if (constraints.some((c) => c.ticket > op.ticket && touchesNode(op, c)) || others.some((o) => o.ticket > op.ticket && touch(o, op)) || shadow.some((b) => touch(b, op))) {
-      block(op);
+    if (later(constraints, op, (c) => touchesNode(op, c)) || later([...others, ...shadow], op, (o) => touch(o, op))) {
+      block(op, BLOCKED);
+      continue;
+    }
+    if (shadow.some((b) => touch(b, op))) {
+      block(op, CANNOT);
       continue;
     }
     const newer = kept.find((k) => touch(k, op));
@@ -1058,11 +1259,12 @@ export function prepareRevert(ids) {
       covered.set(op.id, newer.id);
       continue;
     }
-    block(op);
     // Two losses from the same merge have no order between them; neither goes.
-    if (newer.ticket === op.ticket) {
+    const together = newer.ticket === op.ticket;
+    block(op, together ? CANNOT : BLOCKED);
+    if (together) {
       kept.splice(kept.indexOf(newer), 1);
-      block(newer);
+      block(newer, CANNOT);
     }
   }
   const protectedWitnesses = captureFootprintWitnesses(constraints
@@ -1126,8 +1328,8 @@ export function applyRevert(plan) {
     undo?.discardCaptured?.();
     undo?.resume?.();
   }
-  for (const op of plan.ops) plan.blocked.set(op.id, BLOCKED);
-  for (const id of plan.covered.keys()) plan.blocked.set(id, BLOCKED);
+  for (const op of plan.ops) plan.blocked.set(op.id, CANNOT);
+  for (const id of plan.covered.keys()) plan.blocked.set(id, CANNOT);
   return [];
 }
 

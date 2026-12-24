@@ -19,10 +19,10 @@
 
 import { mode as pageMode } from "./is-edit-mode.js";
 
-// Replaceable text is debounced after typing stops, and forced out after five
-// seconds of continuous typing so a fast writer is never more than that behind.
-const DEBOUNCE_MS = 500;
-const MAX_INTERVAL_MS = 5000;
+// Text is written this long after the first key, however long typing goes on: a write
+// asked for while the tab closes may not finish.
+const WRITE_AFTER_MS = 500;
+const RETRY_MS = 5000;
 
 const TEXT = "text";
 
@@ -265,18 +265,26 @@ export function createRecovery({
       import("../recovery/identity.js"),
       import("../recovery/store.js"),
     ]);
-    identity = createIdentity({ mode, writerId });
-    store = createStore({ scope: identity.scope, indexedDB, maxScopeBytes, maxDbBytes, now });
+    identity ??= createIdentity({ mode, writerId });
+    store ??= createStore({ scope: identity.scope, indexedDB, maxScopeBytes, maxDbBytes, now });
     const opened = await store.open();
     // Reaching the database is not a durable copy. Only a completed write is.
-    if (opened.ok) status = { ok: true, code: null, durable: false };
-    else note(opened);
+    if (opened.ok && status.ok) status = { ok: true, code: null, durable: false };
     return opened;
   }
 
+  // A failure is not remembered: the next write asks again.
   function ensurePrepared() {
     if (!prepared) {
-      prepared = prepare().catch((err) => ({ ok: false, code: err?.name === "DataCloneError" ? "uncloneable" : "unavailable" }));
+      prepared = prepare()
+        .catch((err) => ({ ok: false, code: err?.name === "DataCloneError" ? "uncloneable" : "unavailable" }))
+        .then((opened) => {
+          if (!opened.ok) {
+            prepared = null;
+            note(opened);
+          }
+          return opened;
+        });
     }
     return prepared;
   }
@@ -398,15 +406,7 @@ export function createRecovery({
   }
 
   function schedule(entry) {
-    const at = now?.() ?? Date.now();
-    if (!entry.burstStart) entry.burstStart = at;
-    const wait = Math.max(0, Math.min(DEBOUNCE_MS, entry.burstStart + MAX_INTERVAL_MS - at));
-    if (entry.timer) clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => {
-      entry.timer = null;
-      entry.burstStart = 0;
-      flush(entry).catch(() => {});
-    }, wait);
+    entry.timer ??= setTimeout(() => flush(entry).catch(() => {}), WRITE_AFTER_MS);
   }
 
   function stage(entry, { key, kind = TEXT, baseEtag = null, base = null, payload = null, lineage = null } = {}) {
@@ -714,11 +714,12 @@ export function createRecovery({
   function flush(entry) {
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
-    entry.burstStart = 0;
     const run = async () => {
       const queued = await writeBatchQueue(entry);
-      if (!queued.ok) return queued;
-      return writePending(entry);
+      const result = queued.ok ? await writePending(entry) : queued;
+      // The database did not open: try again without another key.
+      if (!result.ok && !prepared) entry.timer ??= setTimeout(() => flush(entry).catch(() => {}), RETRY_MS);
+      return result;
     };
     entry.writing = entry.writing.then(run, run);
     return entry.writing;
@@ -742,7 +743,6 @@ export function createRecovery({
     if (!opened.ok) return { ok: false, code: opened.code };
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
-    entry.burstStart = 0;
     await entry.writing;
     const slot = recordKey(id);
     const queued = entry.pending.get(slot);
@@ -750,7 +750,8 @@ export function createRecovery({
     const held = entry.held.get(slot);
     if (held && (revision === undefined || held.revision === revision)) entry.held.delete(slot);
     const receipt = await store.remove(id, { revision });
-    note(receipt);
+    // A copy already gone or replaced is no failure.
+    if (receipt.code !== "missing" && receipt.code !== "stale") note(receipt);
     announce(entry);
     return receipt.ok ? { ok: true, id, revision } : { ok: false, code: receipt.code };
   }
@@ -763,7 +764,6 @@ export function createRecovery({
   function dispose(entry) {
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
-    entry.burstStart = 0;
     const flushed = flush(entry).catch(() => ({ ok: false, code: "aborted" }));
     entry.listeners.clear();
     channels.delete(entry.channel);
@@ -838,7 +838,6 @@ export function createRecovery({
       batchBytes: 0,
       compaction: null,
       timer: null,
-      burstStart: 0,
       writing: Promise.resolve(),
       listeners: new Set(),
     };

@@ -43,7 +43,11 @@ export function mapCaret(before, after, offset) {
   if (offset <= pre) return offset;
   let suf = 0;
   while (suf < max - pre && before[before.length - 1 - suf] === after[after.length - 1 - suf]) suf++;
-  return offset >= before.length - suf ? after.length - (before.length - offset) : after.length - suf;
+  if (offset >= before.length - suf) return after.length - (before.length - offset);
+  // The text around the caret is gone. What is typed on goes behind the new text, never into one of its words.
+  let at = after.length - suf;
+  while (at > pre && /^[\p{L}\p{N}]{2}/u.test(after.slice(at - 1))) at++;
+  return at;
 }
 
 export function bindText(textarea, { onWrite, onShow, onConflict, onGone } = {}) {

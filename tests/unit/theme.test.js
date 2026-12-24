@@ -327,7 +327,8 @@ test("a live theme points at the page's --clay-ui-* properties and inherits the 
   document.head.append(meta);
   try {
     expect(resolveTheme({ live: true }).scheme).toBe("inherit");
-    expect(resolveTheme().scheme).toBe("light dark");
+    // Colours given once, not live: the scheme is the one those colours show, not the reader's own setting.
+    expect(resolveTheme().scheme).toBe("light");
     expect(resolveTheme().tokens.text).toBe("#141821");
   } finally {
     meta.remove();

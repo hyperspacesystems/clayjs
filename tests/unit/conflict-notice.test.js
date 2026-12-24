@@ -3,6 +3,7 @@ import { RUNTIME_ONLY } from "../../src/ui/bevel-controls.js";
 import {
   GLYPHS,
 } from "../../src/ui/bevel.js";
+import { until } from "../helpers/until.js";
 
 /**
  * One notice for the two things this tab holds that the page no longer shows:
@@ -25,7 +26,10 @@ const PAGE =
   '<section id="team"><h3>Team plan</h3><p id="tp">$12 per seat per month, billed yearly.</p></section>' +
   '<section id="faq"><h3>FAQ</h3><p>Can I cancel any time?</p></section>';
 
-const META = { spec: 1, extensions: ["sync", "conditional"], document: { etag: "E0" } };
+const META = { spec: 1, extensions: ["sync", "conditional"], document: { etag: "E0", keepVersion: { href: "/_/keep-version" } } };
+// Every page handed to the file's history, and how the host answers.
+const kept = [];
+let keepResponse = async () => ({ status: 200, body: { ok: true, version: "v1" } });
 
 function respond(status, body) {
   const text = typeof body === "string" ? body : JSON.stringify(body);
@@ -62,6 +66,10 @@ beforeAll(async () => {
     const u = String(url);
     const method = (options.method || "GET").toUpperCase();
     if (u.includes("/_/meta")) return respond(200, META);
+    if (method === "POST" && u.includes("/_/keep-version")) {
+      kept.push(JSON.parse(options.body));
+      return keepResponse().then((r) => respond(r.status, r.body));
+    }
     if (method === "POST" && u.includes("/_/save")) {
       const r = saveResponse(options);
       return respond(r.status, r.body);
@@ -69,6 +77,10 @@ beforeAll(async () => {
     return respond(404, "");
   });
 
+  // The notice asks the module behind Revert to mine what it can do, and that module needs
+  // the sync plugin, which has always published the ledger by then.
+  global.EventSource = window.EventSource = class extends EventTarget { close() {} };
+  (await import("../../src/sync/live-sync.js")).liveSync.stop();
   ({ conflicts, beginApply, completeApply, failApply } = await import("../../src/sync/conflicts.js"));
   save = await import("../../src/core/save.js");
   snapshot = await import("../../src/core/snapshot.js");
@@ -114,8 +126,9 @@ const keepButton = () => buttons()[2];
 // rows are everything under that head. The eye is the row's one button.
 const well = () => (panel() ? panel().lastElementChild : null);
 const rows = () => (well() ? [...well().children].slice(1) : []);
-const values = (row) => [...row.lastElementChild.children].map((cell) => cell.textContent);
-const eyeOf = (row) => row.querySelector("button");
+const values = (row) => [...[...row.children].find((part) => part.style.display === "grid").children].map((cell) => cell.textContent);
+const eyeOf = (row) => row.querySelector('button[aria-label^="Show "]');
+const heavy = () => buttons().filter((b) => b.matches('[data-clay-part~="button.primary"]')).map((b) => b.textContent);
 const ringOn = () => [...document.body.children].find((node) => node !== root() && node.getAttribute("clay") === RUNTIME_ONLY && node.style.position === "fixed");
 
 const edit = () => {
@@ -155,7 +168,7 @@ test("a refusal that asks for the notice first shows the refusal with its detail
   await refuse("an-agent");
 
   expect(visible()).toBe(true);
-  expect(shown()).toContain("This page changed by an agent. Your edits here are safe.");
+  expect(shown()).toContain("This page was changed by an agent. Your edits here are safe.");
 });
 
 test("the bar arrives a frame after the ledger changes, not with them", async () => {
@@ -196,7 +209,8 @@ test("the panel lists what the bar counted, and draws nothing that decides for a
   expect(shown()).toContain("The page is showing the other edit.");
   expect(buttonSaying(/Download my copy/)).toBeDefined();
   expect(buttonSaying(/Accept theirs/)).toBeDefined();
-  expect(buttons().map((b) => b.textContent).filter((label) => /revert/i.test(label))).toEqual(["Revert to mine"]);
+  // These stand-in edits hold nothing that could go back, so nothing offers to do it.
+  expect(buttonSaying(/Revert/)).toBeUndefined();
 
   // Focus lands on the heading, so a screen reader reads the reason first and a
   // keyboard lands inside the thing that just opened.
@@ -384,6 +398,25 @@ test("names the source when the host knows one, and stays vague when it does not
   expect(shown()).toContain("This page changed elsewhere.");
 });
 
+// Bug: a page somebody moved to the Trash is called "changed", so "Keep mine" gives no hint that it brings the page back.
+test("says that the page was moved to the Trash", async () => {
+  document.dispatchEvent(new CustomEvent("clay:save-conflict", { detail: { changedBy: "another-person", reason: "trashed" } }));
+  await frame();
+  expect(shown()).toContain("moved to the Trash");
+  expect(shown()).not.toContain("by someone else");
+});
+
+// Bug: nobody has another version of a page in the Trash, and "Accept theirs" reloads into "Page not found".
+test("offers no other version of a page in the Trash", async () => {
+  document.dispatchEvent(new CustomEvent("clay:save-conflict", { detail: { changedBy: "another-person", reason: "trashed" } }));
+  await frame();
+  review();
+  await frame();
+  expect(buttonSaying(/Keep mine/)).toBeDefined();
+  expect(buttonSaying(/Download my copy/)).toBeDefined();
+  expect(shown()).not.toMatch(/their/i);
+});
+
 test("says a timed-out save may be the cause, and never over a host that named one", async () => {
   // The tab keeps its stamp across a timeout rather than reconciling, so a refusal
   // may be answering the person's own write. Only the notice words itself on it.
@@ -519,6 +552,7 @@ describe("the discard arms before it fires", () => {
     window.location = { reload };
     try {
       buttonSaying(/Yes, drop my edits/).click();
+      await until(() => reload.mock.calls.length > 0, { what: "the reload" });
       expect(reload).toHaveBeenCalledTimes(1);
     } finally {
       delete window.location;
@@ -641,7 +675,7 @@ test("a page whose sync plugin never loaded still gets the refused notice", asyn
   await refuse("an-agent");
 
   expect(surface().getAttribute("role")).toBe("alert");
-  expect(shown()).toContain("This page changed by an agent.");
+  expect(shown()).toContain("This page was changed by an agent.");
 
   review();
   expect(panel()).not.toBeNull();
@@ -686,11 +720,10 @@ test("a record the page never showed draws Yours and no Now", async () => {
   }]);
   await frame();
   review();
-  buttonSaying(/See the edits/).click();
 
   const drawn = rows();
   expect(drawn).toHaveLength(1);
-  expect(values(drawn[0])).toEqual(["Yours", "One slow fox."]);
+  expect(values(drawn[0])).toEqual(["Yours", "One slow fox.", "Copy"]);
   expect(drawn[0].textContent).toContain("The other edit replaced this, and the page changed again before it could be shown here. Download my copy keeps your version.");
   expect(drawn[0].textContent).not.toContain("Now");
   expect(eyeOf(drawn[0])).toBeNull();
@@ -930,6 +963,35 @@ test("a value that looks like markup is quoted as text and never becomes an elem
   expect(shownValues.some((text) => text.includes(rawText))).toBe(true);
 });
 
+test("Accept theirs on a refused save puts the unsaved words in the file's history before it reloads", async () => {
+  let answer;
+  keepResponse = () => new Promise((resolve) => { answer = () => resolve({ status: 200, body: { ok: true, version: "v1" } }); });
+  kept.length = 0;
+  await refuse();
+  review();
+  buttonSaying(/Accept theirs/).click();
+  await new Promise((r) => setTimeout(r, 550));
+
+  const reload = jest.fn();
+  const real = window.location;
+  delete window.location;
+  window.location = { reload };
+  try {
+    // Neither side's words are behind a heavier button than the other's.
+    expect(heavy()).toEqual([]);
+    buttonSaying(/Yes, drop my edits/).click();
+    await until(() => kept.length === 1, { what: "the page handed to the host" });
+    expect(kept[0].html).toContain("Simple plans, edited.");
+    expect(reload).not.toHaveBeenCalled();
+    answer();
+    await until(() => reload.mock.calls.length === 1, { what: "the reload" });
+  } finally {
+    delete window.location;
+    window.location = real;
+    keepResponse = async () => ({ status: 200, body: { ok: true, version: "v1" } });
+  }
+});
+
 test("the two halves of a double click are one decision", async () => {
   await refuse();
   review();
@@ -953,6 +1015,7 @@ test("the two halves of a double click are one decision", async () => {
     // Past the press window, the same press is a decision again.
     await new Promise((r) => setTimeout(r, 550));
     buttonSaying(/Yes, drop my edits/).click();
+    await until(() => reload.mock.calls.length > 0, { what: "the reload" });
     expect(reload).toHaveBeenCalledTimes(1);
   } finally {
     delete window.location;
@@ -1073,6 +1136,7 @@ test("a press that no longer matches says why nothing was dropped", async () => 
   window.location = { reload };
   try {
     buttonSaying(/Yes, drop my edits/).click();
+    await until(() => /Something changed on the page/.test(panelText()), { what: "the refused press" });
     expect(reload).not.toHaveBeenCalled();
   } finally {
     delete window.location;

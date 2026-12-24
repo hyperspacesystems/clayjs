@@ -10,6 +10,13 @@ import { loadedEngine, mergeEngine } from "../sync/merge-engine.js";
 
 installSkin("richclay", CSS, { roots: ROOTS });
 
+// A bar keeps clear of the floating Clay menu, from the first one drawn.
+const drawBar = RichClay.prototype.ensureFloatingToolbar;
+RichClay.prototype.ensureFloatingToolbar = function () {
+  drawBar.call(this);
+  if (this.float) import("./richclay-place.js").then((m) => m.keepClearOfMenu(this.float), () => {});
+};
+
 // A field the author kept out of page undo: its own literal no-undo (not the one RichClay
 // adds while it runs), a clay="no-undo" token on it, or an ancestor region with no-undo.
 const authoredNoUndo = (node) => {

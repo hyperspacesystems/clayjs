@@ -17,7 +17,7 @@ import { registerUnsavedState, setLiveState, notifySavesSoon } from "../lib/unsa
 import { createCheckpoints } from "../live/checkpoint.js";
 import { parseJsonRelaxed } from "../vendor/hyper-morph-json.vendor.js";
 import * as hostMeta from "../core/host-meta.js";
-import { createSaveHistoryRecovery, RECOVERY_WINDOW_MS } from "../live/save-history.js";
+import { createSaveHistoryRecovery, RECOVERY_WINDOW_MS, querySaveOutcome } from "../live/save-history.js";
 import { serverTransport } from "../live/server-lane.js";
 import { captureYValue } from "../page/ybind/parts.js";
 import { lastSeenEtag, recordEtag } from "../core/etag.js";
@@ -77,7 +77,7 @@ let sending = null;
 // One coordinator for every historical lookup (it owns the hashing, the query
 // rounds and the absolute deadline, never a store), and the lookups in flight by
 // the capture whose lost answer they are resolving.
-const history = createSaveHistoryRecovery({ query: (request) => hostMeta.querySaveOutcome?.(request) ?? null });
+const history = createSaveHistoryRecovery({ query: querySaveOutcome });
 const recoveries = new Map();
 
 function pruneCaptures(entry) {

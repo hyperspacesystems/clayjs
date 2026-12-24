@@ -220,7 +220,7 @@ export function attachVariants({ root, capsule, addItem, removeItem, note, curre
       `<span class="clay-variants-name" aria-live="polite"></span>` +
       `<button type="button" class="clay-variants-step" data-step="1" aria-label="Next look">${NEXT}</button>` +
       `<button type="button" class="clay-menu-btn clay-menu-btn-small clay-menu-btn-primary clay-variants-use" hidden>Use this look</button>` +
-      `<button type="button" class="clay-menu-btn clay-menu-btn-small clay-variants-keep" hidden>Keep</button>`;
+      `<button type="button" class="clay-menu-btn clay-menu-btn-small clay-variants-keep" hidden>Keep only this look</button>`;
     for (const button of node.querySelectorAll(".clay-variants-step")) {
       button.addEventListener("click", () => step(Number(button.dataset.step)));
     }

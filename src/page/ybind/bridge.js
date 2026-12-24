@@ -338,18 +338,29 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
         tr.doc.forEach((node, pos) => { if (found === null && node.attrs.id === id && node.isTextblock) found = pos + 1 + Math.min(offset, node.content.size); });
         return found;
       };
-      const at = (end) => {
+      const at = (end, behindLeft) => {
         const abs = Y.createAbsolutePositionFromRelativePosition(end.right, pd.ydoc);
         if (!abs) return null;
         const pos = posAtY(tr.doc, w.holes, w.tokens, abs.index, w.visible);
         if (!end.block) return pos;
         const $pos = tr.doc.resolve(pos);
-        if (!hiddenUnit(abs.index) && $pos.depth && $pos.node(1).attrs.id === end.block.id) return pos;
         const left = end.left ? Y.createAbsolutePositionFromRelativePosition(end.left, pd.ydoc) : null;
-        if (!hiddenUnit(abs.index) && !(left && hiddenUnit(left.index - 1))) return pos;
+        const leftHidden = Boolean(left) && hiddenUnit(left.index - 1);
+        // Two people type at one place: each caret stays behind the letter it stood behind, or their words mix letter by letter.
+        // It goes with the text after it only when somebody split the line there.
+        if (behindLeft && left && !leftHidden && !Y.getItem(pd.ydoc.store, end.left.item).deleted) {
+          const behind = posAtY(tr.doc, w.holes, w.tokens, left.index, w.visible);
+          if (end.block.last || $pos.sameParent(tr.doc.resolve(behind))) return behind;
+        }
+        const rightHidden = hiddenUnit(abs.index);
+        // A deleted block right behind the caret is hidden too. The text itself moved only when what is before the caret is hidden with it.
+        if (!(rightHidden && (leftHidden || !left)) && $pos.depth && $pos.node(1).attrs.id === end.block.id) return pos;
+        if (!rightHidden && !leftHidden) return pos;
         return placeIn(end.block.id, end.block.offset) ?? pos;
       };
-      const anchor = at(keep.anchor), head = at(keep.head);
+      // What the other person puts at an edge of a selection stays outside it, or the next letter typed here would replace it.
+      const { anchor: from, head: to } = view.state.selection;
+      const anchor = at(keep.anchor, from >= to), head = at(keep.head, to >= from);
       if (anchor !== null && head !== null && tr.doc.resolve(anchor).parent.inlineContent && tr.doc.resolve(head).parent.inlineContent) {
         tr.setSelection(pmState.TextSelection.create(tr.doc, anchor, head));
       }
@@ -394,7 +405,7 @@ export function createBridge({ pd, onNotice = () => {}, ownedTokens = [], author
       return {
         right: Y.createRelativePositionFromTypeIndex(pd.flow, index),
         left: index > 0 ? Y.createRelativePositionFromTypeIndex(pd.flow, index, -1) : null,
-        block: $pos.depth ? { id: $pos.node(1).attrs.id, offset: $pos.parentOffset } : null,
+        block: $pos.depth ? { id: $pos.node(1).attrs.id, offset: $pos.parentOffset, last: $pos.parentOffset === $pos.parent.content.size } : null,
       };
     };
     saved = { anchor: end(sel.$anchor), head: end(sel.$head) };

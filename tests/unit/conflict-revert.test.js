@@ -198,14 +198,8 @@ test("R1 restores the word and keeps a prefix and suffix typed since", async () 
   sync.stop();
 });
 
-test("R1 a later edit inside the spot is replaced with it, an insertion at its end stays outside, an edit crossing its edge blocks the id", async () => {
+test("R1 a word typed on at the spot's end stays behind it, an edit crossing its edge blocks the id", async () => {
   const sync = makeSync();
-  const [inside] = await lose(sync, `<p id="p">One quick fox sleeps.</p>`, `<p id="p">One slow fox sleeps.</p>`, `<p id="p">One fast fox sleeps.</p>`);
-  document.getElementById("p").firstChild.data = "One fst fox sleeps.";
-  await Promise.resolve();
-  expect((await revert.revertConflicts([inside])).revertedIds).toEqual([inside]);
-  expect(body()).toBe(`<p id="p">One slow fox sleeps.</p>`);
-
   const [suffix] = await lose(sync, `<p id="p">One quick fox sleeps.</p>`, `<p id="p">One slow fox sleeps.</p>`, `<p id="p">One fast fox sleeps.</p>`, 7);
   document.getElementById("p").firstChild.data = "One fastest fox sleeps.";
   await Promise.resolve();
@@ -822,6 +816,7 @@ test.each([
   ["N3 a bare run after an identical run", `<div id="d">alpha fast<div>x</div>alpha quick</div>`, `<div id="d">alpha fast<div>x</div>alpha slow</div>`, `<div id="d">alpha fast<div>x</div>alpha fast</div>`],
   ["P3g runs either side of an hr", `<div id="d">Note: fast<hr>Note: quick</div>`, `<div id="d">Note: fast<hr>Note: slow</div>`, `<div id="d">Note: fast<hr>Note: fast</div>`],
   ["P3b a repeated word in a list item with a nested list", `<ul><li id="l">fast dog<ul><li>x</li></ul>quick dog</li></ul>`, `<ul><li id="l">fast dog<ul><li>x</li></ul>slow dog</li></ul>`, `<ul><li id="l">fast dog<ul><li>x</li></ul>fast dog</li></ul>`],
+  ["P3h a rewritten line with a nested list below it", `<ul><li id="l">quick dog<ul><li>x</li></ul></li></ul>`, `<ul><li id="l">slow dog<ul><li>x</li></ul></li></ul>`, `<ul><li id="l">fast dog<ul><li>x</li></ul></li></ul>`],
   ["P3f the same with a longer first run", `<ul><li id="l">fast dog walks<ul><li>x</li></ul>quick dog</li></ul>`, `<ul><li id="l">fast dog walks<ul><li>x</li></ul>slow dog</li></ul>`, `<ul><li id="l">fast dog walks<ul><li>x</li></ul>fast dog</li></ul>`],
 ])("C4 the recorded scope start picks the clashing run, not the first equal text (%s)", async (label, base, local, remote) => {
   const sync = makeSync();
@@ -1447,5 +1442,222 @@ test("C8 the document selection comes back after a rollback", async () => {
   expect([sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset]).toEqual([node, 10, node, 12]);
   expect(sel.toString()).toBe("ox");
   sel.removeAllRanges();
+  sync.stop();
+});
+
+// ---------------------------------------------------------------------------
+// a rewrite that shares a word with the person's text
+// ---------------------------------------------------------------------------
+
+const NOTE = "Monday: two new sketches for the bakery. Kim liked the second one. Changed by the AI app. Still going";
+const TYPED = " My PRECIOUS new sentence";
+const REWRITE = "AI rewrote this whole note.";
+const note = (html) => `<h2>Notes</h2><p id="p">${html}</p><p id="q">Tuesday.</p>`;
+
+test("a whole note another edit rewrote comes back whole, with what was typed in it and after it, and is saved that way", async () => {
+  const sync = makeSync();
+  const ids = await lose(sync, note(NOTE), note(NOTE + TYPED), note(REWRITE));
+  document.getElementById("p").firstChild.appendData(" about the bakery.");
+  const { revertedIds, blockedIds } = await revert.revertConflicts(ids);
+  expect([revertedIds, blockedIds]).toEqual([ids, []]);
+  expect(body()).toBe(note(`${NOTE + TYPED} about the bakery.`));
+  expect(saveBodies()[0]).toContain(`${NOTE + TYPED} about the bakery.`);
+  sync.stop();
+});
+
+test("a rewritten note comes back with its links, bold words and line breaks", async () => {
+  const sync = makeSync();
+  const mine = `<b>Monday</b>: see <a href="/kim">Kim</a> at the bakery.<br>Changed by the AI app. Still going`;
+  const ids = await lose(sync, note(mine), note(mine + TYPED), note(`<i>AI</i> rewrote this<br>whole note.`));
+  const { blockedIds } = await revert.revertConflicts(ids);
+  expect(blockedIds).toEqual([]);
+  expect(body()).toBe(note(mine + TYPED));
+  sync.stop();
+});
+
+test("a rewritten textarea comes back whole", async () => {
+  const sync = makeSync();
+  const field = (text) => `<textarea id="t" persist="">${text}</textarea>`;
+  const ids = await lose(sync, field(NOTE), field(NOTE + TYPED), field(REWRITE));
+  const { blockedIds } = await revert.revertConflicts(ids);
+  expect(blockedIds).toEqual([]);
+  expect(document.getElementById("t").value).toBe(NOTE + TYPED);
+  sync.stop();
+});
+
+test("two clashes in one rewritten note put it back once, whole", async () => {
+  const sync = makeSync();
+  const ids = await lose(sync,
+    note("Old start. Kept words in the middle here. One quick fox, one brown dog."),
+    note("Old start. Kept words in the middle here. One slow fox, one black dog."),
+    note("Kept words in the middle here. One fast fox, one white dog."));
+  expect(ids.length).toBe(2);
+  const { revertedIds, blockedIds } = await revert.revertConflicts(ids);
+  expect([revertedIds.slice().sort(), blockedIds]).toEqual([ids.slice().sort(), []]);
+  expect(body()).toBe(note("Old start. Kept words in the middle here. One slow fox, one black dog."));
+  sync.stop();
+});
+
+test("a rewritten note with words typed inside the rewrite is not put back over them", async () => {
+  const sync = makeSync();
+  const ids = await lose(sync, note(NOTE), note(NOTE + TYPED), note(REWRITE));
+  document.getElementById("p").textContent = "AI rewrote nearly this whole note.";
+  await Promise.resolve();
+  const { revertedIds, blockedIds } = await revert.revertConflicts(ids);
+  expect([revertedIds, blockedIds]).toEqual([[], ids]);
+  expect(document.getElementById("p").textContent).toBe("AI rewrote nearly this whole note.");
+  expect(saveCalls().length).toBe(0);
+  sync.stop();
+});
+
+test("a whole note put back never passes for an older loss in the same note", async () => {
+  const sync = makeSync();
+  const [older] = await lose(sync, note("One quick fox. Changed by the AI app. Still"), note("One slow fox. Changed by the AI app. Still"), note("One fast fox. Changed by the AI app. Still"));
+  const [newer] = await lose(sync, note("One fast fox. Changed by the AI app. Still"), note("One fast fox. Changed by the AI app. Still mine"), note("One fast fox. This AI rewrote it."), 6);
+  const { revertedIds, blockedIds } = await revert.revertConflicts([older, newer]);
+  expect([revertedIds, blockedIds]).toEqual([[newer], [older]]);
+  expect(conflicts.get(older)).toBeTruthy();
+  sync.stop();
+});
+
+// A Journal entry: one line of plain text in a <code>, which the other edit replaced whole
+// while this tab was typing in it.
+const entry = (text) => `<article data-id="e1"><pre data-id="s1"><code data-id="c1">${text}</code></pre></article>`;
+const ALPHA = "Alpha line. Omega line.";
+const THEIRS = "Zzz entirely different words here.";
+
+test("words typed on into the other edit's line after a clash are never dropped or put behind the sentence", async () => {
+  const sync = makeSync();
+  const typed = "Alpha line. Buy carrots from the corner shop Omega line.";
+  for (const now of [
+    "Zzz entirely different words her before it closes at sixe.",
+    `${THEIRS} before it closes at six`,
+    `before it closes at six ${THEIRS}`,
+    "Zzz entirely different line. before it closes at six",
+  ]) {
+    const ids = await lose(sync, entry(ALPHA), entry(typed), entry(now.includes("different line") ? "Zzz entirely different line." : THEIRS));
+    document.querySelector("code").firstChild.data = now;
+    await Promise.resolve();
+    const { revertedIds, blockedIds } = await revert.revertConflicts(ids);
+    expect([now, revertedIds, blockedIds]).toEqual([now, [], ids]);
+    expect(body()).toBe(entry(now));
+    expect(revert.textNow(ids[0])).toBe(now);
+    conflicts.acknowledge(ids, { reason: "accepted" });
+  }
+  expect(saveCalls().length).toBe(0);
+  sync.stop();
+});
+
+test("the text a replaced note has now is its own, also when the paragraph beside it grew", async () => {
+  const sync = makeSync();
+  const box = (html) => `<div id="d"><p id="a">Monday.</p>${html}</div>`;
+  const [id] = await lose(sync, box(NOTE), box(NOTE + TYPED), box(REWRITE));
+  document.getElementById("a").textContent = "Monday, and all of the week. ".repeat(9);
+  document.getElementById("d").lastChild.data = "AI rewrote nearly this whole note.";
+  await Promise.resolve();
+  expect(revert.textNow(id)).toBe("AI rewrote nearly this whole note.");
+  document.getElementById("d").remove();
+  expect(revert.textNow(id)).toBe("");
+  sync.stop();
+});
+
+// ---------------------------------------------------------------------------
+// a rewritten row with elements in it that are more than text
+// ---------------------------------------------------------------------------
+
+const ROW = "Kim liked the second one. Changed by the AI app. Still";
+const ROW_MINE = "Kim liked the second one. Changed by the AI app. PRECIOUS";
+const row = (text, { box = "", button = "x" } = {}) => `<ul><li><input type="checkbox" persist=""${box}> ${text} <button type="button">${button}</button></li></ul>`;
+const rowParts = () => [document.querySelector("li input"), document.querySelector("li button")];
+
+async function arrive(sync, from, to, seq) {
+  const frame = sync.lastHtml.replace(`<body>${from}</body>`, `<body>${to}</body>`);
+  expect(frame).not.toBe(sync.lastHtml);
+  await sync._doApplyUpdate(frame, seq, null);
+}
+
+test("a to-do row gets its text back and keeps the box this tab ticked since and the button the page listens to", async () => {
+  const sync = makeSync();
+  const ids = await lose(sync, row(ROW), row(ROW_MINE), row(REWRITE));
+  const [box, button] = rowParts();
+  let presses = 0;
+  button.addEventListener("click", () => { presses++; });
+  box.click();
+  const { revertedIds, blockedIds } = await revert.revertConflicts(ids);
+  expect([revertedIds, blockedIds]).toEqual([ids, []]);
+  expect(body()).toBe(row(ROW_MINE, { box: ` checked=""` }));
+  expect(rowParts()[0]).toBe(box);
+  expect(rowParts()[1]).toBe(button);
+  expect(box.checked).toBe(true);
+  button.click();
+  expect(presses).toBe(1);
+  expect(saveBodies()[0]).toContain(row(ROW_MINE, { box: ` checked=""` }));
+  sync.stop();
+});
+
+test("a to-do row gets its text back and keeps the tick that came from another tab after the rewrite", async () => {
+  const sync = makeSync();
+  const ids = await lose(sync, row(ROW), row(ROW_MINE), row(REWRITE));
+  await arrive(sync, row(REWRITE), row(REWRITE, { box: ` checked=""` }), 6);
+  const [box] = rowParts();
+  expect(box.checked).toBe(true);
+  const { blockedIds } = await revert.revertConflicts(ids);
+  expect(blockedIds).toEqual([]);
+  expect(body()).toBe(row(ROW_MINE, { box: ` checked=""` }));
+  expect(rowParts()[0]).toBe(box);
+  expect(box.checked).toBe(true);
+  sync.stop();
+});
+
+test("a row with two boxes gets its text back when the first one was unticked since", async () => {
+  const sync = makeSync();
+  const p = (text, box = ` checked=""`) => `<p id="p"><input type="checkbox"${box}> ${text} <input type="checkbox"></p>`;
+  const ids = await lose(sync, p(ROW), p(ROW_MINE), p(REWRITE));
+  await arrive(sync, p(REWRITE), p(REWRITE, ""), 6);
+  const { blockedIds } = await revert.revertConflicts(ids);
+  expect(blockedIds).toEqual([]);
+  expect(body()).toBe(p(ROW_MINE, ""));
+  sync.stop();
+});
+
+test("a paragraph gets its text back on both sides of a picture, and keeps the newer picture", async () => {
+  const sync = makeSync();
+  const p = (before, after, src) => `<p id="p">${before} <img src="${src}"> ${after}</p>`;
+  const ids = await lose(sync, p("The oven.", ROW, "a.png"), p("The big oven.", ROW_MINE, "a.png"), p("AI wrote this.", REWRITE, "a.png"));
+  const img = document.querySelector("img");
+  await arrive(sync, p("AI wrote this.", REWRITE, "a.png"), p("AI wrote this.", REWRITE, "b.png"), 6);
+  const { blockedIds } = await revert.revertConflicts(ids);
+  expect(blockedIds).toEqual([]);
+  expect(body()).toBe(p("The big oven.", ROW_MINE, "b.png"));
+  expect(document.querySelector("img")).toBe(img);
+  sync.stop();
+});
+
+test("a to-do row gets its bold words and its link back, and keeps its elements", async () => {
+  const sync = makeSync();
+  const marked = (text) => `<b>Monday</b>: see <a href="/kim">Kim</a> at the bakery. ${text}`;
+  const ids = await lose(sync, row(marked(ROW)), row(marked(ROW_MINE)), row(`<b>Monday</b>: <i>AI</i> rewrote this whole note.`));
+  const [box, button] = rowParts();
+  const monday = document.querySelector("b");
+  const { blockedIds } = await revert.revertConflicts(ids);
+  expect(blockedIds).toEqual([]);
+  expect(body()).toBe(row(marked(ROW_MINE)));
+  expect(document.querySelector("b")).toBe(monday);
+  expect(rowParts()[0]).toBe(box);
+  expect(rowParts()[1]).toBe(button);
+  sync.stop();
+});
+
+test.each([
+  ["lost an element", (text) => `<p id="p"><input type="checkbox"> ${text} <button>Edit</button><button>Delete</button></p>`, `<p id="p"><input type="checkbox"> ${REWRITE} <button>Edit</button></p>`],
+  ["has its elements in another order", (text) => `<p id="p"><input type="checkbox"> ${text} <button>Edit</button><button>Delete</button></p>`, `<p id="p"><input type="checkbox"> ${REWRITE} <button>Delete</button><button>Edit</button></p>`],
+  ["holds an element inside bold words", (text) => `<p id="p"><b>Done <input type="checkbox"> ${text}</b></p>`, `<p id="p"><b>AI <input type="checkbox"> ${REWRITE}</b></p>`],
+])("a rewritten text that %s is left alone, and is not said to have changed again", async (_, mine, theirs) => {
+  const sync = makeSync();
+  const ids = await lose(sync, mine(ROW), mine(ROW_MINE), theirs);
+  expect([...revert.prepareRevert(ids).blocked.values()]).toEqual(ids.map(() => revert.CANNOT));
+  const { revertedIds, blockedIds } = await revert.revertConflicts(ids);
+  expect([revertedIds, blockedIds]).toEqual([[], ids]);
+  expect(body()).toBe(theirs);
   sync.stop();
 });

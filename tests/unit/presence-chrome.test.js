@@ -120,6 +120,62 @@ test("a frame that only says who is editing leaves the squares where they are", 
   expect(tip().style.display).toBe("block");
 });
 
+test("a page menu that arrives while the look is on its way keeps the corner empty", async () => {
+  const { presence } = await load();
+  await presence.supported();
+  const drawing = presence.update(ROSTER);
+  await Promise.resolve();
+  window.clay = { ...window.clay, menu: {} };
+  try {
+    await drawing;
+    expect(avatars()).toHaveLength(0);
+  } finally {
+    delete window.clay.menu;
+  }
+});
+
+describe("the page has something to press in the corner", () => {
+  const at = (corner) => {
+    const [up, across] = corner;
+    return { left: across === "left" ? 12 : 900, right: across === "left" ? 112 : 1000, top: up === "top" ? 12 : 700, bottom: up === "top" ? 42 : 730 };
+  };
+  const page = (presence, pressable) => {
+    document.body.innerHTML = '<main></main><header><button><span>Help</span></button></header>';
+    const named = ({ left, top }) => (top < 100 ? "top" : "bottom") + " " + (left < 500 ? "left" : "right");
+    jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => at(presence.corner));
+    document.elementsFromPoint = (left, top) => [stack(), pressable.includes(named({ left, top })) ? document.querySelector("span") : document.querySelector("main"), document.body];
+  };
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete document.elementsFromPoint;
+  });
+
+  test("the squares take the next free corner, and their name opens into the page", async () => {
+    const { presence } = await load();
+    page(presence, ["top right"]);
+    await presence.update(ROSTER);
+    expect(presence.corner).toEqual(["bottom", "right"]);
+    expect(tip().style.bottom).toBe("100%");
+  });
+
+  test("with a button in every corner they stay at the top right", async () => {
+    const { presence } = await load();
+    page(presence, ["top right", "bottom right", "bottom left", "top left"]);
+    await presence.update(ROSTER);
+    expect(presence.corner).toEqual(["top", "right"]);
+  });
+
+  test("a new frame leaves them where they are while nothing lies under them", async () => {
+    const { presence } = await load();
+    page(presence, ["top right"]);
+    await presence.update(ROSTER);
+    page(presence, []);
+    document.body.append(presence.root);
+    await presence.update({ people: [ADA, GRACE], anonymous: 4 });
+    expect(presence.corner).toEqual(["bottom", "right"]);
+  });
+});
+
 test("a recipient the host would not name gets the count and no circles", async () => {
   const { presence } = await load();
 

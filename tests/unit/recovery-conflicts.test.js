@@ -167,6 +167,20 @@ test("several hunks of one apply are stored with one recovery root", async () =>
   expect(store.pendingConflicts()).toBe(2);
 });
 
+test("the whole text a loss stands in is kept, not only the words around the spot", async () => {
+  const before = "The first sentence of a long note that nobody wants to write twice. ";
+  const [staged] = store.recordConflicts({
+    apply: { id: "a1", source: "peer", domain: "sync" },
+    root: "<html></html>",
+    conflicts: [{ id: "c1", yours: "\u2026twice. My words", recovery: { text: { local: { text: `Above\u001E${before}My words\u001EBelow`, start: 6 + before.length, end: 14 + before.length } } } }],
+  });
+  expect(staged).toBeDefined();
+  await until(async () => (await stored()).records.length === 1, { what: "conflict record stored" });
+  const [entry] = (await stored()).records[0].conflicts;
+  expect(entry.whole).toBe(`${before}My words`);
+  expect(entry).not.toHaveProperty("recovery");
+});
+
 test("no DOM node and no function reaches the record", async () => {
   const applyId = startApply();
   ledger.completeApply(applyId, [engineConflict()], { ticket: 2 });
@@ -182,7 +196,7 @@ test("no DOM node and no function reaches the record", async () => {
   };
   walk(raw);
   expect(Object.keys(record.conflicts[0]).sort()).toEqual(
-    ["context", "dropped", "id", "key", "kind", "name", "now", "sentence", "yours"]
+    ["context", "dropped", "id", "key", "kind", "name", "now", "sentence", "whole", "yours"]
   );
 });
 

@@ -9,6 +9,7 @@
 import { jest } from "@jest/globals";
 import { deserialize, serialize } from "node:v8";
 import { IDBFactory } from "fake-indexeddb";
+import forceCloseDatabase from "fake-indexeddb/lib/forceCloseDatabase";
 import { createStore, openDatabase } from "../../src/recovery/store.js";
 import { createRecovery } from "../../src/core/recovery.js";
 
@@ -315,6 +316,117 @@ test("a failure warns once per episode and clears only after a transaction compl
   expect((await entries.flush()).ok).toBe(true);
   expect(warned).toEqual(["quota", null]);
   expect(recovery.status()).toMatchObject({ ok: true, code: null, durable: true });
+});
+
+// The first opening never answers, as on a busy computer; the ones after it do.
+function slowOnceFactory({ times = 1 } = {}) {
+  const base = new IDBFactory();
+  let left = times;
+  return {
+    open(...args) {
+      if (!left) return base.open(...args);
+      left -= 1;
+      return blockedFactory().open();
+    },
+  };
+}
+
+test("a database that did not open once is asked again, and the words typed meanwhile are kept", async () => {
+  const recovery = createRecovery({ indexedDB: slowOnceFactory() });
+  const entries = recovery.register({ channel: "notes" });
+  entries.stage({ key: "n1", payload: { body: "typed while it was busy" } });
+  expect(await entries.flush()).toEqual({ ok: false, code: "blocked" });
+  expect(recovery.status()).toMatchObject({ ok: false, code: "blocked" });
+
+  expect((await entries.flush()).ok).toBe(true);
+  expect(recovery.status()).toMatchObject({ ok: true, code: null, durable: true });
+  expect((await entries.list()).records.map((record) => record.payload.body)).toEqual(["typed while it was busy"]);
+});
+
+test("words waiting for the database are written without another key", async () => {
+  jest.useFakeTimers();
+  try {
+    // Once for the page's own opening, once for the write half a second after the key.
+    const recovery = createRecovery({ indexedDB: slowOnceFactory({ times: 2 }) });
+    const entries = recovery.register({ channel: "notes" });
+    entries.stage({ key: "n1", payload: { body: "the last words" } });
+    const until = async (done) => {
+      for (let step = 0; step < 400 && !done(); step += 1) await jest.advanceTimersByTimeAsync(50);
+      expect(done()).toBe(true);
+    };
+    await until(() => recovery.status().code === "blocked");
+    await until(() => recovery.status().durable);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("steady typing is written while it goes on, not only once it stops", async () => {
+  jest.useFakeTimers();
+  try {
+    const entries = recoveryWith().register({ channel: "notes" });
+    let body = "";
+    for (let key = 0; key < 30; key += 1) {
+      body += "x";
+      entries.stage({ key: "n1", payload: { body } });
+      await jest.advanceTimersByTimeAsync(100);
+    }
+    const listed = entries.list();
+    await jest.advanceTimersByTimeAsync(50);
+    // Three seconds of typing with no pause: the copy is at most a second behind it.
+    expect((await listed).records[0]?.payload.body.length).toBeGreaterThanOrEqual(20);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a connection that was closed under the page is opened again at the next write", async () => {
+  const base = new IDBFactory();
+  let connection = null;
+  const factory = {
+    open(...args) {
+      const request = base.open(...args);
+      request.addEventListener("success", () => { connection = request.result; });
+      return request;
+    },
+  };
+  const recovery = createRecovery({ indexedDB: factory });
+  const entries = recovery.register({ channel: "notes" });
+  const write = async (body) => {
+    entries.stage({ key: "n1", payload: { body } });
+    expect((await entries.flush()).ok).toBe(true);
+    expect((await entries.list()).records.map((record) => record.payload.body)).toEqual([body]);
+  };
+  await write("one");
+
+  // The browser closes it by itself, as when its disk or its storage process fails.
+  const closed = new Promise((resolve) => connection.addEventListener("close", resolve));
+  forceCloseDatabase(connection);
+  await closed;
+  await write("two");
+
+  // Another tab deletes or upgrades the database, and asks every connection to stand aside.
+  await new Promise((resolve, reject) => {
+    const request = base.deleteDatabase("clay-recovery");
+    request.onsuccess = resolve;
+    request.onerror = reject;
+  });
+  await write("three");
+});
+
+test("a copy that is already gone, or newer than the one dismissed, is no storage failure", async () => {
+  const recovery = recoveryWith();
+  const entries = recovery.register({ channel: "notes" });
+  const first = entries.stage({ key: "n1", payload: { body: "one" } });
+  await entries.flush();
+  entries.stage({ key: "n1", payload: { body: "two" } });
+  await entries.flush();
+
+  expect((await entries.dismiss(first.id, { revision: first.revision })).code).toBe("stale");
+  expect(recovery.status()).toMatchObject({ ok: true, durable: true });
+  expect((await entries.dismiss(first.id)).ok).toBe(true);
+  expect((await entries.dismiss(first.id)).code).toBe("missing");
+  expect(recovery.status()).toMatchObject({ ok: true, durable: true });
 });
 
 test("an acknowledgement refuses a queued write for a revision it already covers", async () => {
