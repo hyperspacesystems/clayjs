@@ -6,7 +6,11 @@ const NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
 // Long runs that cannot change how the rest of a page is read: base64, and the JSON of a data tag. parse5 takes text one
 // character at a time and needs about 30 bytes for each, so a picture of 4 MB inside a page took 400 MB.
 // Only a tag with plain attributes counts, because a ">" inside a value does not end the tag.
-const LONG = /(;base64,)[A-Za-z0-9+/=]{2048,}|(<script(?=[^<>]{0,500}\bapplication\/json\b)(?:\s+[\w:.-]+(?:=(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>=`]+))?){1,40}\s*>)[^<]{2048,}(?=<\/script)/gi;
+// The end of a run is searched for and not matched: a pattern remembers each character it took, and V8 gives up at a
+// picture of 8 MB.
+const OPENING = /;base64,|<script(?=[^<>]{0,500}\bapplication\/json\b)(?:\s+[\w:.-]+(?:=(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>=`]+))?){1,40}\s*>/gi;
+const NOT_BASE64 = /[^A-Za-z0-9+/=]/g;
+const LONG = 2048;
 
 export const attr = (node, name) => node.attrs.find((item) => item.name === name)?.value;
 export const tokensOf = (node) => (attr(node, 'clay') ?? '').split(/\s+/);
@@ -19,17 +23,37 @@ export function storeName(node) {
   return type === 'application/json' || type.endsWith('+json') ? name : null;
 }
 
+function endOfBase64(html, start) {
+  NOT_BASE64.lastIndex = start;
+  return NOT_BASE64.exec(html)?.index ?? html.length;
+}
+
+/** Where the text of a data tag ends, or -1 when something else than its end tag comes first. */
+function endOfData(html, start) {
+  const end = html.indexOf('<', start);
+  return /^<\/script/i.test(html.slice(end, end + 8)) ? end : -1;
+}
+
 /** A page without its long runs, to parse; `place` gives the place in the page itself for a place in `text`. */
 export function shortened(html) {
-  const cuts = [];
-  let gone = 0;
-  const text = html.replace(LONG, (run, base64, opening, at) => {
-    const head = (base64 ?? opening).length + 1;
-    if (/--!?>/.test(run)) return run;
-    cuts.push([at + head - gone, run.length - head]);
-    gone += run.length - head;
-    return run.slice(0, head);
-  });
+  const cuts = [], kept = [];
+  let from = 0, gone = 0;
+  OPENING.lastIndex = 0;
+  for (let found; (found = OPENING.exec(html)); ) {
+    const start = found.index + found[0].length;
+    const end = found[0][0] === ';' ? endOfBase64(html, start) : endOfData(html, start);
+    if (end - start < LONG) {
+      OPENING.lastIndex = found.index + 1; // the tag of a data block may hold a picture itself
+      continue;
+    }
+    OPENING.lastIndex = end;
+    if (/--!?>/.test(html.slice(found.index, end))) continue;
+    kept.push(html.slice(from, start + 1));
+    cuts.push([start + 1 - gone, end - start - 1]);
+    gone += end - start - 1;
+    from = end;
+  }
+  const text = kept.join('') + html.slice(from);
   return { text, place: (offset) => cuts.reduce((sum, [at, length]) => (offset >= at ? sum + length : sum), offset) };
 }
 

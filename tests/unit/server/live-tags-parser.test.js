@@ -38,6 +38,15 @@ describe('liveTags reads tags as a browser does', () => {
   });
 });
 
+// Bug: a page with one large photo in it does not open, because the search for the end of the photo remembers each
+// character and V8 gives up between 4 and 8 MB.
+test.each([
+  ['a photo', (run) => page(`<img src="data:image/png;base64,${run}">${live('after', '{}')}`)],
+  ['the data of a tag', (run) => page(`<script type="application/json">"${run}"</script>${live('after', '{}')}`)],
+])('reads on behind 16 MB of %s', (_, html) => {
+  expect(found(html('A'.repeat(16 * 1024 * 1024)))).toEqual([['after', '{}']]);
+});
+
 // Bug: the reader lets most of the tree go while it parses, and loses its way in a page that is badly nested. It has to
 // find what parse5 finds with the whole tree, on pages put together from pieces at random.
 test('finds the same tags as a parser that keeps the whole page', () => {
