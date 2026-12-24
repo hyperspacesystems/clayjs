@@ -162,6 +162,15 @@ test("aborting sends a cancel for a running call and drops a queued one", async 
   await expect(calls[0]).rejects.toMatchObject({ code: "stopped" });
 });
 
+// Bug: a page hands over the AbortController in place of its signal eight times, and every later call waits for ever.
+test("a call with something that is no signal fails and takes no place in the queue", async () => {
+  const { bridge } = await fresh();
+  const { postMessage } = fakeHandler(() => ({ ok: true, value: 1 }));
+  for (let i = 0; i < 8; i++) await expect(bridge.call("ai", "ask", {}, { signal: new AbortController() })).rejects.toThrow("signal must be an AbortSignal");
+  expect(postMessage).not.toHaveBeenCalled();
+  expect(await bridge.call("ai", "available")).toBe(1);
+});
+
 test("streamed text reaches only its own call's onText", async () => {
   const { use } = await fresh();
   const { pending } = fakeHandler((m) => (m.method === "use" ? { ok: true, value: {} } : "hold"));

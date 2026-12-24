@@ -115,6 +115,10 @@ function post(message) {
 export function call(power, method, args = {}, { signal, onEvent } = {}) {
   listen();
   return new Promise((resolve, reject) => {
+    if (signal && typeof signal.addEventListener !== "function") {
+      reject(new TypeError("signal must be an AbortSignal"));
+      return;
+    }
     if (signal?.aborted) {
       reject(new AppError("stopped"));
       return;
