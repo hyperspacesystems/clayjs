@@ -141,9 +141,10 @@ export function joinHost(shared) {
     const meta = await askHost();
     if (mine !== turn) return;
     if (meta === undefined || (meta === null && lane)) return later();
+    const { writable = meta === null, owner = false, people } = meta?.document ?? {};
+    shared.meet({ id: people?.me?.id, owner, writable, people: [people?.me, ...(people?.members ?? [])].filter(Boolean) });
     if (meta === null) return become("browser");
-    shared.owned = meta.document?.owner === true;
-    if (!meta.document?.writable) return lane ? lane.stop() : onlyRead();
+    if (!writable) return lane ? lane.stop() : onlyRead();
     if (!lane) join();
     let wait = delay;
     const query = new URLSearchParams({ "document-url": location.href, lane: "live", "resume-id": clientId, "client-id": clientId });

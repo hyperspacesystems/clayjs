@@ -51,7 +51,29 @@ describe("the calls of the page", () => {
     const { window, claude } = await openOn(host);
     expect([...window.early]).toEqual(["function", "undefined", "undefined"]);
     expect(await Promise.all(["sample", "room", "comments", "toString"].map((name) => claude.use(name)))).toEqual([null, null, null, null]);
-    expect(await (await claude.use("user")).id()).toBeNull();
+  });
+
+  // Bug: a poll keeps each vote under the id of who cast it. Without an id it tells even its owner that they may not vote.
+  test("whoever may add something has an id: the person the host names, or else this browser, on every visit", async () => {
+    const idOn = async (host, options) => (await (await openOn(host, options)).claude.use("user")).id();
+    const host = hostOf();
+    const first = await openOn(host);
+    const id = await (await first.claude.use("user")).id();
+    expect(id).toMatch(/^[a-z0-9]{20}$/);
+    expect([await idOn(host, { kept: first.kept() }), await idOn(host) === id, await idOn(host, { at: FILE })]).toEqual([id, false, expect.stringMatching(/^[a-z0-9]{20}$/)]);
+    host.writable = false;
+    expect(await idOn(host)).toBeNull();
+    host.document = { people: { me: { id: "u_ana", name: "Ana" } } };
+    expect(await idOn(host)).toBe("u_ana");
+  });
+
+  // Bug: a slow host answers after the page asked, so the owner of an RSVP page sees what guests see, and no list.
+  test("the page hears who it is from the host, however long that takes", async () => {
+    const host = hostOf();
+    host.document = { owner: true, people: { me: { id: "u_ana", name: "Ana" } } };
+    host.answer = (request, own) => (request.path === "/_/meta" ? pause(1500).then(() => own(request)) : undefined);
+    const user = await (await openOn(host)).claude.use("user");
+    expect(await Promise.all([user.id(), user.isOwner()])).toEqual(["u_ana", true]);
   });
 
   // Bug: the page keeps to window.storage, looks every 15 seconds and never hears the other people.
@@ -89,6 +111,28 @@ describe("the calls of the page", () => {
     expect(await ids(votes.where("n", ">", 1).orderBy("n", "desc").limit(1))).toBe("a");
     expect(await ids(votes.orderBy("n"))).toBe("b c a");
     expect(() => db.doc("votes")).toThrow(expect.objectContaining({ code: "invalid_argument" }));
+  });
+
+  // Bug: a list of what is not done yet leaves out every task that nobody ticked before, and one without a date breaks the order.
+  test("a record without the field counts as different, and comes last in either order", async () => {
+    const { db } = await openOn(hostOf({ value: { docs: { "tasks/a": { due: "2027-01-02" }, "tasks/b": { due: null, done: false }, "tasks/c": { done: true }, "tasks/d": { due: "2027-01-01" }, "tasks/e": { due: 5 } } } }));
+    const ids = async (query) => (await query.get()).docs.map((one) => one.id).join(" ");
+    const tasks = db.collection("tasks");
+    expect(await ids(tasks.where("done", "!=", true))).toBe("a b d e");
+    expect(await ids(tasks.where("due", ">", "2027-01-01"))).toBe("a");
+    expect([await ids(tasks.orderBy("due")), await ids(tasks.orderBy("due", "desc"))]).toEqual(["b e d a c", "a d e b c"]);
+  });
+
+  // Bug: a board shows who had which idea, stops at a call that is missing, and names nobody.
+  test("the page gets the names of the people the host names, and an empty one for anybody else", async () => {
+    const host = hostOf();
+    host.document = { owner: true, people: { me: { id: "u_ana", name: "Ana" }, members: [{ id: "u_ana", name: "Ana" }, { id: "u_tom", name: "Tom <b>" }] } };
+    const user = await (await openOn(host)).claude.use("user");
+    const { u_ana, u_tom, u_eva } = await user.profiles(["u_ana", "u_tom", "u_eva"]);
+    expect([u_ana, u_tom, u_eva].map(({ id, name, isMe, email }) => [id, name, isMe, email])).toEqual([["u_ana", "Ana", true, null], ["u_tom", "Tom <b>", false, null], ["u_eva", "", false, null]]);
+    expect(decodeURIComponent(u_tom.avatarUrl)).toMatch(/^data:image\/svg\+xml;charset=utf-8,<svg .*fill="#[0-9a-f]{6}".*>T<\/text><\/svg>$/);
+    expect(await user.me()).toMatchObject({ id: "u_ana", name: "Ana", isOwner: true, canEdit: true });
+    expect([await user.name(), (await user.search("to")).map(({ id }) => id)]).toEqual(["Ana", ["u_tom"]]);
   });
 });
 
@@ -213,6 +257,38 @@ describe("what goes to the host", () => {
     await a.db.doc("board/main").set(board);
     expect(host.data.docs["board/main"]).toEqual({ title: "Trip to Rome", votes: { ann: 1, ben: 1 } });
     expect(host.requests.at(-1).body.ops).toEqual([{ op: "set", path: ["docs", "board/main", "votes", "ben"], value: 1 }]);
+  });
+
+  // Bug: a person votes for a second idea, and the vote for the first one is gone.
+  test("a page that sends only what changes keeps the rest of the record, at every depth", async () => {
+    const host = hostOf();
+    const { db } = await joined(await openOn(host));
+    const votes = db.doc("votes/ann");
+    expect(await failsWith(votes.update({ on: { one: true } }))).toBe("invalid_argument");
+    await votes.set({ on: { one: true }, days: [1, 2] }, { merge: true });
+    await votes.update({ on: { two: true } });
+    await votes.set({ on: { three: { yes: 1 } } }, { merge: true });
+    await votes.update({ on: { one: null, three: { no: 1 } }, days: [3] });
+    expect(host.data.docs["votes/ann"]).toEqual({ on: { one: null, two: true, three: { yes: 1, no: 1 } }, days: [3] });
+    await votes.set({ days: [] });
+    expect(host.data.docs["votes/ann"]).toEqual({ days: [] });
+  });
+
+  // Bug: two people take the last place on a shift at the same moment, both are told that it is theirs, and one of them is not on the list.
+  test("only one of two people who claim a record at the same moment gets it, until the claim is over", async () => {
+    const host = hostOf();
+    const tabs = await twoTabs(host);
+    const claims = () => Promise.all(tabs.map(({ db }, i) => db.doc("slots/s1").acquire({ holder: "tab" + i, ttlMs: 1000 })));
+    const first = await claims();
+    expect(first.map(({ acquired }) => acquired).sort()).toEqual([false, true]);
+    const winner = first.findIndex(({ acquired }) => acquired);
+    expect(first[winner]).toMatchObject({ holder: "tab" + winner, expiresAt: expect.stringMatching(/^\d{4}-.*Z$/) });
+    expect(await claims()).toEqual(first.map(({ acquired }) => expect.objectContaining({ acquired })));
+    // Whoever has no claim may still write, as in Claude.
+    await tabs[1 - winner].db.doc("slots/s1").set({ name: "Ann" });
+    await until(() => !Object.keys(host.data.locks).length);
+    expect((await tabs[1 - winner].db.doc("slots/s1").acquire({ holder: "late" })).acquired).toBe(true);
+    expect(await failsWith(tabs[0].db.doc("slots/s1").acquire({}))).toBe("invalid_argument");
   });
 
   // Bug: a tab that closes right after a click takes the change with it, or leaves a record with half of its values.

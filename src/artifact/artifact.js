@@ -7,6 +7,7 @@ import { inAppWindow } from "../core/app-bridge.js";
 import { complete, sampleHere } from "./ask.js";
 import { createDb } from "./db.js";
 import { joinHost } from "./host.js";
+import { createUser } from "./people.js";
 import { createShared, STORE, valueIn } from "./shared.js";
 import { createStorage } from "./storage.js";
 
@@ -18,13 +19,7 @@ function answers(shared) {
   };
   const all = {
     db: createDb(shared),
-    user: {
-      // A page that gets an id tells people that their work is saved to their account.
-      id: async () => null,
-      can: async (what) => what === "data.write" && mayWrite(),
-      isOwner: async () => (await shared.soon(), shared.owned),
-      canEdit: mayWrite,
-    },
+    user: createUser(shared, mayWrite),
     downloads: { save },
   };
   return async (name) => (name === "sample" ? sampleHere() : Object.hasOwn(all, name) ? all[name] : null);

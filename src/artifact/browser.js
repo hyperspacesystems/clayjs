@@ -1,4 +1,5 @@
 import { overlaps } from "../live/ops.js";
+import { newId } from "./id.js";
 
 const NOTICE = "What you type or add here stays only in this browser. Other people do not get it, and it is not in the file.";
 
@@ -31,6 +32,17 @@ export function personalShelf() {
       write(value === undefined ? others : { ...others, [key]: value });
     },
   };
+}
+
+let mine;
+/** An id for whoever uses this browser on this page, where the host names nobody. */
+export function browserId() {
+  const { read, write } = shelf("me", null);
+  mine = read() ?? mine ?? newId();
+  try {
+    write(mine);
+  } catch {}
+  return mine;
 }
 
 /** The changes made on this page in this browser, one or two for each place that changed. */

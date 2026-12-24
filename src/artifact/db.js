@@ -1,19 +1,22 @@
 import { cloneJson, serializeLive } from "../live/ops.js";
 import { newId } from "./id.js";
-import { failure } from "./shared.js";
+import { failure, isObject, LONGEST_LOCK_MS } from "./shared.js";
 
+const alike = (test) => (a, b) => typeof a === typeof b && test(a, b);
 const TESTS = {
   "==": (a, b) => a === b,
-  "!=": (a, b) => a !== undefined && a !== b,
-  "<": (a, b) => a < b,
-  "<=": (a, b) => a <= b,
-  ">": (a, b) => a > b,
-  ">=": (a, b) => a >= b,
+  "!=": (a, b) => a !== b,
+  "<": alike((a, b) => a < b),
+  "<=": alike((a, b) => a <= b),
+  ">": alike((a, b) => a > b),
+  ">=": alike((a, b) => a >= b),
   in: (a, b) => b.includes(a),
   "not-in": (a, b) => a !== undefined && !b.includes(a),
   "array-contains": (a, b) => Array.isArray(a) && a.includes(b),
   "array-contains-any": (a, b) => Array.isArray(a) && b.some((item) => a.includes(item)),
 };
+const KINDS = ["null", "boolean", "number", "string"];
+const kindOf = (value) => (value === null ? "null" : typeof value);
 const field = (value, name) => name.split(".").reduce((node, key) => node?.[key], value);
 const invalid = (message) => failure("invalid_argument", message);
 
@@ -28,9 +31,13 @@ function recordOf(value) {
   try {
     copy = JSON.parse(JSON.stringify(value));
   } catch {}
-  if (copy === null || typeof copy !== "object" || Array.isArray(copy)) throw invalid("A record is an object that JSON can hold");
+  if (!isObject(copy)) throw invalid("A record is an object that JSON can hold");
   return copy;
 }
+
+// A page sends only what changes, such as one of the votes of a person: objects go into each other at every depth, and
+// anything else takes the place of what was there.
+const merged = (old, part) => (isObject(old) && isObject(part) ? Object.fromEntries([...Object.entries(old), ...Object.keys(part).map((key) => [key, merged(Object.hasOwn(old, key) ? old[key] : undefined, part[key])])]) : part);
 
 /** `claude.use("db")`: records by path, in collections, over the shared data of the page. */
 export function createDb(shared) {
@@ -94,12 +101,20 @@ export function createDb(shared) {
       id: at.split("/").at(-1),
       path: at,
       get: () => read(take),
-      set: async (value) => shared.write("docs", at, recordOf(value)),
+      async set(value, { merge = false } = {}) {
+        const record = recordOf(value);
+        if (merge) await shared.soon();
+        return shared.write("docs", at, merge && shared.has("docs", at) ? merged(shared.known(at), record) : record);
+      },
       async update(part) {
         const changes = recordOf(part);
         await shared.soon();
-        if (!shared.has("docs", at)) throw failure("not_found", `There is no record "${at}"`);
-        return shared.write("docs", at, { ...shared.known(at), ...changes });
+        if (!shared.has("docs", at)) throw invalid(`There is no record "${at}"`);
+        return shared.write("docs", at, merged(shared.known(at), changes));
+      },
+      async acquire({ holder, ttlMs = 30_000 } = {}) {
+        if (typeof holder !== "string" || !holder) throw invalid("acquire() takes the name of a holder");
+        return shared.lock(at, holder, Math.min(Math.max(ttlMs, 1000), LONGEST_LOCK_MS));
       },
       delete: async () => shared.write("docs", at, undefined),
       onSnapshot: (...args) => watch(take, args),
@@ -122,7 +137,7 @@ export function createDb(shared) {
       },
       orderBy: (name, direction = "asc") => then((docs) => docs.map((one) => [field(one.data(), name), one]).sort(([a], [b]) => {
         if (a === undefined || b === undefined) return (a === undefined) - (b === undefined);
-        return (a < b ? -1 : a > b ? 1 : 0) * (direction === "desc" ? -1 : 1);
+        return (KINDS.indexOf(kindOf(a)) - KINDS.indexOf(kindOf(b)) || (a < b ? -1 : a > b ? 1 : 0)) * (direction === "desc" ? -1 : 1);
       }).map(([, one]) => one)),
       limit: (count) => then((docs) => docs.slice(0, count)),
     };

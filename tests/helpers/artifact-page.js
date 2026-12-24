@@ -15,6 +15,7 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     rooms,
     html,
     writable,
+    document: {},
     tellsReaders: false,
     replaced: 0,
     answer,
@@ -39,7 +40,7 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     for (const [client, source] of [...host.streams]) source.say("data-state", stateFor(client));
   };
   const own = ({ path, method, client, body, query, headers }) => {
-    if (path === "/_/meta") return { status: 200, body: { spec: 1, extensions: ["sync", "live-data"], document: { writable: host.writable } } };
+    if (path === "/_/meta") return { status: 200, body: { spec: 1, extensions: ["sync", "live-data"], document: { writable: host.writable, ...host.document } } };
     if (path !== "/_/sync/data") return { status: 404, body: null };
     if (query.get("store") && host.tellsReaders) {
       const text = JSON.stringify(host.data);

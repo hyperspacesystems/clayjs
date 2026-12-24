@@ -2,16 +2,18 @@ import { MAX_OPS, FRAME_BYTES } from "../live/fast-lane.js";
 import { applyOp, checkOp, cloneJson, diffOps, overlaps, sameLive, serializeLive } from "../live/ops.js";
 import { createStore } from "../live/store.js";
 import { opsShelf, personalShelf, tellKeptHere } from "./browser.js";
+import { newId } from "./id.js";
 
 export const STORE = "claude";
 const STORE_BYTES = 4 * 1024 * 1024; // LIVE_LIMITS.storeBytes in the room
 const FIRST_READ_MS = 1000;
 const PERSONAL = /^data\/users\//;
 const NEW_OBJECT = "clay:new";
+export const LONGEST_LOCK_MS = 600_000;
 
 const encoder = new TextEncoder();
 const sizeOf = (value) => encoder.encode(serializeLive(value)).length;
-const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+export const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const at = (value, path) => path.reduce((node, key) => (node !== null && typeof node === "object" && Object.hasOwn(node, key) ? node[key] : undefined), value);
 
 export const failure = (code, message) => Object.assign(new Error(message), { code });
@@ -100,6 +102,8 @@ export function createShared(tag) {
   let telling = false;
   let count = 0;
   let known;
+  let meet;
+  const met = new Promise((resolve) => { meet = resolve; });
   const answered = Promise.race([new Promise((resolve) => { known = resolve; }), new Promise((resolve) => { setTimeout(resolve, FIRST_READ_MS); })]);
 
   function tell() {
@@ -236,11 +240,66 @@ export function createShared(tag) {
     return known.length ? known : [now];
   }
 
+  async function write(area, name, next) {
+    const key = area + "/" + name;
+    if (PERSONAL.test(name)) {
+      try {
+        personal.set(key, next);
+      } catch (error) {
+        const code = error?.name === "QuotaExceededError" ? "quota_exceeded" : "unavailable";
+        throw failure(code, SAID[code]);
+      }
+      tell();
+      return;
+    }
+    const now = value(area, name);
+    if (now === undefined && next === undefined) return;
+    // The page started from the one that makes the fewest changes. When both do, nobody's change is taken back.
+    const { before, ops } = basesOf(area, name).map((base) => ({ before: base, ops: changesOf([area, name], base, next) })).reduce((best, each) => (each.ops.length < best.ops.length ? each : best));
+    if (next !== undefined && sizeOf(store.value) + sizeOf(next) - (now === undefined ? 0 : sizeOf(now)) > STORE_BYTES) throw failure("quota_exceeded", SAID.quota_exceeded);
+    seen.set(key, next === undefined ? undefined : cloneJson(next));
+    maybeSeen.delete(key);
+    if (!ops.length) return;
+    const early = where === "starting" && at(store.authoritative, [area, name]) === undefined;
+    const write = { no: (count += 1), key, ops, before, early, last: null };
+    const done = new Promise((resolve, reject) => { Object.assign(write, { resolve, reject }); });
+    waiting.add(write);
+    written.push(write);
+    send(write);
+    await done;
+  }
+
+  // The room puts all claims in one order, and the oldest one counts. So of two people who take the last place at the
+  // same moment, only one is told that it is theirs.
+  const claimsOn = (path) => Object.entries(store.value.locks ?? {}).filter(([, claim]) => claim.path === path && claim.until > Date.now());
+  function dropClaims(before) {
+    for (const [key, claim] of Object.entries(store.value.locks ?? {})) if (claim.until <= before) write("locks", key, undefined).catch(() => {});
+  }
+  async function lock(path, holder, ms) {
+    await answered;
+    const answer = ([, claim], acquired) => ({ acquired, expiresAt: new Date(claim.until).toISOString(), ...(acquired && { holder }), version: 0 });
+    const [held] = claimsOn(path);
+    if (held && held[1].holder !== holder) return answer(held, false);
+    const key = held?.[0] ?? "l" + newId();
+    const mine = { path, holder, until: Date.now() + ms };
+    await write("locks", key, mine);
+    const [first] = claimsOn(path);
+    if (first?.[0] !== key) {
+      write("locks", key, undefined).catch(() => {});
+      return answer(first ?? [key, mine], false);
+    }
+    setTimeout(() => dropClaims(mine.until), ms);
+    // Whoever closed the page left a claim behind.
+    dropClaims(mine.until - ms - LONGEST_LOCK_MS);
+    return answer([key, mine], true);
+  }
+
   return {
     store,
     become,
-    /** Whether the page belongs to this person. The host says so. */
-    owned: false,
+    /** Tells who looks at the page, `{ id, owner, writable, people }`, once the host said it. Only the first answer counts. */
+    meet,
+    met,
     get where() {
       return where;
     },
@@ -273,33 +332,8 @@ export function createShared(tag) {
       return () => watchers.delete(watcher);
     },
     /** `next` undefined takes the record out. Resolves when the change is kept, and throws a `code` when it is not. */
-    async write(area, name, next) {
-      const key = area + "/" + name;
-      if (PERSONAL.test(name)) {
-        try {
-          personal.set(key, next);
-        } catch (error) {
-          const code = error?.name === "QuotaExceededError" ? "quota_exceeded" : "unavailable";
-          throw failure(code, SAID[code]);
-        }
-        tell();
-        return;
-      }
-      const now = value(area, name);
-      if (now === undefined && next === undefined) return;
-      // The page started from the one that makes the fewest changes. When both do, nobody's change is taken back.
-      const { before, ops } = basesOf(area, name).map((base) => ({ before: base, ops: changesOf([area, name], base, next) })).reduce((best, each) => (each.ops.length < best.ops.length ? each : best));
-      if (next !== undefined && sizeOf(store.value) + sizeOf(next) - (now === undefined ? 0 : sizeOf(now)) > STORE_BYTES) throw failure("quota_exceeded", SAID.quota_exceeded);
-      seen.set(key, next === undefined ? undefined : cloneJson(next));
-      maybeSeen.delete(key);
-      if (!ops.length) return;
-      const early = where === "starting" && at(store.authoritative, [area, name]) === undefined;
-      const write = { no: (count += 1), key, ops, before, early, last: null };
-      const done = new Promise((resolve, reject) => { Object.assign(write, { resolve, reject }); });
-      waiting.add(write);
-      written.push(write);
-      send(write);
-      await done;
-    },
+    write,
+    /** Holds the record `path` for `holder`, for `ms` at most, unless somebody else holds it. It stops nobody from writing. */
+    lock,
   };
 }
