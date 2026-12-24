@@ -14,6 +14,7 @@
 ### Added
 - Warn in the browser console about two seconds after a page is ready in edit mode when an element has `editmode:onclick` without `inert-onclick`, or an unknown `editmode:` or `viewmode:` attribute. Each bad attribute is named once with the markup to write instead.
 - Run pages made with Claude on a host with `artifact.js`, which answers `claude.use("db")`, `claude.use("user")`, `claude.use("downloads")`, and `window.storage` so what people add is shared and kept in the HTML file.
+- Run pages made with Claude that ask questions from inside the page with `artifact.js`, which answers `claude.use("sample")` and `window.claude.complete` in apps installed in HTML Clay using the AI chosen in Settings, and returns `null` in browser tabs and on the web.
 - Carry live JSON data into every new version of an HTML file with `clay="live kept"`: hosts put the tag back when a new file omits it, keep omitted entries, and preserve stored values on conflicts.
 - Keep private elements out of copies and browser downloads of an HTML file with `clay="no-copy-unless:owner"`, unless the host makes the copy for the page's owner.
 - Carry stored `live kept` data into a new version of an HTML file with `keepStores` from `@panphora/clayjs/server/checkpoint`, and strip that data with `pageOnly` to check whether two versions are the same page.

@@ -398,7 +398,7 @@ Satellites do not wait for `clay.ready` and work without `clay.js`, including in
 
 `clay.standalone.js` bundles the loader, every plugin, and every satellite into one file of about 5 MB for offline use. `plugins=` still decides what runs. With it, remove the satellite tags and always `await clay.loaded.sap` or `.data` before use.
 
-`artifact.js` is a separate script of about 16 KB compressed for pages that Claude made. It answers `window.claude` and `window.storage`, and it works without `clay.js`. A host adds the `<script>` line when serving the page, so nobody has to write it, and HTML Clay serves its own copy when it has one. `clay.standalone.js` does not include `artifact.js`. See [Pages made with Claude](https://clayjs.com/docs/claude-pages/).
+`artifact.js` is a separate script of about 18 KB compressed for pages that Claude made. It answers `window.claude` and `window.storage`, and it works without `clay.js`. A host adds the `<script>` line when serving the page, so nobody has to write it, and HTML Clay serves its own copy when it has one. `clay.standalone.js` does not include `artifact.js`. See [Pages made with Claude](https://clayjs.com/docs/claude-pages/).
 
 In Hyperclay Local and HTML Clay, an HTML file needs no special loading to work offline. Keep the ordinary `https://clayjs.com/v1/` tags and the host serves them from its bundled release. Use `clay.standalone.js` for a file opened with no host at all. [Offline in a local host](https://clayjs.com/docs/guide/hosts/#offline-in-a-local-host) covers the route and what a host must do.
 
