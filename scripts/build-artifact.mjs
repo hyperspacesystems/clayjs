@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-const MAY_LOAD = /^src\/(?:artifact|live)\/|^src\/core\/page-format(?:-wire)?\.js$/;
+const MAY_LOAD = /^src\/(?:artifact|live)\/|^src\/core\/(?:page-format(?:-wire)?|app-bridge|page-services|docs-links)\.js$/;
 
 // The script an HTML page made by Claude loads first. Such a page draws itself, so nothing that saves a page may get in.
 export async function buildArtifact(outfile = resolve(ROOT, 'dist/artifact.js')) {

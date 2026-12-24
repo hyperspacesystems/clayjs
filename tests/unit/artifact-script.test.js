@@ -92,6 +92,79 @@ describe("the calls of the page", () => {
   });
 });
 
+describe("a page that asks Claude", () => {
+  /** An app window of HTML Clay: one question of an app at a time, the answer in pieces, and an answer the test picks. */
+  const appOf = ({ ready = true, answer = (prompt) => ({ value: { text: "about " + prompt, value: { about: prompt } } }) } = {}) => {
+    const app = { asked: [], cancelled: [], running: 0 };
+    app.post = async ({ id, power, method, args, cancel }, hear) => {
+      if (cancel) return app.cancelled.push(cancel);
+      if (power !== "ai") return { ok: false, code: "not_declared" };
+      if (method === "available") return { ok: true, value: { ready, engine: "claude" } };
+      if (app.running) return { ok: false, code: "busy", message: "Another question is running" };
+      app.running += 1;
+      app.asked.push(args);
+      for (const data of ["about ", args.prompt]) hear({ kind: "event", id, name: "text", data });
+      await pause(20);
+      app.running -= 1;
+      if (app.cancelled.includes(id)) return { ok: false, code: "stopped" };
+      const { value, code } = answer(args.prompt);
+      return code ? { ok: false, code, message: "said by HTML Clay" } : { ok: true, value };
+    };
+    return app;
+  };
+  const inApp = async (app, calls) => (await openOn(hostOf({ calls }), { app: app.post })).window.claude;
+
+  // Bug: a page sends two questions at once, HTML Clay answers one at a time, and the second one fails.
+  test("two questions at once are both answered, and an answer shows while it comes", async () => {
+    const app = appOf();
+    const sample = await (await inApp(app, "sample")).use("sample");
+    const seen = [];
+    const answers = await Promise.all([sample("cats", { onText: ({ text }) => seen.push(text), cache: false }), sample.json("dogs", { system: "Be short" })]);
+    expect(answers).toEqual([{ text: "about cats" }, { about: "dogs" }]);
+    expect(seen).toEqual(["about ", "about cats"]);
+    expect(app.asked).toEqual([{ prompt: "cats", json: false }, { prompt: "dogs", json: true, system: "Be short" }]);
+  });
+
+  // Bug: a page that knows both ways takes the older one, which can neither stop nor show an answer while it comes.
+  test("window.claude.complete is there only for a page that does not know the newer way", async () => {
+    expect((await inApp(appOf(), "complete sample")).complete).toBeUndefined();
+    expect(await (await inApp(appOf(), "complete")).complete("cats")).toBe("about cats");
+  });
+
+  // Bug: a page offers to ask Claude on a computer where nobody can answer.
+  test("sample is null when nothing can answer", async () => {
+    expect(await (await inApp(appOf({ ready: false }), "sample")).use("sample")).toBeNull();
+  });
+
+  // Bug: the page says "try again" where the person said no, or is not signed in.
+  test.each([["dismissed", "not_granted"], ["no_engine", "session_expired"], ["rate_limited", "rate_limited"], ["too_large", "prompt_too_large"], ["bad_json", "invalid_json"], ["io_error", "unavailable"]])("%s of HTML Clay is %s for the page", async (code, said) => {
+    const sample = await (await inApp(appOf({ answer: () => ({ code }) }), "sample")).use("sample");
+    await expect(sample("cats")).rejects.toMatchObject({ code: said, message: "said by HTML Clay" });
+  });
+
+  // Bug: a page that names no options gets a TypeError of the script in place of an answer.
+  test("null in place of options is no options", async () => {
+    const sample = await (await inApp(appOf(), "sample")).use("sample");
+    expect(await sample("cats", null)).toEqual({ text: "about cats" });
+    expect(await sample.json("dogs", null)).toEqual({ about: "dogs" });
+  });
+
+  // Bug: Stop in the page leaves Claude working, and the next question waits for it.
+  test("a question that is stopped is cancelled, and the next one is answered", async () => {
+    const app = appOf();
+    const claude = await inApp(app, "sample");
+    const sample = await claude.use("sample");
+    const stop = new AbortController();
+    const first = failsWith(sample("cats", { signal: stop.signal }));
+    const next = sample("dogs");
+    await until(() => app.asked.length);
+    stop.abort();
+    expect(await first).toBe("cancelled");
+    expect(await next).toEqual({ text: "about dogs" });
+    expect(app.cancelled).toHaveLength(1);
+  });
+});
+
 describe("what goes to the host", () => {
   // Bug: the page is saved with everything it drew, and shows it twice the next time.
   test("the page is never sent, only its data", async () => {

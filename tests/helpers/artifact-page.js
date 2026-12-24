@@ -49,8 +49,11 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     return method === "GET" ? { status: 200, body: { ...stateFor(client), conn: 1 } } : host.receive(client, body);
   };
 
-  /** Opens the page in a browser of its own. `kept` is what that browser has in localStorage. */
-  host.open = async ({ at = url, page = host.html, kept = {} } = {}) => {
+  /**
+   * Opens the page in a browser of its own. `kept` is what that browser has in localStorage. With `app` it is an app
+   * window of HTML Clay: `app(message, hear)` answers what the page sends over the bridge, and `hear` sends it an event.
+   */
+  host.open = async ({ at = url, page = host.html, kept = {}, app } = {}) => {
     const warnings = [];
     const saved = new Map(Object.entries(kept));
     const virtualConsole = new VirtualConsole();
@@ -65,6 +68,8 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
       virtualConsole,
       beforeParse(win) {
         win.TextEncoder = TextEncoder;
+        const hear = (detail) => win.dispatchEvent(new win.CustomEvent("clayapp", { detail }));
+        if (app) win.webkit = { messageHandlers: { clay: { postMessage: async (message) => app(message, hear) } } };
         // jsdom gives a file from disk no localStorage, and browsers do.
         Object.defineProperty(win, "localStorage", { value: { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, String(value)) } });
         win.fetch = async (address, { method = "GET", body, ...rest } = {}) => {
