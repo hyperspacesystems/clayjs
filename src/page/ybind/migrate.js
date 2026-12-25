@@ -91,6 +91,10 @@ function normalizeBlock(id, block, index) {
     if (block.rows !== undefined && !record(block.rows)) fail(`Invalid table rows: ${id}`);
     out.rows = copy(block.rows ?? {});
   }
+  if (block.t === "board") {
+    out.columns = copy(block.columns ?? {});
+    out.cards = copy(block.cards ?? {});
+  }
   if (!type.isTextblock) {
     if (block.c != null && block.c !== "" && !(Array.isArray(block.c) && !block.c.length)) fail(`Unexpected text on block: ${id}`);
     if (block.m != null && !(Array.isArray(block.m) && !block.m.length)) fail(`Unexpected marks on block: ${id}`);

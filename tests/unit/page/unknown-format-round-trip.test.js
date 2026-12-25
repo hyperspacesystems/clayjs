@@ -353,3 +353,10 @@ test("a live room's newer content reaches the saved file and comes back as the s
   expect(revOf(saved)).toBe(revOf(projected));
   expect(canon(project(savedBlocks(stateOf(live).doc)))).toBe(canon(projected));
 });
+
+test("a new board without cards seeds from the saved article", () => {
+  const columns = { c1: { name: "To do", pos: "G" }, c2: { name: "Done", pos: "V" } };
+  const saved = project(blocksOfValues([{ blocks: { b: { t: "board", pos: "1", columns, cards: {} } }, deleted: {} }]));
+  const seeded = blocksFromYValue(seedPageFromArticle(articleOf(renderModel(saved, { clean }), revOf(saved))));
+  expect(seeded.b).toMatchObject({ t: "board", columns, cards: {} });
+});
