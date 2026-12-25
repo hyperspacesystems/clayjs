@@ -11,6 +11,8 @@
 
 ## [Unreleased]
 
+## [1.36.0] - 2026-12-25
+
 ### Added
 - Warn in the browser console about two seconds after a page is ready in edit mode when an element has `editmode:onclick` without `inert-onclick`, or an unknown `editmode:` or `viewmode:` attribute. Each bad attribute is named once with the markup to write instead.
 - Run pages made with Claude on a host with `artifact.js`, which answers `claude.use("db")`, `claude.use("user")`, `claude.use("downloads")`, and `window.storage` so what people add is shared and kept in the HTML file.
@@ -19,6 +21,22 @@
 - Keep private elements out of copies and browser downloads of an HTML file with `clay="no-copy-unless:owner"`, unless the host makes the copy for the page's owner.
 - Carry stored `live kept` data into a new version of an HTML file with `keepStores` from `@panphora/clayjs/server/checkpoint`, and strip that data with `pageOnly` to check whether two versions are the same page.
 - Inspect and prepare claude.ai pages with `@panphora/clayjs/server/artifact`: `artifactIn` detects whether an HTML file was made for claude.ai and lists its calls, and `addArtifactLines` inserts the data and script lines.
+- A sheet's menu bar can sit in a slot the page provides with `clay-menubar-slot`.
+- Links that a formula builds, such as `=HYPERLINK(...)`, can be opened from the link chip or Insert link.
+
+### Changed
+- On a page with `autosave`, when an incoming edit replaces typed words, the page as it was is kept as a version where the host keeps versions.
+- After a refused save, Accept theirs first keeps this tab's page as a version where the host keeps versions, and then reloads the page.
+- When somebody moves the open page to the Trash, a save says so, and Keep mine brings the page back with this tab's words where the host supports it. When the tab may hold a different page than the one in the Trash at that address, the host refuses and writes nothing.
+- When somebody is signed out while a page is open, saving says so and shows a Sign in button that opens the sign-in page in a new tab.
+- On a host that takes no visitors, the `comments` and `newsletter` plugins say so in a note that only people who can edit see. Under a signup form on a private page, a note tells editors to make the page public first.
+- When a filter hides rows in a sheet, copy, cut, paste, fill, clear, delete rows, formatting, borders and checkboxes act only on the rows in sight.
+- Copy, fill and paint format keep every style a cell can hold.
+- Replace changes the text a number shows and leaves a number that is shown rounded.
+- Excel downloads carry array formulas, fonts, alignment, rotation, hidden rows and columns, dropdowns and color rules, and a notice names what Excel cannot hold.
+- Excel imports keep `SUMPRODUCT` conditions, skipped arguments and 20 more functions as formulas.
+- Notices for Replace, Sort and the Excel download are clearer.
+- On a page with manual save, typing shows "Not saved yet" with a Save button.
 
 ### Fixed
 - When somebody's edit link is turned off, or they are removed or made a viewer while the page is open, the page says "Can't save here" instead of taking their typing without a word.
@@ -37,13 +55,38 @@
 - In the Block editor, when two people type at the same place, each person's letters stay together instead of mixing. An edit by an AI no longer moves the cursor into the middle of its sentence, and typing over a selected word no longer deletes what another person typed right behind it.
 - The list of replaced edits uses the colours of the page, so it can be read on a dark page. It no longer counts a clock time that a script on the page wrote.
 - A message starts below the floating menu when both are in the same corner. Before, the menu covered its Dismiss button.
-
-### Changed
-- On a page with `autosave`, when an incoming edit replaces typed words, the page as it was is kept as a version where the host keeps versions.
-- After a refused save, Accept theirs first keeps this tab's page as a version where the host keeps versions, and then reloads the page.
-- When somebody moves the open page to the Trash, a save says so, and Keep mine brings the page back with this tab's words where the host supports it. When the tab may hold a different page than the one in the Trash at that address, the host refuses and writes nothing.
-- When somebody is signed out while a page is open, saving says so and shows a Sign in button that opens the sign-in page in a new tab.
-- On a host that takes no visitors, the `comments` and `newsletter` plugins say so in a note that only people who can edit see. Under a signup form on a private page, a note tells editors to make the page public first.
+- A Block editor page's "Unsaved changes" notice clears once it has caught up with its room.
+- A page open for reading stays up to date as others save.
+- A page reloads when older entries are put in the place of what its tab holds.
+- The notice that data stays in this browser now shows in Chrome too.
+- A hidden tab releases its stream after five seconds, so it no longer uses up the browser's connections.
+- A stream that dies without a message opens again.
+- A badly nested page no longer stops the host, and stored data always lands where the page can read it.
+- A page written to be slow is read at once.
+- Data too large or too deep to join stays as it is stored.
+- A page whose board has no cards yet can be read.
+- Sorting a range or from the filter panel leaves hidden rows where they are, and undo puts every row back.
+- Merging across rows a filter hides is refused with a message.
+- Formatting a filtered selection is one write, so a long list no longer freezes.
+- A paste that would split a merged cell writes nothing and says so.
+- Merged cells pasted from another app keep their places.
+- A web table with merged headings pastes each value beside its color.
+- Checkboxes leave rows a filter hides alone.
+- Replacing a mark alone, such as a comma, leaves the marks a number is shown with.
+- Replace all keeps a number a number, or leaves it alone and counts it.
+- Replace and Insert link work in every region.
+- Insert link leaves a link that a formula builds alone.
+- Color rules read values such as `$1,000`, `30%` and dates.
+- Dates an array formula fills stay dates in the Excel file, and text too long for Excel is saved as its value.
+- An Excel download closes an open range such as `A2:A` so Excel can read it.
+- Sorting from the filter panel or a range refuses to pull a merged cell apart.
+- Google formulas past the last row add the row, and labels pasted from Google run over empty cells again.
+- A fill goes on from the rows in sight, with a frozen row always in sight.
+- A sheet edit made before its live room code has loaded reaches the room instead of being replaced.
+- A sheet's undo and redo reach edits made before the page joined its shared room, one step at a time.
+- The File menu stays open with its imports and downloads while a cell is open, and saves that cell first.
+- An empty delete does nothing.
+- Pasting 1,600 lines into a filtered sheet takes 0.6 seconds instead of over a minute, and undoing bold on 800 filtered rows takes 0.5 seconds instead of 89 seconds.
 
 ## [1.34.0] - 2026-12-19
 
