@@ -148,6 +148,28 @@ test('an unresponsive worker port is replaced with a repair, not a direct stream
   expect(sources).toHaveLength(0);
 });
 
+// What WebKit does when the process that ran the worker ends: the script starts again on
+// the ports it had, greets each one, and answers pings for pages it has never heard of.
+test('a worker that started again is asked for the document again, with a repair', () => {
+  const stream = make();
+  const cursor = jest.fn();
+  stream.addEventListener('cursor', cursor);
+  workers[0].send({ type: 'status', state: 'closed' });
+  workers[0].send({ type: 'status', state: 'open' });
+  workers[0].send({ type: 'cursor', seq: 40, resync: false });
+  expect(workers).toHaveLength(1);
+  workers[0].send({ type: 'status', state: 'closed' });
+  expect(workers).toHaveLength(2);
+  expect(workers[0].port.close).toHaveBeenCalledTimes(1);
+  expect(workers[1].sent).toContainEqual({ v: 1, type: 'subscribe', document: 'http://localhost/file.htmlclay', lane: 'live', since: 40 });
+  workers[1].send({ type: 'status', state: 'closed' });
+  workers[1].send({ type: 'status', state: 'open' });
+  workers[1].send({ type: 'cursor', seq: 40, resync: false });
+  expect(JSON.parse(cursor.mock.calls.at(-1)[0].data).resync).toBe(true);
+  expect(workers).toHaveLength(2);
+  expect(sources).toHaveLength(0);
+});
+
 test('a responsive worker stays shared while the host reconnects without a cursor', () => {
   make();
   workers[0].send({ type: 'status', state: 'connecting' });

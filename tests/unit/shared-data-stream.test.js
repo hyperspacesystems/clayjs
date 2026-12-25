@@ -124,7 +124,6 @@ test('only a valid hello completes startup; readiness follows each open transiti
   workers[0].send({ type: 'pong' });
   expect(opened).not.toHaveBeenCalled();
   workers[0].send({ type: 'status', state: 'open' });
-  hello(workers[0]);
   workers[0].send({ type: 'status', state: 'open' });
   expect(opened).toHaveBeenCalledTimes(1);
   workers[0].send({ type: 'status', state: 'connecting' });
@@ -132,6 +131,22 @@ test('only a valid hello completes startup; readiness follows each open transiti
   workers[0].send({ type: 'status', state: 'open' });
   expect(opened).toHaveBeenCalledTimes(2);
   jest.advanceTimersByTime(5000);
+  expect(sources).toHaveLength(0);
+});
+
+test('a second hello means the worker started again: the page subscribes again and repairs', () => {
+  const stream = make();
+  const cursor = jest.fn();
+  stream.addEventListener('cursor', cursor);
+  hello(workers[0]);
+  workers[0].send({ type: 'status', state: 'open' });
+  workers[0].send({ type: 'cursor', seq: 40, resync: false });
+  hello(workers[0]);
+  expect(workers).toHaveLength(2);
+  expect(workers[1].sent).toContainEqual(expect.objectContaining({ type: 'subscribe', since: 40, clientId: 'editor_A' }));
+  hello(workers[1]);
+  workers[1].send({ type: 'cursor', seq: 40, resync: false });
+  expect(JSON.parse(cursor.mock.calls.at(-1)[0].data).resync).toBe(true);
   expect(sources).toHaveLength(0);
 });
 

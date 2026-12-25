@@ -11,6 +11,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- In Safari and Mac apps built on WebKit, the browser can end and restart the process that runs the shared live-sync background worker while tabs stay open. Open tabs now subscribe again by themselves and fetch the changes they missed, instead of receiving no more changes until a reload and having their next save refused because the file was newer.
+
 ## [1.36.0] - 2026-12-25
 
 ### Added

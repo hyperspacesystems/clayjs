@@ -89,8 +89,7 @@ export class SyncStream extends EventTarget {
       worker.onerror = () => {
         if (this._worker !== worker) return;
         this._shared = false;
-        this._repair = true;
-        this._reopen();
+        this.reopen();
         // Its own connection now: a page already hidden starts letting it go.
         if (pageHidden()) this._visibility();
       };
@@ -121,11 +120,17 @@ export class SyncStream extends EventTarget {
             lastReply = Date.now();
             return;
           }
-          if (data.type === 'hello') return;
+          // The browser can end the process a worker runs in and start its script again on
+          // the same ports. The new worker answers pings but holds no subscription, and a
+          // page that kept waiting would never hear of another change. It greets every port
+          // first, `hello` here and `closed` in the older worker below, which a worker that
+          // knows this page never sends it.
+          if (data.type === 'hello') return this.reopen();
         }
         lastReply = Date.now();
         if (!this._sharedData && ['status', 'pong', 'cursor', 'frame', 'gone'].includes(data.type)) clearTimeout(this._startTimer);
         if (data.type === 'status') {
+          if (greeted && data.state === 'closed') return this.reopen();
           if (data.state === 'open') {
             if (!this._sharedData || this.readyState !== 1) {
               this.readyState = 1;
@@ -137,6 +142,7 @@ export class SyncStream extends EventTarget {
           }
         } else if (data.type === 'cursor') {
           clearTimeout(this._startTimer);
+          greeted = true;
           if (Number.isSafeInteger(data.seq)) this._since = Math.max(this._since, data.seq);
           const resync = data.resync === true || this._repair;
           const startup = this._startup;
@@ -175,8 +181,7 @@ export class SyncStream extends EventTarget {
         lastTick = now;
         if (lastReply >= awaitingSince) awaitingSince = 0;
         if (resumed || (awaitingSince && now - awaitingSince >= PING_INTERVAL * 3)) {
-          this._repair = true;
-          this._reopen();
+          this.reopen();
           return;
         }
         if (!awaitingSince) awaitingSince = now;
@@ -286,7 +291,7 @@ export class SyncStream extends EventTarget {
     );
   }
 
-  /** Open again after a refusal; whatever the gap held is repaired. */
+  /** Open again after a refusal or a lost worker; whatever the gap held is repaired. */
   reopen() {
     this._repair = true;
     this._reopen();
