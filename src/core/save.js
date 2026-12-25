@@ -11,6 +11,7 @@
 
 import throttle from "../lib/throttle.js";
 import Mutation from "../lib/mutation.js";
+import * as editModeRef from "./is-edit-mode.js";
 import { isDraftMode, isEditMode, isOwner, learnedHostWritable } from "./is-edit-mode.js";
 import {
   saveCapturedHtml,
@@ -36,16 +37,19 @@ import { NO_TRIGGER_AUTOSAVE_SELECTOR } from "../lib/region-policy.js";
 import { seedEtag, learnConditionalSaves, lastSeenEtag, recordEtag, conditionalSaves } from "./etag.js";
 import { saveToken } from "./host-attrs.js";
 import { startDirtyGate, gateCaptureToken, gateClearIfUnchanged, gateRevision, pageMaybeDirty } from "../lib/dirty-gate.js";
+import * as unsavedStateRef from "../lib/unsaved-state.js";
 import { flushUnsaved, hasUnsavedState } from "../lib/unsaved-state.js";
 import { autosaveActive } from "../lib/autosave-state.js";
 import { registerStyleAdoption } from "../lib/style-adoption.js";
 import { ROOT_LIBRARY_ATTRS, SAVE_TOKEN_ATTRS, LEGACY_SAVE_TOKEN_ATTRS, HOST_RESPONSE_ATTRS } from "../lib/root-attrs.js";
 import { logSaveCheck, logBaseline } from "../lib/autosave-debug-gate.js";
+import * as userGestureRef from "../lib/user-gesture.js";
 import { initUserGesture, markExplicitSave, clearExplicitSave } from "../lib/user-gesture.js";
 // A deliberate import cycle: unsaved-warning reads this module's saved baseline, and
 // flush asks the SAME bytes question the close warning asks, through `bytesUnsaved`.
 // Both read across it at call time, never while a module is evaluating, so neither
 // side sees a half-built module.
+import * as unsavedWarningRef from "./unsaved-warning.js";
 import { bytesUnsaved } from "./unsaved-warning.js";
 import { bootPhase } from "./boot-phase.js";
 import { createAutosaveScheduler } from "../lib/autosave-scheduler.js";
@@ -2590,5 +2594,19 @@ export function init() {
 
 // Auto-init when module is imported
 init();
+
+globalThis[Symbol.for("clay.unsavedTools")] = {
+  key: editModeRef.startsAtImport,
+  Mutation,
+  isDraftMode: () => isDraftMode,
+  learnedHostWritable,
+  autosaveActive,
+  gateRevision,
+  pageLiveState: () => unsavedStateRef.pageLiveState?.() ?? null,
+  gestureSeen: () => Boolean(userGestureRef.gestureSeen?.()),
+  hasUnsavedChanges: (opts) => Boolean(unsavedWarningRef.hasUnsavedChanges?.(opts)),
+  unsavedForHost: () => Boolean(unsavedWarningRef.unsavedForHost?.()),
+  isSaveInProgress,
+};
 
 export default savePage;

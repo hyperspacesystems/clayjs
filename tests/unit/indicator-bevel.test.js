@@ -7,7 +7,7 @@ let calls;
 // The drawing is a module the first save state fetches, so a reading waits for it.
 const drawn = async () => {
   await import("../../src/plugins/indicator-chip.js");
-  for (let i = 0; i < 50; i++) await Promise.resolve();
+  for (let i = 0; i < 100; i++) await Promise.resolve();
 };
 
 beforeAll(async () => {
@@ -67,4 +67,68 @@ test("opacity writes are !important, so a page rule cannot hide the chip", async
   await fire("error");
   expect(chip().style.getPropertyPriority("opacity")).toBe("important");
   expect(chip().style.opacity).toBe("1");
+});
+
+test("unsaved wears the calm Bevel surface look and its Save button carries trigger-save", async () => {
+  await fire("saved");
+  jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
+  try {
+    const { setAutosaveActive } = await import("../../src/lib/autosave-state.js");
+    const { startDirtyGate, gateMarkDirty } = await import("../../src/lib/dirty-gate.js");
+    const { _simulateGestureTurn } = await import("../../src/lib/user-gesture.js");
+    const { setLastSavedBaselines } = await import("../../src/core/save.js");
+    const { captureForComparison, captureForDirtyCheck } = await import("../../src/core/snapshot.js");
+    setAutosaveActive(false);
+    startDirtyGate();
+
+    const p = document.createElement("p");
+    p.textContent = "before";
+    document.body.appendChild(p);
+    jest.advanceTimersByTime(4000);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    setLastSavedBaselines(captureForComparison(), captureForDirtyCheck());
+
+    let savedRequests = 0;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (init?.method === "POST") {
+        savedRequests += 1;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (k) => (String(k).toLowerCase() === "content-type" ? "application/json" : null) },
+          json: async () => ({ msg: "Saved" }),
+          text: async () => JSON.stringify({ msg: "Saved" }),
+        };
+      }
+      return { ok: false, status: 404, headers: { get: () => null }, text: async () => "" };
+    };
+    try {
+      const calm = await captureAsync(async () => {
+        _simulateGestureTurn();
+        p.textContent = "after";
+        p.dispatchEvent(new Event("input", { bubbles: true }));
+        gateMarkDirty();
+        await drawn();
+        jest.advanceTimersByTime(3100);
+      });
+      expect(chip().dataset.state).toBe("unsaved");
+      expect(last(calm, chip(), "background")).toBe(TOKENS.surface);
+      expect(last(calm, chip(), "color")).toBe(TOKENS.ink);
+      const saveBtn = chip().querySelector("button[trigger-save]");
+      expect(saveBtn).not.toBeNull();
+      saveBtn.click();
+      jest.advanceTimersByTime(1000);
+      await drawn();
+      expect(savedRequests).toBe(1);
+      expect(chip().dataset.state).toBeUndefined();
+      expect(chip().style.opacity).toBe("0");
+    } finally {
+      globalThis.fetch = realFetch;
+      const loaded = await import("../../src/plugins/indicator-chip.js");
+      loaded.remove();
+    }
+  } finally {
+    jest.useRealTimers();
+  }
 });

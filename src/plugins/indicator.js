@@ -31,6 +31,14 @@ function arm() {
   }
   document.addEventListener("clay:blockeditor-save-state", (event) => showPageState(event.detail), { signal });
   document.addEventListener("clay:save-status", (event) => show(event.detail?.state), { signal });
+  const root = document.documentElement;
+  if (
+    !root?.hasAttribute?.("autosave") &&
+    !root?.hasAttribute?.("clay-autosave") &&
+    !document.querySelector?.("article[data-blockeditor], [data-sheet], [clay~='live'][merge]")
+  ) {
+    document.addEventListener("clay:dirty", () => show("unsaved", startsAtImport), { signal });
+  }
 }
 
 function disarm() {
