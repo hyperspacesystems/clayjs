@@ -132,6 +132,7 @@ if (isDraftMode && slot && rulesTag) {
           hadDraft: result.hadDraft || store.kept(),
           downloadLink,
           onDownload: () => visitorDrafts.download(),
+          hasDraft: () => store.kept(),
         }),
         isOwner ? mountChip() : Promise.resolve(null),
       ]).then(([prompt]) => prompt);

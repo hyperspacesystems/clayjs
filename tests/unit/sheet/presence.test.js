@@ -60,6 +60,7 @@ async function start({ meta = GRID_HOST, clock } = {}) {
   window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
   const { startShell } = await import("../../../src/sheet/shell.js");
   const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
+  await import("../../helpers/sheet-parts.js");
   const { startInterface } = await import("../../../src/sheet/interface.js");
   const { startGridPresence } = await import("../../../src/sheet/presence.js");
   const { PresenceStore } = await import("../../../src/sync/presence-store.js");
@@ -218,6 +219,8 @@ test("the sheet plugin starts presence on a host that announces grid awareness",
       published.push(target);
       return setTarget(target);
     };
+
+    await import("../../helpers/sheet-parts.js");
 
     const { ready } = await import("../../../src/sheet/sheet.js");
     await ready;

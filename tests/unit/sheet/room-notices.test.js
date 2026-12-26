@@ -68,6 +68,7 @@ async function mountWithUI(body = BOOK(), bindingOpts = {}) {
   window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
   const { startShell, sheetHooks } = await import("../../../src/sheet/shell.js");
   const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
+  await import("../../helpers/sheet-parts.js");
   const { startInterface } = await import("../../../src/sheet/interface.js");
   const { createRoomBinding } = await import("../../../src/sheet/room.js");
 
@@ -216,6 +217,8 @@ test("a sheet with rule_id_duplicate offers repair on a room host, joins after r
     return r;
   });
 
+  await import("../../helpers/sheet-parts.js");
+
   const { sheet, ready } = await import("../../../src/sheet/sheet.js");
   await ready;
   Sap.mount();
@@ -355,6 +358,19 @@ test("oversized room action throws GridRefused and keeps the refusal notice visi
   expect(root.querySelector('section[data-id="s1"] tbody tr').children[0].textContent).toBe("1");
 });
 
+// Bug: the import sent an empty tab, then its cells; a room that refused the cells kept the empty tab, and openCsv threw.
+test("a CSV too large for the room leaves every tab as it was, and openCsv says it was refused", async () => {
+  const { root, room, ui } = await mountWithUI();
+  const submit = room.submit;
+  room.submit = (action) => (JSON.stringify(action).length > 2000 ? null : submit(action));
+  const text = Array.from({ length: 60 }, (_, i) => `Row ${i},${i}`).join("\n");
+
+  expect(await ui.openCsv({ name: "big.csv", text }, { replace: true })).toEqual({ ok: false, reason: "refused", message: "That change is too large to share." });
+  await turn();
+  expect([...root.querySelectorAll("section[item]")].map((tab) => tab.dataset.id)).toEqual(["s1", "s2"]);
+  expect(room.submitted).toEqual([]);
+});
+
 // Bug: newer() accepted an older gen in the same epoch and an older file-mode commit, and heard({ document }) failed codec.read.
 test("heard ignores older same-epoch gen and older file-mode commits, and reads document fallback", async () => {
   const { binding } = await mountWithUI();
@@ -457,6 +473,7 @@ test("joining a room mounts the save chip, downloads stored recovery copies clea
   });
 
   try {
+    await import("../../helpers/sheet-parts.js");
     ({ sheet, ready } = await import("../../../src/sheet/sheet.js"));
     await ready;
     Sap.mount();
@@ -542,6 +559,8 @@ test("codec-mismatch room error leaves the room and shows a Reload banner (with 
         close() {},
       };
     });
+
+    await import("../../helpers/sheet-parts.js");
 
     ({ sheet, ready } = await import("../../../src/sheet/sheet.js"));
     await ready;

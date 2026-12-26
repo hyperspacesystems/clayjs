@@ -110,6 +110,7 @@ async function start(body = BOOK(), interfaceOptions = {}) {
   window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
   const { startShell, sheetHooks } = await import("../../../src/sheet/shell.js");
   const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
+  await import("../../helpers/sheet-parts.js");
   const { startInterface } = await import("../../../src/sheet/interface.js");
 
   let ui = null;
@@ -2900,6 +2901,7 @@ test("the link chip stays inside the scroll box for a link cell near its right e
 
 // Bug: one failed lazy import() left the cached promise rejected for the life of the page, so the tool stayed dead forever.
 test("lazyModule resets its cache on a failed load, reports the failure once, and succeeds on the next try", async () => {
+  await import("../../helpers/sheet-parts.js");
   const { lazyModule } = await import("../../../src/sheet/interface.js");
   const failures = [];
   let attempt = 0;

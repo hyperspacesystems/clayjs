@@ -146,8 +146,10 @@ test("carries the core, every plugin and every satellite", () => {
   // and commands that skip filtered rows (about 7 KB), with room for the rest of the Sheet review
   // fixes (2026-12-22, 10,352,002 measured locally), then to 10.42 MB for keeping replaced words
   // as a version, both whole texts in the list of replaced edits, and a save that says why it
-  // failed without a network (about 45 KB, 10,396,568 measured on the box, 2026-12-24).
-  expect(bundle.length).toBeLessThan(10_420_000);
+  // failed without a network (about 45 KB, 10,396,568 measured on the box, 2026-12-24), then to
+  // 10.45 MB for the Sheet interface split into plugins, opening a CSV, and clay.newDocument.replace
+  // (2026-12-25, 10,421,519 measured locally).
+  expect(bundle.length).toBeLessThan(10_450_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

@@ -199,6 +199,51 @@ test("clicking New [item] or Duplicate [item] in visitor demo mode archives the 
   expect(listOf().querySelector('[data-menu-id="clay.previous"]').textContent.trim()).toBe("Previous screenplays (3)");
 });
 
+const LIST_BODY = BODY + '<script type="application/json" clay-new-document="list">{"title":"New list"}</script>';
+const previousLabel = () => listOf().querySelector('[data-menu-id="clay.previous"]')?.textContent.trim() ?? null;
+const titleIs = (text) => () => { document.getElementById("title").textContent = text; };
+
+test("clay.newDocument.replace keeps what the page held under Previous [items], and leaves the starter example out", async () => {
+  await boot({ body: LIST_BODY });
+  click(gooOf());
+  expect(await window.clay.newDocument.replace(titleIs("Groceries"))).toEqual({ result: undefined, kept: false });
+  expect(previousLabel()).toBeNull();
+
+  expect(await window.clay.newDocument.replace(titleIs("Holiday"))).toEqual({ result: undefined, kept: true });
+  expect(previousLabel()).toBe("Previous lists (1)");
+  const [key] = Object.keys(localStorage).filter((name) => name.endsWith(":previous-drafts"));
+  expect(JSON.parse(localStorage.getItem(key)).map((draft) => draft.title)).toEqual(["Groceries"]);
+
+  // A file that could not be opened changed nothing, so there is nothing to keep.
+  expect(await window.clay.newDocument.replace(async () => false)).toEqual({ result: false, kept: false });
+  expect(previousLabel()).toBe("Previous lists (1)");
+});
+
+test("a page with no visitor draft runs the change and keeps nothing", async () => {
+  await boot({ draft: false, body: LIST_BODY });
+  expect(await window.clay.newDocument.replace(titleIs("Groceries"))).toEqual({ result: undefined, kept: false });
+  expect(document.getElementById("title").textContent).toBe("Groceries");
+});
+
+test("with no room left in the browser, New [item] changes nothing and says so", async () => {
+  await boot({ body: LIST_BODY });
+  document.getElementById("title").textContent = "Groceries";
+  click(gooOf());
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, ...rest) {
+    if (key.endsWith(":previous-drafts")) throw new Error("QuotaExceededError");
+    return setItem.call(this, key, ...rest);
+  };
+  try {
+    click(listOf().querySelector('[data-menu-id="clay.new"]'));
+    await flush();
+  } finally {
+    Storage.prototype.setItem = setItem;
+  }
+  expect(document.getElementById("title").textContent).toBe("Groceries");
+  expect(hostOf("menu").shadowRoot.querySelector(".clay-menu-note").textContent).toBe("This browser has no room to keep this list. Download a copy first.");
+});
+
 test("the button is a gear named Settings, and a slot's own icon and label still win", async () => {
   await boot();
   expect(gooOf().getAttribute("aria-label")).toBe("Settings");

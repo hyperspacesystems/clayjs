@@ -21,7 +21,8 @@ export const DB_NAME = "clay-visitor-drafts";
 export const DB_VERSION = 1;
 export const RECORDS = "records";
 export const PARTS = "parts";
-const OPEN_TIMEOUT_MS = 2000;
+// A busy phone can take seconds to open it, and a page that gives up saves nothing until it reloads.
+const OPEN_TIMEOUT_MS = 10000;
 
 function failure(code, cause) {
   const error = new Error(`visitor-drafts: the draft database failed (${code})`);

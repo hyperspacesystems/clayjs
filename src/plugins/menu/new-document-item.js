@@ -230,12 +230,33 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
     });
   }
 
+  // Puts a draft on top of the previous ones. A browser with no room left answers false, and
+  // nothing on the page may be replaced then.
+  function keepDraft(draft, others = readPreviousDrafts()) {
+    const kept = writeJson(listKey(), [draft, ...others].slice(0, MAX_PREVIOUS_DRAFTS));
+    syncPreviousItem();
+    if (!kept) note?.(`This browser has no room to keep this ${labels.noun}. Download a copy first.`);
+    return kept;
+  }
+
+  // The page as it was before the visitor touched it needs no keeping: the starter example is always there.
+  function isStarter(draft) {
+    const starter = bootStarter ?? readJson(starterKey(), null);
+    return Boolean(starter) && ["data", "workbook", "blockeditor"].every((part) => JSON.stringify(starter[part]) === JSON.stringify(draft[part]));
+  }
+
+  async function replaceVisitorDraft(change) {
+    const before = captureSnapshot("draft");
+    const result = await change();
+    if (result === false || isStarter(before)) return { result, kept: false };
+    ensureStarterSaved();
+    return { result, kept: keepDraft(before) };
+  }
+
   function startNewVisitorDraft() {
     ensureStarterSaved();
     try { window.clay?.visitorDrafts?.saveNow?.(); } catch {}
-    const current = captureSnapshot("draft");
-    const list = [current, ...readPreviousDrafts()].slice(0, MAX_PREVIOUS_DRAFTS);
-    writeJson(listKey(), list);
+    if (!keepDraft(captureSnapshot("draft"))) return;
 
     const found = engine.findRulesIn(document, "api");
     const rules = writableRules(found?.rules, document);
@@ -251,7 +272,6 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
     forgetHistory();
     try { window.Sap?.refresh?.(); } catch {}
     try { window.clay?.visitorDrafts?.saveNow?.(); } catch {}
-    syncPreviousItem();
   }
 
   async function openPreviousModal() {
@@ -314,12 +334,8 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
           small: true,
           theme,
           onClick: () => {
-            const current = captureSnapshot("draft");
-            const remaining = readPreviousDrafts().filter((entry) => entry.id !== row.id);
-            writeJson(listKey(), [current, ...remaining].slice(0, MAX_PREVIOUS_DRAFTS));
-            applySnapshot(row);
-            syncPreviousItem();
             modal.close();
+            if (keepDraft(captureSnapshot("draft"), readPreviousDrafts().filter((entry) => entry.id !== row.id))) applySnapshot(row);
           },
         });
         const removeBtn = bevelButton("Remove", {
@@ -353,11 +369,8 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
           small: true,
           theme,
           onClick: () => {
-            const current = captureSnapshot("draft");
-            writeJson(listKey(), [current, ...readPreviousDrafts()].slice(0, MAX_PREVIOUS_DRAFTS));
-            applySnapshot(starter);
-            syncPreviousItem();
             modal.close();
+            if (keepDraft(captureSnapshot("draft"))) applySnapshot(starter);
           },
         });
         starterItem.append(starterCopy, restoreBtn);
@@ -380,11 +393,7 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
   function duplicateVisitorDraft() {
     ensureStarterSaved();
     try { window.clay?.visitorDrafts?.saveNow?.(); } catch {}
-    const current = captureSnapshot("draft");
-    const list = [current, ...readPreviousDrafts()].slice(0, MAX_PREVIOUS_DRAFTS);
-    writeJson(listKey(), list);
-    try { window.clay?.visitorDrafts?.saveNow?.(); } catch {}
-    syncPreviousItem();
+    if (keepDraft(captureSnapshot("draft"))) note?.(`A copy is in Previous ${labels.plural}.`);
   }
 
   addItem({
@@ -397,5 +406,6 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
     label: labels.duplicateLabel,
     run: duplicateVisitorDraft,
   });
+  if (window.clay?.newDocument) window.clay.newDocument.replace = replaceVisitorDraft;
   syncPreviousItem();
 }

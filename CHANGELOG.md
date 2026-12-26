@@ -11,7 +11,14 @@
 
 ## [Unreleased]
 
+### Added
+- `clay.newDocument.replace(change)` runs `change`, which puts another document in the page, and answers `{ result, kept }`. On a visitor's page with `visitor-menu` and a `clay-new-document` tag, what the page held is kept under Previous [items] in Settings, unless `change` answers false.
+- `visitor-intro-own="Comes with your list inside"` on an element of the intro shows those words once this browser holds work by the visitor.
+- Duplicate [item] in a visitor's Settings says where the copy went.
+
 ### Fixed
+- A visitor's page waits up to 10 seconds for the browser's database instead of 2. A slow phone that needed longer could not save a Sheet or Block editor page until the page was loaded again.
+- New [item], Switch and Restore in a visitor's Settings change nothing when the browser has no room left to keep the current one, and say so. Before, the current one was lost.
 - In Safari and Mac apps built on WebKit, the browser can end and restart the process that runs the shared live-sync background worker while tabs stay open. Open tabs now subscribe again by themselves and fetch the changes they missed, instead of receiving no more changes until a reload and having their next save refused because the file was newer.
 
 ## [1.36.0] - 2026-12-25

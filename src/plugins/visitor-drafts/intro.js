@@ -44,7 +44,20 @@ function focusApp() {
   else document.body.focus({ preventScroll: true });
 }
 
-function buildSection({ template, appName, labelText, onClose, downloadLink, onDownload }) {
+// The download carries the visitor's own work, so an element can say so once there is some:
+// <span visitor-intro-own="Comes with your list inside">Runs locally</span>
+function followDraft(section, hasDraft) {
+  const words = section.querySelectorAll("[visitor-intro-own]");
+  if (!words.length || !hasDraft) return;
+  const paint = () => {
+    if (!hasDraft()) return;
+    for (const el of words) el.textContent = el.getAttribute("visitor-intro-own");
+  };
+  paint();
+  document.addEventListener("clay:drafts-saved", paint);
+}
+
+function buildSection({ template, appName, labelText, onClose, downloadLink, onDownload, hasDraft }) {
   stylesOnce();
 
   const section = document.createElement("section");
@@ -59,6 +72,8 @@ function buildSection({ template, appName, labelText, onClose, downloadLink, onD
       el.setAttribute("href", downloadLink);
     }
   }
+
+  followDraft(section, hasDraft);
 
   const close = document.createElement("button");
   close.type = "button";
@@ -100,24 +115,24 @@ function buildSection({ template, appName, labelText, onClose, downloadLink, onD
   return section;
 }
 
-export function mountIntro({ memory, template, appName, hadDraft, downloadLink, onDownload }) {
+export function mountIntro({ memory, template, appName, hadDraft, downloadLink, onDownload, hasDraft }) {
   if (!template || !template.content.textContent.trim() && !template.content.querySelector("img, svg, video, canvas")) return null;
   if (template.getAttribute("visitor-intro") === "manual") {
     const printing = window.matchMedia && window.matchMedia("print").matches;
     // A returning visitor keeps the intro until they hide it themselves; hiding it is remembered (David, Nov 11).
     const open = forced() || !(memory.get().intro.done || bootPhase.servedHash || printing);
-    return mountManual({ memory, template, appName, open, downloadLink, onDownload });
+    return mountManual({ memory, template, appName, open, downloadLink, onDownload, hasDraft });
   }
   if (!forced()) {
     if (memory.get().intro.done || hadDraft) return null;
     if (bootPhase.servedHash) return null;
     if (window.matchMedia && window.matchMedia("print").matches) return null;
   }
-  return mount({ memory, template, appName, downloadLink, onDownload });
+  return mount({ memory, template, appName, downloadLink, onDownload, hasDraft });
 }
 
-function mount({ memory, template, appName, downloadLink, onDownload }) {
-  const section = buildSection({ template, appName, onClose: () => dismiss("closed"), downloadLink, onDownload });
+function mount({ memory, template, appName, downloadLink, onDownload, hasDraft }) {
+  const section = buildSection({ template, appName, onClose: () => dismiss("closed"), downloadLink, onDownload, hasDraft });
 
   let gone = false;
   let frame = 0;
@@ -159,9 +174,9 @@ function mount({ memory, template, appName, downloadLink, onDownload }) {
 
 // Hidden only by its own button, never by scrolling, and once hidden it stays hidden for this
 // visitor: there is no way back from a menu (David, Nov 11).
-function mountManual({ memory, template, appName, open, downloadLink, onDownload }) {
+function mountManual({ memory, template, appName, open, downloadLink, onDownload, hasDraft }) {
   if (!open) return null;
-  const section = buildSection({ template, appName, labelText: COPY.hide, onClose: hide, downloadLink, onDownload });
+  const section = buildSection({ template, appName, labelText: COPY.hide, onClose: hide, downloadLink, onDownload, hasDraft });
   function hide() {
     memory.get().intro.done = "closed";
     memory.save();

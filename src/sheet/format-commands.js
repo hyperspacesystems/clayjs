@@ -872,7 +872,8 @@ function readDomCol(colEl) {
 // The size a new tab starts at: room to type around its data, as in Google Sheets.
 export const NEW_TAB = { rows: 120, cols: 26 };
 
-export function emptyTableHtml(tabId, sapGrid, { colsCount = NEW_TAB.cols, rowsCount = NEW_TAB.rows } = {}) {
+// `columns` gives columns their own fields (`width`, `fmt`), and `frozen` counts the frozen rows.
+export function emptyTableHtml(tabId, sapGrid, { colsCount = NEW_TAB.cols, rowsCount = NEW_TAB.rows, columns = [], frozen = 0 } = {}) {
   const taken = new Set();
   const mint = (prefix) => {
     for (let i = 0; i < 100; i++) {
@@ -884,8 +885,8 @@ export function emptyTableHtml(tabId, sapGrid, { colsCount = NEW_TAB.cols, rowsC
     }
     return `${prefix}${taken.size + 1}`;
   };
-  const cols = keysBetween(null, null, colsCount).map((pos) => ({ id: mint("c"), pos }));
-  const rows = keysBetween(null, null, rowsCount).map((pos) => ({ id: mint("r"), pos, cells: [] }));
+  const cols = keysBetween(null, null, colsCount).map((pos, c) => ({ id: mint("c"), pos, ...columns[c] }));
+  const rows = keysBetween(null, null, rowsCount).map((pos, r) => ({ id: mint("r"), pos, cells: [], ...(r < frozen && { frozen: true }) }));
   return sapGrid.createSheetWriter().table(tabId, { cols, rows });
 }
 
@@ -933,7 +934,8 @@ export function frozenOf(table) {
   return { rows, cols };
 }
 
-export function appendBlankTab({ tabs, sapGrid, gridOf, runTabStep, customName = null, rowsCount = NEW_TAB.rows, colsCount = NEW_TAB.cols }) {
+// Adds a tab after the last one, holding the table `htmlFor` writes for its id: an empty one of the usual size.
+export function appendTab({ tabs, sapGrid, gridOf, runTabStep, customName = null, htmlFor = (id) => emptyTableHtml(id, sapGrid) }) {
   const list = tabs.list();
   const grid = gridOf(list[0]?.table);
   if (!grid || typeof sapGrid?.createSheetWriter !== "function") return null;
@@ -944,8 +946,7 @@ export function appendBlankTab({ tabs, sapGrid, gridOf, runTabStep, customName =
   const pos = keyBetween(maxPos, null);
   const id = mintTabId(list, sapGrid.newId);
   const name = customName ?? nextSheetName(list);
-  const html = emptyTableHtml(id, sapGrid, { colsCount, rowsCount });
-  if (!runTabStep(() => grid.dispatch({ v: 1, t: "insertSheet", sheet: { id, name, pos, html } }))) return null;
+  if (!runTabStep(() => grid.dispatch({ v: 1, t: "insertSheet", sheet: { id, name, pos, html: htmlFor(id) } }))) return null;
   return { id, name };
 }
 
@@ -1365,7 +1366,7 @@ export function createCommandActions({
 
   function handleAddTab() {
     if (!ensureReadyForAction()) return;
-    const added = appendBlankTab({ tabs, sapGrid: win.Sap?.grid, gridOf, runTabStep });
+    const added = appendTab({ tabs, sapGrid: win.Sap?.grid, gridOf, runTabStep });
     if (!added) return;
     subscribeGrids();
     const view = viewOf(added.id);
@@ -2009,7 +2010,7 @@ export function createCommandActions({
             id: "show",
             label: "Show",
             items: [
-              { id: "show-formula-bar", label: "Formula bar", checked: shown.formulaBar !== false, onSelect: () => onToggleView?.("formulaBar") },
+              ...(shown.hasFormulaBar === false ? [] : [{ id: "show-formula-bar", label: "Formula bar", checked: shown.formulaBar !== false, onSelect: () => onToggleView?.("formulaBar") }]),
               { id: "show-gridlines", label: "Gridlines", checked: shown.gridlines !== false, onSelect: () => onToggleView?.("gridlines") },
             ],
           },

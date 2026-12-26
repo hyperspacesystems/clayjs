@@ -146,3 +146,22 @@ test("a template with no value keeps the x, the scroll collapse and no row", asy
   expect(uiMemory(uiKey).intro.done).toBe("scrolled");
   expect(menu.items.has("clay.intro")).toBe(false);
 });
+
+// User test, December 23, 2026: somebody meant to pass on an empty app, and it held a customer's unpaid invoice.
+test("words marked visitor-intro-own say so once the visitor has work of their own", async () => {
+  const template = '<template visitor-intro="manual"><a href="/_/download" visitor-intro-download>Download <small visitor-intro-own="Comes with your list inside">Runs locally</small></a></template>';
+  const small = () => intro().querySelector("small").textContent;
+  await bootPage({ slot: "manual-own", template });
+  expect(small()).toBe("Runs locally");
+  document.dispatchEvent(new CustomEvent("clay:drafts-saved", { detail: {} }));
+  expect(small()).toBe("Runs locally");
+
+  document.getElementById("title").textContent = "my title";
+  await window.clay.visitorDrafts.saveNow();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  document.dispatchEvent(new CustomEvent("clay:drafts-saved", { detail: {} }));
+  expect(small()).toBe("Comes with your list inside");
+
+  await bootPage({ slot: "manual-own", template, keepStorage: true });
+  expect(small()).toBe("Comes with your list inside");
+});

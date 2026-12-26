@@ -69,6 +69,7 @@ async function mountWaiting() {
   window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
   const { startShell, sheetHooks } = await import("../../../src/sheet/shell.js");
   const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
+  await import("../../helpers/sheet-parts.js");
   const { startInterface } = await import("../../../src/sheet/interface.js");
   const { createRoomBinding } = await import("../../../src/sheet/room.js");
   const shell = startShell();

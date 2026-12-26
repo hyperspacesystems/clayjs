@@ -147,6 +147,7 @@ async function setupPair({ chart = false, allowDrift = false, mountUI = false, a
   window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
   const { startShell, sheetHooks } = await import("../../../src/sheet/shell.js");
   const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
+  await import("../../helpers/sheet-parts.js");
   const { startInterface } = await import("../../../src/sheet/interface.js");
   const { createRoomBinding } = await import("../../../src/sheet/room.js");
 
@@ -586,6 +587,8 @@ test("13. A page with rule_id_duplicate does not join and offers repair; after r
     return client;
   };
 
+  await import("../../helpers/sheet-parts.js");
+
   const { sheet, ready } = await import("../../../src/sheet/sheet.js");
   await ready;
   Sap.mount();
@@ -626,6 +629,7 @@ test("an edit made as soon as the interface shows is in the file after the join"
     openClients.push(client);
     return client;
   };
+  await import("../../helpers/sheet-parts.js");
   const { sheet, ready } = await import("../../../src/sheet/sheet.js");
   await ready;
   Sap.mount();

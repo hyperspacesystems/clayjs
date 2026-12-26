@@ -110,6 +110,13 @@ export const PLUGIN_PATHS = {
   // The spreadsheet editor. Edit only: a reader gets its reader half, sheet-view. A
   // visitor's draft keeps it, since a sheet's edits are records like any other.
   sheet:     { path: "sheet/sheet.js",            editOnly: true,  default: false },
+  // The pieces of the sheet's interface, each brought by `sheet` and each left out with
+  // `exclude=`, so a small tool can keep the grid and draw its own controls.
+  "sheet-menus":       { path: "sheet/parts/menus.js",       editOnly: true, default: false },
+  "sheet-toolbar":     { path: "sheet/parts/toolbar.js",     editOnly: true, default: false },
+  "sheet-formula-bar": { path: "sheet/parts/formula-bar.js", editOnly: true, default: false },
+  "sheet-tabs":        { path: "sheet/parts/tabs.js",        editOnly: true, default: false },
+  "sheet-status":      { path: "sheet/parts/status.js",      editOnly: true, default: false },
   // The reader half of `sheet`, added by resolveModules in view mode, never named in a URL.
   "sheet-view": { path: "sheet/sheet-view.js",    editOnly: false, default: false, internal: true },
   // The update check a starter template copy gets from its own hyper-source meta.
@@ -183,14 +190,20 @@ export const MODULES = {
   "plugins/derive.js":          () => import("./plugins/derive.js"),
   "sheet/sheet.js":             () => import("./sheet/sheet.js"),
   "sheet/sheet-view.js":        () => import("./sheet/sheet-view.js"),
+  "sheet/parts/menus.js":      () => import("./sheet/parts/menus.js"),
+  "sheet/parts/toolbar.js":    () => import("./sheet/parts/toolbar.js"),
+  "sheet/parts/formula-bar.js":() => import("./sheet/parts/formula-bar.js"),
+  "sheet/parts/tabs.js":       () => import("./sheet/parts/tabs.js"),
+  "sheet/parts/status.js":     () => import("./sheet/parts/status.js"),
   "plugins/upgrade.js":         () => import("./plugins/upgrade.js"),
   "live-room/client.js":        () => import("./live-room/client.js"),
 };
 
 // `source` is last on purpose: its install captures a save clone, so it wants every
 // plugin that registers a document transform to have registered it first.
+// The sheet's parts before the sheet, which draws the ones it finds.
 // The sheet after derive: its windows follow the Grid that derive's grid plugin makes.
-const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "newsletter", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet", "bind-text", "source"];
+const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "newsletter", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status", "sheet", "bind-text", "source"];
 
 // A plugin that cannot do its whole job alone. hypercms reads the cropper through
 // a capability lookup (`clay.quickcrop`) and silently uploads the raw file when it
@@ -227,7 +240,7 @@ const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "ind
 // document editor. Its grip and its keys move blocks through clay.sortable.move, so
 // it brings sortable too, and its images crop through clay.quickcrop and store through
 // clay.upload, so it brings both.
-const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit", "menu"], sheet: ["sync", "live-room"] };
+const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit", "menu"], sheet: ["sync", "live-room", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status"] };
 
 // A Document's editor owns its article's rich text, so richclay (for [editable]) has
 // nothing to do there; plugins=blockeditor,richclay still loads it.

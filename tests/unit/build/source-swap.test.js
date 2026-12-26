@@ -82,7 +82,7 @@ test("a tab hears a swap for its own Block editor code, a reload for shared code
 
   expect(ask(["src/page/view.js"]).next.entries).toEqual({ "plugins/page-view.js": "src/plugins/page-view.js?v=1" });
   expect(ask(["src/core/save.js"]).kind).toBe("stale");
-  const sheet = Object.keys(state.inputs).find((file) => file.startsWith("src/sheet/") && !state.owned.has(file));
+  const sheet = "src/sheet/shell.js";
   expect(ask([sheet]).kind).toBe(null);
   expect(ask([sheet], { plugins: ["sheet"] }).kind).toBe("stale");
   // A change the tab already heard about is not news.

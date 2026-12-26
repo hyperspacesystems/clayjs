@@ -367,6 +367,9 @@ function assembleCore(loaded, { isDraftMode, isOwner, siteVisibility }, regionPo
   clay.newDocument = {
     build: () => newDocument().then((m) => m.build()),
     create: () => newDocument().then((m) => m.create()),
+    // Runs `change`, which puts another document in this page. The visitor menu keeps what was
+    // there under Previous [items], unless `change` answers false. A saved file keeps nothing.
+    replace: async (change) => ({ result: await change(), kept: false }),
   };
   clay.use = (name) => import("./core/use.js").then((m) => m.use(name), () => null);
   clay.trash = trash;

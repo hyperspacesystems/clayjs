@@ -1,5 +1,6 @@
 import { a1, colName, tabTable } from "./commit.js";
-import { appendBlankTab, NEW_TAB } from "./format-commands.js";
+import { appendTab, duplicateTableHtml, emptyTableHtml, NEW_TAB } from "./format-commands.js";
+import { coalesceRectangles } from "./selection.js";
 import { mountSheetDialog } from "./menu.js";
 import { createSelection, ownerOf, selectionBox } from "./selection.js";
 import { bevelBox, bevelButton, bevelText, setShown } from "../ui/bevel-controls.js";
@@ -513,39 +514,200 @@ export function openImportDialog({
   return handle;
 }
 
+const regionOf = ({ tabs, gridOf }) => gridOf(tabs.list()[0]?.table)?.region() ?? { point: ".", group: "," };
+const inspectFor = (ctx, text, byteLength) =>
+  inspectDelimitedText(text, { byteLength, csv: ctx.win.Sap.grid.csv, decimalComma: regionOf(ctx).point === "," });
+
+// The rows as a table in the file's region, filled away from the page. The page then takes it in one
+// action, so a room that refuses it is left as it was, and one undo takes all of it back.
+function filledTable({ doc, win, workbook }, rows, { types, columns, rowsCount, colsCount, frozen }) {
+  const sapGrid = win.Sap.grid;
+  const root = doc.createElement("div");
+  root.innerHTML = `<section item data-id="s1" data-pos="V"><h2 bind="name"></h2>${emptyTableHtml("s1", sapGrid, { rowsCount, colsCount, columns, frozen })}</section>`;
+  const settings = workbook.querySelector(":scope > script[sheet-settings]");
+  if (settings) root.append(settings.cloneNode(true));
+  const sheets = sapGrid.sheets(root);
+  const table = root.querySelector("table");
+  const grid = sheets.grid(table);
+  grid.importDelimited(rows, "A1", { types, formulas: false });
+  return { table, grid, html: (id) => duplicateTableHtml(id, table, sapGrid), dispose: () => sheets.dispose() };
+}
+
+// A tab beside others has room to type around the data; one that replaces them is the file alone.
+const sizeFor = (rows, colCount, replace) =>
+  replace ? { rowsCount: Math.max(1, rows.length), colsCount: Math.max(1, colCount) } : { rowsCount: Math.max(NEW_TAB.rows, rows.length), colsCount: Math.max(NEW_TAB.cols, colCount) };
+
+// Fills a new tab with the file. With `replace`, the other tabs go in the same undo step. Returns
+// null, or the refusal the sheet already told the person about.
+function importAsTab(ctx, rows, { tabName, types, columns, frozen, colCount }, { replace = false, filled = null } = {}) {
+  const { win, workbook, editor, tabs } = ctx;
+  const old = replace ? tabs.list().map((tab) => tab.id) : [];
+  const shape = { types, columns, frozen, ...sizeFor(rows, colCount, replace) };
+  const grouped = (fn) => (ctx.history?.group ? ctx.history.group(ctx.getSel()?.tab ?? "", fn) : fn());
+  let added = null;
+  try {
+    added = grouped(() => {
+      const htmlFor = (id) => (filled ??= filledTable(ctx, rows, shape)).html(id);
+      const made = appendTab({ tabs, sapGrid: win.Sap?.grid, gridOf: ctx.gridOf, runTabStep: ctx.runTabStep, customName: tabName, htmlFor });
+      if (!made) return null;
+      ctx.subscribeGrids();
+      const grid = ctx.gridOf(tabTable(workbook, made.id));
+      for (const id of old) ctx.runTabStep(() => grid.dispatch({ v: 1, t: "deleteSheet", sheet: id }));
+      return made;
+    });
+  } catch (error) {
+    if (error?.name !== "GridRefused") throw error;
+    ctx.restart();
+    return { message: error.message };
+  } finally {
+    filled?.dispose();
+  }
+  if (!added) return { message: "This file could not be added to the sheet." };
+  if (replace) ctx.restart();
+  tabs.show(added.id);
+  ctx.applySelection(createSelection(ctx.viewOf(added.id), added.id), { announce: true, enteredTab: true });
+  editor.focus();
+  return null;
+}
+
+// Wide enough for the longest value in the first rows, between 64 and 320 pixels.
+const widthFor = (rows, c) => {
+  const longest = rows.slice(0, 200).reduce((most, row) => Math.max(most, ...(row[c] ?? "").split("\n").map((line) => line.length)), 0);
+  return Math.min(320, Math.max(64, longest * 8 + 20));
+};
+
+const fmtOf = (td) => td.getAttribute("fmt") ?? "";
+const isMoment = (td) => /[ymdhs]/i.test(fmtOf(td).replace(/"[^"]*"|\[[^\]]*\]/g, ""));
+
+// Whether a cell shows what the file says. A number may lose the spaces around it, and one too long
+// to show in full counts when its value is the file's.
+function says(source, td, { point }) {
+  const text = td?.textContent ?? "";
+  if (!td?.hasAttribute("n")) return text === source.replace(/\r\n?/g, "\n");
+  const typed = source.trim();
+  return text === typed || (fmtOf(td) === "" && (td.getAttribute("v") ?? "").replace(".", point) === typed);
+}
+
+// The format that writes a number as the file does: "12.50" is 0.00 and "$80" is $0.
+function numberFormat(source, fmt, { point, group }) {
+  const [, mark, percent] = /^(\D*?)(?:#,##0|0)(?:\.0+)?(%?)$/.exec(fmt || "0") ?? [];
+  if (mark === undefined) return null;
+  const places = source.split(point)[1]?.replace(/\D/g, "").length ?? 0;
+  return places > 15 ? null : mark + (source.includes(group) ? "#,##0" : "0") + (places ? "." + "0".repeat(places) : "") + percent;
+}
+
+// The format that writes a date or a time as the file does, a letter for each digit: "01/05/2026" is
+// mm/dd/yyyy. Null when the file leaves out a part, as "3/4" leaves out the year.
+function momentFormat(source, fmt) {
+  const [, digits, half = ""] = /^([\d/.\-: ]+?)( [AP]M)?$/i.exec(source.trim()) ?? [];
+  const runs = digits?.match(/\d+/g) ?? [];
+  let letters = (fmt.replace("AM/PM", "").match(/y+|m+|d+|h+|s+/gi) ?? []).map((run) => run[0]);
+  if (/^\d{4}-/.test(source.trim())) letters = ["y", "m", "d", ...letters.slice(3)];
+  if (runs.length === 0 || runs.length !== letters.length) return null;
+  return digits.replace(/\d+/g, (run) => letters.shift().repeat(run.length)) + (half && " AM/PM");
+}
+
+// Fills the table so that each cell shows what the file says, by its format where one can and as
+// text where none can. A stray "3/4" is text alone, so one cell does not turn a column of numbers
+// into text, and a column where some dates cannot be read ("25/12/2026" where months come first) is
+// text, because the others were read as the wrong day.
+async function faithful(ctx, rows, shape) {
+  const region = regionOf(ctx);
+  const filled = filledTable(ctx, rows, shape);
+  const trs = [...filled.table.rows];
+  const cellAt = (r, c) => trs[r]?.cells[c];
+  const columns = shape.types.map((type, c) => {
+    const used = rows.flatMap((row, r) => ((row[c] ?? "").trim() === "" ? [] : [r]));
+    const wrong = () => used.filter((r) => !says(rows[r][c], cellAt(r, c), region));
+    return { c, type, used, wrong, moments: used.filter((r) => isMoment(cellAt(r, c))) };
+  });
+  const formats = new Map();
+  const give = (r, c, fmt) => {
+    if (fmt && !formats.has(fmt)) formats.set(fmt, []);
+    if (fmt) formats.get(fmt).push({ r, c });
+  };
+  let dates = false;
+  for (const { c, type, wrong, moments } of columns) {
+    if (type === "text") continue;
+    const off = wrong().filter((r) => cellAt(r, c).hasAttribute("n"));
+    for (const r of off) if (!moments.includes(r)) give(r, c, numberFormat(rows[r][c].trim(), fmtOf(cellAt(r, c)), region));
+    const first = off.find((r) => moments.includes(r));
+    const fmt = first === undefined ? null : momentFormat(rows[first][c], fmtOf(cellAt(first, c)));
+    if (fmt) for (const r of moments) give(r, c, fmt);
+    dates ||= Boolean(fmt);
+  }
+  const plugins = ctx.win.Sap.plugins;
+  if (dates && !plugins?.has?.("grid-formats")) await Promise.resolve(plugins?.load?.("grid-formats")).catch(() => {});
+  for (const [fmt, points] of formats) filled.grid.format(coalesceRectangles(points), { fmt });
+
+  const types = [...shape.types];
+  let out = rows;
+  for (const { c, type, used, wrong, moments } of columns) {
+    if (type === "text") continue;
+    const lost = wrong();
+    const unread = moments.length > 0 && used.some((r) => !cellAt(r, c).hasAttribute("n") && /^\s*\d{1,2}([/.-])\d{1,2}\1\d{2,4}\b/.test(rows[r][c]));
+    if (lost.length === 0 && !unread) continue;
+    if (!unread && moments.length < used.length * 0.2 && lost.every((r) => moments.includes(r))) {
+      if (out === rows) out = rows.map((row) => [...row]);
+      for (const r of lost) out[r][c] = "'" + rows[r][c];
+    } else types[c] = "text";
+  }
+  if (out === rows && types.every((type, c) => type === shape.types[c])) return filled;
+  filled.dispose();
+  const again = filledTable(ctx, out, { ...shape, types });
+  const kept = [...formats].map(([fmt, points]) => [fmt, points.filter(({ r, c }) => types[c] !== "text" && out[r][c] === rows[r][c])]);
+  for (const [fmt, points] of kept) if (points.length) again.grid.format(coalesceRectangles(points), { fmt });
+  return again;
+}
+
+// A page's own Open button (`clay.sheet.ui.openCsv`): no dialog, and a refused file changes nothing.
+// `headings` keeps the first row in place while the rest scrolls.
+export async function openCsv(ctx, source, { replace = false, headings = false } = {}) {
+  let text = source?.text;
+  if (typeof text !== "string") {
+    if (source?.size > MAX_IMPORT_BYTES) return { ok: false, reason: "too_many_bytes", message: "This file is over 5 MB and cannot be imported." };
+    try {
+      text = await readFileText(source);
+    } catch {
+      return { ok: false, reason: "unreadable", message: "Could not read the selected file." };
+    }
+  }
+  let inspected = inspectFor(ctx, text, source.size ?? null);
+  if (!inspected.ok) return { ok: false, reason: inspected.reason, message: inspected.message };
+  // An Excel file or a picture read as text holds NUL characters; no CSV does.
+  if (inspected.rows.length === 0 || text.includes("\0")) return { ok: false, reason: "not_csv", message: "This file could not be read as a CSV." };
+  // A new file takes its creator's region at its first write, and the region says how numbers read.
+  const { point } = regionOf(ctx);
+  ctx.claimRegion();
+  if (regionOf(ctx).point !== point) inspected = inspectFor(ctx, text, source.size ?? null);
+  const { delimiter, rows, colCount } = inspected;
+  // Where a comma writes decimals, "1.5" reads as a date and "1.234" as a thousand. Only a file
+  // split by semicolons may mean the thousand.
+  const dotted = delimiter === ";" ? /^\D*\d+\.(?!\d{3}\D*$)\d+\D*$/ : /^\D*\d[\d,]*\.\d+\D*$/;
+  const foreign = (c) => regionOf(ctx).point === "," && rows.some((row) => dotted.test(row[c] ?? ""));
+  const each = (fn) => Array.from({ length: colCount }, (_, c) => fn(c));
+  const shape = {
+    types: each((c) => (foreign(c) ? "text" : "auto")),
+    columns: each((c) => ({ width: widthFor(rows, c) })),
+    frozen: headings && rows.length > 1 ? 1 : 0,
+    ...sizeFor(rows, colCount, replace),
+  };
+  const filled = await faithful(ctx, rows, shape);
+  const tabName = freeImportTabName(source.name || "Imported.csv", ctx.tabs.list());
+  const refused = importAsTab(ctx, rows, { tabName, colCount }, { replace, filled });
+  return refused ? { ok: false, reason: "refused", message: refused.message } : { ok: true, rows: rows.length, columns: colCount, delimiter };
+}
+
 // The import and export commands, for the File menu and the toolbar's old Import or export menu.
 export function importExportItems(ctx) {
   const { doc, win, workbook, chrome, editor, tabs } = ctx;
 
   function applyCsvImport(choice, text) {
-    const { delimiter, types, destination, tabName, rowCount, colCount } = choice;
-    if (destination === "new") {
-      const grouped = (fn) => (ctx.history?.group ? ctx.history.group(ctx.getSel()?.tab ?? "", fn) : fn());
-      const added = grouped(() => {
-        const made = appendBlankTab({
-          tabs,
-          sapGrid: win.Sap?.grid,
-          gridOf: ctx.gridOf,
-          runTabStep: ctx.runTabStep,
-          customName: tabName,
-          rowsCount: Math.max(NEW_TAB.rows, rowCount),
-          colsCount: Math.max(NEW_TAB.cols, colCount),
-        });
-        if (!made) return null;
-        ctx.subscribeGrids();
-        const newGrid = ctx.gridOf(tabTable(workbook, made.id));
-        tabs.show(made.id);
-        ctx.setSel(createSelection(ctx.viewOf(made.id), made.id));
-        if (newGrid) {
-          ctx.writeGrid(() => importCsvIntoGrid(newGrid, text, "A1", { delimiter, types }));
-        }
-        return made;
-      });
-      if (!added) return;
-      ctx.applySelection(createSelection(ctx.viewOf(added.id), added.id), { announce: true, enteredTab: true });
-      editor.focus();
+    if (choice.destination === "new") {
+      importAsTab(ctx, win.Sap.grid.csv.parseDelimited(text, { delimiter: choice.delimiter }), choice);
       return;
     }
+    const { delimiter, types, rowCount, colCount } = choice;
     const sel = ctx.getSel();
     if (!sel) return;
     const grid = ctx.gridOf(tabTable(workbook, sel.tab));
@@ -579,8 +741,7 @@ export function importExportItems(ctx) {
   function handlePicked({ name, size, text }) {
     const csvApi = win.Sap?.grid?.csv;
     if (!csvApi) return;
-    const decimalComma = ctx.gridOf(tabs.list()[0]?.table)?.region().point === ",";
-    const inspected = inspectDelimitedText(text, { byteLength: size, csv: csvApi, decimalComma });
+    const inspected = inspectFor(ctx, text, size);
     if (!inspected.ok) {
       chrome.showNotice(inspected.message);
       return;

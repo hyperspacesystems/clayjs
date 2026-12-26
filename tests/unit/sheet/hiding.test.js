@@ -58,6 +58,7 @@ async function start(book = BOOK()) {
   window.clay.region = (await import("../../../src/lib/region-policy.js")).regionShape;
   const { startShell } = await import("../../../src/sheet/shell.js");
   const { ownWorkbooks } = await import("../../../src/sheet/workbook.js");
+  await import("../../helpers/sheet-parts.js");
   const { startInterface } = await import("../../../src/sheet/interface.js");
 
   let ui = null;

@@ -997,6 +997,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     oneRange,
     writeGrid,
     withMine,
+    claimRegion: () => { if (!claimed) claimOnce(); },
     commitEdit,
     runTabStep,
     growTab,
@@ -1222,6 +1223,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       syncUI();
     },
     onTopMenu: (name, anchor) => openTopMenu(name, anchor),
+    activeAnchor: () => (sel ? cellElement({ tab: sel.tab, ...sel.anchor }) : null),
   });
 
   // The menu bar's menus. File lists import and export, which come with the CSV tool.
@@ -1232,7 +1234,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       const show = (fileItems = []) => {
         const items = cmds.actions.topMenuItems(name, {
           fileItems,
-          view: viewPrefs,
+          view: { ...viewPrefs, hasFormulaBar: chrome.has("formulaBar") },
           onToggleView: toggleView,
           onLink: () => openLinkForm(),
           onPrint: () => win.print?.(),
@@ -1321,12 +1323,19 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     getRegion: () => regionGrid()?.region?.() ?? null,
   });
 
+  const rowElement = (table, id) =>
+    [table.tHead, ...table.tBodies].flatMap((part) => (part ? [...part.rows] : [])).find((row) => row.getAttribute("data-id") === id);
+  // Null for a cell whose row is scrolled out of the page.
+  function cellElement(point) {
+    const table = tabTable(workbook, point.tab);
+    return (table && rowElement(table, point.row)?.cells[colIndex(table, point.col)]) ?? null;
+  }
+
   // The font the page draws a cell in: its own style over the sheet's look for its kind of cell.
   function cellFont(point) {
     const table = point ? tabTable(workbook, point.tab) : null;
     if (!table) return null;
-    const tr = [table.tHead, ...table.tBodies].flatMap((part) => (part ? [...part.rows] : [])).find((row) => row.getAttribute("data-id") === point.row);
-    const style = win.getComputedStyle(tr?.cells[colIndex(table, point.col)] ?? tr ?? table);
+    const style = win.getComputedStyle(cellElement(point) ?? rowElement(table, point.row) ?? table);
     return { "font-family": style.fontFamily, "font-size": style.fontSize, "font-weight": style.fontWeight, "font-style": style.fontStyle };
   }
 
@@ -3630,6 +3639,19 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       else delete externalCommands[id];
       chrome.registerCommand(id, fn);
     },
+    // For a page that draws its own controls: a toolbar command by its id, and a CSV file.
+    run(id) {
+      if (!chrome.can(id)) return false;
+      chrome.run(id);
+      return true;
+    },
+    // Finishes the cell being typed in, for a page about to read the table. False when it cannot be kept as typed.
+    commit: () => alive() && ensureReadyForAction(),
+    openCsv: async (source, options) => {
+      const csv = await csvTool.load();
+      if (!csv || !alive() || !ensureReadyForAction()) return { ok: false, reason: "not_ready", message: LAZY_FAIL_MESSAGE };
+      return csv.openCsv(sharedCtx(), source, options);
+    },
     // What the sheet says to the person: the interface's own notice line.
     notice: (text, action) => chrome.showNotice(text, action),
     hideNotice: () => chrome.hideNotice(),
@@ -3698,6 +3720,9 @@ export function startInterface({
       const first = instances.values().next().value;
       return first ? first.reveal(target) : false;
     },
+    run: (id) => instances.values().next().value?.run(id) ?? false,
+    commit: () => instances.values().next().value?.commit() ?? true,
+    openCsv: async (source, options) => instances.values().next().value?.openCsv(source, options) ?? { ok: false, reason: "not_ready" },
     setConflicts(targets) {
       const first = instances.values().next().value;
       first?.setConflicts(targets);

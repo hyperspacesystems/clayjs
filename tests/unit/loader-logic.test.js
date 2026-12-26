@@ -682,6 +682,28 @@ test("the shared site tracker loads only for an edit of a page that declares sha
   expect(resolveModules(none, true, { hasSite: true, isDraftMode: true }).core).not.toContain("core/site-edits.js");
 });
 
+// Bug: a page could not leave a piece of the sheet's interface out, or a reader downloaded them.
+describe("the pieces of the sheet's interface", () => {
+  const PARTS = ["menus", "toolbar", "formula-bar", "tabs", "status"].map((name) => `sheet/parts/${name}.js`);
+  const plan = (query, editing = true, options = {}) => resolveModules(new URLSearchParams(query), editing, { hasSap: true, ...options }).plugins;
+
+  test("plugins=sheet brings every piece, each before the sheet that draws it", () => {
+    for (const options of [{}, { isDraftMode: true }]) {
+      const plugins = plan("plugins=sheet", true, options);
+      for (const part of PARTS) {
+        expect(plugins).toContain(part);
+        expect(plugins.indexOf(part)).toBeLessThan(plugins.indexOf("sheet/sheet.js"));
+      }
+    }
+  });
+
+  test("exclude takes out the named pieces alone, and a reader gets none", () => {
+    const kept = plan("plugins=sheet&exclude=sheet-menus,sheet-toolbar,sheet-formula-bar,sheet-tabs").filter((path) => path.startsWith("sheet/"));
+    expect(kept).toEqual(["sheet/parts/status.js", "sheet/sheet.js"]);
+    expect(plan("plugins=sheet", false).filter((path) => PARTS.includes(path))).toEqual([]);
+  });
+});
+
 describe("the sheet and its reader half", () => {
   const plan = (mode) =>
     resolveModules(new URLSearchParams("plugins=sheet"), mode !== "view", { isDraftMode: mode === "draft", hasSap: true });
