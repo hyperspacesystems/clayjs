@@ -417,6 +417,57 @@ test("cleared IndexedDB with a surviving localStorage v2 head applies surviving 
   expect(w.parsed().data.docName).toBe("2027 Plan");
 });
 
+// Bug: with no room for the head, the page said the draft was saved, and the next load showed the served page over it.
+test("a first draft whose head has no room in localStorage counts as not saved", async () => {
+  const w = world();
+  const t = await openTab(w);
+  t.cell(0, "uno");
+  const full = jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+  try {
+    await expect(t.save()).rejects.toMatchObject({ code: "draft-storage" });
+  } finally { full.mockRestore(); }
+  expect(w.local()).toBe(null);
+  expect(t.count("clay:drafts-saved")).toBe(0);
+  expect(t.count("clay:drafts-store-failed")).toBeGreaterThan(0);
+});
+
+// Bug: on a slow phone the database gave up after ten seconds, and the journal, the only copy of the table, was removed.
+test("a database that does not open leaves a region's journal for the next load", async () => {
+  const w = world();
+  const requests = [];
+  globalThis.indexedDB = { open: () => { const request = new EventTarget(); requests.push(request); return request; } };
+  const load = async () => {
+    jest.resetModules();
+    delete window.clayEditMode;
+    delete window.__hyperclayEditMode;
+    window.history.replaceState({}, "", "/sheet.html");
+    const root = document.documentElement;
+    for (const name of Array.from(root.attributes, (attribute) => attribute.name)) root.removeAttribute(name);
+    root.setAttribute("visitor-drafts", w.slot);
+    document.head.innerHTML = `<script type="application/json" data-rules-name="api" data-rules-version="2">${RULES}</script>`;
+    document.body.innerHTML = `<h1 id="docName">Served</h1><div items="sheets">${SERVED}</div>`;
+    window.clay = {};
+    window.fetch = jest.fn(async () => new Response("", { status: 404 }));
+    const { boot } = await import("../../src/loader.js");
+    await new Promise((resolve) => boot(null, new URLSearchParams("plugins=visitor-drafts&exclude=richclay,source"), resolve));
+  };
+  const slots = () => Object.keys(localStorage).filter((name) => name.startsWith(w.key + ":op:"));
+  await load();
+  while (!requests.length) await new Promise((resolve) => setTimeout(resolve, 5));
+  document.querySelector("[items=sheets] td").textContent = "typed while it waited";
+  window.clay.visitorDrafts.saveNow();
+  expect(slots()).toHaveLength(1);
+  for (const request of requests) { request.error = new Error("gave up"); request.onerror?.({ target: request, preventDefault() {} }); request.dispatchEvent(new Event("error")); }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(slots()).toHaveLength(1);
+
+  globalThis.indexedDB = w.factory;
+  await load();
+  for (let i = 0; i < 100 && !window.clay.visitorDrafts.restored(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(window.clay.visitorDrafts.restored()).toMatchObject({ restored: true });
+  expect(document.querySelector("[items=sheets]").innerHTML).toContain("typed while it waited");
+});
+
 test("reloading after a close-flushed :op:<tab> journal with no v2 head yet still waits and restores the cell", async () => {
   const w = world();
   const t = await openTab(w);

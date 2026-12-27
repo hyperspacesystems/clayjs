@@ -12,12 +12,14 @@
 ## [Unreleased]
 
 ### Added
-- `clay.newDocument.replace(change)` runs `change`, which puts another document in the page, and answers `{ result, kept }`. On a visitor's page with `visitor-menu` and a `clay-new-document` tag, what the page held is kept under Previous [items] in Settings, unless `change` answers false.
+- `clay.newDocument.replace(change)` runs `change`, which puts another document in the page, and answers `{ result, kept }`. On a visitor's page with `visitor-menu` and a `clay-new-document` tag, what the page held is first kept under Previous [items] in Settings. When the browser has no room for that, `change` does not run and `result` is false. A `change` that answers false or throws leaves Previous [items] as they were.
 - `visitor-intro-own="Comes with your list inside"` on an element of the intro shows those words once this browser holds work by the visitor.
 - Duplicate [item] in a visitor's Settings says where the copy went.
 
 ### Fixed
 - A visitor's page waits up to 10 seconds for the browser's database instead of 2. A slow phone that needed longer could not save a Sheet or Block editor page until the page was loaded again.
+- On a visitor's page with a sheet, changes made while the browser's database is still opening stay in the browser when it does not open, and come back at the next load. Before, they were removed.
+- A visitor's first draft counts as not saved, and the page offers a download, when `localStorage` has no room to note that the draft exists. Before, the page said it was saved, and the next load showed the served page over it.
 - New [item], Switch and Restore in a visitor's Settings change nothing when the browser has no room left to keep the current one, and say so. Before, the current one was lost.
 - In Safari and Mac apps built on WebKit, the browser can end and restart the process that runs the shared live-sync background worker while tabs stay open. Open tabs now subscribe again by themselves and fetch the changes they missed, instead of receiving no more changes until a reload and having their next save refused because the file was newer.
 

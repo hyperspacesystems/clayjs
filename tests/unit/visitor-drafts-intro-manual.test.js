@@ -165,3 +165,15 @@ test("words marked visitor-intro-own say so once the visitor has work of their o
   await bootPage({ slot: "manual-own", template, keepStorage: true });
   expect(small()).toBe("Comes with your list inside");
 });
+
+// Bug: a click right after typing downloaded the visitor's words from a button that did not say so.
+test("visitor-intro-own counts work typed a moment ago, before any save", async () => {
+  const template = '<template visitor-intro="manual"><small visitor-intro-own="Comes with your list inside">Runs locally</small></template>';
+  await bootPage({ slot: "manual-own-unsaved", template });
+  const small = intro().querySelector("small");
+  intro().dispatchEvent(new Event("pointerenter"));
+  expect(small.textContent).toBe("Runs locally");
+  document.getElementById("title").textContent = "my title";
+  intro().dispatchEvent(new Event("pointerenter"));
+  expect(small.textContent).toBe("Comes with your list inside");
+});

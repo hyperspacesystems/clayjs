@@ -173,7 +173,10 @@ export async function openSession({ store, storage, doc = document, now = () => 
     try {
       storage.setItem(key, headOf(record, w));
       remove(key + ":pending");
-    } catch {}
+    } catch (error) {
+      // With nothing at the key, the next load would show the served page over this draft.
+      if (!held) throw store.failed(error);
+    }
   }
 
   async function stopWithPending() {

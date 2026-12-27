@@ -132,7 +132,7 @@ if (isDraftMode && slot && rulesTag) {
           hadDraft: result.hadDraft || store.kept(),
           downloadLink,
           onDownload: () => visitorDrafts.download(),
-          hasDraft: () => store.kept(),
+          hasDraft: () => store.kept() || store.changed(),
         }),
         isOwner ? mountChip() : Promise.resolve(null),
       ]).then(([prompt]) => prompt);
@@ -231,6 +231,8 @@ if (isDraftMode && slot && rulesTag) {
     // this tab journaled while it waited is saved there.
     opening.then(() => {
       if (session) return;
+      // `localStorage` holds no region, so the journal stays for a load where the database opens.
+      if (store.hasRegions() && store.pending()) return void storageFailure(document, new Error("the draft database did not open"));
       store.release();
       store.flush();
     });

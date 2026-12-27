@@ -235,7 +235,7 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
   function keepDraft(draft, others = readPreviousDrafts()) {
     const kept = writeJson(listKey(), [draft, ...others].slice(0, MAX_PREVIOUS_DRAFTS));
     syncPreviousItem();
-    if (!kept) note?.(`This browser has no room to keep this ${labels.noun}. Download a copy first.`);
+    if (!kept) note?.(`This browser has no room to keep this ${labels.noun}. ${others.length ? `Remove an earlier one under Previous ${labels.plural} first.` : "Download a copy first."}`);
     return kept;
   }
 
@@ -247,10 +247,20 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
 
   async function replaceVisitorDraft(change) {
     const before = captureSnapshot("draft");
-    const result = await change();
-    if (result === false || isStarter(before)) return { result, kept: false };
+    if (isStarter(before)) return { result: await change(), kept: false };
     ensureStarterSaved();
-    return { result, kept: keepDraft(before) };
+    const pushedOut = readPreviousDrafts().slice(MAX_PREVIOUS_DRAFTS - 1);
+    if (!keepDraft(before)) return { result: false, kept: false };
+    let result = false;
+    try {
+      result = await change();
+    } finally {
+      if (result === false) {
+        writeJson(listKey(), [...readPreviousDrafts().filter((draft) => draft.id !== before.id), ...pushedOut]);
+        syncPreviousItem();
+      }
+    }
+    return { result, kept: result !== false };
   }
 
   function startNewVisitorDraft() {

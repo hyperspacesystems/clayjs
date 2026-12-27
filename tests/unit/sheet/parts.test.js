@@ -241,6 +241,15 @@ test("openCsv keeps each value as the file has it, and a stray fraction does not
   expect(typeof grid.cell("G2").value).toBe("number");
 });
 
+// Bug: a bank writes '=… and '+… so a spreadsheet does not run them; the mark was dropped, and the saved CSV held a live formula.
+test("openCsv keeps the ' a file puts before = + - @, in columns of words and of numbers", async () => {
+  const { ui } = await start(["status"]);
+  const rows = [["note", "phone", "qty"], ["'=1+1", "'+15551234567", "1"], ["''quoted", "'@al", "'-5"], ["plain", "x", "3/4"], ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => ["a", "b", String(n)])];
+  await ui.openCsv(csvFile(rows.map((row) => row.join(",")).join("\n")), { replace: true, headings: true });
+  await settle();
+  expect([1, 2, 3].map((r) => texts(onlyGrid(), "A" + (r + 1), "B" + (r + 1), "C" + (r + 1)))).toEqual(rows.slice(1, 4));
+});
+
 // Bug: a blank copy takes its region from the browser at its first write, after the file was read
 // for the old region, so 1.5 became the date 01.05. in Germany.
 test("in a blank file a German browser reads 1.5 in a comma-separated CSV as written, and 1,5 in its own as a number", async () => {

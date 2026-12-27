@@ -55,6 +55,9 @@ function followDraft(section, hasDraft) {
   };
   paint();
   document.addEventListener("clay:drafts-saved", paint);
+  // Before a click: work typed a moment ago, or in another tab, goes into the download too.
+  section.addEventListener("pointerenter", paint);
+  section.addEventListener("focusin", paint);
 }
 
 function buildSection({ template, appName, labelText, onClose, downloadLink, onDownload, hasDraft }) {

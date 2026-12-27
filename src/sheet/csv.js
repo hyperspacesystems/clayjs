@@ -613,7 +613,9 @@ function momentFormat(source, fmt) {
 // text, because the others were read as the wrong day.
 async function faithful(ctx, rows, shape) {
   const region = regionOf(ctx);
-  const filled = filledTable(ctx, rows, shape);
+  // The grid reads a first ' before = + - @ as "this is text" and drops it. In a file it is part of the value.
+  const typed = rows.map((row) => row.map((value) => (/^'[=+\-@\t\r']/.test(value) ? "'" + value : value)));
+  const filled = filledTable(ctx, typed, shape);
   const trs = [...filled.table.rows];
   const cellAt = (r, c) => trs[r]?.cells[c];
   const columns = shape.types.map((type, c) => {
@@ -641,21 +643,21 @@ async function faithful(ctx, rows, shape) {
   for (const [fmt, points] of formats) filled.grid.format(coalesceRectangles(points), { fmt });
 
   const types = [...shape.types];
-  let out = rows;
+  let out = typed;
   for (const { c, type, used, wrong, moments } of columns) {
     if (type === "text") continue;
     const lost = wrong();
     const unread = moments.length > 0 && used.some((r) => !cellAt(r, c).hasAttribute("n") && /^\s*\d{1,2}([/.-])\d{1,2}\1\d{2,4}\b/.test(rows[r][c]));
     if (lost.length === 0 && !unread) continue;
     if (!unread && moments.length < used.length * 0.2 && lost.every((r) => moments.includes(r))) {
-      if (out === rows) out = rows.map((row) => [...row]);
+      if (out === typed) out = typed.map((row) => [...row]);
       for (const r of lost) out[r][c] = "'" + rows[r][c];
     } else types[c] = "text";
   }
-  if (out === rows && types.every((type, c) => type === shape.types[c])) return filled;
+  if (out === typed && types.every((type, c) => type === shape.types[c])) return filled;
   filled.dispose();
   const again = filledTable(ctx, out, { ...shape, types });
-  const kept = [...formats].map(([fmt, points]) => [fmt, points.filter(({ r, c }) => types[c] !== "text" && out[r][c] === rows[r][c])]);
+  const kept = [...formats].map(([fmt, points]) => [fmt, points.filter(({ r, c }) => types[c] !== "text" && out[r][c] === typed[r][c])]);
   for (const [fmt, points] of kept) if (points.length) again.grid.format(coalesceRectangles(points), { fmt });
   return again;
 }

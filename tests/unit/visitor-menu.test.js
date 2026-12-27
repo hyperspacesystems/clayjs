@@ -219,6 +219,38 @@ test("clay.newDocument.replace keeps what the page held under Previous [items], 
   expect(previousLabel()).toBe("Previous lists (1)");
 });
 
+const fullFor = async (part, run) => {
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, ...rest) {
+    if (key.endsWith(part)) throw new Error("QuotaExceededError");
+    return setItem.call(this, key, ...rest);
+  };
+  try { return await run(); } finally { Storage.prototype.setItem = setItem; }
+};
+
+// Review, December 26, 2026: a second large table took the place of the first, and only then was there no room to keep it.
+test("with no room to keep what the page holds, clay.newDocument.replace does not run the change", async () => {
+  await boot({ body: LIST_BODY });
+  titleIs("Groceries")();
+  const change = jest.fn(titleIs("Holiday"));
+  expect(await fullFor(":previous-drafts", () => window.clay.newDocument.replace(change))).toEqual({ result: false, kept: false });
+  expect(change).not.toHaveBeenCalled();
+  expect(document.getElementById("title").textContent).toBe("Groceries");
+});
+
+test("a change that fails leaves the Previous [items] as they were, the oldest one too", async () => {
+  await boot({ body: LIST_BODY });
+  for (let i = 0; i <= 15; i++) { titleIs("List " + i)(); await window.clay.newDocument.replace(titleIs("List " + (i + 1))); }
+  const [key] = Object.keys(localStorage).filter((name) => name.endsWith(":previous-drafts"));
+  const titles = () => JSON.parse(localStorage.getItem(key)).map((draft) => draft.title);
+  const before = titles();
+  expect(before).toHaveLength(15);
+  expect(await window.clay.newDocument.replace(() => false)).toEqual({ result: false, kept: false });
+  expect(titles()).toEqual(before);
+  await expect(window.clay.newDocument.replace(() => { throw new Error("unreadable"); })).rejects.toThrow("unreadable");
+  expect(titles()).toEqual(before);
+});
+
 test("a page with no visitor draft runs the change and keeps nothing", async () => {
   await boot({ draft: false, body: LIST_BODY });
   expect(await window.clay.newDocument.replace(titleIs("Groceries"))).toEqual({ result: undefined, kept: false });
