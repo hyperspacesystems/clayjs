@@ -133,8 +133,9 @@ export function noteHostWritable(writable) {
   const next = writable === false ? false : writable === true ? hintCanEdit || !authoredRestriction : hintCanEdit;
   const changed = next !== canEdit;
   canEdit = next;
+  const unsaved = globalThis.clay?.hasUnsavedChanges?.() || globalThis.document?.documentElement?.hasAttribute("unsaved");
   const denied = writable === false && mode === "edit" && query.editmode === "true" &&
-    !isDraftMode && !fromDisk && forcedEditMode !== true;
+    !isDraftMode && !fromDisk && forcedEditMode !== true && !unsaved;
   if (denied) leaveDeniedEdit();
   if (changed && typeof document !== "undefined") document.dispatchEvent(new Event("clay:capabilitychange"));
 }

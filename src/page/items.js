@@ -319,8 +319,9 @@ export function runItem(view, item, index, remove = null) {
   if (item.insert === "chart") return loadChartPart(view).then((part) => (part && !view.isDestroyed ? part.chartFromSlash(view, index, remove) : false));
   if (item.insert === "toc") return runTocItem(view, index, remove);
   if (item.insert === "form") {
-    import("../plugins/message.js").catch(() => {});
-    return loadFormPart(view).then((part) => (part && !view.isDestroyed ? runFormatted(view, () => part.formFromSlash(view, index, remove)) : false));
+    const id = st.doc.maybeChild(index)?.attrs.id ?? null;
+    const del = remove && { ...remove, text: st.doc.textBetween(remove.from, remove.to) };
+    return loadFormPart(view).then((part) => (part && !view.isDestroyed ? runFormatted(view, () => part.formFromSlash(view, { id, del })) : false));
   }
   if (item.command) return runCommandItem(view, item.command, remove);
   if (!isToggleHeading(item) && item.type !== "quote") return writeItem(view, item, index, remove);

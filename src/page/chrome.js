@@ -912,18 +912,24 @@ class Chrome {
       const start = st.doc.childCount ? Math.min(st.doc.resolve(sel.from).index(0), st.doc.childCount - 1) : -1;
       const startNode = start >= 0 ? st.doc.child(start) : null;
       // A heading's own line box sits above the text: place the bar under it so it
-      // never covers the heading being formatted, and flip below when above is off.
+      // never covers the heading being formatted, and flip above when the heading sits
+      // at the bottom of the window so the bar does not clip off screen.
+      const height = this.bubble.offsetHeight || 0;
       let below = startNode?.type.name === "heading";
-      if (!below) {
-        const height = this.bubble.offsetHeight || 0;
-        if (height && top - height - BUBBLE_GAP < BUBBLE_EDGE) below = true;
-      }
+      if (!below && height && top - height - BUBBLE_GAP < BUBBLE_EDGE) below = true;
+      let headingBottom = bottom;
       if (below && startNode) {
         let at = 0;
         for (let k = 0; k < start; k++) at += st.doc.child(k).nodeSize;
         const rect = view.nodeDOM(at)?.getBoundingClientRect?.();
-        if (rect && Number.isFinite(rect.bottom)) bottom = Math.max(bottom, rect.bottom);
+        if (rect && Number.isFinite(rect.bottom)) headingBottom = Math.max(bottom, rect.bottom);
       }
+      if (below && startNode?.type.name === "heading" && height &&
+          headingBottom + BUBBLE_GAP + height > this.win.innerHeight - BUBBLE_EDGE &&
+          top - height - BUBBLE_GAP >= BUBBLE_EDGE) {
+        below = false;
+      }
+      if (below) bottom = headingBottom;
       out.bubble = { x: mid - shellBox.left, y: (below ? bottom : top) - shellBox.top, below };
     }
     if (this.menu && phone) {

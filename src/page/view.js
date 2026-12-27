@@ -65,6 +65,11 @@ const applySavedTag = (prepared, doc) => {
   return true;
 };
 
+const FORM_BLOCK = 'form[data-type="form"]';
+const ensureMessagePlugin = (article) => {
+  if (article?.querySelector?.(FORM_BLOCK)) import("../plugins/message.js").catch(() => {});
+};
+
 // The compatibility entry: apply one saved file to the article already on screen.
 // Newer callers start a reader, which owns the stream and reports its receipt.
 export function applySavedArticle(html, doc = document, readerOpen = new Map(), savedOpen = new Map(), preserveTools = new Set()) {
@@ -74,6 +79,7 @@ export function applySavedArticle(html, doc = document, readerOpen = new Map(), 
   if (!prepared.ok) return false;
   const keepTool = (root, incoming) => preserveTools.has(root.getAttribute("data-id")) || keepToolVersion(root, incoming);
   const result = applyPreparedArticle(prepared, { article: live, readerOpen, savedOpen, keepTool });
+  ensureMessagePlugin(live);
   let changed = result.changed;
   if (prepared.rev !== live.getAttribute("data-rev")) {
     if (prepared.rev === null) live.removeAttribute("data-rev");
@@ -195,6 +201,7 @@ function createReader({ doc, article, represented = null, feed = null, documentU
 
   const paint = (prepared) => {
     applyPreparedArticle(prepared, { article, readerOpen, savedOpen, keepTool });
+    ensureMessagePlugin(article);
     if (prepared.rev === null) article.removeAttribute("data-rev");
     else article.setAttribute("data-rev", prepared.rev);
     if (prepared.title) doc.title = prepared.title;

@@ -88,17 +88,28 @@ test("a form survives the live record round trip", () => {
   expect(canon(blockMap(again))).toBe(canon(blocks));
 });
 
-test("picking Form in the insert menu asks the format gate and writes the contact form", async () => {
-  const view = editor([["e", "paragraph", ""]]);
+test("picking Form in the insert menu removes the /form query, asks the format gate and refuses stale targets", async () => {
+  const view = editor([["e", "paragraph", "/form"]]);
   const asked = [];
   view.runFormatCommand = async (apply) => { asked.push(true); return { status: "applied", floor: 1, result: await apply({ floor: 1 }) }; };
   const row = I.MENU_ITEMS.find((item) => item.key === "form");
-  expect(I.runItem(view, row, 0)).toBeInstanceOf(Promise);
+  expect(I.runItem(view, row, 0, { from: 1, to: 6 })).toBeInstanceOf(Promise);
   await new Promise((done) => setTimeout(done, 0));
   expect(asked).toHaveLength(1);
   expect(view.state.doc.child(0).type.name).toBe("form");
   expect(view.state.doc.child(0).attrs.fields).toHaveLength(3);
   expect(view.state.doc.child(1).type.name).toBe("paragraph");
+  expect(view.state.doc.child(1).textContent).toBe("");
+
+  // A peer insertion while the module/gate resolves makes the pre-captured range stale and refuses cleanly.
+  const staleView = editor([["e", "paragraph", "/form"]]);
+  staleView.runFormatCommand = async (apply) => {
+    staleView.dispatch(staleView.state.tr.insertText("peer ", 1));
+    return { status: "applied", floor: 1, result: await apply({ floor: 1 }) };
+  };
+  await I.runItem(staleView, row, 0, { from: 1, to: 6 });
+  expect(staleView.state.doc.child(0).type.name).toBe("paragraph");
+  expect(staleView.state.doc.child(0).textContent).toBe("peer /form");
 });
 
 const mountForm = (attrs = {}) => {
@@ -126,9 +137,14 @@ test("the form edit view changes presets, fields, submit label and thanks throug
   expect(attrs().thanks).toBe("Thanks, your booking request was sent.");
 
   const label = dom.querySelector('[data-form-part="label"][data-index="0"]');
-  label.value = "Your name";
+  label.focus();
+  label.value = "Prénom";
   fire(label, "input");
-  expect(attrs().fields[0].label).toBe("Your name");
+  // The active input stays in the DOM across keystrokes so IME composition is never broken,
+  // and the submitted field name tracks the label slug.
+  expect(label.isConnected).toBe(true);
+  expect(attrs().fields[0].label).toBe("Prénom");
+  expect(attrs().fields[0].name).toBe("prenom");
 
   const kind = dom.querySelector('[data-form-part="kind"][data-index="0"]');
   kind.value = "email";
@@ -142,14 +158,30 @@ test("the form edit view changes presets, fields, submit label and thanks throug
 
   dom.querySelector('[data-action="down"][data-index="0"]').click();
   expect(attrs().fields[0].label).toBe("Email");
-  expect(attrs().fields[1].label).toBe("Your name");
+  expect(attrs().fields[1].label).toBe("Prénom");
 
   dom.querySelector('[data-action="add"]').click();
   expect(attrs().fields).toHaveLength(5);
   expect(attrs().fields[4].label).toBe("New field");
+  expect(attrs().fields[4].name).toBe("new_field");
 
   dom.querySelector('[data-action="remove"][data-index="4"]').click();
   expect(attrs().fields).toHaveLength(4);
+  expect(dom.contains(document.activeElement)).toBe(true);
+
+  // Cmd+Z while focus is on a preset/action control inside the form triggers undo.
+  const presetBtn = dom.querySelector('[data-preset="contact"]');
+  presetBtn.focus();
+  presetBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }));
+  expect(attrs().fields).toHaveLength(5);
+  dom.querySelector('[data-action="remove"][data-index="4"]').click();
+
+  // Read-only editor refuses mutations through FormView.
+  const prevEditable = view.editable;
+  view.editable = false;
+  dom.querySelector('[data-action="add"]').click();
+  expect(attrs().fields).toHaveLength(4);
+  view.editable = prevEditable;
 
   const title = dom.querySelector('[data-form-part="title"]');
   title.value = "Book a call";

@@ -43,11 +43,30 @@ export function presetForm(name) {
   };
 }
 
+const RESERVED_FIELD_NAMES = new Set(["formtoken", "formsignals", "site", "contact_me_by_fax_only"]);
+
 export function fieldNameFor(fields, base = "field") {
   const used = new Set((Array.isArray(fields) ? fields : []).map((field) => field?.name));
   let n = 1;
   while (used.has(`${base}${n}`)) n++;
   return `${base}${n}`;
+}
+
+export function slugFieldName(fields, label = "", kind = "text", skipIndex = -1) {
+  const list = Array.isArray(fields) ? fields : [];
+  const used = new Set(list.filter((_, i) => i !== skipIndex).map((field) => field?.name));
+  if (kind === "email" && !used.has("email")) return "email";
+  let base = String(label ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "") || "field";
+  if (RESERVED_FIELD_NAMES.has(base.replace(/_/g, "")) || RESERVED_FIELD_NAMES.has(base)) base = `field_${base}`;
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base}_${n}`)) n++;
+  return `${base}_${n}`;
 }
 
 export function fieldIdFor(fields, base = "f") {
@@ -90,18 +109,15 @@ export function insertFormNode(st, dispatch, form = makeForm(), remove = null, i
 }
 
 // A form is a block only a newer page format reads, so its first write asks the format
-// gate; the block the pick was made on is found again after it answers.
-export function formFromSlash(view, index, remove = null) {
-  const st = view.state;
-  const id = st.doc.maybeChild(index)?.attrs.id ?? null;
-  const del = remove && { ...remove, text: st.doc.textBetween(remove.from, remove.to) };
+// gate; the block and typed query captured before loading are checked again after it answers.
+export function formFromSlash(view, target = null, remove = null) {
+  const spec = typeof target === "number"
+    ? { id: view.state.doc.maybeChild(target)?.attrs.id ?? null, del: remove && { ...remove, text: view.state.doc.textBetween(remove.from, remove.to) } }
+    : (target ?? { id: null, del: null });
   const now = view.state;
-  const at = id === null ? -1 : indexOfId(now.doc, id);
-  if (at < 0 || (del && now.doc.textBetween(del.from, del.to) !== del.text)) return stale;
-  const tr = del ? now.tr.delete(del.from, del.to) : now.tr;
-  const atNow = indexOfId(tr.doc, id);
-  if (atNow < 0) return stale;
-  insertFormNode(now, (step) => view.dispatch(step), makeForm(), null, atNow);
+  const at = spec.id === null ? -1 : indexOfId(now.doc, spec.id);
+  if (at < 0 || (spec.del && (spec.del.to > now.doc.content.size || now.doc.textBetween(spec.del.from, spec.del.to) !== spec.del.text))) return stale;
+  insertFormNode(now, (step) => view.dispatch(step), makeForm(), spec.del, at);
   view.focus();
   return { ok: true };
 }

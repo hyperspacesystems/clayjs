@@ -1,4 +1,4 @@
-import { FORM_VIEW } from "../form-view.js";
+import { FormView } from "../form-view.js";
 
 const FORM_CSS = `
 :where(article[data-blockeditor], .blockeditor-editor) form[data-type="form"] { box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; max-width: var(--blockeditor-measure); padding: 16px; border: 1px solid var(--blockeditor-rule); border-radius: 8px; background: var(--blockeditor-callout-bg); color: var(--blockeditor-ink); font-family: var(--blockeditor-font); font-size: 15px; line-height: 1.45; }
@@ -41,10 +41,11 @@ const FORM_CSS = `
 }
 `;
 
-export function createFeature() {
+export function createFeature({ undo = null, redo = null } = {}) {
+  import("../../plugins/message.js").catch(() => {});
   return {
     id: "form",
-    nodeViews: { form: FORM_VIEW },
+    nodeViews: { form: (node, view, getPos) => new FormView(node, view, getPos, { undo, redo }) },
     css: FORM_CSS,
     dispose() {},
   };

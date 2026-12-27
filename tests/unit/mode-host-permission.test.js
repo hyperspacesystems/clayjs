@@ -301,6 +301,24 @@ test("?editmode=true on a page the host says is not writable leaves edit for vie
   });
 });
 
+test("?editmode=true keeps the editor and typed words when writable:false arrives after unsaved edits", async () => {
+  held = defer();
+  await withFakeLocation(async (fake) => {
+    const bootPromise = boot({ url: `${SLOT}?editmode=true`, cookie: false, fake });
+    await settle();
+    document.documentElement.setAttribute("unsaved", "true");
+    document.getElementById("content").textContent = "unsaved note";
+    held.resolve(okMeta({ writable: false }));
+    held = null;
+    await bootPromise;
+
+    expect(fake.reload).not.toHaveBeenCalled();
+    expect(window.clay.mode).toBe("edit");
+    expect(window.clay.canEdit).toBe(false);
+    expect(document.getElementById("content").textContent).toBe("unsaved note");
+  });
+});
+
 test("a visitor draft keeps its own mode when the host refuses writes", async () => {
   await boot({ url: `${SLOT}?editmode=true`, cookie: false, draft: true });
   const facts = await import("../../src/core/is-edit-mode.js");
