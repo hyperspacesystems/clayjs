@@ -44,6 +44,7 @@ export const INSERT_ITEMS = [
   { key: "table", label: "Table", description: "Rows and columns, paste from a spreadsheet", icon: "▦", aliases: ["grid", "spreadsheet"], insert: "table" },
   { key: "csv", label: "Import CSV…", description: "Turn a CSV file into a table", icon: "⇧", aliases: ["comma separated", "import"], insert: "csv" },
   { key: "board", label: "Board", description: "Cards in columns, like a kanban", icon: "▥", aliases: ["kanban", "cards", "columns", "status"], insert: "board" },
+  { key: "form", label: "Form", description: "Contact or booking form that emails you", icon: "✉", aliases: ["form", "contact", "booking", "message", "email", "inquiry"], insert: "form" },
   { key: "mention", label: "Mention", description: "Name someone on the page", icon: "@", aliases: ["person", "people", "assign"], command: "mentions" },
   { key: "date", label: "Date", description: "Today, tomorrow or a calendar day", icon: "▧", aliases: ["calendar", "today", "tomorrow", "due"], command: "dates" },
   { key: "emoji", label: "Emoji", description: "Insert one glyph", icon: "☺", aliases: ["smiley", "glyph", "symbol"], command: "emoji" },
@@ -55,6 +56,7 @@ export const CHART_ITEM = { key: "chart", label: "Chart", description: "A bar or
 // The chart module and its view part load together, before the block draws: a
 // document that never takes a chart never fetches either.
 export const loadChartPart = (view) => (viewFeatures.get(view)?.ensure("chart") ?? Promise.resolve()).catch(() => {}).then(() => (view.isDestroyed ? null : import("./chart.js")));
+export const loadFormPart = (view) => (viewFeatures.get(view)?.ensure("form") ?? Promise.resolve()).catch(() => {}).then(() => (view.isDestroyed ? null : import("./form.js")));
 
 export const MENU_ITEMS = [...BLOCK_TYPES, ...INSERT_ITEMS];
 
@@ -316,6 +318,10 @@ export function runItem(view, item, index, remove = null) {
   if (item.insert === "board") return insertBoardNode(st, view.dispatch, makeBoard(), remove, index);
   if (item.insert === "chart") return loadChartPart(view).then((part) => (part && !view.isDestroyed ? part.chartFromSlash(view, index, remove) : false));
   if (item.insert === "toc") return runTocItem(view, index, remove);
+  if (item.insert === "form") {
+    import("../plugins/message.js").catch(() => {});
+    return loadFormPart(view).then((part) => (part && !view.isDestroyed ? runFormatted(view, () => part.formFromSlash(view, index, remove)) : false));
+  }
   if (item.command) return runCommandItem(view, item.command, remove);
   if (!isToggleHeading(item) && item.type !== "quote") return writeItem(view, item, index, remove);
   const id = st.doc.maybeChild(index)?.attrs.id ?? null;

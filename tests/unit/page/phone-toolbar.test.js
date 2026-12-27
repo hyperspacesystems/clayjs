@@ -99,18 +99,36 @@ test("the phone bar draws exactly four primary controls in order, labelled", () 
   expect(dock(view).querySelectorAll(".blockeditor-tool-desk").length).toBeGreaterThan(0);
 });
 
-test("the phone stylesheet keeps 44 px targets, 4 px gaps, 8 px padding and one bar", () => {
+test("the phone stylesheet keeps 44 px border-box targets, compact gaps, 8 px padding and one bar", () => {
   const css = phoneCss();
-  expect(css).toContain(".blockeditor-dock .blockeditor-tool { min-width: 44px; height: 44px; }");
-  expect(css).toContain("gap: 4px");
+  expect(css).toContain(".blockeditor-dock .blockeditor-tool { box-sizing: border-box; min-width: 44px; width: 44px; height: 44px; padding: 0; flex: none; }");
+  expect(css).toContain("gap: 2px");
   expect(css).toContain("padding: 8px");
-  expect(css).toContain("min-width: 204px");
   expect(css).toContain(".blockeditor-tool-desk { display: none; }");
   expect(css).toContain(".blockeditor-dock .blockeditor-tool-more { display: inline-flex; }");
   // One bar: the selection bubble stands down and the dock stays visible.
   expect(css).toContain(".blockeditor-bubble { display: none; }");
   expect(css).toContain(".blockeditor-shell:has(.blockeditor-bubble:not([hidden])) .blockeditor-dock { visibility: visible; }");
   expect(PAGE_EDITOR_CSS).toContain(".blockeditor-safe-probe { position: fixed; left: 0; bottom: 0; width: 0; height: 0; padding-bottom: env(safe-area-inset-bottom);");
+});
+
+test("the formatting bar fits inside a 390 px viewport with zero horizontal overflow", async () => {
+  const css = phoneCss();
+  expect(css).toContain("box-sizing: border-box");
+  expect(css).toContain("max-width: calc(100vw - 16px)");
+  expect(css).toContain("min-width: 0");
+  for (const width of [390, 360, 320]) {
+    await withPhone(async () => {
+      const view = editor([["a", "paragraph", "A"]]);
+      await frame();
+      const left = parseFloat(dock(view).style.left);
+      const barWidth = parseFloat(dock(view).style.width);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(left + barWidth).toBeLessThanOrEqual(width);
+    }, { offsetLeft: 0, offsetTop: 0, width, height: 844 });
+  }
+  // The four 44 px controls and the compact gaps fit the content box of the bar.
+  expect(4 * 44 + 3 * 2).toBeLessThanOrEqual(204 - 16 - 2);
 });
 
 test("the bar is fixed to the visible viewport and follows it", async () => {

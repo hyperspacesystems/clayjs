@@ -4,6 +4,7 @@ import { selectBlocks } from "../../../src/page/blocksel.js";
 import { editor, key, posOf, select, shape, typeText } from "./view-helpers.js";
 import { ACTION_ITEMS, blockLink, blockTypeOf } from "../../../src/page/chrome.js";
 import { REMOTE } from "../../../src/page/model.js";
+import { PAGE_EDITOR_CSS } from "../../../src/page/editor.js";
 
 /**
  * The block menu: the slash trigger and its session, the plus, the ranking
@@ -33,7 +34,7 @@ describe("the slash trigger", () => {
     const view = open([["e", "paragraph", ""]]);
     expect(typeText(view, "/")).toBe(true);
     expect(isOpen(view)).toBe(true);
-    expect(labels(view)).toEqual(["Text", "Heading 1", "Heading 2", "Heading 3", "Bulleted list", "Numbered list", "Checklist", "Toggle", "Toggle heading 1", "Toggle heading 2", "Toggle heading 3", "Callout", "Quote", "Code", "Divider", "Table of contents", "Image", "File", "Table", "Import CSV…", "Board", "Mention", "Date", "Emoji", "Import Markdown…"]);
+    expect(labels(view)).toEqual(["Text", "Heading 1", "Heading 2", "Heading 3", "Bulleted list", "Numbered list", "Checklist", "Toggle", "Toggle heading 1", "Toggle heading 2", "Toggle heading 3", "Callout", "Quote", "Code", "Divider", "Table of contents", "Image", "File", "Table", "Import CSV…", "Board", "Form", "Mention", "Date", "Emoji", "Import Markdown…"]);
   });
 
   test("opens after a space in the middle of a line, and at the start of a line that has text", () => {
@@ -125,7 +126,7 @@ describe("no match", () => {
     expect(isOpen(view)).toBe(true);
     backspace(view);
     backspace(view);
-    expect(rows(view).length).toBe(25);
+    expect(rows(view).length).toBe(26);
   });
 
   test("a space after a query with no match ends the session", () => {
@@ -577,6 +578,37 @@ describe("the selection bar matches the toolbar", () => {
     more.click();
     expect(isOpen(view)).toBe(true);
     expect(labels(view)).toEqual(expect.arrayContaining(["Text color", "Page icon"]));
+  });
+
+  test("formatting a heading places the selection bar below the heading, not over it", async () => {
+    const view = editor([["h", "heading", "Title", { level: 1 }], ["p", "paragraph", "Body"]]);
+    view.hasFocus = () => true;
+    view.coordsAtPos = () => ({ left: 40, right: 120, top: 100, bottom: 130 });
+    view.dom.parentElement.getBoundingClientRect = () => ({ left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400 });
+    const heading = view.nodeDOM(posOf(view, "h") - 1);
+    heading.getBoundingClientRect = () => ({ left: 40, top: 90, right: 400, bottom: 142, width: 360, height: 52 });
+    select(view, posOf(view, "h") + 1, posOf(view, "h") + 4);
+    await frame();
+    const bubble = view.dom.parentElement.querySelector(".blockeditor-bubble");
+    expect(bubble.hidden).toBe(false);
+    expect(bubble.classList.contains("is-below")).toBe(true);
+    expect(parseFloat(bubble.style.getPropertyValue("--blockeditor-pop-y"))).toBe(142);
+    expect(bubble.style.getPropertyValue("--blockeditor-pop-y")).toBe("142px");
+    expect(PAGE_EDITOR_CSS).toContain(".blockeditor-bubble.is-below { transform: translate(-50%, 8px); }");
+  });
+
+  test("a paragraph selection with no room above the viewport edge puts the bar below it", async () => {
+    const view = editor([["p", "paragraph", "Body text"]]);
+    view.hasFocus = () => true;
+    view.coordsAtPos = () => ({ left: 40, right: 120, top: 10, bottom: 34 });
+    view.dom.parentElement.getBoundingClientRect = () => ({ left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400 });
+    const bubble = view.dom.parentElement.querySelector(".blockeditor-bubble");
+    Object.defineProperty(bubble, "offsetHeight", { configurable: true, get: () => 34 });
+    select(view, posOf(view, "p") + 1, posOf(view, "p") + 4);
+    await frame();
+    expect(bubble.hidden).toBe(false);
+    expect(bubble.classList.contains("is-below")).toBe(true);
+    expect(parseFloat(bubble.style.getPropertyValue("--blockeditor-pop-y"))).toBe(34);
   });
 
   test("Insert from the bubble's More opens beside the bubble, not at the toolbar", async () => {

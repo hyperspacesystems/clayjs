@@ -110,7 +110,7 @@ test("fixed slots beat registration order, with one separator between each group
 
   expect(labelsOf()).toEqual([
     "Open the CMS (Edit content)",
-    "SEO settings…",
+    "SEO and social sharing…",
     "Download a copy",
     "Version history…",
     "Third",
@@ -236,7 +236,7 @@ test("removeItem drops the item and its now-empty section's separator", async ()
 
   expect(buttonOf("thirdparty")).toBeNull();
   expect($$(".clay-menu-sep", "menu")).toHaveLength(1);
-  expect(labelsOf()).toEqual(["SEO settings…", "Download a copy"]);
+  expect(labelsOf()).toEqual(["SEO and social sharing…", "Download a copy"]);
 });
 
 test("a badge puts a hidden dot on claygoo and marks the upgrade item", async () => {

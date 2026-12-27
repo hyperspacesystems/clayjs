@@ -77,6 +77,14 @@ test("decodes the complete block fixture including table rows and unprojected to
 test("covers file blocks, every supported top-level type, and UTF-16 mark lengths", () => {
   const record = clone(RECORD);
   record.blocks.download = { t: "file", pos: "U", src: "/file.txt", name: "file.txt", size: 123, mime: "text/plain" };
+  record.blocks.contact = {
+    t: "form",
+    pos: "U2",
+    title: "Get in touch",
+    fields: [{ id: "f-email", name: "email", label: "Email", kind: "email", required: true, placeholder: "you@example.com" }],
+    submitLabel: "Send note",
+    thanks: "Thanks for reaching out.",
+  };
   record.blocks.unicode = { t: "paragraph", pos: "V", c: "😀\uFFFC", m: [[2, "s"], [1, ""]] };
   record.blocks.quoted = { t: "quote", pos: "W", c: "quoted" };
   record.blocks.contents = { t: "toc", pos: "X", maxLevel: 3 };

@@ -43,7 +43,7 @@
  */
 import { loadedEngine, mergeEngine } from "../sync/merge-engine.js";
 import Mutation from "../lib/mutation.js";
-import { startsAtImport } from "../core/is-edit-mode.js";
+import { isEditMode, startsAtImport } from "../core/is-edit-mode.js";
 import { deepActiveElement } from "../dom/active-element.js";
 import { holdAllSaves, releaseAllSaves } from "../core/save.js";
 import { STRIP_FROM_SAVE, SNAPSHOT_REMOVE_SELECTOR } from "../lib/region-policy.js";
@@ -1686,8 +1686,9 @@ function wireInteractions() {
       if (barMode || session || pageOwnsFocus()) return;
       const ai = pageAi();
       if (ai?.active()) {
-        const chosen = ai.targetFromSelection();
-        // Nothing chosen: leave the key to the browser.
+        // A selection, or the block the caret sits in; with neither, edit mode opens
+        // the whole-page compose box rather than swallowing the key.
+        const chosen = ai.targetFromSelection() ?? (isEditMode ? ai.wholePage?.() : null);
         if (!chosen) return;
         event.preventDefault();
         openPanel(chosen, chosen.quote);
@@ -1705,10 +1706,11 @@ function wireInteractions() {
         if (node && node.nodeType !== 1) node = node.parentElement;
         target = (node && unitFrom(node)) || chipTarget;
       }
-      // Nothing to open: leave the key to the browser, unless the host lists AI
-      // editing as unavailable. Then the whole page opens, so the person reads why.
+      // Nothing to open: in edit mode the whole page opens, and a host listing AI
+      // editing as unavailable opens it too so the person reads why. Otherwise the
+      // key stays the browser's.
       if (!target) {
-        if (helperState !== 'unavailable') return;
+        if (!isEditMode && helperState !== 'unavailable') return;
         target = document.body;
       }
       event.preventDefault();

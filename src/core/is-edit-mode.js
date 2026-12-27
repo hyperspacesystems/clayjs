@@ -109,14 +109,34 @@ let canEdit = hintCanEdit;
 // will refuse.
 let hostWritable = null;
 
+// A stranger who typed ?editmode=true onto someone else's public page entered edit from
+// the URL alone; once the host says this caller may not save, that edit session ends in
+// view mode and the URL's request is dropped so a reload cannot re-enter it.
+function leaveDeniedEdit() {
+  commitModeFacts({ mode: "view", isEditMode: false });
+  try {
+    const url = new URL(location.href);
+    if (url.searchParams.has("editmode")) {
+      url.searchParams.delete("editmode");
+      history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  } catch {}
+  document.documentElement.setAttribute("editmode", "false");
+  document.dispatchEvent(new Event("clay:modechange"));
+  try { location.reload?.(); } catch {}
+}
+
 // The host's own answer to "may this caller save here": false takes edit away, true grants
 // it unless the document rules it out, and no answer leaves the hints in charge.
 export function noteHostWritable(writable) {
   hostWritable = typeof writable === "boolean" ? writable : null;
   const next = writable === false ? false : writable === true ? hintCanEdit || !authoredRestriction : hintCanEdit;
-  if (next === canEdit) return;
+  const changed = next !== canEdit;
   canEdit = next;
-  if (typeof document !== "undefined") document.dispatchEvent(new Event("clay:capabilitychange"));
+  const denied = writable === false && mode === "edit" && query.editmode === "true" &&
+    !isDraftMode && !fromDisk && forcedEditMode !== true;
+  if (denied) leaveDeniedEdit();
+  if (changed && typeof document !== "undefined") document.dispatchEvent(new Event("clay:capabilitychange"));
 }
 
 // What the host last answered about this page being writable, or null while it has said

@@ -74,7 +74,7 @@ test("a page without cms rules gets no CMS item", async () => {
   expect(buttonOf("clay.cms")).toBeNull();
 });
 
-test("cms rules add the item first, ahead of SEO settings", async () => {
+test("cms rules add the item first, ahead of SEO and social sharing", async () => {
   await boot({ rules: true });
 
   const item = buttonOf("clay.cms");
@@ -83,7 +83,7 @@ test("cms rules add the item first, ahead of SEO settings", async () => {
 
   const labels = $$('[role="menuitem"]', "menu").map((el) => el.textContent);
   expect(labels[0]).toContain("Open the CMS (Edit content)");
-  expect(labels.findIndex((label) => label.includes("SEO settings"))).toBeGreaterThan(0);
+  expect(labels.findIndex((label) => label.includes("SEO and social sharing"))).toBeGreaterThan(0);
 });
 
 test("in edit mode the item opens the CMS once", async () => {

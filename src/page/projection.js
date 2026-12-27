@@ -37,6 +37,36 @@ export const DATE = "data-blockeditor-date";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const ENVELOPE = "1";
 const STRUCTURAL = new Set(["id", "t", "parent", "c", "m"]);
+export const FORM_KINDS = Object.freeze(["text", "email", "date", "textarea"]);
+export const FORM_TITLE_PLACEHOLDER = "Send message";
+export const FORM_THANKS = "Thanks, your message was sent.";
+const formStr = (value, fallback = "") => (typeof value === "string" ? value : fallback);
+
+export function normalizeFields(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  list.forEach((raw, i) => {
+    if (!raw || typeof raw !== "object") return;
+    const kind = FORM_KINDS.includes(raw.kind) ? raw.kind : "text";
+    const name = formStr(raw.name).trim() || `field${i + 1}`;
+    const id = formStr(raw.id).trim() || `f-${name}`;
+    const field = { id, name, label: formStr(raw.label), kind, required: Boolean(raw.required), placeholder: formStr(raw.placeholder) };
+    while (seen.has(field.id)) field.id = `${field.id}-${out.length + 1}`;
+    seen.add(field.id);
+    out.push(field);
+  });
+  return out;
+}
+
+// Idempotent: a form the projection already normalized comes back unchanged, so
+// parse(render(blocks)) equals project(blocks) field for field.
+export function normalizeForm(raw) {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const submitLabel = formStr(source.submitLabel, FORM_TITLE_PLACEHOLDER) || FORM_TITLE_PLACEHOLDER;
+  const thanks = formStr(source.thanks, FORM_THANKS) || FORM_THANKS;
+  return { title: formStr(source.title), fields: normalizeFields(source.fields), submitLabel, thanks };
+}
 const knownType = (t) => Object.hasOwn(DEFAULTS, t);
 
 // Mirrors schema.js attrs minus id and pos (a test pins the two together).
@@ -55,6 +85,7 @@ export const DEFAULTS = {
   table: { parent: null, cols: {}, sort: null },
   chart: { parent: null, source: null, kind: "line", x: null, series: [], title: "", highlight: null },
   board: { parent: null, columns: {}, cards: {} },
+  form: { parent: null, title: "", fields: [], submitLabel: "Send message", thanks: "Thanks, your message was sent." },
   tool: { parent: null, artifact: null, rev: null, state: {} },
   preserved: { parent: null, html: "" },
 };
@@ -372,6 +403,10 @@ function projectBoard(b) {
   };
 }
 
+function projectForm(b) {
+  return normalizeForm(b);
+}
+
 // The record a block envelope carries: its own type first, then every field the
 // runtime keeps for the block, extras included.
 const recordOfItem = (item) => {
@@ -423,6 +458,7 @@ function projectOne({ id, b, t, parent, indent }) {
   if (t === "chart" && typeof fields.title === "string") fields.title = normalizeText(fields.title, null).c;
   if (t === "table") Object.assign(fields, projectTable(b));
   else if (t === "board") Object.assign(fields, projectBoard(b));
+  else if (t === "form") Object.assign(fields, projectForm(b));
   const item = { id, t, ...omitDefaults(t, fields), ...extras };
   if (t === "table") { item.cols = fields.cols; item.rows = fields.rows; }
   if (t === "board") { item.columns = fields.columns; item.cards = fields.cards; }
@@ -540,6 +576,22 @@ const headerId = (tableId, colId) => `${tableId}-${colId}`;
 const cellHtml = (cell) => (typeof cell === "string" ? escText(cell) : cell && typeof cell === "object" ? renderInline(String(cell.c ?? ""), cell.m) : "");
 const dataAttrs = (obj) => Object.entries(obj).map(([k, v]) => attr(`data-${k}`, v)).join("");
 
+function renderForm(item, at) {
+  const form = normalizeForm(item);
+  const title = form.title ? `<h3 class="blockeditor-form-title">${escText(form.title)}</h3>` : "";
+  const fields = form.fields.map((f) => {
+    const inputId = `${item.id ?? "form"}-${f.id}`;
+    const req = f.required ? " required" : "";
+    const ph = f.placeholder ? ` placeholder="${escAttr(f.placeholder)}"` : "";
+    const control = f.kind === "textarea"
+      ? `<textarea id="${escAttr(inputId)}" name="${escAttr(f.name)}" rows="3"${req}${ph}></textarea>`
+      : `<input id="${escAttr(inputId)}" type="${escAttr(f.kind)}" name="${escAttr(f.name)}"${req}${ph}>`;
+    return `<div class="blockeditor-form-field" data-field-id="${escAttr(f.id)}" data-field-kind="${escAttr(f.kind)}"><label class="blockeditor-form-label" for="${escAttr(inputId)}">${escText(f.label)}</label>${control}</div>`;
+  }).join("");
+  const actions = `<div class="blockeditor-form-actions"><button type="submit" class="blockeditor-form-submit">${escText(form.submitLabel)}</button></div>`;
+  return `<form${at} data-type="form" action="/_/message" method="post" message-form="${escAttr(form.thanks)}">${title}${fields}${actions}</form>`;
+}
+
 function renderLeaf(item, clean, tables) {
   const id = attr("data-id", item.id);
   if (!knownType(item.t)) return `<div${id}${envelopeOf(recordOfItem(item))}>${renderInline(item.c ?? "", item.m, false)}</div>`;
@@ -578,6 +630,7 @@ function renderLeaf(item, clean, tables) {
       return `<section${at} data-type="board">\n${parts.join("\n")}\n</section>`;
     }
     case "tool": return `<section${at} data-type="tool">${toolData(item)}</section>`;
+    case "form": return renderForm(item, at);
     case "preserved": return preservedHtml(item, clean, at);
     default: return "";
   }
@@ -836,6 +889,7 @@ export function parseArticle(article) {
     }
     if (tag === "TABLE") return push(el, "table", parent, tableOf(el, P));
     if (tag === "SECTION" && el.getAttribute("data-type") === "board") return push(el, "board", parent, boardOf(el, P));
+    if (tag === "FORM" && el.getAttribute("data-type") === "form") return push(el, "form", parent, formOf(el, P));
     if (tag === "SECTION" && el.getAttribute("data-type") === "tool") {
       const data = el.querySelector(':scope > script[type="application/json"][data-tool]');
       let tool = {};
@@ -873,6 +927,23 @@ export function parseArticle(article) {
       }
     }
     return { ...omitDefaults("board", P), columns, cards };
+  };
+  const formOf = (el, P) => {
+    const title = el.querySelector(":scope > h3.blockeditor-form-title")?.textContent ?? "";
+    const fields = [...el.querySelectorAll(":scope > .blockeditor-form-field")].map((div) => {
+      const control = div.querySelector(":scope > input, :scope > textarea");
+      return {
+        id: div.getAttribute("data-field-id") || "",
+        name: control?.getAttribute("name") || "",
+        label: div.querySelector(":scope > .blockeditor-form-label")?.textContent ?? "",
+        kind: div.getAttribute("data-field-kind") || (control?.tagName === "TEXTAREA" ? "textarea" : control?.getAttribute("type") || "text"),
+        required: Boolean(control?.hasAttribute("required")),
+        placeholder: control?.getAttribute("placeholder") ?? "",
+      };
+    });
+    const submit = el.querySelector(":scope > .blockeditor-form-actions > .blockeditor-form-submit");
+    const raw = { title, fields, submitLabel: submit ? submit.textContent : "", thanks: el.getAttribute("message-form") ?? "" };
+    return omitDefaults("form", { ...P, ...normalizeForm(raw) });
   };
   walk(article, null);
   return items;

@@ -1597,7 +1597,7 @@ describe("with a ready ai-edit helper", () => {
       expect(statusEl().textContent).toBe("No AI tool is set up yet.");
     });
 
-    test("Ctrl+J with nothing to open and a ready helper leaves the key to the browser", async () => {
+    test("Ctrl+J with nothing selected in edit mode opens the whole-page composer", async () => {
       fakeWire.helpers.mockResolvedValue([{ name: "ai-edit", state: "ready" }]);
       clickSection(mountPage());
       await flush();
@@ -1607,8 +1607,10 @@ describe("with a ready ai-edit helper", () => {
       mountPlain();
       window.getSelection().removeAllRanges();
       const event = ctrlJ();
-      expect(event.defaultPrevented).toBe(false);
-      expect(panel().hidden).toBe(true);
+      expect(event.defaultPrevented).toBe(true);
+      expect(panel().hidden).toBe(false);
+      await submit("rewrite the page");
+      expect(handle.payload.tag).toBe("body");
     });
 
     test("the panel is one row with a pointer, and no ring when words are selected", () => {
@@ -1672,12 +1674,12 @@ describe("with a ready ai-edit helper", () => {
       expect(handle.payload.tag).toBe("ul");
     });
 
-    test("Ctrl+J with nothing selected leaves the key to the browser", () => {
+    test("Ctrl+J with no caret or selection in edit mode opens the whole-page composer", () => {
       mountPlain();
       window.getSelection().removeAllRanges();
       const event = ctrlJ();
-      expect(event.defaultPrevented).toBe(false);
-      expect(panel().hidden).toBe(true);
+      expect(event.defaultPrevented).toBe(true);
+      expect(panel().hidden).toBe(false);
     });
 
     test("Ctrl+J while a page input has focus does nothing", () => {
@@ -1855,6 +1857,20 @@ describe("with a ready ai-edit helper", () => {
       expect(barButton("keep").hidden).toBe(false);
       expect(barButton("revert").hidden).toBe(false);
       expect(barStatus().textContent).toBe("Edit ready.");
+    });
+
+    test("Ctrl+J with no block or caret target opens the whole-page target in edit mode", async () => {
+      mountBlockPage();
+      const target = makeTarget("This page");
+      const ai = fakePage(target);
+      ai.targetFromSelection = jest.fn(() => null);
+      window.clay.blockeditor = { ai };
+
+      const event = ctrlJ();
+      expect(event.defaultPrevented).toBe(true);
+      expect(ai.wholePage).toHaveBeenCalled();
+      expect(panel().hidden).toBe(false);
+      expect(panel().dataset.quote).toBe("This page");
     });
 
     test("open(document.body) uses the page's whole-page target, and an element inside the editor is refused", async () => {

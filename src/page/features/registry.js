@@ -12,6 +12,7 @@ export const FEATURES = {
   toc: { types: ["toc"], module: "page/features/toc.js", load: () => import("./toc.js") },
   titleIcon: { types: [], views: ["heading"], match: (node) => node.attrs.pageIcon != null || node.attrs.pageCoverSrc != null, module: "page/features/title-icon.js", load: () => import("./title-icon.js") },
   media: { types: ["image", "file"], module: "page/features/media.js", load: () => import("./media.js") },
+  form: { types: ["form"], module: "page/features/form.js", load: () => import("./form.js") },
   tool: { types: ["tool"], module: "page/features/tool.js", boot: ["page/tools.js", "page/tool-data.js"], load: () => import("./tool.js") },
 };
 

@@ -147,6 +147,8 @@ const PHONE_TOOLS = new Set(["strong", "em", "link"]);
 const MORE_ACTIONS = new Set(["up", "down", "indent", "outdent"]);
 const PHONE_BAR_WIDTH = 204, PHONE_BAR_HEIGHT = 52, PHONE_INSET = 8;
 const POP_GAP = 8;
+const BUBBLE_GAP = 8;
+const BUBBLE_EDGE = 8;
 const LIST_KINDS = new Set(["bullet", "ordered", "check"]);
 const LINE_TYPES = new Set(["paragraph", "heading", "list_item"]);
 
@@ -905,7 +907,24 @@ class Chrome {
     if (!this.bubble.hidden && !phone) {
       const a = view.coordsAtPos(sel.from), b = view.coordsAtPos(sel.to, -1);
       const mid = (Math.min(a.left, b.left) + Math.max(a.right, b.right)) / 2;
-      out.bubble = { x: mid - shellBox.left, y: Math.min(a.top, b.top) - shellBox.top };
+      const top = Math.min(a.top, b.top);
+      let bottom = Math.max(a.bottom, b.bottom);
+      const start = st.doc.childCount ? Math.min(st.doc.resolve(sel.from).index(0), st.doc.childCount - 1) : -1;
+      const startNode = start >= 0 ? st.doc.child(start) : null;
+      // A heading's own line box sits above the text: place the bar under it so it
+      // never covers the heading being formatted, and flip below when above is off.
+      let below = startNode?.type.name === "heading";
+      if (!below) {
+        const height = this.bubble.offsetHeight || 0;
+        if (height && top - height - BUBBLE_GAP < BUBBLE_EDGE) below = true;
+      }
+      if (below && startNode) {
+        let at = 0;
+        for (let k = 0; k < start; k++) at += st.doc.child(k).nodeSize;
+        const rect = view.nodeDOM(at)?.getBoundingClientRect?.();
+        if (rect && Number.isFinite(rect.bottom)) bottom = Math.max(bottom, rect.bottom);
+      }
+      out.bubble = { x: mid - shellBox.left, y: (below ? bottom : top) - shellBox.top, below };
     }
     if (this.menu && phone) {
       const box = this.menuBox(out.bar);
@@ -955,6 +974,7 @@ class Chrome {
     if (layout.bubble) {
       this.bubble.style.setProperty("--blockeditor-pop-x", `${layout.bubble.x}px`);
       this.bubble.style.setProperty("--blockeditor-pop-y", `${layout.bubble.y}px`);
+      this.bubble.classList.toggle("is-below", !!layout.bubble.below);
     }
     if (layout.menu) {
       this.menuEl.style.setProperty("--blockeditor-pop-x", `${layout.menu.x}px`);

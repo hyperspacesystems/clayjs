@@ -210,7 +210,7 @@ function mount() {
   if (SEO_ITEM) {
     addItem({
       id: "seo",
-      label: "SEO settings…",
+      label: "SEO and social sharing…",
       run: openSeo,
     });
 

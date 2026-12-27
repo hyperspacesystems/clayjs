@@ -291,7 +291,7 @@ const DRAFT_DROPS_CORE = ["attrs/refetch-on-save.js", "core/conflict-notice.js"]
 // Only that host's copies auto-add the update check; another source names it.
 const TEMPLATE_SOURCE_PREFIX = "https://hyperclay.com/templates/";
 
-export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap = false, hasBlocks = false, hasVariants = false, hasSite = false, canEdit = false, templateSource = null, fromDisk = false } = {}) {
+export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap = false, hasBlocks = false, hasVariants = false, hasSite = false, hasMessage = false, canEdit = false, templateSource = null, fromDisk = false } = {}) {
   const core = [...CORE_WAVES.always];
   if (isEditMode) core.push(...CORE_WAVES.editOnly);
   if (isEditMode && !isDraftMode && hasSite) core.splice(core.indexOf("core/save.js") + 1, 0, SITE_EDITS);
@@ -307,6 +307,7 @@ export function resolveModules(params, isEditMode, { isDraftMode = false, hasSap
   }
   if (hasSap) enabled.add("derive");
   if (hasBlocks) enabled.add("blocks");
+  if (hasMessage) enabled.add("message");
   // Two or more looks need the dock's variant pill, and only someone who can edit sees it.
   if (hasVariants && (isEditMode || canEdit)) enabled.add("menu");
   for (const [owner, reader] of Object.entries(READER_HALF)) {

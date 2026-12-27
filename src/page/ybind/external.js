@@ -47,6 +47,7 @@ function validAttr(type, key, value) {
   if (key === "state") return record(value);
   if (key === "sort" || key === "artifact") return value === null || record(value);
   if (key === "series") return Array.isArray(value) && value.every((id) => typeof id === "string");
+  if (key === "fields") return type === "form" && Array.isArray(value) && value.every((field) => record(field) && typeof field.id === "string" && typeof field.name === "string" && typeof field.label === "string" && typeof field.kind === "string" && typeof field.required === "boolean" && typeof field.placeholder === "string");
   if (key === "width" || key === "size") return value === null || typeof value === "number" && value >= 0;
   if (key === "level") return Number.isInteger(value) && value >= 1 && value <= 6;
   if (key === "indent") return Number.isInteger(value) && value >= 0;

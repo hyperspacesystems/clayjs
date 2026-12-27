@@ -106,9 +106,12 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
   const hasSapJs = Boolean(document.querySelector('script[src*="sap.js"]'));
   // sortable.js fetches SortableJS only for a page with a sortable list.
   const hasSortable = Boolean(document.querySelector("[sortable]"));
+  // A page carrying a contact form, or a Block editor page whose live document holds
+  // one, sends through the message plugin; a form block inserted later imports it too.
+  const hasMessage = Boolean(document.querySelector('[message-form], form[data-type="form"]'));
   const preloadFacts = { hasSapJs, hasSortable };
   bootPhase.holdSettle = hasSap && isEditMode;
-  const planFacts = { isDraftMode, hasSap, hasBlocks, hasVariants, hasSite, canEdit, templateSource: templateSource(), fromDisk: editMode.fromDisk };
+  const planFacts = { isDraftMode, hasSap, hasBlocks, hasVariants, hasSite, hasMessage, canEdit, templateSource: templateSource(), fromDisk: editMode.fromDisk };
   const plan = resolveModules(params, isEditMode, planFacts);
   // Where edits land, resolved once: a visitor draft saves into its draft slot, the
   // demo plugin into localStorage, and everything else to the host. setMode takes no

@@ -250,10 +250,10 @@ test("addItem appends items and a duplicate id replaces", async () => {
 
   menu.addItem({ id: "copy", label: "Save a copy" });
   menu.addItem({ id: "share", label: "Share" });
-  expect(labels()).toEqual(["SEO settings…", "Download a copy", "Save a copy", "Share"]);
+  expect(labels()).toEqual(["SEO and social sharing…", "Download a copy", "Save a copy", "Share"]);
 
   menu.addItem({ id: "copy", label: "Download" });
-  expect(labels()).toEqual(["SEO settings…", "Download a copy", "Download", "Share"]);
+  expect(labels()).toEqual(["SEO and social sharing…", "Download a copy", "Download", "Share"]);
 });
 
 test("a badge shows a dot on claygoo", async () => {

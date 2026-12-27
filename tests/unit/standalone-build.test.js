@@ -148,8 +148,9 @@ test("carries the core, every plugin and every satellite", () => {
   // as a version, both whole texts in the list of replaced edits, and a save that says why it
   // failed without a network (about 45 KB, 10,396,568 measured on the box, 2026-12-24), then to
   // 10.45 MB for the Sheet interface split into plugins, opening a CSV, and clay.newDocument.replace
-  // (2026-12-25, 10,421,519 measured locally).
-  expect(bundle.length).toBeLessThan(10_450_000);
+  // (2026-12-25, 10,421,519 measured locally), then to 10.49 MB for the Block editor's native form
+  // block, presets and field controls (2026-12-26, 10,455,088 measured on the box).
+  expect(bundle.length).toBeLessThan(10_490_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

@@ -151,6 +151,7 @@ ${INDENTS.map((n) => `:where(article[data-blockeditor], .blockeditor-editor) .bl
 .blockeditor-shell.is-moved .blockeditor-grip, .blockeditor-grip.is-on, .blockeditor-grip:focus-visible, .blockeditor-grip[aria-expanded="true"] { opacity: 1; }
 .blockeditor-bubble, .blockeditor-menu { position: absolute; z-index: 4; background: var(--blockeditor-pop-bg); color: var(--blockeditor-pop-ink); border: 1px solid var(--blockeditor-chrome-line-moved); box-shadow: var(--blockeditor-pop-shadow); border-radius: var(--blockeditor-pop-radius); }
 .blockeditor-bubble { display: flex; gap: 1px; padding: 3px; left: var(--blockeditor-pop-x, 0px); top: var(--blockeditor-pop-y, 0px); transform: translate(-50%, calc(-100% - 8px)); }
+.blockeditor-bubble.is-below { transform: translate(-50%, 8px); }
 .blockeditor-menu { left: var(--blockeditor-pop-x, 0px); top: var(--blockeditor-pop-y, 0px); width: 260px; max-height: 340px; overflow-y: auto; padding: 6px; font-size: 14px; }
 .blockeditor-menu-title { padding: 4px 10px 6px; color: var(--blockeditor-pop-muted); font-size: 12px; }
 .blockeditor-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 4px 10px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
@@ -296,15 +297,16 @@ ${INDENTS.map((n) => `:where(article[data-blockeditor], .blockeditor-editor) .bl
 .blockeditor-board-owner-input { width: 100%; height: 32px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--blockeditor-pop-line); border-radius: 7px; background: var(--blockeditor-pop-bg); color: var(--blockeditor-pop-ink); font: inherit; font-size: 14px; }
 .blockeditor-board-owner-input::placeholder { color: var(--blockeditor-ink-faint); }
 .blockeditor-board-face { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--blockeditor-code-bg); box-shadow: inset 0 0 0 1px var(--blockeditor-rule); color: var(--blockeditor-ink-soft); font-size: 10.5px; font-weight: 600; line-height: 1; }
+
 .blockeditor-scrim { display: none; }
 .blockeditor-shell [hidden] { display: none !important; }
 @media (max-width: 560px) {
   /* One fixed bar over the visual viewport, with the four controls a phone keeps.
      The bubble and the desktop-only tools stand down so nothing is doubled. */
-  .blockeditor-dock { display: flex; position: fixed; left: 0; top: 8px; width: 204px; min-width: 204px; box-sizing: border-box; align-items: center; justify-content: center; gap: 4px; margin: 0; padding: 8px; z-index: 3; }
+  .blockeditor-dock { display: flex; position: fixed; left: 0; top: 8px; width: 204px; min-width: 0; max-width: calc(100vw - 16px); box-sizing: border-box; align-items: center; justify-content: center; gap: 2px; margin: 0; padding: 8px; overflow: hidden; z-index: 3; }
   .blockeditor-tool-desk { display: none; }
   .blockeditor-dock .blockeditor-tool-more { display: inline-flex; }
-  .blockeditor-dock .blockeditor-tool { min-width: 44px; height: 44px; }
+  .blockeditor-dock .blockeditor-tool { box-sizing: border-box; min-width: 44px; width: 44px; height: 44px; padding: 0; flex: none; }
   .blockeditor-shell:has(.blockeditor-bubble:not([hidden])) .blockeditor-dock { visibility: visible; }
   .blockeditor-dock + .blockeditor-editor { padding-top: var(--blockeditor-pad-top); padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
   .blockeditor-plus { position: fixed; top: auto; left: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); width: 44px; height: 44px; border-radius: 22px; }

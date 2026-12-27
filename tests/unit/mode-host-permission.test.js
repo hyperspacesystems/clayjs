@@ -18,6 +18,7 @@ import { $, hostOf } from "./helpers/editor-ui.js";
  */
 
 const SLOT = "/notes.html";
+const RULES = '<script data-rules-name="api" data-rules-version="1" type="application/json">{"title":"h1"}</script>';
 const BODY = '<div id="content" contenteditable="true">start</div>';
 const RECEIPT = () => `clay:doc:${location.pathname}:mode-receipt`;
 
@@ -73,7 +74,7 @@ function defer() {
   return { promise, resolve };
 }
 
-async function boot({ edit = false, url = SLOT, opensIn = null, cookie = true, fake = null, plugins = "menu", declared = false, viewonly = false } = {}) {
+async function boot({ edit = false, url = SLOT, opensIn = null, cookie = true, fake = null, plugins = "menu", declared = false, viewonly = false, draft = false } = {}) {
   dropListeners();
   jest.resetModules();
   sessionStorage.clear();
@@ -86,6 +87,7 @@ async function boot({ edit = false, url = SLOT, opensIn = null, cookie = true, f
   if (opensIn) document.documentElement.setAttribute("opens-in", opensIn);
   if (declared) document.documentElement.setAttribute("clay-mode-switch", "live");
   if (viewonly) document.documentElement.setAttribute("viewonly", "");
+  if (draft) document.documentElement.setAttribute("visitor-drafts", "draft-slot-1");
   if (fake) {
     const target = new URL(url, fake.origin);
     fake.href = target.href;
@@ -94,7 +96,7 @@ async function boot({ edit = false, url = SLOT, opensIn = null, cookie = true, f
   } else {
     window.history.replaceState({}, "", url);
   }
-  document.head.innerHTML = "";
+  document.head.innerHTML = draft ? RULES : "";
   document.body.innerHTML = BODY;
   window.fetch = async (input, options = {}) => {
     const target = String(input);
@@ -105,7 +107,7 @@ async function boot({ edit = false, url = SLOT, opensIn = null, cookie = true, f
     return metaAnswer;
   };
   window.clay = {};
-  const params = new URLSearchParams(`plugins=${plugins}&exclude=richclay,source`);
+  const params = new URLSearchParams(`plugins=${draft ? `${plugins},visitor-drafts` : plugins}&exclude=richclay,source`);
   const { boot: run } = await import("../../src/loader.js");
   await new Promise((resolve) => run(null, params, resolve));
   await settle();
@@ -280,6 +282,34 @@ test("permission lost while editing keeps the editor and the typed text", async 
     expect(fake.reload).toHaveBeenCalledTimes(1);
     expect(content.textContent).toBe("typed words");
   });
+});
+
+test("?editmode=true on a page the host says is not writable leaves edit for view and hides the switch", async () => {
+  metaAnswer = okMeta({ writable: false });
+  await withFakeLocation(async (fake) => {
+    await boot({ url: `${SLOT}?editmode=true`, cookie: false, fake });
+    expect(window.clay.mode).toBe("view");
+    expect(window.clay.isEditMode).toBe(false);
+    expect(window.clay.canEdit).toBe(false);
+    expect(fake.reload).toHaveBeenCalledTimes(1);
+    const dock = $(".clay-menu-dock", "menu");
+    expect(dock === null || dock.hidden).toBe(true);
+    const toggle = $(".clay-menu-edit", "menu");
+    expect(toggle === null || toggle.getAttribute("aria-checked") === "false").toBe(true);
+    expect(document.documentElement.getAttribute("editmode")).toBe("false");
+    expect(new URL(document.URL).searchParams.has("editmode")).toBe(false);
+  });
+});
+
+test("a visitor draft keeps its own mode when the host refuses writes", async () => {
+  await boot({ url: `${SLOT}?editmode=true`, cookie: false, draft: true });
+  const facts = await import("../../src/core/is-edit-mode.js");
+  expect(facts.isDraftMode).toBe(true);
+  expect(facts.mode).toBe("draft");
+  facts.noteHostWritable(false);
+  expect(facts.canEdit).toBe(false);
+  expect(facts.mode).toBe("draft");
+  expect(facts.isEditMode).toBe(true);
 });
 
 test("an answer that lands after the page moved on is ignored", async () => {

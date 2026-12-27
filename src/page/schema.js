@@ -151,6 +151,19 @@ export const schema = new model.Schema({
       attrs: { ...block, columns: { default: {} }, cards: { default: {} } },
       toDOM: (n) => ["section", ref(n, { "data-type": "board" })],
     },
+    form: {
+      group: "block",
+      atom: true,
+      selectable: true,
+      attrs: {
+        ...block,
+        title: { default: "" },
+        fields: { default: [] },
+        submitLabel: { default: "Send message" },
+        thanks: { default: "Thanks, your message was sent." },
+      },
+      toDOM: (n) => ["form", ref(n, { class: "blockeditor-form", "data-type": "form", contenteditable: "false" })],
+    },
     tool: {
       group: "block",
       atom: true,

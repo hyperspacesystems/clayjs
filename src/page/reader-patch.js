@@ -181,6 +181,16 @@ export function applyPreparedArticle(prepared, { article, readerOpen = new Map()
     return null;
   };
 
+  // A visitor typing in a live form keeps their words when another writer's saved
+  // file lands: the form is replaced only when nothing inside it holds input.
+  const holdsVisitorInput = (form) => {
+    const doc = form.ownerDocument;
+    return [...form.querySelectorAll("input, textarea, select")].some((el) =>
+      el === doc.activeElement || (el.type === "checkbox" || el.type === "radio"
+        ? el.checked !== el.defaultChecked
+        : el.tagName === "SELECT" ? [...el.options].some((o) => o.selected !== o.defaultSelected) : el.value !== el.defaultValue));
+  };
+
   const syncAttributes = (live, incoming, skip = null) => {
     for (const { name, value } of [...incoming.attributes]) {
       if (name === skip || live.getAttribute(name) === value) continue;
@@ -265,6 +275,10 @@ export function applyPreparedArticle(prepared, { article, readerOpen = new Map()
       if (isTool(live) && isTool(incoming)) return keepTool(live, incoming) ? live : fresh(incoming);
       if (live.tagName !== incoming.tagName) return fresh(incoming);
       if (live.isEqualNode(incoming)) return live;
+      if (incoming.tagName === "FORM" && incoming.getAttribute("data-type") === "form") {
+        if (holdsVisitorInput(live)) return live;
+        return fresh(incoming);
+      }
       if (incoming.tagName === "DETAILS") {
         reconcileDetails(live, incoming);
         return live;

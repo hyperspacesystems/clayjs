@@ -3,7 +3,7 @@
 // HTML from the canonical projection is listed as an extension, and a construct whose
 // meaning goes away is listed as a loss, each named per block. No parser is involved:
 // the record is read once and the text is built from it.
-import { project, renderModel, tocHtml, unitsOf } from "./projection.js";
+import { normalizeForm, project, renderModel, tocHtml, unitsOf } from "./projection.js";
 import { descriptors } from "./format-codec.js";
 
 const ATOM = "\uFFFC";
@@ -12,7 +12,7 @@ const CODES = { b: "strong", i: "em", s: "strike", c: "code" };
 const TEXTUAL = new Set(["paragraph", "heading", "list_item", "toggle", "quote", "callout", "code_block"]);
 const KNOWN = new Set([
   "paragraph", "heading", "list_item", "quote", "callout", "code_block", "toggle",
-  "divider", "toc", "image", "file", "table", "chart", "board", "tool", "preserved",
+  "divider", "toc", "image", "file", "table", "chart", "board", "form", "tool", "preserved",
 ]);
 // The characters that could start a construct wherever they stand, and the ones that
 // could only at the start of a line: a list marker, a setext rule, a fence, and an
@@ -325,6 +325,17 @@ export function exportMarkdown(blocks) {
     if (t === "board") {
       extension(item, "Board");
       push(htmlFor(item, model));
+      continue;
+    }
+
+    if (t === "form") {
+      extension(item, "Form");
+      const form = normalizeForm(item);
+      const out = [];
+      if (form.title) out.push(`### ${escText(form.title)}`);
+      for (const field of form.fields) out.push(`- ${escText(field.label)}${field.required ? " (required)" : ""}`);
+      out.push(escText(form.submitLabel));
+      push(out.join("\n"));
       continue;
     }
 

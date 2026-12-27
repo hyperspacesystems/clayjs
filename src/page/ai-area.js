@@ -8,7 +8,7 @@ import { asStep } from "./blocksel.js";
 
 export const AREA_GUIDE = "This element holds blocks from a document editor. Reply with the same outer div. Inside it use p, h1, h2, h3, ul, ol, li, blockquote, pre with code, details with summary, hr, table with thead, tbody, tr, th, td, and the inline tags strong, em, s, u, code, a. You may also keep any tag already in the element. Keep each data-id on the block it belongs to, and give a new block no data-id. An hr with data-clay-keep stands for something you cannot see: keep it where it belongs unless the request says to remove it. Keep each checkbox on a list item unless the request says to remove it. No classes, no style attributes, no scripts.";
 
-const HELD_TYPES = new Set(["image", "file", "chart", "board", "toc", "tool", "preserved"]);
+const HELD_TYPES = new Set(["image", "file", "chart", "board", "form", "toc", "tool", "preserved"]);
 const REWRITE_TYPES = new Set(["paragraph", "heading", "list_item", "quote", "callout", "code_block", "toggle", "divider", "table"]);
 
 const refused = (code, message) => ({ status: "refused", code, message });
