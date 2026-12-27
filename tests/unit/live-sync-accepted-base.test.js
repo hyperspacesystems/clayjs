@@ -662,8 +662,8 @@ describe("a sliced save's sync serialization runs across tasks", () => {
   jest.setTimeout(30000);
 
   const LARGE = Array.from(
-    { length: 3000 },
-    (_, i) => `<p data-id="p${i}">Entry ${i} lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod</p>`
+    { length: 1000 },
+    (_, i) => `<p data-id="p${i}">Entry ${i} ${"lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod ".repeat(4)}</p>`
   ).join("\n");
 
   const slicedCapture = (sync, clone, captureId) => {

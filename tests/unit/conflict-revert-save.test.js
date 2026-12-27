@@ -153,10 +153,10 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const frame = () => new Promise((r) => setTimeout(() => requestAnimationFrame(() => setTimeout(r, 0)), 5));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The page without the notice's own root, which lives in the body and saves nothing.
+// The page without the notice and toast roots, which live in the body and save nothing.
 function body() {
   const clone = document.body.cloneNode(true);
-  clone.querySelector("[data-clay-conflict]")?.remove();
+  clone.querySelectorAll('[data-clay-conflict], clay-editor-ui[data-clay-ui="toasts"]').forEach((el) => el.remove());
   return clone.innerHTML;
 }
 
