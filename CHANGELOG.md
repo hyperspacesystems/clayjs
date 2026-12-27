@@ -1,20 +1,18 @@
 # Changelog
 
-## [1.35.0] - 2026-12-20
-
-### Changed
-- In the Block editor, oversized edits and full pages report in the save chip instead of separate toasts: "Change too large to save" (with Reload and Download copy) and "Page is full, can't save changes" (with Download copy).
-
-### Fixed
-- In the Block editor, when you type in a paragraph (including an empty or cleared paragraph) while someone else drags that paragraph somewhere else on the page, your typing follows the paragraph to its new place. Pressing Undo still takes out your typing (and Redo puts it back) without duplicating or stranding words, including when another person drops a paragraph right beside it or undoes their move.
-- In Sheet, edits made in the first seconds before a host answers whether it runs a live room (up to 10 seconds on hosts without rooms) go onto the sheet's own Undo list instead of being dropped when no room exists, so those early edits can be undone.
-
-## [Unreleased]
+## [1.37.0] - 2026-12-27
 
 ### Added
 - `clay.newDocument.replace(change)` runs `change`, which puts another document in the page, and answers `{ result, kept }`. On a visitor's page with `visitor-menu` and a `clay-new-document` tag, what the page held is first kept under Previous [items] in Settings. When the browser has no room for that, `change` does not run and `result` is false. A `change` that answers false or throws leaves Previous [items] as they were.
 - `visitor-intro-own="Comes with your list inside"` on an element of the intro shows those words once this browser holds work by the visitor.
 - Duplicate [item] in a visitor's Settings says where the copy went.
+- In the Block editor, type "/form" or pick Form in the insert menu to add a Form block that starts as a Contact form or Booking request, with an editable title, button, thank you message, and fields (label, Text, Email, Date or Long text, required, and order). Visitor submissions go to the owner by email through the `message` plugin, which loads on its own on that page, and an older ClayJS keeps the form in the HTML file without editing it.
+- Each part of the Sheet interface is now its own plugin: `sheet-menus`, `sheet-toolbar`, `sheet-formula-bar`, `sheet-tabs`, and `sheet-status`. `sheet` still loads all of them, and a page can leave one out with `exclude=sheet-toolbar`, for example.
+
+### Changed
+- The "SEO settings…" menu item is now called "SEO and social sharing…".
+- Pressing Cmd+J or Ctrl+J in edit mode with nothing selected now opens AI editing for the whole page. Before, the shortcut did nothing.
+- An imported CSV now shows each cell as written in the file, with matching number and date formats, and keeps apostrophes at the start of a value. A column where some dates cannot be read stays as text.
 
 ### Fixed
 - A visitor's page waits up to 10 seconds for the browser's database instead of 2. A slow phone that needed longer could not save a Sheet or Block editor page until the page was loaded again.
@@ -22,6 +20,9 @@
 - A visitor's first draft counts as not saved, and the page offers a download, when `localStorage` has no room to note that the draft exists. Before, the page said it was saved, and the next load showed the served page over it.
 - New [item], Switch and Restore in a visitor's Settings change nothing when the browser has no room left to keep the current one, and say so. Before, the current one was lost.
 - In Safari and Mac apps built on WebKit, the browser can end and restart the process that runs the shared live-sync background worker while tabs stay open. Open tabs now subscribe again by themselves and fetch the changes they missed, instead of receiving no more changes until a reload and having their next save refused because the file was newer.
+- When someone adds `?editmode=true` to the address of a page they may not save, the page returns to view mode as soon as the host reports they cannot save.
+- In the Block editor, a heading's formatting bar now sits below the heading instead of covering it, and the formatting bar moves below the text when there is no room above.
+- In the Block editor on a phone, the toolbar now stays inside the screen.
 
 ## [1.36.0] - 2026-12-25
 
@@ -99,6 +100,15 @@
 - The File menu stays open with its imports and downloads while a cell is open, and saves that cell first.
 - An empty delete does nothing.
 - Pasting 1,600 lines into a filtered sheet takes 0.6 seconds instead of over a minute, and undoing bold on 800 filtered rows takes 0.5 seconds instead of 89 seconds.
+
+## [1.35.0] - 2026-12-20
+
+### Changed
+- In the Block editor, oversized edits and full pages report in the save chip instead of separate toasts: "Change too large to save" (with Reload and Download copy) and "Page is full, can't save changes" (with Download copy).
+
+### Fixed
+- In the Block editor, when you type in a paragraph (including an empty or cleared paragraph) while someone else drags that paragraph somewhere else on the page, your typing follows the paragraph to its new place. Pressing Undo still takes out your typing (and Redo puts it back) without duplicating or stranding words, including when another person drops a paragraph right beside it or undoes their move.
+- In Sheet, edits made in the first seconds before a host answers whether it runs a live room (up to 10 seconds on hosts without rooms) go onto the sheet's own Undo list instead of being dropped when no room exists, so those early edits can be undone.
 
 ## [1.34.0] - 2026-12-19
 
@@ -198,7 +208,6 @@
 - AI edit warnings wrap instead of ending in an ellipsis.
 - The build refuses a chunk import order mismatch.
 
-
 ## [1.13.1] - 2026-10-19
 
 ### Fixed
@@ -224,8 +233,6 @@
 ### Fixed
 - The vendored sapjs no longer raises W30 after a visitor draft restore, and its warnings print as warnings
 
-
-
 ## [1.12.2] - 2026-10-16
 
 ### Added
@@ -238,8 +245,6 @@
 - Download tab slides in from the right 3s after load, over 2.4s
 - Download card shows only the pitch, the file and the download link
 - Spec repo references follow the rename to malleabledocument
-
-
 
 ## [1.12.1] - 2026-10-16
 
@@ -257,15 +262,11 @@
 ### Changed
 - Vendors hyper-html-api 0.11.1: attribute presence reads, round-trip checks on writes, seed placement for empty lists
 
-
-
 ## [1.11.3] - 2026-10-15
 
 ### Changed
 - Rewrote the visual guide around the save loop and state map
 - Refreshed vendored sapjs, hyper-html-api, hypercms, and richclay
-
-
 
 ## [1.11.2] - 2026-10-15
 
@@ -293,14 +294,10 @@
 - Pages whose dropdowns contain an excluded option now save
 - A [persist] dropdown with an excluded option saves the options a person picked
 
-
-
 ## [1.11.1] - 2026-10-14
 
 ### Changed
 - Updated vendored sapjs to 0.5.0
-
-
 
 ## [1.11.0] - 2026-10-14
 
@@ -330,8 +327,6 @@
 
 ### Breaking Changes
 - Removed the section-changed notice, since the editing marker already shows who is editing each block
-
-
 
 ## [Unreleased]
 
@@ -923,21 +918,15 @@
 - Vendored sap includes the each-row move and data-* field fixes
 - Router keeps the path under `<base>`, stamps containers that arrive whole, and freeze never keeps a stamp
 
-
-
 ## [1.9.2] - 2026-10-10
 
 ### Fixed
 - hyper-undo's keyboard shortcuts now apply inside OverType editor inputs (`.overtype-input`) in shadow DOM
 
-
-
 ## [1.9.1] - 2026-10-09
 
 ### Changed
 - Split the ClayJS docs into sub pages, with redirects from the old URLs and Markdown copies of each page
-
-
 
 ## [1.9.0] - 2026-10-08
 
@@ -962,8 +951,6 @@
 - Sortable strips drag residue from snapshots
 - Uploads no longer happen when the document has no upload block
 
-
-
 ## [1.8.2] - 2026-10-07
 
 ### Changed
@@ -972,14 +959,10 @@
 ### Fixed
 - Recovery of split groups is now guarded, and structural changes can no longer be undone
 
-
-
 ## [1.8.1] - 2026-10-05
 
 ### Changed
 - Removed the redundant close action from AI edit results
-
-
 
 ## [1.8.0] - 2026-10-04
 
@@ -994,8 +977,6 @@
 ### Fixed
 - Sync repairs stay recoverable across dirty holds and failed fetches
 - Startup sync repairs itself from served versions
-
-
 
 ## [1.7.0] - 2026-10-03
 
@@ -1019,14 +1000,10 @@
 - Refreshed RichClay link navigation guard
 - Emptying a RichClay link URL now removes the link
 
-
-
 ## [1.6.1] - 2026-10-02
 
 ### Added
 - ClayJS dirty state tracking and a flush API
-
-
 
 ## [1.6.0]
 
@@ -1079,8 +1056,6 @@
 - A copied block keeps its content on the receiving tab
 - A reorder of blocks without ids, merged under a disk change, keeps the page unsaved instead of being recorded as saved
 
-
-
 ## [1.5.3] - 2026-09-28
 
 ### Added
@@ -1094,8 +1069,6 @@
 - The settle refresh only runs on a tab nobody has touched, and skips unconfirmed saves and boot DOM changes near a click
 - The settle refresh only replaces a start seed and never fills an empty merge base
 
-
-
 ## [1.5.2] - 2026-09-28
 
 ### Changed
@@ -1107,14 +1080,10 @@
 - Live sync retries relays of landed saves and never dedupes them away
 - A capture that is not a save no longer moves the save's ticket
 
-
-
 ## [1.5.1] - 2026-09-27
 
 ### Fixed
 - A phrase repeated across a non-breaking space now appears only once after a live sync merge
-
-
 
 ## [1.5.0] - 2026-09-27
 
@@ -1138,8 +1107,6 @@
 - Compatibility issues between vendored hyper-morph and hypercms
 - A textarea keeps its leading newline through save and reload
 
-
-
 ## [1.4.0] - 2026-09-24
 
 ### Added
@@ -1157,8 +1124,6 @@
 - A viewonly page no longer enters edit mode
 - The host save token is stripped from saved bytes
 - Text-only noscript content is written raw on save
-
-
 
 ## [Unreleased]
 
@@ -1311,21 +1276,15 @@
 ### Changed
 - Site: clearer wording on the get-started page for how HTML Clay, the desktop host, is licensed. clayjs itself is unchanged and remains MIT-0.
 
-
-
 ## [0.7.3] - 2026-08-25
 
 ### Changed
 - Update clayjs
 
-
-
 ## [0.7.2] - 2026-08-23
 
 ### Changed
 - Listeners now receive the causing frame
-
-
 
 ## [0.7.1] - 2026-08-23
 
@@ -1335,8 +1294,6 @@
 ### Fixed
 - Give the conformance hooks a realistic timeout so they no longer fail on slow runs
 - Bound the CI job runtime and unblock the browser install on Node 26
-
-
 
 ## [0.7.0] - 2026-08-22
 
@@ -1348,15 +1305,11 @@
 ### Fixed
 - Split autosave and dirty-check comparison baselines
 
-
-
 ## [0.6.1] - 2026-08-19
 
 ### Changed
 - Update hypercms vendor bundle
 - Update clayjs
-
-
 
 ## [0.6.0] - 2026-08-18
 
@@ -1365,8 +1318,6 @@
 
 ### Fixed
 - Skip strip-from-comparison regions in the dirty gate
-
-
 
 ## [0.5.0] - 2026-08-17
 
@@ -1380,28 +1331,20 @@
 ### Fixed
 - Blockers in scoped live sync found during final review
 
-
-
 ## [0.4.3] - 2026-08-15
 
 ### Added
 - CI test runs on Node 26
-
-
 
 ## [0.4.2] - 2026-08-15
 
 ### Changed
 - Update clayjs
 
-
-
 ## [0.4.1] - 2026-08-14
 
 ### Changed
 - Update clayjs
-
-
 
 ## [0.4.0] - 2026-08-12
 
@@ -1413,5 +1356,3 @@
 
 ### Breaking Changes
 - Removed the `window.hyperclay` compatibility shim
-
-
