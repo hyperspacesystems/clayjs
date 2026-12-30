@@ -281,8 +281,9 @@ export function createChrome({
       activeAnchor?.() ??
       topRoot,
     menubar: menus?.menubar ?? null,
-    // The menu bar's open menu, so pointing at another name switches to it.
+    // The menu bar's open menu, so pointing at another name or pressing Left/Right switches to it.
     topMenuOpened: (name) => menus?.opened(name),
+    stepTopMenu: (delta) => menus?.step(delta),
     setFormulaBarShown: (shown) => formulaBar?.setWanted(shown),
     isOn: (id) => pressed.has(id),
     can,

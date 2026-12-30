@@ -96,7 +96,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
     set(surface, "max-height", `${maxH - 8 - nextTop}px`);
   }
 
-  function open({ items = [], anchor = null, x = 0, y = 0, label = "", onClose = null, focusFirst = false } = {}) {
+  function open({ items = [], anchor = null, x = 0, y = 0, label = "", onClose = null, onStep = null, focusFirst = false } = {}) {
     if (active && anchor && active.anchor === anchor) {
       close({ restoreFocus: true });
       return null;
@@ -482,6 +482,18 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
         event.preventDefault();
         event.stopPropagation();
         setFocus(focusIdx - 1);
+        return;
+      }
+      if (key === "ArrowRight" && typeof onStep === "function") {
+        event.preventDefault();
+        event.stopPropagation();
+        onStep(1);
+        return;
+      }
+      if (key === "ArrowLeft" && typeof onStep === "function") {
+        event.preventDefault();
+        event.stopPropagation();
+        onStep(-1);
         return;
       }
       if (key === "Home") {

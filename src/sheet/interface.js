@@ -1239,7 +1239,13 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
           onLink: () => openLinkForm(),
           onPrint: () => win.print?.(),
         });
-        const opened = cmds.menu.open({ anchor, label: name, items, onClose: () => chrome.topMenuOpened(null) });
+        const opened = cmds.menu.open({
+          anchor,
+          label: name,
+          items,
+          onStep: (delta) => chrome.stepTopMenu(delta),
+          onClose: () => chrome.topMenuOpened(null),
+        });
         chrome.topMenuOpened(opened ? name : null);
       };
       if (name === "File") runLazy(csvTool, (c) => show(c.importExportItems(sharedCtx())));
