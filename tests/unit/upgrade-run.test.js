@@ -590,6 +590,24 @@ test("conservation counts repeated values: dropping one of two cards with the sa
   expect(lostValues(before, before)).toEqual([]);
 });
 
+test("two values that changed rows are lost, and rows that only stand in another order are not", () => {
+  const row = (id, cost) => ({ id, cost });
+  const before = { items: [row("a", "10"), row("b", "20"), row("c", "10")] };
+  expect(lostValues(before, { items: [row("a", "20"), row("b", "10"), row("c", "10")] })).toEqual([
+    { path: "items[].cost", value: "10" },
+    { path: "items[].cost", value: "20" },
+  ]);
+  expect(lostValues(before, { items: [row("c", "10"), row("b", "20"), row("a", "10")] })).toEqual([]);
+  expect(lostValues({ items: [row("a", "1"), row("a", "1")] }, { items: [row("a", "1")] })).toHaveLength(2);
+});
+
+test("a renamed field is looked for in the row it was in", () => {
+  const before = { api: { items: [{ price: "10" }, { price: "20" }] } };
+  const renames = { "api.items[].price": "api.items[].cost" };
+  expect(lostValues(before, { api: { items: [{ cost: "10" }, { cost: "20" }] } }, renames)).toEqual([]);
+  expect(lostValues(before, { api: { items: [{ cost: "10" }, { cost: "10" }] } }, renames)).toEqual([{ path: "api.items[].price", value: "20" }]);
+});
+
 test("a save that lands while the release downloads makes the upgrade's write fail, not be overwritten", async () => {
   loadKanban();
   const html = newerKanban();

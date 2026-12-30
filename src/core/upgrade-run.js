@@ -177,7 +177,7 @@ function templateOf(doc) {
 
 function leavesOf(value, path = "", out = []) {
   if (Array.isArray(value)) {
-    for (const item of value) leavesOf(item, `${path}[]`, out);
+    value.forEach((item, i) => leavesOf(item, `${path}[${i}]`, out));
     return out;
   }
   if (value && typeof value === "object") {
@@ -188,43 +188,60 @@ function leavesOf(value, path = "", out = []) {
   return out;
 }
 
-function valuesAt(data, pattern) {
-  let current = [data];
-  for (const part of String(pattern).split(".")) {
-    const list = part.endsWith("[]");
-    const key = list ? part.slice(0, -2) : part;
-    const next = [];
-    for (const node of current) {
-      const value = key ? node?.[key] : node;
-      if (list) {
-        if (Array.isArray(value)) next.push(...value);
-      } else {
-        next.push(value);
-      }
-    }
-    current = next;
-  }
-  return current;
+const anyRow = (path) => path.replace(/\[\d+\]/g, "[]");
+
+// Where a value is after a declared rename, in the same row.
+function renamedPath(path, renames) {
+  const to = renames[anyRow(path)];
+  if (typeof to !== "string") return null;
+  const rows = path.match(/\[\d+\]/g) || [];
+  return to.replace(/\[\]/g, () => rows.shift() ?? "[0]");
 }
 
+// A value is kept when it is in the row it was in. A release may put rows in another order, so a row that moved
+// counts when all of it moved together: two values that only changed places are lost.
 export function lostValues(before, after, renames = {}) {
-  const kept = new Map();
-  for (const { path, value } of leavesOf(after)) {
-    const key = `${path}\u0000${String(value)}`;
-    kept.set(key, (kept.get(key) || 0) + 1);
+  const now = new Map(leavesOf(after).map(({ path, value }) => [path, String(value)]));
+  const holds = ({ path, value }, place = (name) => name) =>
+    [path, renamedPath(path, renames)].some((name) => name !== null && now.get(place(name)) === String(value));
+
+  const rows = new Map();
+  for (const leaf of leavesOf(before)) {
+    const row = /^[^[]*\[\d+\]/.exec(leaf.path)?.[0] ?? leaf.path;
+    if (!rows.has(row)) rows.set(row, []);
+    rows.get(row).push(leaf);
   }
-  const lost = [];
-  for (const { path, value } of leavesOf(before)) {
-    const key = `${path}\u0000${String(value)}`;
-    if (kept.get(key) > 0) {
-      kept.set(key, kept.get(key) - 1);
-      continue;
+  const sizes = new Map();
+  for (const path of now.keys()) {
+    const [, list, i] = /^([^[]*)\[(\d+)\]/.exec(path) ?? [];
+    if (list !== undefined) sizes.set(list, Math.max(sizes.get(list) ?? 0, Number(i) + 1));
+  }
+
+  const taken = new Set();
+  const spot = (row, leaves) => {
+    const list = row.replace(/\[\d+\]$/, "");
+    const target = renamedPath(leaves[0].path, renames)?.split("[")[0] ?? list;
+    for (let i = 0; i < Math.max(sizes.get(list) ?? 0, sizes.get(target) ?? 0); i += 1) {
+      if (taken.has(`${target}[${i}]`)) continue;
+      if (leaves.every((leaf) => holds(leaf, (name) => name.replace(/\[\d+\]/, `[${i}]`)))) return `${target}[${i}]`;
     }
-    const renamed = renames[path];
-    if (typeof renamed === "string" && valuesAt(after, renamed).some((candidate) => candidate === value)) continue;
-    lost.push({ path, value });
+    return null;
+  };
+
+  const lost = [];
+  const moved = [];
+  for (const [row, leaves] of rows) {
+    const missing = leaves.filter((leaf) => !holds(leaf));
+    if (!missing.length) taken.add(row.replace(/^[^[]*/, renamedPath(leaves[0].path, renames)?.split("[")[0] ?? row.split("[")[0]));
+    else if (row.endsWith("]")) moved.push([row, leaves, missing]);
+    else lost.push(...missing);
   }
-  return lost;
+  for (const [row, leaves, missing] of moved) {
+    const found = spot(row, leaves);
+    if (found) taken.add(found);
+    else lost.push(...missing);
+  }
+  return lost.map(({ path, value }) => ({ path: anyRow(path), value }));
 }
 
 async function evaluateTransform(code) {
