@@ -182,6 +182,8 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
     }
     forgetHistory();
     try { window.Sap?.refresh?.(); } catch {}
+    // The page draws its own parts again, as it does when another tab writes the draft.
+    document.dispatchEvent(new CustomEvent("clay:drafts-restored", { detail: { restored: true, hadDraft: true, parked: false, external: true } }));
     try { window.clay?.visitorDrafts?.saveNow?.(); } catch {}
   }
 

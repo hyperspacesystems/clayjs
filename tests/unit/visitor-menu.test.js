@@ -199,6 +199,24 @@ test("clicking New [item] or Duplicate [item] in visitor demo mode archives the 
   expect(listOf().querySelector('[data-menu-id="clay.previous"]').textContent.trim()).toBe("Previous screenplays (3)");
 });
 
+test("Switch brings an earlier draft back and tells the page, as another tab's write does", async () => {
+  await boot({ body: BODY + '<script type="application/json" clay-new-document="screenplay">{"title":"Untitled screenplay"}</script>' });
+  document.getElementById("title").textContent = "The Night Train";
+  click(gooOf());
+  click(listOf().querySelector('[data-menu-id="clay.new"]'));
+  await flush();
+  const told = [];
+  document.addEventListener("clay:drafts-restored", (event) => told.push([event.detail.external, document.getElementById("title").textContent]));
+  click(gooOf());
+  click(listOf().querySelector('[data-menu-id="clay.previous"]'));
+  await flush();
+  await flush();
+  const inside = (root) => [...root.querySelectorAll("*")].flatMap((el) => [el, ...(el.shadowRoot ? inside(el.shadowRoot) : [])]);
+  click(inside(document).find((el) => el.tagName === "BUTTON" && el.textContent.trim() === "Switch"));
+  await flush();
+  expect(told).toEqual([[true, "The Night Train"]]);
+});
+
 const LIST_BODY = BODY + '<script type="application/json" clay-new-document="list">{"title":"New list"}</script>';
 const previousLabel = () => listOf().querySelector('[data-menu-id="clay.previous"]')?.textContent.trim() ?? null;
 const titleIs = (text) => () => { document.getElementById("title").textContent = text; };
