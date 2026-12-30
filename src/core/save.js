@@ -2532,20 +2532,22 @@ export function initSaveKeyboardShortcut() {
       event.preventDefault();
       // isTrusted, so a script calling dispatchEvent cannot manufacture human
       // provenance for a write the person never asked for.
-      saveExplicitly(event.isTrusted);
+      saveExplicitly(event.isTrusted, true);
     }
   });
 }
 
-// A save the person asks for first lets the page's open edits finish (a sheet cell still being
-// typed commits), waiting at most a moment, so the bytes it writes hold what the person sees.
+// Explicit saves let open edits commit first, then save.
 const EXPLICIT_FLUSH_MS = 1500;
-function saveExplicitly(trusted) {
+function saveExplicitly(trusted, announce) {
   const flushed = flushUnsaved({ deadline: Date.now() + EXPLICIT_FLUSH_MS, timeoutMs: EXPLICIT_FLUSH_MS }).catch(() => null);
   const waited = new Promise((resolve) => setTimeout(resolve, EXPLICIT_FLUSH_MS));
   return Promise.race([flushed, waited]).then(() => {
     if (trusted) markExplicitSave();
     return savePage();
+  }).then((r) => {
+    if (announce && !isDraftMode) loadFailureNotice().then((m) => m.saved(r, () => !!acceptedSave && !isSaveConflicted() && !bytesUnsaved(), settled, isSaveInProgress), () => {});
+    return r;
   });
 }
 
@@ -2569,14 +2571,7 @@ export function initHyperclaySaveButton() {
 export function init() {
   if (!isEditMode) return;
 
-  // §6's stamp for a page that has never saved. Fired here and never awaited: the
-  // request a person feels is the save, and a host with no /_/meta would make every
-  // first save wait out a discovery timeout for an answer that was never coming.
-  // Until the seed lands the first save goes out unconditional, which is last write
-  // wins, which is what every save did before this existed. This is also the only
-  // moment the seed can be useful at all: ask for it lazily at the first save and
-  // it can never arrive in time for that save, and from the second save onward the
-  // first save's own response has already supplied one.
+  // §6 stamp seed for a page that has never saved, fired once without blocking the first save.
   seedEtag();
 
   // The same discovery document states the host's save ceiling. Asked here for the

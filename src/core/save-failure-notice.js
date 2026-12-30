@@ -1,7 +1,7 @@
 import { hostMeta, hostMetaOutcome } from "./host-meta.js";
 import { isDraftMode } from "./is-edit-mode.js";
 import { saidByHost, saveFeedback } from "./save-feedback.js";
-import { toastPersistent, dismissPersistent, preload } from "../ui/toast-lazy.js";
+import toast, { toastPersistent, dismissPersistent, preload } from "../ui/toast-lazy.js";
 
 // A failed save is never silent. core/save.js fetches this file two seconds
 // after boot, or at the person's first input, and hands it every failed save no listener claimed. A page with the indicator chip, clay-ui or its own
@@ -45,4 +45,36 @@ export function clearFailures() {
   if (!shown) return;
   shown = false;
   for (const [message] of Object.values(TOASTS)) dismissPersistent(message);
+}
+
+export function reportExplicitSaved(msg = "Saved", { alreadyToasted = false } = {}) {
+  if (isDraftMode || window.clay?.saveFeedback === "own") return;
+  if (saveFeedback.chip) {
+    if (!alreadyToasted) import("../plugins/indicator-chip.js").then((m) => m.show("saved"), () => {});
+    return;
+  }
+  if (alreadyToasted && saveFeedback.toasts && saveFeedback.savedToast) return;
+  (window.clay?.toast ?? toast)(msg || "Saved", "success");
+}
+
+export async function saved(result, ok, wait, busy) {
+  if (isDraftMode) return;
+  const ready = () => ok() && document.documentElement.getAttribute("savestatus") === "saved";
+  if (result?.ok && result.msgType !== "warning") {
+    reportExplicitSaved("Saved", { alreadyToasted: true });
+    return;
+  }
+  if (result?.msgType === "skipped" && result.msg === "Save already in progress") {
+    try {
+      await wait(Date.now() + 15000);
+      if (busy()) await wait(Date.now() + 15000);
+    } catch {
+      return;
+    }
+    if (ready()) reportExplicitSaved("Saved", { alreadyToasted: false });
+    return;
+  }
+  if (result?.msgType === "skipped" && result.msg === "No changes to save" && ready()) {
+    reportExplicitSaved("Saved", { alreadyToasted: false });
+  }
 }
