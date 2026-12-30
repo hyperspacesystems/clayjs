@@ -64,6 +64,10 @@ export const PLUGIN_PATHS = {
   // editOnly: an owner who opens a document in view needs the switch that gets
   // them into edit, and the group draws nothing for a reader who cannot edit.
   menu:      { path: "plugins/menu.js",            editOnly: false, default: false },
+  // A top application menu bar (File, Edit, View...) mounted in [clay-menubar-slot].
+  // Not editOnly: viewer tools can offer View or Export menus too, while editOnly
+  // flags or clay-menubar-slot="edit" hide editing menus in view mode.
+  menubar:   { path: "plugins/menubar.js",         editOnly: false, default: false },
   wire:      { path: "plugins/wire.js",            editOnly: false, default: false },
   // A visitor's contact form to the document's owner. Not editOnly: visitors are
   // who send messages.
@@ -172,6 +176,7 @@ export const MODULES = {
   "plugins/upload.js":          () => import("./plugins/upload.js"),
   "plugins/people.js":          () => import("./plugins/people.js"),
   "plugins/menu.js":            () => import("./plugins/menu.js"),
+  "plugins/menubar.js":         () => import("./plugins/menubar.js"),
   "plugins/wire.js":            () => import("./plugins/wire.js"),
   "plugins/message.js":         () => import("./plugins/message.js"),
   "plugins/like.js":            () => import("./plugins/like.js"),
@@ -203,7 +208,7 @@ export const MODULES = {
 // plugin that registers a document transform to have registered it first.
 // The sheet's parts before the sheet, which draws the ones it finds.
 // The sheet after derive: its windows follow the Grid that derive's grid plugin makes.
-const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "newsletter", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status", "sheet", "bind-text", "source"];
+const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "menubar", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "newsletter", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status", "sheet", "bind-text", "source"];
 
 // A plugin that cannot do its whole job alone. hypercms reads the cropper through
 // a capability lookup (`clay.quickcrop`) and silently uploads the raw file when it

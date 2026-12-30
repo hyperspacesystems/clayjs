@@ -702,6 +702,12 @@ describe("the pieces of the sheet's interface", () => {
     expect(kept).toEqual(["sheet/parts/status.js", "sheet/sheet.js"]);
     expect(plan("plugins=sheet", false).filter((path) => PARTS.includes(path))).toEqual([]);
   });
+
+  test("plugins=menubar loads in view, edit, and visitor draft modes", () => {
+    expect(plan("plugins=menubar", false)).toContain("plugins/menubar.js");
+    expect(plan("plugins=menubar", true)).toContain("plugins/menubar.js");
+    expect(plan("plugins=menubar", true, { isDraftMode: true })).toContain("plugins/menubar.js");
+  });
 });
 
 describe("the sheet and its reader half", () => {

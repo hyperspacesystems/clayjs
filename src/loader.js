@@ -471,6 +471,8 @@ function attachPluginMember(path, mod, namespaces = loaded) {
     clay.people = mod.people;
     clay.author = mod.author;
     Object.defineProperty(clay, "me", { get: mod.currentMe, configurable: true, enumerable: true });
+  } else if (path === "plugins/menubar.js") {
+    clay.menubar = mod.menubar;
   } else if (path === "plugins/message.js") {
     clay.message = mod.message;
   } else if (path === "plugins/like.js") {
