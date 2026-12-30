@@ -502,7 +502,7 @@ function makeFullAccess(info) {
       return r.done;
     },
     running() {
-      if (!names) return Promise.reject(new AppError("unavailable", "This HTML Clay cannot list the commands an app window runs. Update HTML Clay."));
+      if (!names) return Promise.reject(new AppError("unavailable", "This version of HTML Clay cannot list the commands running in an app window. Update HTML Clay."));
       return Promise.resolve([...appRuns].map(([id, r]) => appRun(id, r)));
     },
     ...fileCalls((method, args) => call("full-access", method, args)),
