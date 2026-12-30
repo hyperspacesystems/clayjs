@@ -18,6 +18,9 @@ const revokeHandlers = new Set();
 // notification clicks, and shortcut presses (by the id register returned).
 const signalHandlers = { menu: new Set(), "menu-bar": new Set(), notification: new Set() };
 const shortcutHandlers = new Map();
+// appRuns are the commands this window started that still run, by call id. They
+// end with the page load that started them, so the page can keep the list.
+const appRuns = new Map();
 
 function onSignal(name, handler, label) {
   if (typeof handler !== "function") throw new TypeError(`Pass a callback function to ${label}.`);
@@ -89,8 +92,10 @@ function listen() {
     const detail = event.detail;
     if (!detail || typeof detail !== "object") return;
     if (detail.kind === "event") {
-      const data = detail.name === "progress" ? detail.data : typeof detail.data === "string" ? detail.data : "";
-      streams.get(String(detail.id))?.(detail.name, data);
+      const whole = detail.name === "progress" || detail.name === "started";
+      const data = whole || typeof detail.data === "string" ? detail.data : "";
+      const id = String(detail.id);
+      streams.get(id)?.(detail.name, data, id);
     } else if (detail.kind === "revoke" && Array.isArray(detail.powers)) {
       for (const handler of [...revokeHandlers]) runHandler(handler, detail.powers.slice());
     } else if (detail.kind === "signal" && typeof detail.id === "string") {
@@ -180,7 +185,7 @@ export async function appFeature(name) {
     case "app": return makeApp(info);
     case "ai": return makeAI();
     case "files": return makeFiles();
-    case "full-access": return makeFullAccess();
+    case "full-access": return makeFullAccess(info);
     case "notifications": return makeNotifications();
     case "clipboard": return makeClipboard();
     case "shortcuts": return makeShortcuts();
@@ -402,11 +407,63 @@ export function keepOutput(kept, data) {
   return kept.length < RUN_OUTPUT_KEPT ? kept + data.slice(0, RUN_OUTPUT_KEPT - kept.length) : kept;
 }
 
-function makeFullAccess() {
-  const path = (p) => {
-    if (!isAbsoluteAppPath(p)) throw new TypeError("Pass an absolute path, such as /Users/name/notes/today.md or C:\\Users\\name\\notes\\today.md.");
-    return p;
+// RUN_TAIL is how much of each stream's newest output running() shows, as the
+// host keeps for a run in a tab.
+const RUN_TAIL = 64 * 1024;
+
+// outputListener is a page's onStdout and onStderr, for a run and for wait.
+export function outputListener(o) {
+  return {
+    onStdout: typeof o.onStdout === "function" ? o.onStdout : null,
+    onStderr: typeof o.onStderr === "function" ? o.onStderr : null,
   };
+}
+
+// fileCalls are full access's file methods over send(method, args), for the app
+// window's bridge and a tab's page commands alike.
+export function fileCalls(send) {
+  const op = (method, path, extra) => {
+    if (!isAbsoluteAppPath(path)) throw new TypeError("Pass an absolute path, such as /Users/name/notes/today.md or C:\\Users\\name\\notes\\today.md.");
+    return send(method, { path, ...extra });
+  };
+  return {
+    readText: (p) => op("readText", p),
+    readBytes: (p) => op("readBytes", p).then(fromBase64),
+    writeText: (p, text) => op("writeText", p, { text: String(text) }).then(done),
+    writeBytes: (p, bytes) => op("writeBytes", p, { bytes: toBase64(bytes) }).then(done),
+    list: (p) => op("list", p),
+    stat: (p) => op("stat", p),
+    mkdir: (p) => op("mkdir", p).then(done),
+    remove: (p) => op("remove", p).then(done),
+  };
+}
+
+function appRun(run, r) {
+  const stop = () => post({ cancel: run }).then(done, done);
+  return Object.freeze({
+    run,
+    command: r.command,
+    started: r.started,
+    pid: r.pid,
+    stdout: r.tail.stdout,
+    stderr: r.tail.stderr,
+    stop,
+    wait(o = {}) {
+      const listener = outputListener(o);
+      r.listeners.add(listener);
+      if (o.signal?.aborted) stop();
+      else o.signal?.addEventListener("abort", stop, { once: true });
+      return r.done.finally(() => {
+        r.listeners.delete(listener);
+        o.signal?.removeEventListener("abort", stop);
+      });
+    },
+  });
+}
+
+function makeFullAccess(info) {
+  // An HTML Clay that says running names each command as it starts.
+  const names = info?.running === true;
   return Object.freeze({
     run(command, args = [], o = {}) {
       let callArgs;
@@ -415,35 +472,40 @@ function makeFullAccess() {
       } catch (error) {
         return Promise.reject(error);
       }
-      const onStdout = typeof o.onStdout === "function" ? o.onStdout : null;
-      const onStderr = typeof o.onStderr === "function" ? o.onStderr : null;
-      if (onStdout || onStderr) callArgs.stream = true;
+      const listener = outputListener(o);
+      if (names || listener.onStdout || listener.onStderr) callArgs.stream = true;
       // The copy kept for a host-gone result is capped like the host's reply,
       // so a long-running watcher does not grow the page's memory forever.
-      let stdout = "";
-      let stderr = "";
-      const onEvent = (name, data) => {
-        if (name === "stdout") {
-          stdout = keepOutput(stdout, data);
-          onStdout?.(data);
-        } else if (name === "stderr") {
-          stderr = keepOutput(stderr, data);
-          onStderr?.(data);
+      const kept = { stdout: "", stderr: "" };
+      const r = { tail: { stdout: "", stderr: "" }, listeners: new Set([listener]) };
+      let started = "";
+      const onEvent = (name, data, id) => {
+        if (name === "started") {
+          started = id;
+          appRuns.set(id, Object.assign(r, { command: String(data?.command ?? ""), started: String(data?.started ?? ""), pid: Number(data?.pid) || 0 }));
+          return;
+        }
+        if (name !== "stdout" && name !== "stderr") return;
+        kept[name] = keepOutput(kept[name], data);
+        r.tail[name] = (r.tail[name] + data).slice(-RUN_TAIL);
+        for (const l of [...r.listeners]) {
+          const hear = name === "stdout" ? l.onStdout : l.onStderr;
+          if (hear) runHandler(hear, data);
         }
       };
-      return call("full-access", "run", callArgs, { signal: o.signal, onEvent }).catch((error) => {
-        if (error?.code === "host_gone") return { exitCode: null, stdout, stderr, end: "host-gone" };
-        throw error;
-      });
+      r.done = call("full-access", "run", callArgs, { signal: o.signal, onEvent })
+        .catch((error) => {
+          if (error?.code === "host_gone") return { exitCode: null, ...kept, end: "host-gone" };
+          throw error;
+        })
+        .finally(() => appRuns.delete(started));
+      return r.done;
     },
-    readText: (p) => call("full-access", "readText", { path: path(p) }),
-    readBytes: (p) => call("full-access", "readBytes", { path: path(p) }).then(fromBase64),
-    writeText: (p, text) => call("full-access", "writeText", { path: path(p), text: String(text) }).then(done),
-    writeBytes: (p, bytes) => call("full-access", "writeBytes", { path: path(p), bytes: toBase64(bytes) }).then(done),
-    list: (p) => call("full-access", "list", { path: path(p) }),
-    stat: (p) => call("full-access", "stat", { path: path(p) }),
-    mkdir: (p) => call("full-access", "mkdir", { path: path(p) }).then(done),
-    remove: (p) => call("full-access", "remove", { path: path(p) }).then(done),
+    running() {
+      if (!names) return Promise.reject(new AppError("unavailable", "This HTML Clay cannot list the commands an app window runs. Update HTML Clay."));
+      return Promise.resolve([...appRuns].map(([id, r]) => appRun(id, r)));
+    },
+    ...fileCalls((method, args) => call("full-access", method, args)),
   });
 }
 

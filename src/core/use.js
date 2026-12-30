@@ -82,17 +82,22 @@ async function serviceFeature(slug) {
   }
 }
 
-// tabCommands is full access in a browser tab: running commands only, when the
-// host offers them for this page and the person did not say never.
+// tabCommands is full access in a browser tab, when the host offers it for this
+// page and the person did not say never. On an HTML Clay that gives a tab
+// commands only, each file method rejects with "unavailable".
 async function tabCommands(bridge) {
   const action = (await hostActions()).commands;
   if (!action?.post) return null;
   const commands = (await import("./page-commands.js")).pageCommands(action.post);
+  let has;
   try {
-    await commands.use();
+    has = await commands.use();
   } catch (error) {
     bridge.noteRefused("full-access", error);
     return null;
   }
-  return Object.freeze({ run: commands.run, running: commands.running });
+  const files = has?.files === true ? commands.files : bridge.fileCalls(async () => {
+    throw new bridge.AppError("unavailable", "This HTML Clay gives browser tabs commands only. Update HTML Clay to use files from a tab.");
+  });
+  return Object.freeze({ run: commands.run, running: commands.running, ...files });
 }

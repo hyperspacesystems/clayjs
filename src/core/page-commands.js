@@ -4,13 +4,14 @@
 // many commands never uses up the browser's connections. HTML Clay checks
 // everything again: nothing here is a security boundary.
 
-import { AppError, keepOutput, runCallArgs } from "./app-bridge.js";
+import { AppError, fileCalls, keepOutput, outputListener, runCallArgs } from "./app-bridge.js";
 
 // SLOTS bound how many calls a tab has open at once. A run may wait minutes
 // for the person's answer, and HTML Clay asks one question per page at a time,
-// so runs go one by one; the browser allows six connections per address, and
-// the event stream and live sync hold two.
-const SLOTS = { run: 1, other: 2 };
+// so runs go one by one, and so do file calls, which may wait for the same
+// answer; the browser allows six connections per address, and the event stream
+// and live sync hold two.
+const SLOTS = { run: 1, file: 1, other: 2 };
 // RECONNECT_WAITS are the pauses before each try to reopen the event stream.
 // When every try fails, HTML Clay is gone and running runs end as host-gone.
 const RECONNECT_WAITS = [250, 1000, 2000, 4000, 8000];
@@ -44,9 +45,8 @@ function makePageCommands(post) {
   const eventsURL = post.replace("/_/page-call/", "/_/page-events/");
   const headers = () => ({ "Content-Type": "application/json", "Document-URL": location.href });
 
-  const slots = { run: { open: 0, waiting: [] }, other: { open: 0, waiting: [] } };
-  async function call(method, args = {}) {
-    const kind = method === "run" ? "run" : "other";
+  const slots = Object.fromEntries(Object.keys(SLOTS).map((kind) => [kind, { open: 0, waiting: [] }]));
+  async function call(method, args = {}, kind = "other") {
     const slot = slots[kind];
     if (slot.open >= SLOTS[kind]) await new Promise((go) => slot.waiting.push(go));
     slot.open++;
@@ -222,16 +222,14 @@ function makePageCommands(post) {
   // follow attaches a page's callbacks to a run and returns its result.
   function follow(id, o) {
     const w = watch(id);
-    const listener = {
-      onStdout: typeof o.onStdout === "function" ? o.onStdout : null,
-      onStderr: typeof o.onStderr === "function" ? o.onStderr : null,
-    };
+    const listener = outputListener(o);
     w.listeners.add(listener);
     return w.done.finally(() => w.listeners.delete(listener));
   }
 
   return Object.freeze({
     use: () => call("use"),
+    files: fileCalls((method, args) => call(method, args, "file")),
     run(command, args = [], o = {}) {
       let callArgs;
       try {
@@ -244,7 +242,7 @@ function makePageCommands(post) {
       const w = watch(id);
       const done = follow(id, o);
       listen()
-        .then(() => call("run", { id, ...callArgs }))
+        .then(() => call("run", { id, ...callArgs }, "run"))
         .then(
           () => {
             w.started = true;

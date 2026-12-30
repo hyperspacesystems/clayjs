@@ -356,6 +356,62 @@ test("full-access: a run that never started still rejects", async () => {
   await expect(full.run("ls")).rejects.toMatchObject({ code: "busy" });
 });
 
+// Guards: an app window lists the commands it runs in the shape a tab gets, stops
+// one, and hears the rest of its output through wait. Bug that fails it: a run
+// with no callbacks never streaming, so running() shows no output; a command
+// listed before it started or after it ended; or stop cancelling another run.
+test("full-access: running lists this window's commands, and stop and wait act on one", async () => {
+  const { use } = await fresh();
+  const { sent, pending } = fakeHandler((m) => (m.method === "use" ? { ok: true, value: { files: true, running: true } } : "hold"));
+  const full = await use("full-access");
+  const event = (id, name, data) => window.dispatchEvent(new CustomEvent("clayapp", { detail: { kind: "event", id, name, data } }));
+  const first = full.run("npm", ["run", "watch"]);
+  const second = full.run("git", ["log"]);
+  await flush();
+  expect(sent[1].args.stream).toBe(true);
+  expect(await full.running()).toEqual([]);
+
+  const [watch, log] = pending.map((p) => p.message.id);
+  event(watch, "started", { pid: 42, command: "npm run watch", started: "2026-12-29T10:00:00Z" });
+  event(log, "started", { pid: 43, command: "git log", started: "2026-12-29T10:00:01Z" });
+  event(watch, "stdout", "x".repeat(70 * 1024));
+  event(watch, "stderr", "late");
+
+  const list = await full.running();
+  expect(list.map((r) => [r.run, r.command, r.started, r.pid])).toEqual([
+    [watch, "npm run watch", "2026-12-29T10:00:00Z", 42],
+    [log, "git log", "2026-12-29T10:00:01Z", 43],
+  ]);
+  expect([list[0].stdout.length, list[0].stderr]).toEqual([64 * 1024, "late"]);
+  expect(Object.isFrozen(list[0])).toBe(true);
+
+  const heard = [];
+  const waiting = list[0].wait({ onStdout: (t) => heard.push(t) });
+  event(watch, "stdout", "more");
+  expect(heard).toEqual(["more"]);
+  await list[0].stop();
+  expect(sent.filter((m) => m.cancel)).toEqual([{ cancel: watch }]);
+
+  const stopped = { exitCode: null, stdout: "", stderr: "", end: "stopped" };
+  pending[0].resolve({ ok: true, value: stopped });
+  expect(await waiting).toEqual(stopped);
+  expect(await first).toEqual(stopped);
+  expect((await full.running()).map((r) => r.run)).toEqual([log]);
+  pending[1].resolve({ ok: true, value: stopped });
+  await second;
+  expect(await full.running()).toEqual([]);
+});
+
+// Guards: on an HTML Clay that never says a command started, running() rejects
+// with a code the page can check. Bug that fails it: an empty list while a
+// command runs.
+test("full-access: running rejects as unavailable on an older HTML Clay", async () => {
+  const { use } = await fresh();
+  fakeHandler((m) => (m.method === "use" ? { ok: true, value: {} } : "hold"));
+  const full = await use("full-access");
+  await expect(full.running()).rejects.toMatchObject({ name: "AppError", code: "unavailable" });
+});
+
 test("full-access: a relative path throws a TypeError before anything is posted", async () => {
   const { use } = await fresh();
   const { sent } = fakeHandler(() => ({ ok: true, value: {} }));

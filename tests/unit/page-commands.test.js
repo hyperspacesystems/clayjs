@@ -5,9 +5,9 @@ globalThis.TextEncoder ??= TextEncoder;
 globalThis.TextDecoder ??= TextDecoder;
 
 // Scenario: `await clay.use("full-access")` in a browser tab of a page HTML Clay
-// serves gives run(command, args, opts) and running(), but never the file
-// methods. Each call is a short POST to the URL the host named; every run of the
-// page hears its output on one event stream per tab, which reopens after a drop.
+// serves gives run(command, args, opts), running() and the file methods. Each
+// call is a short POST to the URL the host named; every run of the page hears its
+// output on one event stream per tab, which reopens after a drop.
 // These tests stand in for HTML Clay.
 
 const POST_URL = "/_/page-call/tok";
@@ -119,16 +119,15 @@ afterEach(() => {
 
 // Guards: a page that shows its command buttons only when clay.use
 // ("full-access") is non-null gets them exactly when the host named the action
-// and the person allows it, and a tab never gets the file methods. Bug that
-// fails it: commands offered with no host behind them, a post on another
-// origin taken, a refusal ignored, or the file methods leaking into a tab.
+// and the person allows it. Bug that fails it: commands offered with no host
+// behind them, a post on another origin taken, or a refusal ignored.
 test("full-access in a tab is the commands object exactly when the host offers commands", async () => {
   const offered = await freshCommands(offeredMeta());
   reset = offered.reset;
   const full = await offered.use("full-access");
 
   expect(Object.isFrozen(full)).toBe(true);
-  expect(Object.keys(full)).toEqual(["run", "running"]);
+  expect([typeof full.run, typeof full.running]).toEqual(["function", "function"]);
 
   const absent = await freshCommands(metaWith({}));
   reset = absent.reset;
@@ -382,6 +381,66 @@ test("running lists the page's runs and wait follows one", async () => {
   ended = true;
   host.send({ type: "exit", run: "r1", exitCode: 0, end: "exit" });
   await expect(waiting).resolves.toEqual(RESULT);
+});
+
+// Guards: a tab reads and writes files with the calls an app window has, one at a
+// time, and a file call waiting for the person's answer never holds up a run or a
+// kill. Bug that fails it: a call posted under another name or without its path,
+// bytes sent as they are, a relative path posted, or file calls sharing the slot
+// runs wait in.
+test("a tab's file methods post each call with its path, one at a time and beside a run", async () => {
+  const { use, calls, host, reset: resetPage } = await freshCommands(offeredMeta());
+  reset = resetPage;
+  host.answer.use = { ok: true, value: { files: true, running: true } };
+  host.answer.readText = { ok: true, value: "# today" };
+  host.answer.readBytes = { ok: true, value: "AAH+/wo=" };
+  const full = await use("full-access");
+
+  expect(await full.readText("/Users/name/today.md")).toBe("# today");
+  expect(post(calls, "readText")[0].args).toEqual({ path: "/Users/name/today.md" });
+  expect(Array.from(await full.readBytes("C:\\notes\\a.bin"))).toEqual([0, 1, 254, 255, 10]);
+  expect(await full.writeText("/Users/name/today.md", 5)).toBeUndefined();
+  expect(post(calls, "writeText")[0].args).toEqual({ path: "/Users/name/today.md", text: "5" });
+  await full.writeBytes("/Users/name/a.bin", new Uint8Array([0, 1, 254, 255, 10]));
+  expect(post(calls, "writeBytes")[0].args).toEqual({ path: "/Users/name/a.bin", bytes: "AAH+/wo=" });
+  for (const method of ["list", "stat", "mkdir", "remove"]) {
+    await full[method]("/Users/name/notes");
+    expect(post(calls, method)[0].args).toEqual({ path: "/Users/name/notes" });
+  }
+  expect(() => full.readText("today.md")).toThrow(TypeError);
+  expect(post(calls, "readText")).toHaveLength(1);
+
+  let allow;
+  host.answer.list = () => new Promise((resolve) => { allow = () => resolve({ ok: true, value: [] }); });
+  host.answer.run = (args) => ({ ok: true, value: { run: args.id, pid: 1 } });
+  const first = full.list("/Users/name/a");
+  const second = full.list("/Users/name/b");
+  const run = full.run("git", ["status"]);
+  await waitFor(() => post(calls, "run").length === 1);
+  expect(post(calls, "list").map((c) => c.args.path)).toEqual(["/Users/name/notes", "/Users/name/a"]);
+  allow();
+  expect(await first).toEqual([]);
+  await waitFor(() => post(calls, "list").length === 3);
+  allow();
+  await second;
+  host.answer.result = { ok: true, value: RESULT };
+  host.send({ type: "exit", run: post(calls, "run")[0].args.id, exitCode: 0, end: "exit" });
+  await run;
+});
+
+// Guards: on an HTML Clay that gives a tab commands only, a file method says so
+// with a code the page can check, and commands keep working. Bug that fails it:
+// the methods missing, so the page stops on a TypeError, or a call posted that
+// the host answers with a code about something else.
+test("on an older HTML Clay a tab's file methods reject as unavailable", async () => {
+  const { use, calls, reset: resetPage } = await freshCommands(offeredMeta());
+  reset = resetPage;
+  const full = await use("full-access");
+
+  await expect(full.readText("/Users/name/today.md")).rejects.toMatchObject({ name: "AppError", code: "unavailable" });
+  await expect(full.writeText("/Users/name/today.md", "x")).rejects.toMatchObject({ code: "unavailable" });
+  expect(calls.map((c) => c.method)).toEqual(["use"]);
+  expect(await full.running()).toEqual([]);
 });
 
 // Guards: an app window keeps today's bridge and never opens a page stream. Bug
