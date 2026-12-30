@@ -17,8 +17,8 @@ import { bevelBox, bevelButton, bevelInput, bevelSurface, bevelText, restyleBox,
 import { FONT_SANS, MEDIA, RULES, TOKENS } from "../ui/bevel.js";
 
 export const COPY = {
-  elsewhere: "<div apps> · Your apps on sale show here when this page is open on your own domain. Only people who can edit see this note.",
-  none: "<div apps> · None of your apps is on sale right now. Only people who can edit see this note.",
+  elsewhere: "<div apps>: Your apps on sale appear here when this page is opened on your own domain. Only people who can edit see this note.",
+  none: "<div apps>: You have no apps on sale right now. Only people who can edit see this note.",
 };
 
 const mounted = new WeakSet();
