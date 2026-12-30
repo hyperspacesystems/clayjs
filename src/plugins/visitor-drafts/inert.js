@@ -31,3 +31,8 @@ export function inertVisitorDrafts() {
     source: null,
   };
 }
+
+export function warnNoDraft(slot, rulesTag) {
+  const missing = [!slot && 'a valid visitor-drafts="<slot>" attribute on <html>', !rulesTag && 'a <script data-rules-name~="api"> rules tag'];
+  console.warn(`visitor-drafts: this page keeps no draft (missing ${missing.filter(Boolean).join(" and ")})`);
+}

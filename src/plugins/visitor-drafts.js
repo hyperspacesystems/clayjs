@@ -5,7 +5,7 @@ import { reloadAfterDiscard } from "../core/unsaved-warning.js";
 import { createStore, adoptLegacy, draftPath, legacyKey, safeStorage, storageFailure } from "./visitor-drafts/store.js";
 import { createUiMemory } from "./visitor-drafts/ui-memory.js";
 import { rememberSource, downloadUrl } from "./visitor-drafts/source.js";
-import { DOWNLOAD_URL, backToDraft, editOriginal, inertVisitorDrafts } from "./visitor-drafts/inert.js";
+import { DOWNLOAD_URL, backToDraft, editOriginal, inertVisitorDrafts, warnNoDraft } from "./visitor-drafts/inert.js";
 
 let store = null;
 // This tab's side of the draft database, once it has opened. Without one, `localStorage`
@@ -238,10 +238,7 @@ if (isDraftMode && slot && rulesTag) {
     });
   }
 } else if (!slot || !rulesTag) {
-  const missing = [];
-  if (!slot) missing.push('a visitor-drafts="<slot>" attribute on <html>');
-  if (!rulesTag) missing.push('a <script data-rules-name~="api"> rules tag');
-  console.warn(`visitor-drafts: this page keeps no draft (missing ${missing.join(" and ")})`);
+  warnNoDraft(slot, rulesTag);
 } else if (isOwner && isEditMode && !hasSaveToken()) {
   ready = mountChip();
 }

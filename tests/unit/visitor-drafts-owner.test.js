@@ -119,8 +119,12 @@ test("a page missing the slot or the rules tag still warns instead of drawing a 
   const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
 
   await bootPage({ slot: null, owner: true });
-  expect(warn).toHaveBeenCalledWith('visitor-drafts: this page keeps no draft (missing a visitor-drafts="<slot>" attribute on <html>)');
+  expect(warn).toHaveBeenCalledWith('visitor-drafts: this page keeps no draft (missing a valid visitor-drafts="<slot>" attribute on <html>)');
   expect(hostOf("owner")).toBeNull();
+
+  warn.mockClear();
+  await bootPage({ slot: "My planner", owner: true });
+  expect(warn).toHaveBeenCalledWith('visitor-drafts: this page keeps no draft (missing a valid visitor-drafts="<slot>" attribute on <html>)');
 
   warn.mockClear();
   await bootPage({ slot: "owner-chip-4", owner: true, rules: false });

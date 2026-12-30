@@ -204,7 +204,7 @@ test("_headers gives the fonts folder CORS and the pinned prefix immutable cachi
   const headers = await readFile(path.join(site, "public/_headers"), "utf8");
   const block = (selector) => headers.split("\n\n").find((b) => b.split("\n")[0] === selector);
   expect(block("/:prefix/fonts/*")).toContain("Access-Control-Allow-Origin: *");
-  expect(block(`/${version}/*`)).toContain("max-age=31536000, immutable");
+  expect(block(`/${version.split(".")[0]}.:release/*`)).toContain("max-age=31536000, immutable");
   expect(block("/v1/*")).toContain("max-age=600");
 });
 

@@ -670,8 +670,9 @@ const blocks = [`
 for (const major of heads.keys()) {
   blocks.push(`/v${major}/*\n  Cache-Control: public, max-age=600`);
 }
-for (const version of pins) {
-  blocks.push(`/${version}/*\n  Cache-Control: public, max-age=31536000, immutable`);
+// One rule for every pinned release of a major version, so a release costs none. `/v1/` does not start with `1.`.
+for (const major of new Set(pins.map((version) => version.split('.')[0]))) {
+  blocks.push(`/${major}.:release/*\n  Cache-Control: public, max-age=31536000, immutable`);
 }
 // One placeholder rule gives every prefix's module tree its CORS header, rolling and pinned
 // alike, so a release costs one rule instead of two. No site path has a src/ directory.
@@ -708,15 +709,14 @@ const headersPath = join(PUBLIC, '_headers');
 const headers = (await readFile(headersPath, 'utf8')).trimEnd() + '\n' + blocks.join('\n\n') + '\n';
 await writeFile(headersPath, headers);
 
-// Cloudflare Pages stops at 100 rules and ignores the rest, silently. Each release
-// adds one, so this grows on its own and the first symptom would be a pinned prefix
-// quietly losing its CORS header long after the release that crossed the line.
+// Cloudflare Pages stops at 100 rules and ignores the rest, silently. Each page of the
+// site adds one or two, so this grows on its own and the first symptom would be a page
+// quietly losing its headers long after the release that crossed the line.
 const ruleCount = headers.split('\n').filter((line) => line.startsWith('/')).length;
 if (ruleCount > 90) {
   throw new Error(
     `_headers has ${ruleCount} rules and Cloudflare ignores everything past 100. ` +
-      `Collapse the pinned prefixes into a shared parent (serve pins under /pin/<version>/) ` +
-      `so old releases cost one rule instead of two each.`
+      `Give pages of the site a shared rule, as /docs/* and /examples/* have.`
   );
 }
 
