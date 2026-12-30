@@ -77,6 +77,7 @@ export const PLUGIN_PATHS = {
   like:      { path: "plugins/like.js",            editOnly: false, default: false },
   comments:  { path: "plugins/comments.js",        editOnly: false, default: false },
   newsletter: { path: "plugins/newsletter.js",     editOnly: false, default: false },
+  apps:       { path: "plugins/apps.js",           editOnly: false, default: false },
   analytics: { path: "plugins/analytics.js",      editOnly: false, default: false },
   // Edit mode only: the AI comment box is an editing gesture. Opt in with
   // `plugins=ai-edit`; it stays dormant on any host that does not list a ready
@@ -182,6 +183,7 @@ export const MODULES = {
   "plugins/like.js":            () => import("./plugins/like.js"),
   "plugins/comments.js":        () => import("./plugins/comments.js"),
   "plugins/newsletter.js":      () => import("./plugins/newsletter.js"),
+  "plugins/apps.js":            () => import("./plugins/apps.js"),
   "plugins/analytics.js":       () => import("./plugins/analytics.js"),
   "plugins/ai-edit.js":         () => import("./plugins/ai-edit.js"),
   "plugins/ai.js":              () => import("./plugins/ai.js"),
@@ -208,7 +210,7 @@ export const MODULES = {
 // plugin that registers a document transform to have registered it first.
 // The sheet's parts before the sheet, which draws the ones it finds.
 // The sheet after derive: its windows follow the Grid that derive's grid plugin makes.
-const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "menubar", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "newsletter", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status", "sheet", "bind-text", "source"];
+const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "menubar", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "newsletter", "apps", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status", "sheet", "bind-text", "source"];
 
 // A plugin that cannot do its whole job alone. hypercms reads the cropper through
 // a capability lookup (`clay.quickcrop`) and silently uploads the raw file when it
