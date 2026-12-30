@@ -49,7 +49,7 @@ function linkButton(label, href, name) {
 function row({ name, price, href, picture }, words, first) {
   const item = bevelBox("li", ["display:flex", "flex-wrap:wrap", "align-items:center", "gap:12px 16px", "padding:14px 16px", ...(first ? [] : [`border-top:1px solid ${TOKENS.line}`])]);
   if (picture) {
-    const image = bevelBox("img", ["display:block", "flex:0 0 144px", "width:144px", "aspect-ratio:16/9", "object-fit:cover", "object-position:top", `border:1px solid ${TOKENS.line}`, "border-radius:2px"]);
+    const image = bevelBox("img", ["display:block", "flex:0 0 144px", "width:144px", "aspect-ratio:16/9", "object-fit:cover", "object-position:top", "overflow:hidden", `border:1px solid ${TOKENS.line}`, "border-radius:2px"]);
     image.alt = "";
     image.loading = "lazy";
     image.src = picture;

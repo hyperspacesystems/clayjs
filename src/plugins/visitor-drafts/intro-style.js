@@ -4,6 +4,7 @@ body:has(> .clay-intro) { height: auto !important; overflow: visible !important;
   position: relative;
   display: block;
 }
+body:has(> [data-clay-ui="menu"]) > .clay-intro { --beside-menu: 46px; }
 @media print { .clay-intro { display: none; } }
 `;
 
@@ -11,7 +12,7 @@ body:has(> .clay-intro) { height: auto !important; overflow: visible !important;
 // shielded from the page's CSS. It still takes the strip's text colour.
 export const CLOSE_CSS = `:host { color: inherit !important; }
 .clay-intro__close {
-  position: absolute; top: 10px; right: 10px; z-index: 1;
+  position: absolute; top: 10px; right: calc(10px + var(--beside-menu, 0px)); z-index: 1;
   display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; min-height: 0; margin: 0; padding: 0;
   border: 0; border-radius: 4px; background: none; box-shadow: none;
@@ -20,7 +21,7 @@ export const CLOSE_CSS = `:host { color: inherit !important; }
 .clay-intro__close:hover { opacity: 1; background: none; color: inherit; }
 .clay-intro__close:focus-visible { opacity: 1; outline: 2px solid currentColor; outline-offset: 2px; }
 .clay-intro__close svg { display: block; width: 12px; height: 12px; fill: currentColor; stroke: none; }
-@media (pointer: coarse) { .clay-intro__close { width: 44px; height: 44px; top: 4px; right: 4px; } }
+@media (pointer: coarse) { .clay-intro__close { width: 44px; height: 44px; top: 4px; right: calc(4px + var(--beside-menu, 0px)); } }
 .clay-intro__close[data-manual] {
   width: auto; height: 36px; padding: 0 14px; opacity: 1;
   border-radius: 999px; font-size: 12px; font-weight: 500;
