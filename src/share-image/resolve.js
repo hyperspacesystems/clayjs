@@ -1,3 +1,5 @@
+import { withoutEnding } from '../lib/page-name.js';
+
 const ASCII_WS_RUN = /[\t\n\f\r ]+/g;
 const ASCII_EDGE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
 const SKIP_TEXT = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'TITLE', 'DESC']);
@@ -121,7 +123,7 @@ export function pageImage(doc, imageAllowed = defaultImageAllowed) {
 }
 
 export function resolveFields(doc, { fileName = '', site = '', imageAllowed = defaultImageAllowed } = {}) {
-  const stem = String(fileName).replace(/\.(html?|htmlclay)$/i, '');
+  const stem = withoutEnding(fileName);
   const title = metaContent(doc, 'property', 'og:title') || firstText(doc, 'body h1') ||
     normalizeText((doc.querySelector('head title') || doc.querySelector('title'))?.textContent) || firstText(doc, 'body h2') || normalizeText(stem);
   const description = metaContent(doc, 'property', 'og:description') || metaContent(doc, 'name', 'description');

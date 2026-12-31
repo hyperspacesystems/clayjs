@@ -1,10 +1,12 @@
+import { withoutEnding } from "../lib/page-name.js";
+
 // e.g. "Hello there" → "hello-there"
-// Preserves .html/.htmlclay extensions
+// Keeps the ending of a page's file name
 function slugify (text) {
   if (text == null) return '';
-  const extMatch = text.toString().match(/\.(html|htmlclay)$/i);
-  const ext = extMatch ? extMatch[0].toLowerCase() : '';
-  const base = extMatch ? text.toString().slice(0, -ext.length) : text.toString();
+  const name = text.toString();
+  const base = withoutEnding(name);
+  const ext = name.slice(base.length).toLowerCase();
 
   return base.toLowerCase()
     .normalize('NFD') // separate accents from letters

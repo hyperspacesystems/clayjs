@@ -10,7 +10,7 @@ const hostMeta = jest.fn();
 const hostMetaOutcome = jest.fn();
 jest.unstable_mockModule("../../src/core/host-meta.js", () => ({ hostMeta, hostMetaOutcome }));
 const downloadHtml = jest.fn(async () => true);
-jest.unstable_mockModule("../../src/core/download.js", () => ({ documentName: () => "weekend", downloadHtml }));
+jest.unstable_mockModule("../../src/core/download.js", () => ({ documentName: () => "weekend", appFileName: () => "weekend.htmlclay", downloadHtml }));
 
 const card = () => document.querySelector("[data-clay-offer]");
 const button = (name) => [...(card()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === name || b.getAttribute("aria-label") === name);

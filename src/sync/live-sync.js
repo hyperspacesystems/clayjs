@@ -58,6 +58,7 @@ import { recordEtag, seedEtag, lastSeenEtag, conditionalSaves, representedEtag, 
 import { pageMaybeDirty, pauseGate, resumeGate, gateCaptureToken, gateClearIfUnchanged, gateMarkDirty } from '../lib/dirty-gate.js';
 import { gestureSeen } from '../lib/user-gesture.js';
 import { SyncStream, pageHidden } from './stream.js';
+import { pageFileIn } from '../lib/page-name.js';
 import { streamOpened, streamClosed, streamEvent, streamMessage, hostFlush, LIVE_EVENTS } from '../live/stream-bridge.js';
 import { conflicts, conflictLedger, loadConflicts } from './conflicts-facade.js';
 import { upgradeReplaces, stopForUpgrade } from './version-guard.js';
@@ -958,10 +959,7 @@ class LiveSync {
 
     pathname = pathname.replace(/^\//, '');
 
-    const htmlMatch = pathname.match(/^(.*?\.html(?:clay)?)/);
-    if (htmlMatch) return htmlMatch[1];
-
-    return pathname;
+    return pageFileIn(pathname) ?? pathname;
   }
 
   /**

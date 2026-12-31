@@ -65,7 +65,7 @@ function chunkOptions({ coreExports, logical }, { root, outdir, plugins }) {
     metafile: true,
     logLevel: "warning",
     logOverride: { "commonjs-variable-in-esm": "silent" },
-    plugins: [readerCorePlugin(coreExports), recoveryControlsPlugin(), ...plugins],
+    plugins: [readerCorePlugin(coreExports), pageNamePlugin(), recoveryControlsPlugin(), ...plugins],
   };
 }
 
@@ -246,6 +246,24 @@ function readerCorePlugin(coreExports) {
         }
         return { contents: source, loader: "js" };
       });
+    },
+  };
+}
+
+// The rule for page names is a few lines that many parts share. A shared module gets a file of its
+// own, one more request on every page, so each part that imports this one carries its own copy.
+function pageNamePlugin() {
+  return {
+    name: "page-name",
+    setup(build) {
+      const root = build.initialOptions.absWorkingDir;
+      const relative = (file) => path.relative(root, file).split(path.sep).join("/");
+      build.onResolve({ filter: /\/page-name\.js$/ }, (args) => ({
+        path: `${relative(path.resolve(args.resolveDir, args.path))}?${relative(args.importer)}`, namespace: "page-name",
+      }));
+      build.onLoad({ filter: /.*/, namespace: "page-name" }, async (args) => ({
+        contents: await readFile(path.resolve(root, args.path.split("?")[0]), "utf8"), loader: "js",
+      }));
     },
   };
 }

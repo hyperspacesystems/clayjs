@@ -1,6 +1,8 @@
 // Saving a page as a file the browser downloads. Kept apart from the conflict copy
 // builders so an editor that only offers "download this page" loads none of them.
 
+import { asAppFile, withoutEnding } from "../lib/page-name.js";
+
 const HTML_TYPES = ["text/html", "application/xhtml+xml"];
 
 function isHtml(type) {
@@ -8,13 +10,16 @@ function isHtml(type) {
   return HTML_TYPES.includes(type.split(";")[0].trim().toLowerCase());
 }
 
-export function documentName(pathname = location.pathname) {
+function documentFile(pathname) {
   const last = pathname.split("/").filter(Boolean).pop();
   if (!last) return pathname.endsWith("/") || pathname === "" ? "index" : "page";
-  let name = last;
-  try { name = decodeURIComponent(last); } catch {}
-  return name.replace(/\.(html?|htmlclay)$/i, "") || "page";
+  try { return decodeURIComponent(last); } catch { return last; }
 }
+
+export const documentName = (pathname = location.pathname) => withoutEnding(documentFile(pathname));
+
+// The name of a copy that opens in the desktop app.
+export const appFileName = (pathname = location.pathname) => asAppFile(documentFile(pathname));
 
 // A copy that leaves this host keeps nothing that only resolves on it. The Yjs page store
 // (`blockeditor`, and its split parts) holds upload paths inside base64 updates no text

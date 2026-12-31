@@ -95,10 +95,9 @@ export async function mountPrompt({ memory, appName, link, settle, canDownloadCu
   async function downloadCurrent() {
     const getHTML = window.clay && window.clay.getHTML;
     if (typeof getHTML !== "function" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return false;
-    const segment = location.pathname.split("/").filter(Boolean).pop() || "index.html";
     try {
-      const { downloadHtml } = await import("../../core/download.js");
-      return await downloadHtml({ html: getHTML(), name: segment.replace(/\.html$/, ".htmlclay") });
+      const { appFileName, downloadHtml } = await import("../../core/download.js");
+      return await downloadHtml({ html: getHTML(), name: appFileName() });
     } catch {
       return false;
     }

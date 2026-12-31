@@ -25,7 +25,7 @@ const EXTENSIONS = {
   sql: "sql",
   swift: "swift",
   ts: "typescript", tsx: "typescript", mts: "typescript", cts: "typescript",
-  html: "xml", htm: "xml", htmlclay: "xml", xml: "xml", svg: "xml",
+  html: "xml", htm: "xml", htmlclay: "xml", hyperclay: "xml", xml: "xml", svg: "xml",
   yml: "yaml", yaml: "yaml",
 };
 

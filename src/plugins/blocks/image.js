@@ -6,6 +6,7 @@
 import { FONT_SANS, TOKENS } from "../../ui/bevel.js";
 import { bevelBox, bevelButton, bevelInput, bevelSurface, bevelText } from "../../ui/bevel-controls.js";
 import { say } from "../../ui/toast-lazy.js";
+import { isPageName } from "../../lib/page-name.js";
 import { imageParts } from "./rules.js";
 
 // The types the cropper writes back as they came. Any other picture (an animated GIF,
@@ -33,10 +34,10 @@ export function aspectOf(img, natural = true) {
 // A link typed as a site ("example.com/pricing") goes to that site, not to a page of
 // that name beside this one. A file name ("about.html") stays a page beside it.
 const SITE = /^(?:[a-z0-9-]+\.)+([a-z]{2,})(?::\d+)?(?:[/?#]|$)/i;
-const FILE = /^(?:html?|php|aspx?|pdf|png|jpe?g|gif|svg|webp|avif|txt|md|css|js|json|xml|zip)$/i;
+const FILE = /^(?:php|aspx?|pdf|png|jpe?g|gif|svg|webp|avif|txt|md|css|js|json|xml|zip)$/i;
 export function linkHref(value) {
   const site = SITE.exec(value);
-  return site && !FILE.test(site[1]) ? `https://${value}` : value;
+  return site && !FILE.test(site[1]) && !isPageName(`page.${site[1]}`) ? `https://${value}` : value;
 }
 
 // Crops `file` to `aspect` when there is one, then uploads it. Answers the stored

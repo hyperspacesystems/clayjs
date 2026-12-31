@@ -1,5 +1,6 @@
 import { extractData, applyData, engine } from "../../vendor/hyper-html-api-data.vendor.js";
 import { draftGate, draftSlot, setDraftStoreFailed } from "../../core/draft-mode.js";
+import { pageFileIn } from "../../lib/page-name.js";
 
 export const KEY_PREFIX = "clay:visitor-drafts:";
 export const RECORD_VERSION = 1;
@@ -18,13 +19,12 @@ function textMark(text) {
 }
 
 // The document a pathname names, spelled the way the hosts resolve it: the path up to
-// and including the first segment that ends in .html or .htmlclay (anything after it is
-// a route inside that document), repeated slashes as one, the root index.html as "/",
+// and including the first segment with a page's ending (anything after it is a route
+// inside that document), repeated slashes as one, the root index.html as "/",
 // and "/" for a host that serves one document at every path.
 export function draftPath(pathname = window.location.pathname) {
   const clean = String(pathname || "/").replace(/\/{2,}/g, "/");
-  const file = clean.match(/^(.*?\/[^/]+\.(?:html|htmlclay))(?:\/|$)/i);
-  const path = file ? file[1] : "/";
+  const path = pageFileIn(clean) ?? "/";
   return path.toLowerCase() === "/index.html" ? "/" : path;
 }
 

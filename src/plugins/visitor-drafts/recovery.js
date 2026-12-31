@@ -1,6 +1,6 @@
 import { applyData, extractData } from "../../vendor/hyper-html-api-data.vendor.js";
 import { finalizeControlForSave } from "../../vendor/control-serialize.vendor.js";
-import { downloadHtml, documentName } from "../../core/download.js";
+import { appFileName, downloadHtml } from "../../core/download.js";
 
 export const COPY = {
   label: "Earlier drafts",
@@ -61,7 +61,7 @@ export function createRecovery({ store, session, getHTML = () => window.clay.get
   }
 
   async function downloadCopy(copy) {
-    const ok = await download({ html: html(copy), name: documentName() + ".htmlclay" });
+    const ok = await download({ html: html(copy), name: appFileName() });
     if (!ok) throw new Error("The download could not be made. Try again.");
     return true;
   }

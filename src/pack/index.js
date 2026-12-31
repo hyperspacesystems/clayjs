@@ -2,6 +2,7 @@
 // person who downloads, so a file gets in only when the page would show it to them.
 import { stripCopyContent } from "../core/copy-content.js";
 import { downloadHtml, wholeUploads, withoutPageStore } from "../core/download.js";
+import { isPageName } from "../lib/page-name.js";
 import { spliced } from "./form.js";
 import { gather, sizeOf, write } from "./pack.js";
 import { fit } from "./photos.js";
@@ -162,7 +163,7 @@ export async function downloadPages({ zip, name, address, say, save = saveFile, 
     const beside = new Set(files.map((file) => new URL(namedIn(file.name), address).href));
     const packed = [];
     for (const { name: path, blob } of files) {
-      const page = /\.(?:html?|htmlclay)$/i.test(path) ? textOf(await blob.arrayBuffer()) : null;
+      const page = isPageName(path) ? textOf(await blob.arrayBuffer()) : null;
       if (page === null) {
         packed.push({ name: path, blob });
         continue;

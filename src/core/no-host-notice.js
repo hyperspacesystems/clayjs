@@ -1,6 +1,6 @@
 import { hostMeta, hostMetaOutcome } from "./host-meta.js";
 import { set, make } from "../lib/hostile-css.js";
-import { documentName, downloadHtml } from "./download.js";
+import { appFileName, documentName, downloadHtml } from "./download.js";
 
 // An HTML file opened from disk (file://) has no host. The demo plugin keeps its edits in this
 // browser, and once the person has used the page for a while this card slides in to offer
@@ -148,15 +148,15 @@ function build({ earlier }) {
   let off = null;
   if (!earlier) {
     // A plain .html file: nobody has said yet that they have HTML Clay, and a computer without it opens no .htmlclay file.
-    actions.append(download(COPY.nextButtonChanged, ".html", COPY.afterPage));
+    actions.append(download(COPY.nextButtonChanged, documentName() + ".html", COPY.afterPage));
     off = ui.bevelButton(COPY.never, { theme, onClick: never });
     actions.append(off);
   }
   main.append(head, text, actions);
 
-  function download(label, ending, after, variant) {
+  function download(label, name, after, variant) {
     return withIcon(ui.bevelButton(label, { variant, theme, onClick: async () => {
-      if (await downloadHtml({ html: pageHtml(), name: documentName() + ending })) text.textContent = after;
+      if (await downloadHtml({ html: pageHtml(), name })) text.textContent = after;
     } }), DOWNLOAD);
   }
 
@@ -164,7 +164,7 @@ function build({ earlier }) {
     const changed = hasEdits();
     title.textContent = COPY.nextTitle;
     text.textContent = changed ? COPY.nextChanged : COPY.nextUnchanged;
-    const save = download(changed ? COPY.nextButtonChanged : COPY.nextButtonUnchanged, ".htmlclay", COPY.after, "primary");
+    const save = download(changed ? COPY.nextButtonChanged : COPY.nextButtonUnchanged, appFileName(), COPY.after, "primary");
     actions.replaceChildren(save);
     save.focus({ preventScroll: true });
   }

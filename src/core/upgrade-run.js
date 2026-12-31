@@ -2,6 +2,7 @@ import { replace as replaceDocument } from "./save-replace.js";
 import { lastSeenEtag, seedEtag } from "./etag.js";
 import { claimDocumentOperation, releaseDocumentOperation } from "./save-core.js";
 import { isNewerVersion } from "./version.js";
+import { isPageName } from "../lib/page-name.js";
 import { upgrade, readMeta } from "../vendor/hyper-html-api-upgrade.vendor.js";
 
 const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]);
@@ -506,7 +507,7 @@ function downloadName(loc) {
   try {
     name = decodeURIComponent(name);
   } catch {}
-  return /\.html?$/i.test(name) ? name : `${name}.html`;
+  return isPageName(name) ? name : `${name}.html`;
 }
 
 // A view-mode tab has no save capture, and edits nothing, so the copy is the stored file
