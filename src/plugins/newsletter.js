@@ -27,7 +27,7 @@ export const COPY = {
   rateLimited: "Too many signups right now. Try again in a few minutes.",
   offline: "Could not reach the server. Check your connection and try again.",
   unavailable: "Signups are not available on this page right now.",
-  notLive: "<form newsletter> · Signups go live when hosted on a Hyperclay Personal or Maker plan with a newsletter set up in the dashboard.",
+  notLive: "<form newsletter> · Signups go live when hosted on a paid Hyperclay plan with a newsletter set up in the dashboard.",
   noVisitors: "<form newsletter> · This site does not take signups. Only people who can edit see this note.",
   whilePrivate: "<form newsletter> · Nobody can sign up here while this HTML file is private. Make it public in Share.",
   notReady: "<form newsletter> · Signups are saved now. Confirmation emails send once your sending domain is verified in Newsletters.",

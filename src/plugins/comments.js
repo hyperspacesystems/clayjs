@@ -44,7 +44,7 @@ export const COPY = {
   paused: "New comments are paused on this page.",
   offline: "Could not reach the server. Check your connection and try again.",
   failed: "Could not post your comment. Try again.",
-  editNote: "<div comments> · Public comments appear when hosted on a Hyperclay Personal or Maker plan.",
+  editNote: "<div comments> · Public comments appear when hosted on a paid Hyperclay plan.",
   noVisitors: "<div comments> · This site does not take comments from visitors. Only people who can edit see this note.",
   saveFirst: "Save this HTML file to turn on comments here.",
 };
