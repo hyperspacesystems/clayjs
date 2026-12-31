@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const OWN = 'src/server/artifact/';
+const PACKED_FORM = 'src/pack/form.js';
 
 // A bundle of its own and not a part of core.cjs: a host asks artifactIn() about every page it stores, and a Worker
 // would then read all of core.cjs, page and Yjs code included, at its start.
@@ -22,7 +23,7 @@ export async function buildServerArtifact(outdir = resolve(ROOT, 'dist/server'))
     });
     for (const file of Object.keys(result.metafile.inputs)) inputs.add(file);
   }
-  const foreign = [...inputs].filter((file) => !file.startsWith(OWN));
+  const foreign = [...inputs].filter((file) => !file.startsWith(OWN) && file !== PACKED_FORM);
   if (foreign.length) throw new Error(`the server artifact bundle has to stay on its own, and it includes ${foreign.join(', ')}`);
   return { inputs: inputs.size };
 }

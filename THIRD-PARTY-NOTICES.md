@@ -32,6 +32,13 @@ or carry third-party code, and keep their original licenses.
 - Copyright (c) 2013-2019 Ivan Nikulin and contributors
 - https://github.com/inikulin/parse5
 
+## es-module-lexer 1.7.0 (MIT)
+
+- File: src/vendor/es-module-lexer.vendor.js (dist/lexer.asm.js from the npm package)
+- Finds what a module imports, when a page is downloaded with its files in it.
+- Copyright (C) 2018-2022 Guy Bedford
+- https://github.com/guybedford/es-module-lexer
+
 ## Prism 1.29.0 (MIT)
 
 - File: website/prism.min.js (core + markup, css, clike, javascript, bash), used

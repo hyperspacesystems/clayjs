@@ -150,7 +150,8 @@ test("carries the core, every plugin and every satellite", () => {
   // 10.45 MB for the Sheet interface split into plugins, opening a CSV, and clay.newDocument.replace
   // (2026-12-25, 10,421,519 measured locally), then to 10.49 MB for the Block editor's native form
   // block, presets and field controls (2026-12-26, 10,455,088 measured on the box).
-  expect(bundle.length).toBeLessThan(10_490_000);
+  // Then to 10.6 MB for the files a download packs, about 60 KB of it the module lexer.
+  expect(bundle.length).toBeLessThan(10_600_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the
@@ -168,5 +169,5 @@ test("writes exactly the files the unversioned-URL guard pins", () => {
     expect(readFileSync(join(DIST, name), "utf8")).toContain('"dir":"m/"');
   }
   expect(readdirSync(join(DIST, "m"))).toContain("manifest.json");
-  expect(readdirSync(join(DIST, "server")).sort()).toEqual(["artifact.cjs", "artifact.mjs", "checkpoint.cjs", "checkpoint.mjs", "core.cjs", "markdown.cjs", "markdown.mjs", "offline-runtime.cjs", "offline-runtime.mjs", "page-compaction-worker.cjs", "rooms.cjs", "rooms.mjs"]);
+  expect(readdirSync(join(DIST, "server")).sort()).toEqual(["artifact.cjs", "artifact.mjs", "checkpoint.cjs", "checkpoint.mjs", "core.cjs", "markdown.cjs", "markdown.mjs", "offline-runtime.cjs", "offline-runtime.mjs", "pack.cjs", "pack.mjs", "page-compaction-worker.cjs", "rooms.cjs", "rooms.mjs"]);
 });

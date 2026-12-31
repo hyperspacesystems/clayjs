@@ -1,3 +1,4 @@
+import { addressOf } from '../../pack/form.js';
 import { artifactIn, META, NOT_MARKUP } from './check.js';
 
 // Where the host's lines go: after the byte order mark, the doctype and html, head, meta, title and base, and before the
@@ -86,7 +87,7 @@ export function addArtifactLines(html, { calls = artifactIn(html)?.calls ?? [] }
   const names = calls.filter((name) => /^[a-z]+$/.test(name));
   const scripts = [...html.matchAll(NOT_MARKUP)].filter(([, name]) => name?.toLowerCase() === 'script').map((found) => {
     const [opening] = /^<script\b[^>]*>?/i.exec(found[0]);
-    return { start: found.index, end: found.index + found[0].length, src: attributeOf(opening, 'src') ?? '', opening };
+    return { start: found.index, end: found.index + found[0].length, src: addressOf(attributeOf(opening, 'src') ?? ''), opening };
   });
   if (!names.length || scripts.some(({ src }) => CLAYJS.test(src))) return { html, added: [], blocked: false };
   if (isBlocked(html)) return { html, added: [], blocked: true };

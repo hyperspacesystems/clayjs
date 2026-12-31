@@ -16,6 +16,7 @@
     "@panphora/clayjs/server/checkpoint",
     "@panphora/clayjs/server/markdown",
     "@panphora/clayjs/server/artifact",
+    "@panphora/clayjs/server/pack",
     "@panphora/clayjs/offline-runtime",
     "@panphora/clayjs/page/yjs"
   ],
@@ -32,6 +33,8 @@
     "dist/server/markdown.mjs",
     "dist/server/artifact.cjs",
     "dist/server/artifact.mjs",
+    "dist/server/pack.cjs",
+    "dist/server/pack.mjs",
     "docs/guide.md"
   ],
   "families": [

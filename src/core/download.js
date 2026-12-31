@@ -33,9 +33,12 @@ export function withoutPageStore(html) {
     : html;
 }
 
+export function wholeUploads(html) {
+  return html.replace(/(^|[^\w./:-])\/_\/uploads\//g, `$1${location.origin}/_/uploads/`);
+}
+
 export function portableHtml(html) {
-  if (typeof html !== "string" || !/^https?:$/.test(location.protocol)) return html;
-  return withoutPageStore(html).replace(/(^|[^\w./:-])\/_\/uploads\//g, `$1${location.origin}/_/uploads/`);
+  return typeof html === "string" && /^https?:$/.test(location.protocol) ? wholeUploads(withoutPageStore(html)) : html;
 }
 
 export async function downloadHtml({ html, name, type = "text/html" }) {

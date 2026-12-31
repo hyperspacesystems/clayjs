@@ -38,6 +38,8 @@
 - Carry live JSON data into every new version of an HTML file with `clay="live kept"`: hosts put the tag back when a new file omits it, keep omitted entries, and preserve stored values on conflicts.
 - Keep private elements out of copies and browser downloads of an HTML file with `clay="no-copy-unless:owner"`, unless the host makes the copy for the page's owner.
 - Carry stored `live kept` data into a new version of an HTML file with `keepStores` from `@panphora/clayjs/server/checkpoint`, and strip that data with `pageOnly` to check whether two versions are the same page.
+- "Download a copy" puts everything the page shows into the HTML file: photos, fonts, style sheets and scripts. ClayJS itself, big videos and what the browser may not read stay on the web, and a note says how many files that is. When the photos are too large for one file, a window offers one HTML file with smaller photos or a zip with the full-size ones.
+- Take the files out of a downloaded page again with `@panphora/clayjs/server/pack`: `unpack` gives back the page as it was before the download, byte for byte, and `packedIn` lists the files with the address each one had. A packed file is a `data:` address with the first address in it: `data:image/webp;from=%2F_%2Fuploads%2Fa%2Fphoto.webp;base64,…`.
 - Inspect and prepare claude.ai pages with `@panphora/clayjs/server/artifact`: `artifactIn` detects whether an HTML file was made for claude.ai and lists its calls, and `addArtifactLines` inserts the data and script lines.
 - A sheet's menu bar can sit in a slot the page provides with `clay-menubar-slot`.
 - Links that a formula builds, such as `=HYPERLINK(...)`, can be opened from the link chip or Insert link.

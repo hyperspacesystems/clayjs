@@ -53,6 +53,10 @@
       "import": "./dist/server/artifact.mjs",
       "require": "./dist/server/artifact.cjs"
     },
+    "./server/pack": {
+      "import": "./dist/server/pack.mjs",
+      "require": "./dist/server/pack.cjs"
+    },
     "./offline-runtime": {
       "import": "./dist/server/offline-runtime.mjs",
       "require": "./dist/server/offline-runtime.cjs"

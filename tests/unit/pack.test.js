@@ -1,0 +1,175 @@
+/** @jest-environment node */
+// A page and everything it shows in one file (src/pack), and the page again out of that file.
+import { jest } from "@jest/globals";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { addressOf, packed, packedIn, unpack } from "../../src/pack/form.js";
+import { gather, sizeOf, write } from "../../src/pack/pack.js";
+import { fit } from "../../src/pack/photos.js";
+import { parse } from "../../src/vendor/es-module-lexer.vendor.js";
+
+const PAGE = "https://ann.example.com/club/sign-up.html";
+const FILES = {
+  "https://ann.example.com/_/uploads/0123456789abcdef/a%20b.jpg": ["image/jpeg", "photo"],
+  "https://ann.example.com/_/uploads/0123456789abcdef/c.png": ["image/png", "drawing"],
+  "https://ann.example.com/club/paper.webp": ["image/webp", "paper"],
+  "https://fonts.example.com/css2?family=Inter&display=swap": ["text/css", "@font-face{font-family:Inter;src:url(/inter.woff2)}\n@font-face{src:url(/greek.woff2);unicode-range:U+0370-03FF}"],
+  "https://fonts.example.com/inter.woff2": ["text/html; charset=utf-8", "wOF2 letters"],
+  "https://cdn.example.com/react.js": ["text/javascript", "window.React = {}"],
+  "https://cdn.example.com/web.css": ["text/css", "body { background: url('dots.png') }"],
+  "https://cdn.example.com/dots.png": ["image/png", "dots"],
+  "https://cdn.example.com/chunks.js": ["text/javascript", "const base = document.currentScript.src"],
+  "https://esm.example.com/react": ["text/javascript", 'export * from "/react/dev.mjs"'],
+  "https://esm.example.com/react/dev.mjs": ["text/javascript", "export const useState = 1"],
+  "https://esm.example.com/dom": ["text/javascript", 'import { useState } from "/react"'],
+  "https://esm.example.com/base": ["text/javascript", "export default import.meta.url"],
+};
+const read = async (href) => (FILES[href] ? { blob: new Blob([FILES[href][1]]), type: FILES[href][0] } : null);
+const gathered = (html) => gather(html, { address: PAGE, read, parse });
+const packedPage = async (html) => write(await gathered(html));
+const inside = (address) => Buffer.from(address.slice(address.indexOf(";base64,") + 8), "base64").toString();
+const bytesOf = (text, from) => {
+  const piece = packedIn(text).find((each) => each.from === from);
+  return piece ? inside(text.slice(piece.start, piece.end)) : null;
+};
+
+test("puts what a page shows into the page, and gives back the same page, letter for letter", async () => {
+  const html = `\ufeff<!doctype html>
+<link href='https://fonts.example.com/css2?family=Inter&amp;display=swap' rel="stylesheet">
+<script src=https://cdn.example.com/react.js></script>
+<img src="/_/uploads/0123456789abcdef/a b.jpg" srcset="../_/uploads/0123456789abcdef/c.png 1x, paper.webp 2x">
+<p style="background:url(&quot;paper.webp&quot;)">Café</p>
+<script type="application/json">{"photo":"\\/_\\/uploads\\/0123456789abcdef\\/c.png"}</script>`;
+  const out = await packedPage(html);
+
+  expect(out).not.toMatch(/https?:|\/_\/uploads|paper\.webp"/);
+  expect(bytesOf(out, "/_/uploads/0123456789abcdef/a b.jpg")).toBe("photo");
+  expect(bytesOf(out, "https://cdn.example.com/react.js")).toBe("window.React = {}");
+  expect(bytesOf(out, "\\/_\\/uploads\\/0123456789abcdef\\/c.png")).toBe("drawing");
+  const sheet = bytesOf(out, "https://fonts.example.com/css2?family=Inter&amp;display=swap");
+  expect(bytesOf(sheet, "https://fonts.example.com/inter.woff2")).toBe("wOF2 letters");
+  expect(unpack(out)).toBe(html);
+});
+
+test("leaves on the web what would not work inside the file", async () => {
+  const stays = async (html) => (await gathered(html)).stays.map(({ href, why }) => [href, why]);
+  expect(await stays('<a href="/_/uploads/0123456789abcdef/c.png">c</a><script src="https://clayjs.com/v1/clay.js?plugins=menu"></script>')).toEqual([["https://clayjs.com/v1/clay.js?plugins=menu", "clayjs"]]);
+  expect(await stays('<script src="https://cdn.example.com/chunks.js"></script><img src="gone.png">')).toEqual([["https://cdn.example.com/chunks.js", "own-address"], ["https://ann.example.com/club/gone.png", "unreadable"]]);
+  const policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self' https:; img-src https: data:\">";
+  const page = await gathered(policy + '<script src="https://cdn.example.com/react.js"></script><img src="paper.webp">');
+  expect(page.stays).toEqual([{ href: "https://cdn.example.com/react.js", kind: "script", why: "policy" }]);
+  expect(page.places.map(({ address }) => address)).toEqual(["paper.webp"]);
+});
+
+test("a module that two others import is one module in the packed page too", async () => {
+  const map = '<script type="importmap">{"imports":{"react":"https://esm.example.com/react","dom":"https://esm.example.com/dom"}}</script>';
+  const out = await packedPage(map);
+  const [react, dom] = packedIn(out).map(({ start, end }) => out.slice(start, end));
+  expect(inside(dom)).toContain(react);
+
+  const broken = await gathered(map.replace("/dom", "/base"));
+  expect(broken.places).toEqual([]);
+});
+
+test("a style sheet that got its fonts still passes the hash the page gives for it", async () => {
+  const html = '<link rel="stylesheet" href="https://cdn.example.com/web.css" integrity="sha384-old" crossorigin="anonymous">';
+  const out = await packedPage(html);
+  const [, hash] = /integrity="sha384-old sha384-([^"?]+)\?packed"/.exec(out);
+  const digest = await crypto.subtle.digest("SHA-384", new TextEncoder().encode(bytesOf(out, "https://cdn.example.com/web.css")));
+  expect(hash).toBe(Buffer.from(digest).toString("base64"));
+  expect(unpack(out)).toBe(html);
+  expect(await packedPage(html.replace("sha384-old", "sha512-old"))).toContain("sha512-old sha512-");
+
+  // A host that takes only the first of two sheets out: the second hash of that one would keep the sheet from the web out.
+  const other = '<link href="https://fonts.example.com/css2?family=Inter&display=swap" integrity="sha384-kept" rel="stylesheet">';
+  const both = await packedPage(html + other);
+  const one = unpack(both, ({ from }) => (from.includes("web.css") ? from : null));
+  expect(one).toBe(html + both.slice(both.indexOf('<link href="data:')));
+  expect(one).toMatch(/sha384-kept sha384-[^"]+\?packed"/);
+});
+
+test("a packed address somebody made up cannot say more than an address", () => {
+  const made = (from) => packed({ type: "image/png", from, base64: "AAAA" });
+  for (const page of [
+    `<img src="${made('x.png" onerror="alert(1)')}">`,
+    `<img src='${made("x.png' onerror='alert(1)")}'>`,
+    `<img src=${made("x.png onerror=alert(1)")}>`,
+    `<style>a{background:url(${made("x.png)}body{display:none}")})}</style>`,
+    `<script>const a = "${made("x.png\\")}"; go()</script>`,
+    `<p>"${made("<script>alert(1)</script>")}"</p>`,
+  ]) expect(unpack(page)).toBe(page);
+  expect(unpack(`<img src="${made("it's.png")}">`)).toBe('<img src="it\'s.png">');
+});
+
+test("takes a photo of 12 MB out of a page", () => {
+  const html = '<img src="/_/uploads/0123456789abcdef/a.jpg">';
+  const out = html.replace("/_/uploads/0123456789abcdef/a.jpg", packed({ type: "image/jpeg", from: "/_/uploads/0123456789abcdef/a.jpg", base64: "A".repeat(12 * 1024 * 1024) }));
+  expect(unpack(out)).toBe(html);
+  expect(addressOf(out.slice(10, -2))).toBe("/_/uploads/0123456789abcdef/a.jpg");
+});
+
+describe("photos that are too large", () => {
+  const MB = 1024 * 1024;
+  const html = '<img src="1.jpg"><img src="2.jpg">';
+  const photos = (size) => gather(html, { address: PAGE, read: async () => ({ blob: new Blob([new Uint8Array(size)]), type: "image/jpeg" }) });
+  const lighten = async (blob, [side]) => ({ blob: new Blob([new Uint8Array(Math.round((blob.size * side) / 4000))]), type: "image/webp" });
+
+  test("keep their quality in a page that fits, and otherwise lose no more than they have to", async () => {
+    expect(await fit(await photos(2 * MB), { lighten })).toMatchObject({ state: "whole", smaller: new Map() });
+
+    const large = await photos(4 * MB);
+    const { state, side, smaller } = await fit(large, { lighten });
+    expect([state, side, smaller.size]).toEqual(["smaller", 2560, 2]);
+    const out = await write(large, smaller);
+    expect(Buffer.byteLength(out)).toBeLessThan(7.5 * MB);
+    expect(sizeOf(large, smaller)).toBeGreaterThanOrEqual(Buffer.byteLength(out));
+    expect(unpack(out)).toBe(html);
+
+    expect(await fit(await photos(20 * MB), { lighten })).toMatchObject({ state: "too-large" });
+  });
+});
+
+describe("a download", () => {
+  const MB = 1024 * 1024;
+  const entries = JSON.stringify({ docs: Object.fromEntries(Array.from({ length: 200 }, (_, n) => ["people/" + n, {}])) });
+  const html = `<script type="application/json" merge="claude" clay="live kept">${entries}</script><img src="/_/uploads/0123456789abcdef/team.jpg">`;
+  const start = async ({ size, answer = null, page = html }) => {
+    globalThis.location = new URL(PAGE);
+    const { downloadPage } = await import("../../src/pack/index.js");
+    const saved = [], said = [];
+    const ask = jest.fn(async () => answer);
+    await downloadPage({ html: page, name: "sign-up.html", address: PAGE, say: (text) => said.push(text), ask, save: (contents, name) => saved.push({ contents, name }), read: async () => ({ blob: new Blob([new Uint8Array(size).fill(7)]), type: "image/jpeg" }) });
+    return { saved, said, ask };
+  };
+  afterAll(() => { delete globalThis.location; });
+
+  test("asks nothing when everything fits, and says how many entries went along", async () => {
+    const { saved, said, ask } = await start({ size: MB });
+    expect(ask).not.toHaveBeenCalled();
+    expect(said).toEqual(["Downloaded sign-up.html with 200 entries."]);
+    expect(saved.map(({ name }) => name)).toEqual(["sign-up.html"]);
+    expect(unpack(saved[0].contents)).toBe(html);
+  });
+
+  test("gives a zip with the photos as they were", async () => {
+    // No picture can be drawn here, so the photos do not get smaller and the zip is the first answer.
+    const { saved } = await start({ size: 9 * MB, answer: "first" });
+    expect(saved[0].name).toBe("sign-up.zip");
+    const folder = mkdtempSync(join(tmpdir(), "pack-"));
+    try {
+      writeFileSync(join(folder, "a.zip"), Buffer.from(await saved[0].contents.arrayBuffer()));
+      execFileSync("unzip", ["-q", "a.zip"], { cwd: folder });
+      expect(readFileSync(join(folder, "sign-up.html"), "utf8")).toBe(html.replace("/_/uploads/0123456789abcdef/", "uploads/"));
+      expect(readFileSync(join(folder, "uploads/team.jpg")).equals(Buffer.alloc(9 * MB, 7))).toBe(true);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test("downloads nothing when the person closes the window", async () => {
+    const { saved, said } = await start({ size: 9 * MB });
+    expect([saved, said]).toEqual([[], []]);
+  });
+});

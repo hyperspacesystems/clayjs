@@ -2,7 +2,7 @@
 // copy. Each one calls the service that already does the job and keeps no second copy
 // of its state.
 import { modeRefusalText } from "../../core/mode-refusal.js";
-import { downloadHtml, documentName, portableHtml } from "../../core/download.js";
+import { documentName } from "../../core/download.js";
 import { keys, revealLabel } from "./preferences.js";
 import { hostMeta } from "../../core/host-meta.js";
 import { newDocumentLabels, openMade } from "./new-document-item.js";
@@ -205,9 +205,11 @@ export function attachActions({ addItem, removeItem, note, currentMode }) {
         const response = await fetch(location.href, { cache: "no-store", credentials: "same-origin", headers: { "Clay-Source": "1" } });
         if (response.ok) html = await response.text();
       }
-    } catch {}
-    html = portableHtml(html);
-    if (typeof html !== "string" || !(await downloadHtml({ html, name: filename }))) {
+      if (typeof html !== "string") throw new Error("no page to download");
+      const { downloadCopy } = await import("../../pack/index.js");
+      await downloadCopy({ html, name: filename, say: note });
+    } catch (error) {
+      console.error("clayjs: could not build the download", error);
       note("Couldn't build the download. Try again.");
     }
   }
