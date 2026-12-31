@@ -83,13 +83,13 @@ export async function downloadPage({ html, name, say, ask = askInWindow, read = 
   } catch (error) {
     console.warn("clayjs: the page could not be packed, so its files stay on the web", error);
     await linked();
-    return (say(WORDS.done(name, entriesIn(html))), "linked");
+    return (say(WORDS.done(name, entriesIn(html), false)), "linked");
   } finally {
     clearTimeout(waiting);
   }
   const left = new Set(gathered.stays.filter(({ why }) => why !== "clayjs" && why !== "gone").map(({ href }) => href)).size;
   const stays = left ? WORDS.stays(left) : "";
-  const done = (kind, file) => (say([WORDS.done(file, entriesIn(html)), kind === "file" ? stays : ""].filter(Boolean).join(" ")), kind);
+  const done = (kind, file) => (say([WORDS.done(file, entriesIn(html), kind === "file"), kind === "file" ? stays : ""].filter(Boolean).join(" ")), kind);
   const asFile = async () => (await save(leaving(await write(gathered, fitted.smaller)), name, "text/html"), done("file", name));
   const asZip = async () => {
     const zipName = name.replace(/\.\w+$/, "") + ".zip";
@@ -123,6 +123,6 @@ export async function downloadCopy({ html, ...page }) {
   const text = typeof html === "string" ? html : textOf(html);
   if (text !== null) return downloadPage({ html: stripCopyContent(onTheWeb() ? withoutPageStore(text) : text), ...page });
   await (page.save ?? saveFile)(html, page.name, "text/html");
-  page.say(WORDS.done(page.name, 0));
+  page.say(WORDS.done(page.name, 0, false));
   return "linked";
 }

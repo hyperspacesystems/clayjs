@@ -176,7 +176,7 @@ describe("a download", () => {
   test("asks nothing when everything fits, and says how many entries went along", async () => {
     const { saved, said, ask } = await start({ size: MB });
     expect(ask).not.toHaveBeenCalled();
-    expect(said).toEqual(["Downloaded sign-up.html with 200 entries."]);
+    expect(said).toEqual(["Downloaded sign-up.html with 200 saved entries."]);
     expect(saved.map(({ name }) => name)).toEqual(["sign-up.html"]);
     expect(unpack(saved[0].contents)).toBe(html);
   });
@@ -206,7 +206,7 @@ describe("a download", () => {
     await downloadCopy({ html: old, ...page });
     await downloadCopy({ html: new TextEncoder().encode("\ufeff<p>Café").buffer, ...page });
     expect(saved).toEqual([old, "\ufeff<p>Café"]);
-    expect(said).toEqual(["Downloaded old.html.", "Downloaded old.html."]);
+    expect(said).toEqual(["Downloaded old.html.", "Downloaded old.html as one file."]);
   });
 
   test("downloads nothing when the person closes the window", async () => {
