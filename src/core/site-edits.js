@@ -130,6 +130,47 @@ function takeCurrent(current, sent, refused) {
   return applied;
 }
 
+// The four below are for a page opened from disk, which has no host: plugins/demo-site.js keeps the values in this browser.
+
+/** The shared values of a captured page, and which of them the person changed. Null while this tab has no record to compare with. */
+export function sharedIn(html) {
+  return engine && followSavedRecord() ? read(html) : null;
+}
+
+/** Those of `values` that a captured page shows differently and that the person did not change on it. */
+export function behindOn(values, page) {
+  return Object.fromEntries(Object.entries(values).filter(([key, value]) =>
+    page.now[key] !== undefined && !page.keys.includes(key) && page.now[key] !== JSON.stringify(value)));
+}
+
+/** Puts values on a page that nobody has edited yet. True when the page showed something else. */
+export function putShared(values) {
+  if (!engine) return false;
+  const root = document.documentElement;
+  const rule = siteRule(root);
+  const live = valuesOf(root);
+  let changed = false;
+  for (const [key, value] of Object.entries(values)) {
+    if (live[key] === undefined || live[key] === JSON.stringify(value)) continue;
+    try {
+      engine.applyData(root, { site: { [key]: value } }, { site: { [key]: rule[key] } });
+      changed = true;
+    } catch (error) {
+      console.error(`clayjs: the shared value "${key}" could not be put on this page`, error);
+    }
+  }
+  return changed;
+}
+
+/** Puts values on a page in use, except where the person changed the same ones. */
+export function takeShared(values, html) {
+  const page = sharedIn(html);
+  if (page) takeCurrent(behindOn(values, page), page.now, new Set());
+}
+
+/** The values of a captured page are kept, without an answer from a save. */
+export const settleShared = (html) => accept(html, null);
+
 function accept(html, answer) {
   if (!engine || !followSavedRecord()) return;
   refreshed.clear();

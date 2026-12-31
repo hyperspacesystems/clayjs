@@ -57,6 +57,8 @@ const fileTime = Date.parse(document.lastModified);
 const fileTimeKnown = fromDisk && Number.isFinite(fileTime) &&
   Math.abs(fileTime - (performance.timeOrigin || Date.now())) > 2000;
 let movedAside = false;
+let site = null;
+let otherPagesChanged = false;
 // What the demo's fake server must not persist. The region half comes from
 // region-policy's STRIP_FROM_SAVE rather than being re-listed here: this used to
 // name "[save-remove]" alone and so missed the canonical clay="no-save" spelling,
@@ -163,10 +165,13 @@ function store(html) {
 function losesOnLeave() {
   if (!fromDisk || startingOver || onlyStarting() || !bytesUnsaved()) return false;
   if (!autosaveActive()) return true;
-  try { captureForSave(); } catch { return true; }
+  let html;
+  try { html = captureForSave(); } catch { return true; }
   // Stored by this tab already: another tab of the file can have stored newer work since.
   if (snapshotNow() === storedLast) return false;
-  return !snapshotBody || !store(snapshotBody);
+  if (!snapshotBody || !store(snapshotBody)) return true;
+  site?.leave(html);
+  return false;
 }
 
 if (fromDisk) {
@@ -205,14 +210,16 @@ window.fetch = (url, options = {}) => {
         }));
         return;
       }
-      if (!store(snapshotBody || postedHtml(options.body))) {
+      const html = postedHtml(options.body);
+      if (!store(snapshotBody || html)) {
         resolve(new Response(JSON.stringify({ msg: "Couldn't save in this browser (storage is full or blocked)", msgType: "error" }), {
           status: 507,
           headers: { "Content-Type": "application/json" },
         }));
         return;
       }
-      resolve(new Response(JSON.stringify({ msg: "Saved in your browser", msgType: "success" }), {
+      const siteData = site?.save(html);
+      resolve(new Response(JSON.stringify({ msg: "Saved in your browser", msgType: "success", ...(siteData ? { siteData } : {}) }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       }));
@@ -220,10 +227,24 @@ window.fetch = (url, options = {}) => {
   });
 };
 
+// Only a page that names shared values asks for this code, and its folder says whether it is one of an app's pages.
+const namesShared = () => /\bsite\b/.test(document.querySelector('script[data-rules-name~="api"]')?.textContent ?? "");
+
 async function restore() {
+  const opening = fromDisk && namesShared()
+    ? import("./demo-site.js").then(({ openSite }) => openSite(fileTimeKnown ? fileTime : 0)).catch(() => null)
+    : null;
+  const own = await restoreOwn();
+  site = await opening;
+  otherPagesChanged = site?.put() === true;
+  if (own || otherPagesChanged) startFromKeptCopy();
+}
+
+// True when this browser had a copy of the page and the page shows it.
+async function restoreOwn() {
   let saved = null;
-  try { saved = localStorage.getItem(KEY); } catch { return; }
-  if (!saved) return;
+  try { saved = localStorage.getItem(KEY); } catch { return false; }
+  if (!saved) return false;
   if (fileTimeKnown) {
     let base = null;
     try { base = localStorage.getItem(BASE_KEY); } catch {}
@@ -239,7 +260,7 @@ async function restore() {
       } catch {}
       movedAside = true;
       console.info("clayjs: this file changed on disk since it was edited in this browser, so the file is shown; the browser's copy is kept to download.");
-      return;
+      return false;
     }
   }
   try {
@@ -264,7 +285,7 @@ async function restore() {
     ignoreActiveValue: true,
     scripts: { handle: true, matchMode: "smart" },
   });
-  startFromKeptCopy();
+  return true;
 }
 
 export const ready = restore();
@@ -278,12 +299,13 @@ export const demo = {
     startingOver = true;
     localStorage.removeItem(KEY);
     localStorage.removeItem(LIVE_KEY);
+    site?.forget();
     window.location.reload();
   },
   // True when this load moved an older browser copy aside because the file changed on disk.
   movedAside() { return movedAside; },
   hasEdits() {
-    try { return localStorage.getItem(KEY) !== null; } catch { return false; }
+    try { return otherPagesChanged || localStorage.getItem(KEY) !== null; } catch { return false; }
   },
   hasEarlier() {
     try { return Boolean(localStorage.getItem(EARLIER_KEY)); } catch { return false; }

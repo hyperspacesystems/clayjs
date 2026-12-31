@@ -1,6 +1,7 @@
 // Proves that a downloaded page works with no internet: packs a page with this checkout's dist/ as a download does, opens
 // the file from disk in Chromium, WebKit and Firefox with the network off, presses a button, types, loads the file again,
-// and looks for both. A unit test cannot: jsdom runs no modules from blob: addresses and has no file: storage.
+// and looks for both. An app of three pages passes a changed name from one page to the others, and the card's download has it.
+// A unit test cannot: jsdom runs no modules from blob: addresses and has no file: storage.
 //
 //   node build.js --standalone && node scripts/verify-offline-download.mjs [page.html[=selector to press]] ...
 //
@@ -27,6 +28,14 @@ const OWN_PAGE = `<!doctype html>
 <body><h1 contenteditable>Plants</h1><p><input type="text" persist></p>
 <button type="button" onclick="this.nextElementSibling.insertAdjacentHTML('beforeend', '<li>One more plant</li>')">Add a plant</button><ul sortable></ul>
 <main sap><template each="plant in plants"><p text="plant.name"></p></template></main></body></html>`;
+
+// A page of an app whose pages all show the shop's name. On the web that name is in the site.json beside them.
+const shopPage = (title, other) => `<!doctype html>
+<html autosave opens-in="edit"><head><meta charset="utf-8"><title>${title}</title>
+<script type="application/json" data-rules-name="api" data-rules-version="1">{"site":{"name":".shop"}}</script>
+<script src="${BASE}clay.js?plugins=autosave"></script></head>
+<body><b class="shop" contenteditable>Pie Shop</b><h1 contenteditable>${title}</h1><p contenteditable>We bake.</p><ul><li contenteditable>Apple</li></ul>
+<button type="button" onclick="document.body.insertAdjacentHTML('beforeend', '<i>pressed</i>')">Press</button><a href="${other}">Next page</a></body></html>`;
 
 async function release(href) {
   const url = new URL(href);
@@ -94,6 +103,49 @@ async function check(browser, file, press) {
   }
 }
 
+async function checkApp(browser, folder) {
+  const at = (file) => pathToFileURL(path.join(folder, file)).href;
+  const context = await browser.newContext({ offline: true });
+  const found = {};
+  try {
+    const nameOn = async (page) => (await ready(page), page.locator(".shop").innerText());
+    const tab = await context.newPage();
+    await tab.goto(at("app/about.html"));
+    await ready(tab);
+    const page = await context.newPage();
+    await page.goto(at("app/index.html"));
+    await ready(page);
+    await page.locator(".shop").fill(TYPED);
+    await page.locator("a").click();
+    await page.waitForURL(/contact/);
+    found.nextPage = await nameOn(page);
+    // A headless tab is always visible, so it is told that somebody came back to it.
+    found.openTab = await tab.evaluate(() => (document.dispatchEvent(new Event("visibilitychange")), document.querySelector(".shop").innerText));
+    await page.goto(at("alone.html"));
+    found.pageOutside = await nameOn(page);
+
+    await page.goto(at("app/about.html"));
+    await ready(page);
+    for (let round = 0; round < 3; round += 1) for (const part of ["h1", "p", "li"]) await page.locator(part).click();
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: 8000 }), page.locator("[data-clay-offer] button", { hasText: "Download with changes" }).click({ timeout: 8000 })]);
+    const file = path.join(folder, browser.browserType().name() + "-" + download.suggestedFilename());
+    await download.saveAs(file);
+    found.fileName = download.suggestedFilename();
+    const elsewhere = await (await browser.newContext({ offline: true })).newPage();
+    await elsewhere.goto(pathToFileURL(file).href);
+    found.download = await nameOn(elsewhere);
+    await elsewhere.locator("button", { hasText: "Press" }).click();
+    found.pressed = await elsewhere.locator("i").innerText();
+    await elsewhere.context().close();
+  } catch (error) {
+    found.failed = String(error).split("\n")[0];
+  } finally {
+    await context.close();
+  }
+  const wanted = { nextPage: TYPED, openTab: TYPED, pageOutside: "Pie Shop", fileName: "about.html", download: TYPED, pressed: "pressed" };
+  return { ok: JSON.stringify(found) === JSON.stringify(wanted), ...found };
+}
+
 const out = process.env.OUT ? path.resolve(process.env.OUT) : await mkdtemp(path.join(tmpdir(), "offline-download-"));
 await mkdir(out, { recursive: true });
 const pages = [{ name: "own-page", html: OWN_PAGE, press: "button" }];
@@ -108,6 +160,12 @@ for (const page of pages) {
   await writeFile(page.file, html);
   console.log(`${page.name}: ${Math.round(bytes / 1024)} KB` + (stays.length ? ", stays on the web: " + stays.map(({ href, why }) => `${href.slice(0, 80)} (${why})`).join(", ") : ""));
 }
+const shop = path.join(out, "shop");
+await mkdir(path.join(shop, "app/more"), { recursive: true });
+await writeFile(path.join(shop, "app/site.json"), JSON.stringify({ name: "Pie Shop" }));
+for (const [file, title, other] of [["app/index.html", "Home", "more/contact.html"], ["app/about.html", "About", "index.html"], ["app/more/contact.html", "Contact", "../index.html"], ["alone.html", "Alone", "#"]]) {
+  await writeFile(path.join(shop, file), (await pack("shop", shopPage(title, other))).html);
+}
 let failed = 0;
 for (const name of (process.env.BROWSERS ?? "chromium,webkit,firefox").split(",")) {
   const browser = await playwright[name].launch({ headless: true, args: name === "chromium" ? ["--mute-audio"] : [], ...(name === "firefox" ? { firefoxUserPrefs: { "media.volume_scale": "0.0" } } : {}) });
@@ -116,6 +174,9 @@ for (const name of (process.env.BROWSERS ?? "chromium,webkit,firefox").split(","
     if (!ok) failed += 1;
     console.log(ok ? "ok  " : "FAIL", name.padEnd(8), page.name.padEnd(12), JSON.stringify(found));
   }
+  const { ok, ...found } = await checkApp(browser, shop);
+  if (!ok) failed += 1;
+  console.log(ok ? "ok  " : "FAIL", name.padEnd(8), "several pages", JSON.stringify(found));
   await browser.close();
 }
 if (!process.env.OUT) await rm(out, { recursive: true });
