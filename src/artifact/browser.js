@@ -58,16 +58,17 @@ export function opsShelf() {
 }
 
 // Chrome gives a script from another address no address of its own, so a relative import() finds nothing there.
-const here = document.currentScript?.src;
+const address = document.currentScript?.src;
 // In a downloaded page this script is packed (src/pack/form.js), and nothing lies beside it.
-const packed = here?.startsWith("data:");
+const packed = address?.startsWith("data:");
+const here = packed ? "https://clayjs.com/v1/" : address;
 let told = false;
 /** Says once that nobody else gets what is added here. ClayJS's toast is larger than this whole script, so it is fetched. */
 export async function tellKeptHere() {
   if (told) return;
   told = true;
   try {
-    const { toastPersistent } = await import(new URL("./src/ui/toast.js", packed ? "https://clayjs.com/v1/" : here).href);
+    const { toastPersistent } = await import(new URL("./src/ui/toast.js", here).href);
     toastPersistent(NOTICE, "info");
   } catch {
     if (packed) alert(NOTICE);

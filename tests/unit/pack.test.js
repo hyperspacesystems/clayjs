@@ -188,7 +188,7 @@ describe("a download", () => {
     const folder = mkdtempSync(join(tmpdir(), "pack-"));
     try {
       writeFileSync(join(folder, "a.zip"), Buffer.from(await saved[0].contents.arrayBuffer()));
-      execFileSync("unzip", ["-q", "a.zip"], { cwd: folder });
+      execFileSync("python3", ["-m", "zipfile", "-e", "a.zip", "."], { cwd: folder });
       expect(readFileSync(join(folder, "sign-up.html"), "utf8")).toBe(html.replace("/_/uploads/0123456789abcdef/", "uploads/"));
       expect(readFileSync(join(folder, "uploads/team.jpg")).equals(Buffer.alloc(9 * MB, 7))).toBe(true);
     } finally {
