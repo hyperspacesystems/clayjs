@@ -9,7 +9,7 @@ import { jest } from "@jest/globals";
 const hostMeta = jest.fn();
 const hostMetaOutcome = jest.fn();
 jest.unstable_mockModule("../../src/core/host-meta.js", () => ({ hostMeta, hostMetaOutcome }));
-const downloadHtml = jest.fn(async () => {});
+const downloadHtml = jest.fn(async () => true);
 jest.unstable_mockModule("../../src/core/download.js", () => ({ documentName: () => "weekend", downloadHtml }));
 
 const card = () => document.querySelector("[data-clay-offer]");
@@ -161,6 +161,33 @@ test("Close holds the card for three days, and Don't show again holds it for goo
   button(mod.COPY.never).click();
   expect(JSON.parse(localStorage.getItem(mod.STATE_KEY))).toEqual({ never: true });
   expect(mod.offerHeld(Date.now() + 10 * mod.SNOOZE_MS)).toBe(true);
+});
+
+test("the first card already downloads the page with its changes, as a file that every computer opens", async () => {
+  settles("none");
+  const { check, MIN_ACTIONS, COPY } = await load();
+  const targets = page();
+  window.clay = { getHTML: () => "<!DOCTYPE html><html><body>edited page</body></html>" };
+  await check({ show: true });
+  use(targets, MIN_ACTIONS);
+  await flush();
+
+  expect([...card().querySelectorAll("button")].map((one) => one.textContent).filter(Boolean)).toEqual([COPY.primary, COPY.nextButtonChanged, COPY.never]);
+  button(COPY.nextButtonChanged).click();
+  await flush();
+  expect(downloadHtml).toHaveBeenCalledWith({ html: "<!DOCTYPE html><html><body>edited page</body></html>", name: "weekend.html" });
+  expect(card().textContent).toContain(COPY.afterPage);
+  expect(button(COPY.primary)).toBeTruthy();
+
+  downloadHtml.mockResolvedValueOnce(false);
+  card().remove();
+  const again = await load();
+  await again.check({ show: true });
+  use(targets, MIN_ACTIONS);
+  await flush();
+  button(COPY.nextButtonChanged).click();
+  await flush();
+  expect(card().textContent).not.toContain(COPY.afterPage);
 });
 
 test("Get HTML Clay turns the card into the next step, which saves an HTML Clay file with the changes", async () => {

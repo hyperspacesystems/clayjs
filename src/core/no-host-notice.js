@@ -21,6 +21,7 @@ export const COPY = {
   nextButtonChanged: "Download with changes",
   nextButtonUnchanged: "Download as .htmlclay",
   after: "Double click the file in your Downloads folder to open it in HTML Clay.",
+  afterPage: "A new file in your Downloads folder has your changes. Double click the file to open it.",
   earlier: "This file changed on disk, so your earlier browser edits were set aside.",
   earlierButton: "Download earlier edits",
 };
@@ -146,19 +147,24 @@ function build({ earlier }) {
   if (earlier) actions.append(withIcon(ui.bevelButton(COPY.earlierButton, { theme, onClick: () => window.clay?.demo?.downloadEarlier?.() }), DOWNLOAD));
   let off = null;
   if (!earlier) {
+    // A plain .html file: nobody has said yet that they have HTML Clay, and a computer without it opens no .htmlclay file.
+    actions.append(download(COPY.nextButtonChanged, ".html", COPY.afterPage));
     off = ui.bevelButton(COPY.never, { theme, onClick: never });
     actions.append(off);
   }
   main.append(head, text, actions);
 
+  function download(label, ending, after, variant) {
+    return withIcon(ui.bevelButton(label, { variant, theme, onClick: async () => {
+      if (await downloadHtml({ html: pageHtml(), name: documentName() + ending })) text.textContent = after;
+    } }), DOWNLOAD);
+  }
+
   function next() {
     const changed = hasEdits();
     title.textContent = COPY.nextTitle;
     text.textContent = changed ? COPY.nextChanged : COPY.nextUnchanged;
-    const save = withIcon(ui.bevelButton(changed ? COPY.nextButtonChanged : COPY.nextButtonUnchanged, { variant: "primary", theme, onClick: async () => {
-      await downloadHtml({ html: pageHtml(), name: documentName() + ".htmlclay" });
-      text.textContent = COPY.after;
-    } }), DOWNLOAD);
+    const save = download(changed ? COPY.nextButtonChanged : COPY.nextButtonUnchanged, ".htmlclay", COPY.after, "primary");
     actions.replaceChildren(save);
     save.focus({ preventScroll: true });
   }
