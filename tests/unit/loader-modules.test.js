@@ -62,14 +62,15 @@ const DOCUMENT_CODE = new Set(["src/core/upgrade-run.js"]);
 // artifact.js is in no bundle of the loader. Chrome gives it no address of its own when it comes from another site, so it
 // loads its one notice from beside its own src, and a host that carries it offline carries that file too
 // (scripts/verify-offline-closure.mjs).
-const STANDS_ALONE = "src/artifact/browser.js";
+// registry.js is in no bundle either: a download carries it as a text, and what it imports is a blob of that same file.
+const STANDS_ALONE = new Set(["src/artifact/browser.js", "src/pack/registry.js"]);
 // Server modules run in Node, never in a page bundle: a worker's file URL is theirs to read.
 const SERVER_CODE = "src/server/";
 
 test("no module under src/ computes an import specifier or reads import.meta", () => {
   const offenders = [];
   for (const file of sources(join(ROOT, "src"))) {
-    if (DOCUMENT_CODE.has(file.slice(ROOT.length)) || file.slice(ROOT.length) === STANDS_ALONE) continue;
+    if (DOCUMENT_CODE.has(file.slice(ROOT.length)) || STANDS_ALONE.has(file.slice(ROOT.length))) continue;
     if (file.slice(ROOT.length).startsWith(SERVER_CODE)) continue;
     const text = code(readFileSync(file, "utf8"));
     if (/import\s*\((?!\s*["'])/.test(text) || /import\.meta/.test(text)) {
