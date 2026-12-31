@@ -110,7 +110,7 @@ export async function downloadPage({ html: page, name, say, ask = askInWindow, s
   } catch (error) {
     console.warn("clayjs: the page could not be packed, so its files stay on the web", error);
     await linked();
-    return (say(WORDS.done(name, entriesIn(html), false)), "linked");
+    return (say(WORDS.done(name, entriesIn(html), false) + " " + WORDS.online), "linked");
   } finally {
     clearTimeout(waiting);
   }
@@ -151,6 +151,7 @@ export async function downloadPages({ zip, name, address, say, save = saveFile, 
   const waiting = setTimeout(() => say(WORDS.working(name)), SAY_WORKING_MS);
   const left = new Set();
   let whole = zip;
+  let note = "";
   try {
     const base = release ?? (await releaseHere());
     const clayjs = base && runtimeFrom({ base, read });
@@ -170,14 +171,15 @@ export async function downloadPages({ zip, name, address, say, save = saveFile, 
       packed.push({ name: path, blob: new Blob([leaving(await write(gathered, (await fit(gathered)).smaller))]) });
     }
     whole = await zipOf(packed);
+    note = left.size ? WORDS.stays(left.size) : "";
   } catch (error) {
     console.warn("clayjs: the pages could not be packed, so their files stay on the web", error);
-    left.clear();
+    note = WORDS.online;
   } finally {
     clearTimeout(waiting);
   }
   await save(whole, name, "application/zip");
-  say([WORDS.done(name, 0, false), left.size ? WORDS.stays(left.size) : ""].filter(Boolean).join(" "));
+  say([WORDS.done(name, 0, false), note].filter(Boolean).join(" "));
 }
 
 function textOf(bytes) {

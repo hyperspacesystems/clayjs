@@ -1001,11 +1001,14 @@ export function setLastSavedContents(val) {
 // untouched page reads as unsaved. Before the settle, its capture already includes the
 // owner. A page with unsaved work keeps its baselines.
 onOwnedRegister(() => {
-  if (!isEditMode || !baselineSettledAt || pageMaybeDirty()) return;
+  if (isEditMode && baselineSettledAt && !pageMaybeDirty()) takeBaselines();
+});
+
+function takeBaselines() {
   const { forComparison, forDirty } = captureForComparisonAndDirty({ flushUndo: false });
   setLastSavedBaselines(forComparison, forDirty);
   baselineContents = forComparison;
-});
+}
 
 const monotonic = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 
@@ -2044,6 +2047,19 @@ export function baselineSettled() { return baselineSettledAt; }
 // True once a person edited the page during the boot settle. The settled capture is
 // skipped then, so the edit is never absorbed into the saved baseline.
 let bootUserEdited = false;
+/** True while whatever changed on the page is the page's own start: nobody has touched it yet. */
+export function onlyStarting() { return !baselineSettledAt && !bootUserEdited; }
+
+/**
+ * A plugin put the copy this browser keeps onto a page that starts. That copy is saved, so edits count from there. The
+ * revision stays as it is, or the settled capture would take this for a save and not run.
+ */
+export function startFromKeptCopy() {
+  if (!isEditMode || baselineSettledAt) return;
+  const revision = baselineRevision;
+  takeBaselines();
+  baselineRevision = revision;
+}
 
 // A repaint that leaves the page's painted values different from the file's means
 // the file is stale: an agent wrote a record without painting it. One clean,
@@ -2383,13 +2399,11 @@ function initBaselineCapture() {
     if (!bootUserEdited && baselineRevision === immediateRevision) {
       // Store stripped version so comparisons are direct (no parsing needed)
       const gateToken = boundaryToken();
-      const { forComparison: contents, forDirty: contentsDirty } = captureForComparisonAndDirty({ flushUndo: false });
-      setLastSavedBaselines(contents, contentsDirty);
-      baselineContents = contents;
+      takeBaselines();
       // Boot churn (modules rewriting attributes at DOM-ready) counted toward
       // the scoped-sync gate; the settled baseline is the proof it wasn't edits.
       gateClearIfUnchanged(gateToken);
-      logBaseline('settled capture', `${contents.length} chars`);
+      logBaseline('settled capture', `${baselineContents.length} chars`);
     } else {
       logBaseline('settled skipped', bootUserEdited ? 'user edited' : 'save occurred during settle');
     }

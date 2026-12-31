@@ -35,6 +35,7 @@ import { STRIP_FROM_SAVE } from "../lib/region-policy.js";
 import { isEditMode } from "../core/is-edit-mode.js";
 import { ownedBytes } from "../lib/owned-regions.js";
 import { documentName, downloadHtml } from "../core/download.js";
+import { onlyStarting, startFromKeptCopy } from "../core/save.js";
 import { captureForSave } from "../core/snapshot.js";
 import { bytesUnsaved } from "../core/unsaved-warning.js";
 import { autosaveActive } from "../lib/autosave-state.js";
@@ -98,6 +99,9 @@ function withFiles(html) {
 let failNextSave = false;
 let snapshotBody = null;
 let snapshotLive = null;
+let storedLast = null;
+let startingOver = false;
+const snapshotNow = () => JSON.stringify([snapshotBody, snapshotLive]);
 
 // A live store's tag in the head (a Block editor page keeps its whole page there) is page
 // content the body alone does not hold. Each one is stored by its merge name or id.
@@ -139,6 +143,7 @@ function store(html) {
     if (snapshotLive) localStorage.setItem(LIVE_KEY, JSON.stringify(snapshotLive));
     else localStorage.removeItem(LIVE_KEY);
     if (fromDisk) localStorage.setItem(BASE_KEY, document.lastModified);
+    storedLast = snapshotNow();
     return true;
   } catch {
     return false;
@@ -147,9 +152,11 @@ function store(html) {
 
 // A save comes seconds after the last change, and every link between the pages of an app is a way to leave before that.
 function losesOnLeave() {
-  if (!fromDisk || !bytesUnsaved()) return false;
+  if (!fromDisk || startingOver || onlyStarting() || !bytesUnsaved()) return false;
   if (!autosaveActive()) return true;
-  captureForSave();
+  try { captureForSave(); } catch { return true; }
+  // Stored by this tab already: another tab of the file can have stored newer work since.
+  if (snapshotNow() === storedLast) return false;
   return !snapshotBody || !store(snapshotBody);
 }
 
@@ -248,6 +255,7 @@ async function restore() {
     ignoreActiveValue: true,
     scripts: { handle: true, matchMode: "smart" },
   });
+  startFromKeptCopy();
 }
 
 export const ready = restore();
@@ -258,6 +266,7 @@ export const demo = {
   losesOnLeave,
   failNext() { failNextSave = true; },
   reset() {
+    startingOver = true;
     localStorage.removeItem(KEY);
     localStorage.removeItem(LIVE_KEY);
     window.location.reload();

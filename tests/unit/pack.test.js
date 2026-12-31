@@ -253,12 +253,17 @@ describe("a download", () => {
     expect(said).toEqual(["Downloaded app.zip."]);
   });
 
-  test("gives the zip as it came when its pages cannot be packed", async () => {
+  // Bug: the internet stopped for a moment, "Downloaded app.zip." stood there, and the app did not work on the plane.
+  test("gives what the host sent when it cannot be packed, and says that this file needs internet", async () => {
     globalThis.location = new URL(PAGE);
-    const { downloadPages } = await import("../../src/pack/index.js");
-    const zip = new Blob(["no zip"]), saved = [];
-    await downloadPages({ zip, name: "app.zip", address: PAGE, say() {}, save: (contents) => saved.push(contents), read });
-    expect(saved).toEqual([zip]);
+    const { downloadPage, downloadPages } = await import("../../src/pack/index.js");
+    const { WORDS } = await import("../../src/pack/words.js");
+    const zip = new Blob(["no zip"]), saved = [], said = [];
+    const how = { say: (text) => said.push(text), save: (contents) => saved.push(contents), read };
+    await downloadPages({ zip, name: "app.zip", address: PAGE, ...how });
+    await downloadPage({ html: "<img src=a.png>", name: "app.html", address: "no address", ...how });
+    expect(saved).toEqual([zip, "<img src=a.png>"]);
+    expect(said).toEqual(["Downloaded app.zip. " + WORDS.online, "Downloaded app.html. " + WORDS.online]);
   });
 
   test("downloads nothing when the person closes the window", async () => {
