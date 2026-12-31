@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- Get one HTML file up to 7.5 MB with the photos, fonts, style sheets, and scripts the page shows, ready to open without internet. "Download a copy" in the ClayJS menu reads files with the downloader's rights and shrinks large photos or offers a full-size zip.
+- Read and restore packed `data:` addresses (`data:<type>;from=<encoded>;base64,...`, plus `;of=<first 16 of the SHA-256>` when bytes changed) with `@panphora/clayjs/server/pack`: `packedIn(html)` lists `type`, `from`, `of`, `dataStart`, and `end`, and `unpack(html, backFor)` restores each address that `backFor` returns or leaves the file in the page on `null`.
 - `<div apps>`: a creator's apps on sale on a page of her own domain, each with its picture, name, price and a link to try it, and a form that mails somebody who bought one the links to their copies. Load it with `?plugins=apps`.
 
 ## [1.37.0] - 2026-12-27
@@ -38,8 +40,6 @@
 - Carry live JSON data into every new version of an HTML file with `clay="live kept"`: hosts put the tag back when a new file omits it, keep omitted entries, and preserve stored values on conflicts.
 - Keep private elements out of copies and browser downloads of an HTML file with `clay="no-copy-unless:owner"`, unless the host makes the copy for the page's owner.
 - Carry stored `live kept` data into a new version of an HTML file with `keepStores` from `@panphora/clayjs/server/checkpoint`, and strip that data with `pageOnly` to check whether two versions are the same page.
-- Get one HTML file up to 7.5 MB with the photos, fonts, style sheets, and scripts the page shows, ready to open without internet. "Download a copy" in the ClayJS menu reads files with the downloader's rights and shrinks large photos or offers a full-size zip.
-- Read and restore packed `data:` addresses (`data:<type>;from=<encoded>;base64,...`, plus `;of=<first 16 of the SHA-256>` when bytes changed) with `@panphora/clayjs/server/pack`: `packedIn(html)` lists `type`, `from`, `of`, `dataStart`, and `end`, and `unpack(html, backFor)` restores each address that `backFor` returns or leaves the file in the page on `null`.
 - Inspect and prepare claude.ai pages with `@panphora/clayjs/server/artifact`: `artifactIn` detects whether an HTML file was made for claude.ai and lists its calls, and `addArtifactLines` inserts the data and script lines.
 - A sheet's menu bar can sit in a slot the page provides with `clay-menubar-slot`.
 - Links that a formula builds, such as `=HYPERLINK(...)`, can be opened from the link chip or Insert link.
