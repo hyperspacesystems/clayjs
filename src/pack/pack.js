@@ -18,18 +18,24 @@ const CLAYJS = /^https?:\/\/(?:(?:[\w-]+\.)*clayjs\.com\/|(?:cdn\.jsdelivr\.net\
 const ARTIFACT = /\/artifact\.js(?:[?#]|$)/i;
 // A script that loads its other files from where it came from finds nothing from a packed address.
 const OWN_ADDRESS = /\bcurrentScript\b[^;]{0,80}\.\s*src\b|\bimport\s*\.\s*meta\b/;
+// Leaflet finds the pins of a map through the address of its style sheet.
+const LOOKS_FOR = /\b(?:link|script)\[(?:href|src)[$*^~|]?=\\?["']?([^"'\]\\]+)/g;
+const lookedFor = (text) => [...text.matchAll(LOOKS_FOR)].map(([, name]) => name);
 const LOADS_OTHERS = /\bcreateElement\(\s*["'`]script\b|\bimport\s*\(/;
 const asksForItsAddress = (text) => OWN_ADDRESS.test(text) || (/\bcurrentScript\b/.test(text) && LOADS_OTHERS.test(text));
 const isCode = (kind) => kind === "script" || kind === "module";
 
 const TYPES = { woff2: "font/woff2", woff: "font/woff", ttf: "font/ttf", otf: "font/otf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", bmp: "image/bmp", ico: "image/x-icon", mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg", wav: "audio/wav", vtt: "text/vtt" };
+const SAME_TYPE = { "image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg", "image/vnd.microsoft.icon": "image/x-icon" };
+const TYPE = /^[\w.+-]+\/[\w.+-]+$/;
 const WANTED = { picture: /^image\//, font: /^(?:font\/|application\/(?:x-)?font|application\/vnd\.ms-fontobject)/, media: /^(?:video|audio)\/|^text\/vtt$/ };
 
 function typeOf(kind, href, given) {
   if (kind === "sheet") return /^text\/(?:css|plain)\b|^$/.test(given) ? "text/css;charset=utf-8" : null;
   if (isCode(kind)) return /javascript|ecmascript|^text\/plain\b|^application\/octet-stream|^$/.test(given) ? "text/javascript;charset=utf-8" : null;
-  const type = given.split(";")[0].trim().toLowerCase();
-  if (WANTED[kind].test(type)) return type;
+  const first = given.split(";")[0].trim().toLowerCase();
+  const type = SAME_TYPE[first] ?? first;
+  if (TYPE.test(type) && WANTED[kind].test(type)) return type;
   const named = TYPES[/\.(\w+)$/.exec(new URL(href).pathname)?.[1].toLowerCase()];
   return named && WANTED[kind].test(named) && !/^text\/html/.test(type) ? named : null;
 }
@@ -55,7 +61,8 @@ function keptOut(html) {
 
 // Not blob.text(): that drops a byte order mark, and with it the hash of the file.
 const bytesOf = async (blob) => new Uint8Array(await blob.arrayBuffer());
-const textOf = async (blob) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(await bytesOf(blob));
+// It throws for a text in another encoding, which therefore stays on the web: a packed one always counts as UTF-8.
+const textOf = async (blob) => new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(await bytesOf(blob));
 
 function resolved(address, base) {
   try {
@@ -72,6 +79,10 @@ async function base64Of(blob) {
   for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   return btoa(text);
 }
+
+const hexOf = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+// Null on a page without https, where a browser makes no hashes.
+const nameOf = async (blob) => (crypto.subtle ? hexOf(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())).subarray(0, 8)) : null);
 
 // A browser only looks at the longest kind of hash that a tag gives.
 async function hashBeside(integrity, text) {
@@ -136,7 +147,7 @@ export async function gather(html, { address, read, parse = null }) {
       let file = other ? { stays: "letters" } : await load(href, place.kind, trail);
       if (!file.stays && place.kind !== "module" && file.blob.size > INSIDE_MAX) file = { stays: "large" };
       if (file.stays ? !other : file.left) left.push(...(file.left ?? [{ href, kind: place.kind, why: file.stays }]));
-      changes.push({ ...place, put: file.stays ? href : packed({ type: file.type, from: (place.kind === "module" && names.get(href)) || href, base64: await base64Of(file.blob) }) });
+      changes.push({ ...place, put: file.stays ? href : packed({ type: file.type, from: (place.kind === "module" && names.get(href)) || href, of: file.of, base64: await base64Of(file.blob) }) });
     }
     return { full: spliced(text, changes), left };
   }
@@ -156,8 +167,10 @@ export async function gather(html, { address, read, parse = null }) {
 
   async function fileOf(href, kind, trail) {
     if (new URL(href).origin !== origin && !href.startsWith("https:")) return { stays: "not-https" };
+    if ((isCode(kind) || kind === "folder") && CLAYJS.test(href) && !ARTIFACT.test(href)) return { stays: "clayjs" };
+    // A page in a frame, a drawing with many icons and a folder of modules are more than one file.
+    if (!LARGEST[kind]) return { stays: "not-one-file" };
     if (policy.has(kind)) return { stays: "policy" };
-    if (isCode(kind) && CLAYJS.test(href) && !ARTIFACT.test(href)) return { stays: "clayjs" };
     const answer = await readOnce(href, kind);
     if (!answer?.blob) return { stays: answer?.gone ? "gone" : "unreadable" };
     const type = typeOf(kind, href, answer.type ?? answer.blob.type ?? "") ?? (kind === "font" ? await fontType(answer.blob) : null);
@@ -165,18 +178,21 @@ export async function gather(html, { address, read, parse = null }) {
     if (answer.blob.size > LARGEST[kind]) return { stays: "large" };
     let { blob } = answer;
     let changed = null;
+    let of = null;
     let left = [];
+    let looks = [];
     if (kind === "sheet" || isCode(kind)) {
       const text = await textOf(blob);
       if (isCode(kind) && !ARTIFACT.test(href) && asksForItsAddress(text)) return { stays: "own-address" };
+      if (isCode(kind)) looks = lookedFor(text);
       if (kind === "module" && !parse && /\bimport\b|\bfrom\s*["']/.test(text)) return { stays: "imports" };
       const inside = kind === "sheet" ? placesInStyle(text) : kind === "module" ? placesInModule(text, parse) : [];
       const { full, left: others } = await filled(text, inside, href, trail);
       left = others;
-      if (full !== text) [blob, changed] = [new Blob([full]), full];
+      if (full !== text) [of, blob, changed] = [await nameOf(blob), new Blob([full]), full];
       if (blob.size > LARGEST[kind]) return { stays: "large" };
     }
-    return { href, kind, type, blob, changed, left, photo: PHOTO.test(type) && blob.size > PHOTO_MIN };
+    return { href, kind, type, blob, of, changed, left, looks, photo: PHOTO.test(type) && blob.size > PHOTO_MIN };
   }
 
   async function fileFor({ start, raw, href, kind, tag }) {
@@ -184,7 +200,7 @@ export async function gather(html, { address, read, parse = null }) {
     const file = await load(href, kind);
     const hash = tag?.attrs.integrity;
     // A style sheet with a hash needs a second one for its packed form, and a browser only passes over the "?" in a quoted one.
-    return file.changed && hash && !hash.quoted ? { stays: "integrity" } : file;
+    return file.changed && hash && !(hash.quoted && crypto.subtle) ? { stays: "integrity" } : file;
   }
 
   const queue = [...places];
@@ -192,6 +208,10 @@ export async function gather(html, { address, read, parse = null }) {
     for (let place; (place = queue.shift()); ) place.file = await fileFor(place);
   }));
   if (modulesStay) for (const place of places) if (place.kind === "module" && !place.file.stays) place.file = { stays: "modules" };
+  const looked = [...lookedFor(html), ...[...files.values()].flatMap(({ looks }) => looks ?? [])];
+  for (const place of places) {
+    if (["sheet", "script"].includes(place.kind) && !place.file.stays && looked.some((name) => place.href.includes(name))) place.file = { stays: "looked-for" };
+  }
   const goes = places.filter(({ file }) => !file.stays);
   return {
     html,
@@ -201,7 +221,7 @@ export async function gather(html, { address, read, parse = null }) {
   };
 }
 
-const encodedSize = ({ blob, type }, from) => Math.ceil(blob.size / 3) * 4 + type.length + from.length * 1.5 + 24;
+const encodedSize = ({ blob, type }, from) => Math.ceil(blob.size / 3) * 4 + type.length + from.length * 1.5 + 44;
 
 /** What the packed page weighs, with the photos in "smaller" in the place of their own. Text counts as UTF-8. */
 export function sizeOf({ html, places }, smaller = new Map()) {
@@ -214,7 +234,7 @@ export function sizeOf({ html, places }, smaller = new Map()) {
  */
 export async function write({ html, places }, instead = new Map()) {
   const changes = [];
-  const texts = new Map();
+  const written = new Map();
   for (const { start, end, file, tag } of places) {
     const other = instead.get(file);
     if (typeof other === "string") {
@@ -222,8 +242,8 @@ export async function write({ html, places }, instead = new Map()) {
       continue;
     }
     const { blob, type } = other ?? file;
-    if (!texts.has(blob)) texts.set(blob, await base64Of(blob));
-    changes.push({ start, end, put: packed({ type, from: html.slice(start, end), base64: texts.get(blob) }) });
+    if (!written.has(blob)) written.set(blob, { of: other ? await nameOf(file.blob) : file.of, base64: await base64Of(blob) });
+    changes.push({ start, end, put: packed({ type, from: html.slice(start, end), ...written.get(blob) }) });
     const hash = tag?.attrs.integrity;
     if (hash && file.changed) changes.push({ start: hash.end, end: hash.end, put: packedHash(await hashBeside(hash.value, file.changed)) });
   }

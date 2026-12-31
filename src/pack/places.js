@@ -75,11 +75,11 @@ function* placesInStrings(text, at) {
   }
 }
 
-// The addresses of an import map: what a name stands for.
+// The addresses of an import map: what a name stands for. One that ends in a slash stands for a whole folder.
 function* placesInMap(text, at) {
-  for (const match of text.matchAll(/:\s*"((?:https:|\.{0,2}\/)[^"\\]*[^"\\/])"/g)) {
+  for (const match of text.matchAll(/:\s*"((?:https:|\.{0,2}\/)[^"\\]*)"/g)) {
     const start = match.index + match[0].length - 1 - match[1].length;
-    yield { start: at + start, end: at + start + match[1].length, address: match[1], kind: "module" };
+    yield { start: at + start, end: at + start + match[1].length, address: match[1], kind: match[1].endsWith("/") ? "folder" : "module" };
   }
 }
 
@@ -138,7 +138,7 @@ export function* tagsIn(html) {
 }
 
 const value = (tag, name) => plain(tag.attrs[name]?.value ?? "").trim();
-const SOURCES = { img: { src: "picture", srcset: "set" }, source: { srcset: "set", src: "media" }, video: { poster: "picture", src: "media" }, audio: { src: "media" }, track: { src: "media" }, image: { href: "picture", "xlink:href": "picture" }, input: { src: "picture" } };
+const SOURCES = { img: { src: "picture", srcset: "set" }, source: { srcset: "set", src: "media" }, video: { poster: "picture", src: "media" }, audio: { src: "media" }, track: { src: "media" }, image: { href: "picture", "xlink:href": "picture" }, input: { src: "picture" }, iframe: { src: "frame" }, embed: { src: "frame" }, object: { data: "frame" }, use: { href: "frame", "xlink:href": "frame" } };
 const LINKS = [[/\bstylesheet\b/, "sheet"], [/\bicon\b|apple-touch-icon/, "picture"]];
 
 /**

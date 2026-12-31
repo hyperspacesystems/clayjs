@@ -1,12 +1,15 @@
 // A packed address: the bytes of a file in the place of the address that named it, with that address beside them, so the
 // file can be taken out again. Browsers pass over a parameter they do not know, so it works wherever an address does.
 //
-//   data:image/webp;from=%2F_%2Fuploads%2Fphoto.jpg;base64,UklGR...
+//   data:image/webp;from=%2F_%2Fuploads%2Fphoto.jpg;of=3f0c9a51be7d2246;base64,UklGR...
 //
 // "from" is the text the page had there, letter for letter ("\/" in JSON, "&amp;" in an attribute), so taking the file out
 // is one replacement and the page is what it was, byte for byte.
+//
+// "of" is there when the bytes are not those of the file: a photo that was made smaller, a style sheet that got its fonts.
+// It is the start of the SHA-256 of the file as it was, so a host tells a smaller photo from a new one.
 
-const PACKED = /data:([\w.+-]+\/[\w.+-]+(?:;charset=[\w-]+)?);from=([\w.%-]+);base64,/g;
+const PACKED = /data:([\w.+-]+\/[\w.+-]+(?:;charset=[\w-]+)?);from=([\w.%-]+)(?:;of=([0-9a-f]{16}))?;base64,/g;
 // The end of a run is searched for and not matched: V8 gives up on a pattern that takes a picture of 8 MB.
 const NOT_BASE64 = /[^A-Za-z0-9+/=]/g;
 // The hash of a style sheet that was packed with its fonts, beside the one the page gives. A browser takes either, and
@@ -25,17 +28,19 @@ function decoded(text) {
 
 /** Whether an address can stand behind the character `before` and end where it ends. One that cannot is never packed or put back. */
 export function fits(before, address) {
+  // Behind a tag it is a text about such an address.
+  if (!before || before === ">") return false;
   if (!address || /["<>\x60\p{Cc}\p{Cs}]|\\$/u.test(address)) return false;
   return before === '"' || (before === "'" ? !address.includes("'") : !/[\s'()]/.test(address));
 }
 
-export const packed = ({ type, from, base64 }) => `data:${type};from=${encoded(from)};base64,${base64}`;
+export const packed = ({ type, from, of = null, base64 }) => `data:${type};from=${encoded(from)}${of ? ";of=" + of : ""};base64,${base64}`;
 export const packedHash = (hash) => ` ${hash}?packed`;
 
 /**
  * The packed addresses of a text, the outer ones: a font inside a packed style sheet goes with the sheet.
  * @param {string} text
- * @returns {{ start: number, end: number, dataStart: number, type: string, from: string }[]}
+ * @returns {{ start: number, end: number, dataStart: number, type: string, from: string, of: string | null }[]}
  */
 export function packedIn(text) {
   const found = [];
@@ -46,7 +51,7 @@ export function packedIn(text) {
     const end = NOT_BASE64.exec(text)?.index ?? text.length;
     PACKED.lastIndex = end;
     const from = decoded(match[2]);
-    if (from !== null && fits(text[match.index - 1] ?? "", from)) found.push({ start: match.index, end, dataStart, type: match[1], from });
+    if (from !== null && fits(text[match.index - 1] ?? "", from)) found.push({ start: match.index, end, dataStart, type: match[1], from, of: match[3] ?? null });
   }
   return found;
 }

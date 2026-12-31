@@ -21,6 +21,11 @@ const FILES = {
   "https://cdn.example.com/web.css": ["text/css", "body { background: url('dots.png') }"],
   "https://cdn.example.com/dots.png": ["image/png", "dots"],
   "https://cdn.example.com/chunks.js": ["text/javascript", "const base = document.currentScript.src"],
+  "https://cdn.example.com/map.css": ["text/css", ".pin { background: url('dots.png') }"],
+  "https://cdn.example.com/map.js": ["text/javascript", `const home = document.querySelector('link[href$="map.css"]').href`],
+  "https://cdn.example.com/old.js": ["text/javascript; charset=iso-8859-1", Buffer.from([0x63, 0x61, 0x66, 0xe9])],
+  "https://cdn.example.com/twice.png": ["image/png, image/png", "twice"],
+  "https://cdn.example.com/any.jpg": ["image/*", "any"],
   "https://esm.example.com/react": ["text/javascript", 'export * from "/react/dev.mjs"'],
   "https://esm.example.com/react/dev.mjs": ["text/javascript", "export const useState = 1"],
   "https://esm.example.com/dom": ["text/javascript", 'import { useState } from "/react"'],
@@ -57,10 +62,30 @@ test("leaves on the web what would not work inside the file", async () => {
   const stays = async (html) => (await gathered(html)).stays.map(({ href, why }) => [href, why]);
   expect(await stays('<a href="/_/uploads/0123456789abcdef/c.png">c</a><script src="https://clayjs.com/v1/clay.js?plugins=menu"></script>')).toEqual([["https://clayjs.com/v1/clay.js?plugins=menu", "clayjs"]]);
   expect(await stays('<script src="https://cdn.example.com/chunks.js"></script><img src="gone.png">')).toEqual([["https://cdn.example.com/chunks.js", "own-address"], ["https://ann.example.com/club/gone.png", "unreadable"]]);
+  // A map finds its pins through the address of its style sheet. A script in another encoding would count as UTF-8.
+  expect(await stays('<link rel="stylesheet" href="https://cdn.example.com/map.css"><script src="https://cdn.example.com/map.js"></script><script src="https://cdn.example.com/old.js"></script>')).toEqual([["https://cdn.example.com/map.css", "looked-for"], ["https://cdn.example.com/old.js", "unreadable"]]);
+  // Things that are more than one file, so the note does not say that everything is in the page.
+  expect((await stays('<script type="importmap">{"imports":{"three/addons/":"https://esm.example.com/jsm/"}}</script><iframe src="map.html"></iframe><svg><use href="icons.svg#a"/></svg>')).map(([href]) => href)).toEqual(["https://esm.example.com/jsm/", "https://ann.example.com/club/map.html", "https://ann.example.com/club/icons.svg#a"]);
+  const three = await gathered('<script type="importmap">{"imports":{"three":"https://esm.example.com/react/dev.mjs","three/addons/":"https://esm.example.com/jsm/"}}</script>');
+  expect(three.places.map(({ address }) => address)).toEqual(["https://esm.example.com/react/dev.mjs"]);
   const policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self' https:; img-src https: data:\">";
   const page = await gathered(policy + '<script src="https://cdn.example.com/react.js"></script><img src="paper.webp">');
   expect(page.stays).toEqual([{ href: "https://cdn.example.com/react.js", kind: "script", why: "policy" }]);
   expect(page.places.map(({ address }) => address)).toEqual(["paper.webp"]);
+});
+
+test("a type that a server writes in its own way does not break the picture", async () => {
+  const html = '<img src="https://cdn.example.com/twice.png"><img src="https://cdn.example.com/any.jpg">';
+  const out = await packedPage(html);
+  expect(packedIn(out).map(({ type }) => type)).toEqual(["image/png", "image/jpeg"]);
+  expect(unpack(out)).toBe(html);
+});
+
+const startOfHash = async (contents) => Buffer.from(await crypto.subtle.digest("SHA-256", typeof contents === "string" ? new TextEncoder().encode(contents) : contents)).toString("hex").slice(0, 16);
+
+test("a file with other bytes than on the web says which file it was, and one with the same bytes does not", async () => {
+  const [sheet, photo] = packedIn(await packedPage('<link rel="stylesheet" href="https://cdn.example.com/web.css"><img src="paper.webp">'));
+  expect([sheet.of, photo.of]).toEqual([await startOfHash(FILES["https://cdn.example.com/web.css"][1]), null]);
 });
 
 test("a module that two others import is one module in the packed page too", async () => {
@@ -101,6 +126,8 @@ test("a packed address somebody made up cannot say more than an address", () => 
     `<p>"${made("<script>alert(1)</script>")}"</p>`,
   ]) expect(unpack(page)).toBe(page);
   expect(unpack(`<img src="${made("it's.png")}">`)).toBe('<img src="it\'s.png">');
+  const example = `<pre>${made("photo.png")}</pre>`;
+  expect(unpack(example)).toBe(example);
 });
 
 test("takes a photo of 12 MB out of a page", () => {
@@ -125,6 +152,7 @@ describe("photos that are too large", () => {
     const out = await write(large, smaller);
     expect(Buffer.byteLength(out)).toBeLessThan(7.5 * MB);
     expect(sizeOf(large, smaller)).toBeGreaterThanOrEqual(Buffer.byteLength(out));
+    expect(packedIn(out)[0].of).toBe(await startOfHash(new Uint8Array(4 * MB)));
     expect(unpack(out)).toBe(html);
 
     expect(await fit(await photos(20 * MB), { lighten })).toMatchObject({ state: "too-large" });
@@ -166,6 +194,19 @@ describe("a download", () => {
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
+  });
+
+  // Bug: every accented letter of an old page is gone from the downloaded file, for good.
+  test("saves a page in an older encoding as it is", async () => {
+    globalThis.location = new URL(PAGE);
+    const { downloadCopy } = await import("../../src/pack/index.js");
+    const saved = [], said = [];
+    const page = { name: "old.html", address: PAGE, say: (text) => said.push(text), save: (contents) => saved.push(contents), read: async () => null };
+    const old = Uint8Array.from([0x3c, 0x70, 0x3e, 0x43, 0x61, 0x66, 0xe9]).buffer;
+    await downloadCopy({ html: old, ...page });
+    await downloadCopy({ html: new TextEncoder().encode("\ufeff<p>Café").buffer, ...page });
+    expect(saved).toEqual([old, "\ufeff<p>Café"]);
+    expect(said).toEqual(["Downloaded old.html.", "Downloaded old.html."]);
   });
 
   test("downloads nothing when the person closes the window", async () => {

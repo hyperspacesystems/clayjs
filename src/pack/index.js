@@ -106,7 +106,23 @@ export async function downloadPage({ html, name, say, ask = askInWindow, read = 
   return answer === "first" ? asZip() : answer === "second" ? done(await linked(), name) : null;
 }
 
-/** Downloads a page as this host stores it. What only works here, and what only its owner sees, stays behind. */
-export function downloadCopy({ html, name, say, address }) {
-  return downloadPage({ html: stripCopyContent(onTheWeb() ? withoutPageStore(html) : html), name, say, address });
+function textOf(bytes) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Downloads a page as this host stores it. What only works here, and what only its owner sees, stays behind.
+ * "html" is the text of the page, or its bytes: a page in an older encoding is saved as it is, because every accented letter
+ * in it would be lost in a text.
+ */
+export async function downloadCopy({ html, ...page }) {
+  const text = typeof html === "string" ? html : textOf(html);
+  if (text !== null) return downloadPage({ html: stripCopyContent(onTheWeb() ? withoutPageStore(text) : text), ...page });
+  await (page.save ?? saveFile)(html, page.name, "text/html");
+  page.say(WORDS.done(page.name, 0));
+  return "linked";
 }
