@@ -1,6 +1,6 @@
 // The attributes, tags and script media types whose values run as code in a page.
 // ai-edit refuses a reply that adds one, page boot checks the page store against
-// the saved article with the same list, and HTML Clay's code fingerprint counts
+// the saved article with the same list, and Hyperclay Desktop's code fingerprint counts
 // every one through tests/fixtures/codeset/code-list.json (tests/unit/code-list.test.js).
 export const ACTIVE_ATTR_FORMS = [
   'on', 'inert-on', 'editmode:on', 'hx-', 'data-hx-', 'x-', '@', ':', 'v-',
@@ -33,7 +33,7 @@ export function isScriptURL(value) {
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
 
-// Where SapJS compiles its directive attributes, decided as HTML Clay's code
+// Where SapJS compiles its directive attributes, decided as Hyperclay Desktop's code
 // fingerprint decides it (internal/codeset/v2.go): inside a [sap] root; inside a
 // template once the page uses SapJS, since add-from clones it into a root; anywhere
 // once a script calls Sap.mount; never under sap-ignore, or in a table a grid root

@@ -637,7 +637,7 @@ describe("restarting retries inside one logical save", () => {
   const restarting = (header = "2") => ({
     status: 503,
     headers: header === null ? {} : { "Retry-After": header },
-    body: { ok: false, msg: "HTML Clay is restarting to finish an update, so nothing was saved.", msgType: "error", code: "restarting" },
+    body: { ok: false, msg: "Hyperclay Desktop is restarting to finish an update, so nothing was saved.", msgType: "error", code: "restarting" },
   });
   const refused = () => { throw new TypeError("Failed to fetch"); };
 

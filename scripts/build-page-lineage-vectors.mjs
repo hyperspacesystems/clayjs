@@ -1,4 +1,4 @@
-// The shared blockeditor-lineage vectors: one JSON file that clayjs, HTML Clay,
+// The shared blockeditor-lineage vectors: one JSON file that clayjs, Hyperclay Desktop,
 // hyperclay and Hyperclay Local all test their first-write decisions against.
 //
 //   node scripts/build-page-lineage-vectors.mjs --write
@@ -209,7 +209,7 @@ const writes = [
   { name: "large-seed-only-v1", current: L, body: withTag(L, seedOf(L)), ifMatchOf: "current", blockeditorWrite: "v1", expect: { js: "nothing-to-write", htmlclay: "nothing-to-write" } },
 ];
 
-// HTML Clay refuses a v1 body whose tag-stripped bytes equal the stored file.
+// Hyperclay Desktop refuses a v1 body whose tag-stripped bytes equal the stored file.
 const netZero = writes.find((write) => write.name === "net-zero-edit");
 netZero.expect.htmlclay = splitPage(netZero.body).file === netZero.current ? "nothing-to-write" : "ordinary";
 

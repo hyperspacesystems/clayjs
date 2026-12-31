@@ -1,6 +1,6 @@
 // Scenario: a host too old to save to does not get to look editable.
 //
-// HTML Clay 1.8.0 and earlier send the pre-rename save token AND set the owner cookie
+// Hyperclay Desktop 1.8.0 and earlier send the pre-rename save token AND set the owner cookie
 // on every document serve. This library reads one token name, so it finds none, and the
 // cookie rung would otherwise hand the page full edit mode. Every save from that page
 // posts to a route that host does not have, so it 404s. An editable page that keeps

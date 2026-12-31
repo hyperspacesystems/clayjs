@@ -93,7 +93,7 @@ describe("stream bridge", () => {
     sync.stop();
   });
 
-  // Bug it catches: a host's flush before a quit or an update restart (HTML Clay) stops live sync
+  // Bug it catches: a host's flush before a quit or an update restart (Hyperclay Desktop) stops live sync
   // for good, so a tab still open after the restart never hears the file again; or the stream
   // closes before a live room saved what it held, so the quit loses the room's last edits.
   test("a host's flush waits for every live room's save, then closes the stream and opens it again", async () => {

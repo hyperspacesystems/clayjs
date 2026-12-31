@@ -217,7 +217,7 @@ test("with rooms (live-data), a tagless incoming document with a new article rev
 });
 
 test("a tagless incoming file whose article rev is a page state this tab already holds is not a replacement", async () => {
-  // A page write through the room (HTML Clay's page API) reaches the tab as room updates,
+  // A page write through the room (Hyperclay Desktop's page API) reaches the tab as room updates,
   // and the file it writes comes back as a disk sync with that page's new rev.
   const value = seedValue(BLOCKS);
   const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true });

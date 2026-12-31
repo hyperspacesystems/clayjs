@@ -40,7 +40,7 @@ function savedFile(html, value, doc) {
 }
 
 // Whether the article was changed after the editor last wrote it: its data-rev no longer
-// names its own content. A file an editor saved (a tab, HTML Clay, a catch-up) reads false.
+// names its own content. A file an editor saved (a tab, Hyperclay Desktop, a catch-up) reads false.
 export function articleEditedByHand(html, createDocument) {
   const found = articleOf(html, createDocument());
   if (!found) return false;

@@ -137,7 +137,7 @@ describe("the calls of the page", () => {
 });
 
 describe("a page that asks Claude", () => {
-  /** An app window of HTML Clay: one question of an app at a time, the answer in pieces, and an answer the test picks. */
+  /** An app window of Hyperclay Desktop: one question of an app at a time, the answer in pieces, and an answer the test picks. */
   const appOf = ({ ready = true, answer = (prompt) => ({ value: { text: "about " + prompt, value: { about: prompt } } }) } = {}) => {
     const app = { asked: [], cancelled: [], running: 0 };
     app.post = async ({ id, power, method, args, cancel }, hear) => {
@@ -152,13 +152,13 @@ describe("a page that asks Claude", () => {
       app.running -= 1;
       if (app.cancelled.includes(id)) return { ok: false, code: "stopped" };
       const { value, code } = answer(args.prompt);
-      return code ? { ok: false, code, message: "said by HTML Clay" } : { ok: true, value };
+      return code ? { ok: false, code, message: "said by Hyperclay Desktop" } : { ok: true, value };
     };
     return app;
   };
   const inApp = async (app, calls) => (await openOn(hostOf({ calls }), { app: app.post })).window.claude;
 
-  // Bug: a page sends two questions at once, HTML Clay answers one at a time, and the second one fails.
+  // Bug: a page sends two questions at once, Hyperclay Desktop answers one at a time, and the second one fails.
   test("two questions at once are both answered, and an answer shows while it comes", async () => {
     const app = appOf();
     const sample = await (await inApp(app, "sample")).use("sample");
@@ -181,9 +181,9 @@ describe("a page that asks Claude", () => {
   });
 
   // Bug: the page says "try again" where the person said no, or is not signed in.
-  test.each([["dismissed", "not_granted"], ["no_engine", "session_expired"], ["rate_limited", "rate_limited"], ["too_large", "prompt_too_large"], ["bad_json", "invalid_json"], ["io_error", "unavailable"]])("%s of HTML Clay is %s for the page", async (code, said) => {
+  test.each([["dismissed", "not_granted"], ["no_engine", "session_expired"], ["rate_limited", "rate_limited"], ["too_large", "prompt_too_large"], ["bad_json", "invalid_json"], ["io_error", "unavailable"]])("%s of Hyperclay Desktop is %s for the page", async (code, said) => {
     const sample = await (await inApp(appOf({ answer: () => ({ code }) }), "sample")).use("sample");
-    await expect(sample("cats")).rejects.toMatchObject({ code: said, message: "said by HTML Clay" });
+    await expect(sample("cats")).rejects.toMatchObject({ code: said, message: "said by Hyperclay Desktop" });
   });
 
   // Bug: a page that names no options gets a TypeError of the script in place of an answer.

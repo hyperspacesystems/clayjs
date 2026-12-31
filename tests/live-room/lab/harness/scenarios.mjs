@@ -1927,7 +1927,7 @@ export const SCENARIOS = [
   },
   {
     name: "file-mode-push-while-editing",
-    about: "HTML Clay pushes every saved document, with its ETag, to the other open tabs. Ana saves, and the host pushes her file to Ben, who has an unsaved edit. Ben's tab takes the pushed document through the same path as a read: it puts his edit on top of her file. His save passes the ETag check the first time and both edits are in the file.",
+    about: "Hyperclay Desktop pushes every saved document, with its ETag, to the other open tabs. Ana saves, and the host pushes her file to Ben, who has an unsaved edit. Ben's tab takes the pushed document through the same path as a read: it puts his edit on top of her file. His save passes the ETag check the first time and both edits are in the file.",
     plants: ["file-push-skips-rebase"],
     run() {
       const { f, world, tabs } = fileStage(2, { pushing: true });

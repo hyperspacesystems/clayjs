@@ -38,7 +38,7 @@ async function releaseHere() {
 }
 
 // A host that has its own ClayJS can name it by an address that works only there. The file gets the public one, so it also
-// works from a disk that has internet, in HTML Clay and on another host.
+// works from a disk that has internet, in Hyperclay Desktop and on another host.
 function withPublicClayjs(html, base, address) {
   if (!base || base.startsWith(PUBLIC_CLAYJS)) return html;
   const folder = new URL(base).pathname;

@@ -38,7 +38,7 @@ if (configured && !KANBAN) {
 const executed = new Map();
 const count = (name) => executed.set(name, (executed.get(name) ?? 0) + 1);
 
-// Response-scoped root attributes: a host stamps its own documentetag and, on HTML Clay,
+// Response-scoped root attributes: a host stamps its own documentetag and, on Hyperclay Desktop,
 // save tokens (testdata/conformance/host-test.html strips the same set). None is written
 // to the file.
 const RESPONSE_ATTR = /\s+(?:documentetag|savetoken|htmlclaytoken|documentid|htmlclayid)="[^"]*"/g;

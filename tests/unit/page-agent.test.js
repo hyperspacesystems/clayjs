@@ -3,7 +3,7 @@ import { jest } from "@jest/globals";
 // Scenario: `await clay.use("agent")` gives a page a way to tell the live Claude
 // Code or Antigravity session bound to this file that it has answers to read.
 // The notice names no session: the host resolves the target from the page token.
-// HTML Clay delivers at once. hyperclay.com asks for a passkey, holds the Send,
+// Hyperclay Desktop delivers at once. hyperclay.com asks for a passkey, holds the Send,
 // and answers a status resource the page follows until the agent has it.
 
 const POST_URL = "/_/agent-send/tok";
@@ -220,7 +220,7 @@ test("discovery tells the host this page understands agent action version 1", as
 // Guards: a Send on the Mac keeps today's behavior: one post, an answer at once,
 // no status reports and no polling. Bug that fails it: treating every accepted
 // answer as waiting, or following a status after delivery.
-test("an HTML Clay answer resolves at once, reports no status and asks for nothing more", async () => {
+test("a Hyperclay Desktop answer resolves at once, reports no status and asks for nothing more", async () => {
   const onStatus = jest.fn();
   const { agent, requests } = await remoteAgent([viewStep({ ok: true, via: "resume", target: "Claude Code", busy: false })],
     offeredMeta());
@@ -648,16 +648,16 @@ test("aborting a hidden tab's wait rejects at once and leaves no visibilitychang
   expect(removed).toEqual(added);
 });
 
-// Guards: a refusal without words of its own never blames HTML Clay on hyperclay.com. Bugs
+// Guards: a refusal without words of its own never blames Hyperclay Desktop on hyperclay.com. Bugs
 // that fail it: passing undefined so AgentError's old default shows, or using the refusal
 // line for a server error that is not a refusal.
-test("a hosted refusal with no message uses its copy line and never names HTML Clay", async () => {
+test("a hosted refusal with no message uses its copy line and never names Hyperclay Desktop", async () => {
   const unavailable = await freshAgent(offeredMeta(), { ok: false, code: "unavailable" });
   const agent = await unavailable.use("agent");
   const err = await agent.notify().catch((e) => e);
   expect(err.code).toBe("unavailable");
   expect(err.message).toBe(unavailable.pageAgent.COPY.delivery_failed);
-  expect(err.message).not.toMatch(/HTML Clay/);
+  expect(err.message).not.toMatch(/Hyperclay Desktop/);
 
   const refused = await freshAgent(offeredMeta(), { ok: false, status: "refused", code: "unknown_refusal" });
   const refusedAgent = await refused.use("agent");

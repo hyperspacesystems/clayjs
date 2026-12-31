@@ -1,4 +1,4 @@
-// The page side of an HTML Clay app window's bridge. Only the top-level page of
+// The page side of a Hyperclay Desktop app window's bridge. Only the top-level page of
 // an app window has the `clay` message handler; in a tab, an iframe, or any
 // other browser every app power stays null. The launcher and the host check
 // everything again: nothing here is a security boundary.
@@ -49,7 +49,7 @@ export class AppError extends Error {
 }
 
 // REFUSED_FALLBACK is the console sentence for a refusal that came without one
-// (an older HTML Clay).
+// (an older Hyperclay Desktop).
 export const REFUSED_FALLBACK = "This feature is not available to this page right now. The link that follows explains the refusal code.";
 const noted = new Set();
 
@@ -196,7 +196,7 @@ export async function appFeature(name) {
 }
 
 // appServiceFeature is clay.use("service:<slug>") in an app window: null unless
-// the app declared the service and HTML Clay can describe it.
+// the app declared the service and Hyperclay Desktop can describe it.
 export async function appServiceFeature(slug) {
   if (!inAppWindow()) return null;
   let info;
@@ -462,7 +462,7 @@ function appRun(run, r) {
 }
 
 function makeFullAccess(info) {
-  // An HTML Clay that says running names each command as it starts.
+  // A Hyperclay Desktop that says running names each command as it starts.
   const names = info?.running === true;
   return Object.freeze({
     run(command, args = [], o = {}) {

@@ -27,12 +27,12 @@ async function ask(prompt, options) {
     } catch (error) {
       if (error.code !== "busy") throw failure(CODES[error.code] ?? "unavailable", error.message);
     }
-    // HTML Clay answers one question of an app at a time, and pages send a few at once.
+    // Hyperclay Desktop answers one question of an app at a time, and pages send a few at once.
     await new Promise((resolve) => setTimeout(resolve, BUSY_MS));
   }
 }
 
-/** `claude.use("sample")`: the person's own Claude, in an app window of HTML Clay. null where nobody can answer. */
+/** `claude.use("sample")`: the person's own Claude, in an app window of Hyperclay Desktop. null where nobody can answer. */
 export async function sampleHere() {
   if (!inAppWindow() || !(await call("ai", "available").catch(() => null))?.ready) return null;
   const sample = async (prompt, options) => ({ text: (await ask(prompt, options)).text });

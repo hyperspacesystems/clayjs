@@ -14,7 +14,7 @@
  * spent) is retried once with the fresh token, and the visitor never knows.
  *
  * `request` never rejects. It answers `{ ok: true, status, ...data }`, or `{ ok: false, status,
- * code, error }`, with `unsupported: true` when the host has no such lane (HTML Clay and Hyperclay
+ * code, error }`, with `unsupported: true` when the host has no such lane (Hyperclay Desktop and Hyperclay
  * Local answer an HTML page or a plain 404), and `offline: true` when the network failed.
  */
 

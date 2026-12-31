@@ -17,7 +17,7 @@ import seedWindowHelpers from "../../../helpers/seed-window.cjs";
 // outside edit is caught up on the host's saved state and reaches both tabs through the
 // overlap rule; the host keeps a version only some of the time. At the end both tabs save.
 //
-// Every word a person typed is on the final page, in a save's own version (HTML Clay keeps
+// Every word a person typed is on the final page, in a save's own version (Hyperclay Desktop keeps
 // one per save), or in a version kept for that tab, and
 // one outside edit never asks for two different versions under one key.
 

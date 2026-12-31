@@ -160,11 +160,11 @@ test("an output address that is not one of the host's run files is never fetched
 test("a refusal arrives as error.code and error.message", async () => {
   const handle = programs.run("release-notes");
   await settle();
-  deliver({ type: "wire/error", id: handle.id, text: "The program release-notes changed while HTML Clay was getting it ready. Run it again.", payload: { source: "application", code: "program_changed" } });
+  deliver({ type: "wire/error", id: handle.id, text: "The program release-notes changed while Hyperclay Desktop was getting it ready. Run it again.", payload: { source: "application", code: "program_changed" } });
   await expect(handle.done).resolves.toMatchObject({
     state: "error",
     data: null,
-    error: { code: "program_changed", message: "The program release-notes changed while HTML Clay was getting it ready. Run it again." },
+    error: { code: "program_changed", message: "The program release-notes changed while Hyperclay Desktop was getting it ready. Run it again." },
   });
 });
 
@@ -275,10 +275,10 @@ test("available reports the programs helper's state, and null when the host has 
   await expect(programs.available()).resolves.toBeNull();
 });
 
-// Guards: a page whose programs HTML Clay no longer runs is offered AI Editing
+// Guards: a page whose programs Hyperclay Desktop no longer runs is offered AI Editing
 // once. Fails when the page is left with a dead button and no way forward, or
 // when every refused run stacks another toast.
-test("a run HTML Clay refuses as retired offers AI Editing once", async () => {
+test("a run Hyperclay Desktop refuses as retired offers AI Editing once", async () => {
   for (let i = 0; i < 2; i++) {
     const handle = programs.run("release-notes");
     await settle();

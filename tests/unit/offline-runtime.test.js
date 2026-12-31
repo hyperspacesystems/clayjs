@@ -71,8 +71,8 @@ test("a projection without a descriptor rewrites every runtime URL and inserts n
   ]);
 });
 
-// Catches: an app that was downloaded with ClayJS in it runs that old copy for years in HTML Clay, or two copies at once.
-// HTML Clay's Go twin of this test is internal/clayruntime/packed_test.go.
+// Catches: an app that was downloaded with ClayJS in it runs that old copy for years in Hyperclay Desktop, or two copies at once.
+// Hyperclay Desktop's Go twin of this test is internal/clayruntime/packed_test.go.
 test("ClayJS inside a downloaded file gives way to the host's own, and a save names its address", () => {
   // As src/pack writes it: the address letter for letter as the page had it.
   const inFile = (from) => packed({ type: "text/javascript;charset=utf-8", from, of: "0123456789abcdef", base64: "b2xkKCk=" });

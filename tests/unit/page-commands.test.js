@@ -4,11 +4,11 @@ import { TextEncoder, TextDecoder } from "node:util";
 globalThis.TextEncoder ??= TextEncoder;
 globalThis.TextDecoder ??= TextDecoder;
 
-// Scenario: `await clay.use("full-access")` in a browser tab of a page HTML Clay
+// Scenario: `await clay.use("full-access")` in a browser tab of a page Hyperclay Desktop
 // serves gives run(command, args, opts), running() and the file methods. Each
 // call is a short POST to the URL the host named; every run of the page hears its
 // output on one event stream per tab, which reopens after a drop.
-// These tests stand in for HTML Clay.
+// These tests stand in for Hyperclay Desktop.
 
 const POST_URL = "/_/page-call/tok";
 const EVENTS_URL = location.origin + "/_/page-events/tok";
@@ -300,9 +300,9 @@ test("only one run call is open at a time", async () => {
   await two.catch(() => {});
 });
 
-// Guards: a page whose HTML Clay quit ends its run with what it printed instead
+// Guards: a page whose Hyperclay Desktop quit ends its run with what it printed instead
 // of waiting forever. Bug that fails it: a page waiting forever after quit.
-test("when HTML Clay is gone the run ends as host-gone with what it printed", async () => {
+test("when Hyperclay Desktop is gone the run ends as host-gone with what it printed", async () => {
   jest.useFakeTimers();
   const { use, calls, host, reset: resetPage } = await freshCommands(offeredMeta());
   reset = resetPage;
@@ -428,11 +428,11 @@ test("a tab's file methods post each call with its path, one at a time and besid
   await run;
 });
 
-// Guards: on an HTML Clay that gives a tab commands only, a file method says so
+// Guards: on a Hyperclay Desktop that gives a tab commands only, a file method says so
 // with a code the page can check, and commands keep working. Bug that fails it:
 // the methods missing, so the page stops on a TypeError, or a call posted that
 // the host answers with a code about something else.
-test("on an older HTML Clay a tab's file methods reject as unavailable", async () => {
+test("on an older Hyperclay Desktop a tab's file methods reject as unavailable", async () => {
   const { use, calls, reset: resetPage } = await freshCommands(offeredMeta());
   reset = resetPage;
   const full = await use("full-access");

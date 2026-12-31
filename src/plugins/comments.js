@@ -15,7 +15,7 @@
  * moderation strip from comments-owner.js, which readers never download.
  *
  * `clay.comments.refresh()` reads every discussion again. Hosts without comments (a file opened
- * from disk, HTML Clay) answer without them and the boxes stay empty for readers.
+ * from disk, Hyperclay Desktop) answer without them and the boxes stay empty for readers.
  */
 import { canEdit, isDraftMode, isOwner } from "../core/is-edit-mode.js";
 import { request, takesVisitors, warmFormToken } from "./public-lane.js";

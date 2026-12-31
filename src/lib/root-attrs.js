@@ -81,7 +81,7 @@ export const HOST_IDENTITY_ATTRS = ["documentid", "htmlclayid"];
 // privately or publicly ("private" | "public"). It describes the response, not the
 // file: the same bytes are private today and public tomorrow, so it must never be
 // written to disk, and a peer tab's copy says nothing about what this tab was served.
-// `data-clay-app` is HTML Clay's installed-app id on document responses, read by
+// `data-clay-app` is Hyperclay Desktop's installed-app id on document responses, read by
 // doc-storage.js so an app's storage keys survive file renames and stripped before save.
 export const HOST_RESPONSE_ATTRS = ["documentetag", "sitevisibility", "data-clay-app"];
 

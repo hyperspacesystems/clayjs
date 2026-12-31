@@ -1,11 +1,11 @@
-// The three things any page may ask HTML Clay to do with a path, with no
+// The three things any page may ask Hyperclay Desktop to do with a path, with no
 // question: show it in the file manager, open a folder, open a document in its
 // default app. The page gets nothing back; a refused request rejects with the
 // host's sentence.
 
 export class OpenError extends Error {
   constructor(message) {
-    super(message || "HTML Clay refused the request.");
+    super(message || "Hyperclay Desktop refused the request.");
     this.name = "OpenError";
   }
 }
@@ -25,7 +25,7 @@ export function pageOpen(post) {
       });
       reply = await res.json().catch(() => null);
     } catch {
-      throw new OpenError("HTML Clay is not running.");
+      throw new OpenError("Hyperclay Desktop is not running.");
     }
     if (!reply?.ok) throw new OpenError(reply?.message);
   };

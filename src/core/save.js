@@ -859,7 +859,7 @@ function applySaveResult(result, forComparison, forDirty, label, gateToken, forS
     releaseConflictHold();
   } else if (quietConflict && QUIET_REFUSALS.has(result.code)) {
     // A heal or recalculation save that lost to another window's save and was refused as an
-    // ordered save (HTML Clay: 409 not-next-commit, 428 if-match-required). As with a 412, the
+    // ordered save (Hyperclay Desktop: 409 not-next-commit, 428 if-match-required). As with a 412, the
     // save that beat it reaches this tab through sync, so nothing is shown.
     if (savingTimeout) {
       clearTimeout(savingTimeout);

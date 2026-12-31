@@ -1,6 +1,6 @@
 // The page's handle for clay.use("agent"): tells the agent session linked to this HTML
 // file that the person pressed Send. The host decides which session and what the message
-// says; the page names only the action. HTML Clay delivers at once. hyperclay.com asks for
+// says; the page names only the action. Hyperclay Desktop delivers at once. hyperclay.com asks for
 // a passkey first, holds the Send until the person's computer takes it, and answers a
 // status resource this handle follows until the agent has it.
 
@@ -18,35 +18,35 @@ const RETRY_POST_MS = 1000;
 
 export const COPY = {
   aborted: "Stopped waiting for delivery. It may still arrive.",
-  caller_untrusted: "HTML Clay treats this HTML file as a download. Open it in HTML Clay on your computer to confirm it is yours.",
+  caller_untrusted: "Hyperclay Desktop treats this HTML file as a download. Open it in Hyperclay Desktop on your computer to confirm it is yours.",
   conflict: "This HTML file changed elsewhere. Reload the page and press Send again.",
   delivery_failed: "Could not deliver to your agent session. Press Send again.",
   email_unconfirmed: "Your Hyperclay email address is not confirmed yet. Confirm it, then press Send again.",
-  delivery_uncertain: "HTML Clay could not confirm your agent received this. Check the agent session before pressing Send again.",
-  expired: "HTML Clay did not pick this up within 7 days. Open HTML Clay and press Send again.",
-  folder_downloads: "This folder has a downloaded HTML file not confirmed as yours. Confirm it in HTML Clay or move it on your computer.",
-  folder_off: "Send from hyperclay.com is off for this folder. Switch it on in HTML Clay Settings, Folders on your computer.",
+  delivery_uncertain: "Hyperclay Desktop could not confirm your agent received this. Check the agent session before pressing Send again.",
+  expired: "Hyperclay Desktop did not pick this up within 7 days. Open Hyperclay Desktop and press Send again.",
+  folder_downloads: "This folder has a downloaded HTML file not confirmed as yours. Confirm it in Hyperclay Desktop or move it on your computer.",
+  folder_off: "Send from hyperclay.com is off for this folder. Switch it on in Hyperclay Desktop Settings, Folders on your computer.",
   file_changed: "This HTML file changed after you pressed Send. Press Send again.",
   gesture_needed: "Press Confirm to continue with your passkey.",
   invalid_request: "Something went wrong on this page. Reload it and press Send again.",
-  io_error: "HTML Clay could not read this HTML file or its own records on your computer. Check HTML Clay and press Send again.",
-  host_gone: "Connection lost. Check your internet connection or HTML Clay, then press Send again.",
+  io_error: "Hyperclay Desktop could not read this HTML file or its own records on your computer. Check Hyperclay Desktop and press Send again.",
+  host_gone: "Connection lost. Check your internet connection or Hyperclay Desktop, then press Send again.",
   not_bound: "This HTML file is no longer linked to an agent session. Ask your agent on your computer to link it again.",
   not_live: "The linked agent session ended and cannot be resumed. Start a new session on your computer.",
   not_owner: "Only the account that owns this HTML file can send from it. Sign in to that account to send.",
-  not_linked: "This HTML file is not linked to an agent session in HTML Clay.",
+  not_linked: "This HTML file is not linked to an agent session in Hyperclay Desktop.",
   passkey_cancelled: "Passkey not confirmed, so nothing was sent. Press Send again when ready.",
-  passkey_mismatch: "HTML Clay could not match your passkey confirmation to this send, so nothing was delivered. Press Send again. If this keeps happening, check your account's passkeys.",
+  passkey_mismatch: "Hyperclay Desktop could not match your passkey confirmation to this send, so nothing was delivered. Press Send again. If this keeps happening, check your account's passkeys.",
   passkey_required: "Add a passkey to your Hyperclay account to send from here.",
   passkey_unavailable: "This browser could not use a passkey here. Reload the page and press Send again.",
   rate_limited: "Too many sends in a row. Wait a moment and press Send again.",
   reload_needed: "Reload this page to use a passkey, then press Send again.",
-  refused: "HTML Clay could not deliver this to your agent session.",
+  refused: "Hyperclay Desktop could not deliver this to your agent session.",
   relay_failed: "Your agent session did not take the message. Check the session on your computer, then press Send again.",
   request_reused: "Something went wrong on this page. Reload it and press Send again.",
-  resume_failed: "HTML Clay could not reopen the agent session. Reopen it on your computer, then press Send again.",
-  sessions_disabled: "Agent sessions are off in HTML Clay. Turn on Let HTML files send to agent sessions in AI Editing on your computer.",
-  shared_folder: "HTML Clay treats this as a shared folder. Turn off asking before new code runs in Settings, Folders on your computer.",
+  resume_failed: "Hyperclay Desktop could not reopen the agent session. Reopen it on your computer, then press Send again.",
+  sessions_disabled: "Agent sessions are off in Hyperclay Desktop. Turn on Let HTML files send to agent sessions in AI Editing on your computer.",
+  shared_folder: "Hyperclay Desktop treats this as a shared folder. Turn off asking before new code runs in Settings, Folders on your computer.",
   status_unavailable: "Lost track of delivery status. Your send may still arrive, so check your agent session.",
   verify_failed: "Could not confirm your passkey. Press Send again.",
 };

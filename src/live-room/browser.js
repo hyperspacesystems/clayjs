@@ -81,7 +81,7 @@ export function savedPage(base) {
 }
 
 // What a host's live stream says when the file changed outside this tab's room: a push with the
-// new ETag or page (hyperclay, HTML Clay's saved lane), HTML Clay's notice of an outside change
+// new ETag or page (hyperclay, Hyperclay Desktop's saved lane), Hyperclay Desktop's notice of an outside change
 // ({type: "notification", data: {kind: "external-change"}}) or of a restored version (a
 // notification with no kind). The tab reads the file again; reading too often costs one read.
 const fileChanged = (data) => data?.type === "notification" || typeof data?.etag === "string" || typeof data?.html === "string" || data?.kind === "external-change";
@@ -179,7 +179,7 @@ export function browserTransport({ documentUrl = location.href.split("#")[0], fe
     return json(answer.status, { ...(data && typeof data === "object" ? data : {}), etag });
   }
 
-  // A host that mints save tokens (HTML Clay) names the document by the token in the path, right
+  // A host that mints save tokens (Hyperclay Desktop) names the document by the token in the path, right
   // after the route's name, as it does for its other per-document routes: /_/copies/<token>/<id>.
   async function forward(target, init, method) {
     target.searchParams.delete("page");

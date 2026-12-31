@@ -1,12 +1,12 @@
 // The developer's warning for elem.exec.<name>() calls the code fingerprint
-// cannot see. HTML Clay counts an attribute as code only when the page's code
+// cannot see. Hyperclay Desktop counts an attribute as code only when the page's code
 // names it in a literal exec call (EXEC_CALL, the same rule as htmlclay's
 // internal/codeset/v2.go). A name built at run time leaves that attribute out,
 // so a change to it runs without the code-change question.
 import { ACTIVE_ATTR, DATA_SCRIPT_TYPES, EXEC_CALL, SAP_ATTRS, sapScope, sapStart, sapWalk } from "./code-attrs.js";
 import { PERMISSIONS_DOCS } from "./docs-links.js";
 
-export const EXEC_UNSEEN = "This exec call names its attribute at run time, so HTML Clay does not count it as code or ask before a change runs. Write the attribute name in the call, as in elem.exec.save().";
+export const EXEC_UNSEEN = "This exec call names its attribute at run time, so Hyperclay Desktop does not count it as code or ask before a change runs. Write the attribute name in the call, as in elem.exec.save().";
 const warned = new Set();
 
 function namesIn(text, into) {

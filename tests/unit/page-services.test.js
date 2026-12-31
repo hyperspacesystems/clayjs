@@ -4,10 +4,10 @@ import { TextEncoder, TextDecoder } from "node:util";
 globalThis.TextEncoder ??= TextEncoder;
 globalThis.TextDecoder ??= TextDecoder;
 
-// Scenario: `await clay.use("service:<slug>")` in a browser tab of a page HTML
-// Clay serves gives a passive handle for an installed headless service, and
+// Scenario: `await clay.use("service:<slug>")` in a browser tab of a page Hyperclay
+// Desktop serves gives a passive handle for an installed headless service, and
 // call(op, args, opts) streams progress and one result over a single event
-// stream per tab. These tests stand in for HTML Clay.
+// stream per tab. These tests stand in for Hyperclay Desktop.
 
 const POST_URL = "/_/service-call/tok";
 const EVENTS_URL = location.origin + "/_/service-events/tok";
@@ -349,9 +349,9 @@ test("a call still running on the host keeps waiting after a recovery", async ()
   await expect(done).resolves.toBe("late");
 });
 
-// Guards: a page whose HTML Clay quit ends its call with a ServiceError instead
+// Guards: a page whose Hyperclay Desktop quit ends its call with a ServiceError instead
 // of waiting forever. Bug that fails it: a page waiting forever after quit.
-test("when HTML Clay is gone the call rejects as host_stopped", async () => {
+test("when Hyperclay Desktop is gone the call rejects as host_stopped", async () => {
   jest.useFakeTimers();
   const { use, calls, host, reset: resetPage } = await freshServices(offeredMeta());
   reset = resetPage;

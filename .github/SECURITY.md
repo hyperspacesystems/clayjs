@@ -36,6 +36,6 @@ document for something else to write to disk. The interesting boundaries are:
 - **Authoring your own HTML.** clayjs saves the document you built. If you put a script
   tag in your page it runs, and that is the product working, not a vulnerability.
 - **Host-side authorization.** Who is allowed to edit, and who is allowed to write to a
-  file, is decided by the host (HTML Clay, hyperclay.com, or your own server). Report
+  file, is decided by the host (Hyperclay Desktop, hyperclay.com, or your own server). Report
   those to the host.
 - **Anything requiring an already-compromised machine or browser extension.**

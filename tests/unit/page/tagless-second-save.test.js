@@ -53,7 +53,7 @@ async function load({ html = pageHtml(), head = "", answer = () => ({ status: 20
   document.head.innerHTML = head;
   document.body.innerHTML = html;
 
-  // The host offers `page` and no `live-data`, as HTML Clay does.
+  // The host offers `page` and no `live-data`, as Hyperclay Desktop does.
   const extensions = ["blockeditor"];
   const saves = [];
   const sent = [];

@@ -251,7 +251,7 @@ export async function boot(base, params, readyResolve, manifest = null, suppleme
     })
     .catch(() => {});
   // A page opened from disk has no host: its edits stay in this browser, and once the person
-  // has used it for a while a card offers HTML Clay to save them into the file.
+  // has used it for a while a card offers Hyperclay Desktop to save them into the file.
   if (location.protocol === "file:" && !isDraftMode) {
     import("./core/no-host-notice.js").then((m) => m.check({ show: m.hasEditableParts() })).catch(() => {});
   }

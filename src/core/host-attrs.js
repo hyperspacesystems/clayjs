@@ -27,7 +27,7 @@ export const servedDocumentEtag =
 
 // Whether the host serves this site privately, captured ONCE, for the same reason as
 // the etag above: it describes this response, and a morph may later rewrite the root.
-// null when the host said nothing (HTML Clay, Hyperclay Local, a downloaded copy) or
+// null when the host said nothing (Hyperclay Desktop, Hyperclay Local, a downloaded copy) or
 // said something this library does not recognize.
 const SITE_VISIBILITIES = new Set(["private", "public"]);
 export const servedSiteVisibility = (() => {

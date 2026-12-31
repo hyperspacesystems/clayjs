@@ -45,7 +45,7 @@ export const S = {
   noteUpload: "Your own image is used instead of the share image. The design is kept if you switch back.",
   noteNone: "Shared links show the title and description with no image.",
   // Max 90 characters.
-  noExtension: "This host can't make share images. Hyperclay and HTML Clay can.",
+  noExtension: "This host can't make share images. Hyperclay and Hyperclay Desktop can.",
 
   // The card photo, for a design with an image slot. Note max 60 characters.
   photoNote: "Only used in the share image, never added to the page.",

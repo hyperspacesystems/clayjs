@@ -35,7 +35,7 @@
  *
  * Gated on the host, not on the first frame: a host that does not announce
  * `presence` draws nothing at all rather than an empty stack. That is what
- * hyperclay-local, HTML Clay and makerclay do today and it stays that way until
+ * hyperclay-local, Hyperclay Desktop and makerclay do today and it stays that way until
  * they adopt it.
  *
  * `people[].id` is the person's people id (the one `clay.me` and `clay.people`

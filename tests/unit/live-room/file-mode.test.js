@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-// File-only mode: a host with no room (HTML Clay today) that announces the file contract. Every
+// File-only mode: a host with no room (Hyperclay Desktop today) that announces the file contract. Every
 // save is a conditional write of the whole file, and a save settles only from committed bytes.
 import { createReferenceHost } from "../../live-room/host/reference-host.mjs";
 import { connect } from "../../../src/live-room/room-client.js";

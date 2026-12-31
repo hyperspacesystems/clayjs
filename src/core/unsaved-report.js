@@ -208,13 +208,13 @@ export function startUnsavedReports(isUnsaved, hostMeta, hostMetaOutcome, saveTo
     listen(document, type, soon);
   }
   // A save answers the question at once: the person may have pressed Ctrl+S to
-  // answer HTML Clay's Quit dialog, and pressed "Check and quit" right after.
+  // answer Hyperclay Desktop's Quit dialog, and pressed "Check and quit" right after.
   listen(document, "clay:save-saved", () => check());
   listen(document, "clay:clean", () => check());
   listen(document, "visibilitychange", () => {
     if (document.visibilityState === "hidden" && timer) check();
   });
-  // Leaving the browser for HTML Clay's dialog: a check that was waiting runs now.
+  // Leaving the browser for Hyperclay Desktop's dialog: a check that was waiting runs now.
   listen(window, "blur", () => {
     if (timer) check();
   });

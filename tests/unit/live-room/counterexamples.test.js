@@ -1359,7 +1359,7 @@ test("in room mode an unstorable 413 recovery copy settles as unstored without h
 });
 
 // Story: Ana types a final edit while an earlier autosave is in flight (which receives a normal 412
-// after Ben saves) right before HTML Clay's 1500ms quit flush; save() incremented saveFails on busy
+// after Ben saves) right before Hyperclay Desktop's 1500ms quit flush; save() incremented saveFails on busy
 // tab.io and backed off for 4000ms, losing Ana's edit on quit.
 // Bug it catches: createRoomClient.save() incremented saveFails when capture() returned false only
 // because tab.io was already busy (X1 round 5 #8).

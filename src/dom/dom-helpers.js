@@ -2,7 +2,7 @@ import nearest from "./nearest.js";
 import pipe from "./pipe.js";
 import { createContentView, cleanContentClone } from '../lib/content-dom.js';
 
-// noteExec asks, once per name and only in an HTML Clay app window, whether
+// noteExec asks, once per name and only in a Hyperclay Desktop app window, whether
 // the page's code names this exec call literally (src/core/exec-check.js). The
 // check loads only when an exec call runs there, so other pages pay nothing.
 const execChecked = new Set();

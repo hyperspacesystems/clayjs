@@ -1,19 +1,19 @@
 // The tab side of page commands (page scripts P2): clay.use("full-access") in a
-// browser tab of a page HTML Clay serves. Calls are short POSTs; the output of
+// browser tab of a page Hyperclay Desktop serves. Calls are short POSTs; the output of
 // every run of the page arrives on one event stream per tab, so a page with
-// many commands never uses up the browser's connections. HTML Clay checks
+// many commands never uses up the browser's connections. Hyperclay Desktop checks
 // everything again: nothing here is a security boundary.
 
 import { AppError, fileCalls, keepOutput, outputListener, runCallArgs } from "./app-bridge.js";
 
 // SLOTS bound how many calls a tab has open at once. A run may wait minutes
-// for the person's answer, and HTML Clay asks one question per page at a time,
+// for the person's answer, and Hyperclay Desktop asks one question per page at a time,
 // so runs go one by one, and so do file calls, which may wait for the same
 // answer; the browser allows six connections per address, and the event stream
 // and live sync hold two.
 const SLOTS = { run: 1, file: 1, other: 2 };
 // RECONNECT_WAITS are the pauses before each try to reopen the event stream.
-// When every try fails, HTML Clay is gone and running runs end as host-gone.
+// When every try fails, Hyperclay Desktop is gone and running runs end as host-gone.
 const RECONNECT_WAITS = [250, 1000, 2000, 4000, 8000];
 // HELLO_WAIT is how long a fresh stream may take to say hello.
 const HELLO_WAIT = 10000;
@@ -67,7 +67,7 @@ function makePageCommands(post) {
   }
 
   // watched holds the runs this tab waits on, by run id. A run is started once
-  // HTML Clay answered its run call (or running() listed it); before that the
+  // Hyperclay Desktop answered its run call (or running() listed it); before that the
   // host does not know it, so a reconnect must not ask for its result.
   const watched = new Map();
 
@@ -197,7 +197,7 @@ function makePageCommands(post) {
     return listening;
   }
 
-  // reconnect reopens the stream while this tab waits on runs. When HTML Clay
+  // reconnect reopens the stream while this tab waits on runs. When Hyperclay Desktop
   // stays unreachable, every run ends as host-gone.
   function reconnect() {
     if (watched.size === 0) return;

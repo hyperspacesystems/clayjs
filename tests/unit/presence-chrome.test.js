@@ -70,7 +70,7 @@ test("a host that never announced presence draws nothing at all", async () => {
 
   await presence.update(ROSTER);
 
-  // Not an empty stack. hyperclay-local, HTML Clay and makerclay show nothing
+  // Not an empty stack. hyperclay-local, Hyperclay Desktop and makerclay show nothing
   // today and they keep showing nothing until they adopt the capability.
   expect(stack()).toBeNull();
   expect(document.body.children.length).toBe(0);

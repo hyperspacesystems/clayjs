@@ -89,7 +89,7 @@ export function addNewDocumentItem({ addItem, note }) {
 
 // Visitor demo mode: clicking "New [item name]" archives the current draft in browser storage,
 // resets the live page to its starting values, and reveals the indented "Previous [items] (N)"
-// row underneath. Never shown on the platform (hyperclay.com owner), HTML Clay, or Hyperclay Local,
+// row underneath. Never shown on the platform (hyperclay.com owner), Hyperclay Desktop, or Hyperclay Local,
 // and never shown before the visitor has clicked "New [item name]" at least once.
 export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
   const labels = newDocumentLabels();

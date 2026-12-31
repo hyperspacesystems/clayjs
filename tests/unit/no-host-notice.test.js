@@ -2,7 +2,7 @@ import { jest } from "@jest/globals";
 
 /**
  * An HTML file opened from disk keeps its edits in this browser, and once the person has used
- * it for a while a card offers HTML Clay. The host's answer and the person's clicks and keys
+ * it for a while a card offers Hyperclay Desktop. The host's answer and the person's clicks and keys
  * are the inputs, so the test stubs discovery and drives events.
  */
 
@@ -95,7 +95,7 @@ test("a page that says it is not editable gets nothing to say about saving", asy
   document.documentElement.removeAttribute("viewonly");
 });
 
-test("the card waits until the page has been used across several parts, then offers HTML Clay", async () => {
+test("the card waits until the page has been used across several parts, then offers Hyperclay Desktop", async () => {
   settles("none");
   const { check, MIN_ACTIONS, COPY } = await load();
   const targets = page();
@@ -190,7 +190,7 @@ test("the first card already downloads the page with its changes, as a file that
   expect(card().textContent).not.toContain(COPY.afterPage);
 });
 
-test("Get HTML Clay turns the card into the next step, which saves an HTML Clay file with the changes", async () => {
+test("Get Hyperclay Desktop turns the card into the next step, which saves a Hyperclay Desktop file with the changes", async () => {
   settles("none");
   const { check, MIN_ACTIONS, COPY } = await load();
   const targets = page();

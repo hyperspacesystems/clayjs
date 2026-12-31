@@ -105,7 +105,7 @@ test("carries the core, every plugin and every satellite", () => {
   // host that owns the Edit switch (framed hosts, 2026-12-12, 9,460,688 measured),
   // then to 9.56 MB for Remote Send's agent action passkey step and status polling on top of
   // framed hosts (2026-12-13, 9,552,127 measured), then to 9.58 MB for pages opened from disk
-  // and the HTML Clay card (2026-12-15, 9,570,780 measured on the box), then to 9.60 MB for the
+  // and the Hyperclay Desktop card (2026-12-15, 9,570,780 measured on the box), then to 9.60 MB for the
   // Sheet review fixes (2026-12-15, 9,590,706 measured on the box), then to 9.62 MB for frozen
   // panes, text spill, the link look, autocomplete and the growing editor (2026-12-15, 9,609,924
   // measured on the box), then to 9.65 MB for Sheet's undo, cut and paste and the codec version

@@ -83,7 +83,7 @@ async function serviceFeature(slug) {
 }
 
 // tabCommands is full access in a browser tab, when the host offers it for this
-// page and the person did not say never. On an HTML Clay that gives a tab
+// page and the person did not say never. On a Hyperclay Desktop that gives a tab
 // commands only, each file method rejects with "unavailable".
 async function tabCommands(bridge) {
   const action = (await hostActions()).commands;

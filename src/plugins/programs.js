@@ -38,7 +38,7 @@ const RESUME_KEY = "programs-update";
 const RESUME_UPDATE = "update";
 let offered = false;
 
-// HTML Clay answered that programs are retired: once per load, a toast says
+// Hyperclay Desktop answered that programs are retired: once per load, a toast says
 // the code needs updating and offers AI Editing on the whole page.
 function offerUpdate() {
   if (offered) return;
@@ -209,7 +209,7 @@ function run(name, options) {
   if (bytes(text) > MAX_INPUT) return failed("invalid_request", "A program's input is larger than 256 KB.");
   const wire = window.clay?.wire;
   if (!wire || typeof wire.send !== "function") {
-    return failed("programs_unavailable", "This page can't run its programs here. Open it in HTML Clay.");
+    return failed("programs_unavailable", "This page can't run its programs here. Open it in Hyperclay Desktop.");
   }
   const onLog = typeof opts.onLog === "function" ? opts.onLog : null;
   const onStatus = typeof opts.onStatus === "function" ? opts.onStatus : null;

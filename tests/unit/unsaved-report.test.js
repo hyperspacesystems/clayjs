@@ -211,7 +211,7 @@ test("on a page a live room keeps, only work the room has not taken is unsaved",
 });
 
 // A page with <base href> elsewhere: a relative report would carry the save token to
-// the origin the base names, and HTML Clay would never hear the report.
+// the origin the base names, and Hyperclay Desktop would never hear the report.
 test("a report goes to the page's own origin whatever its base says", async () => {
   const base = document.createElement("base");
   base.href = "https://cdn.example/assets/";
@@ -273,7 +273,7 @@ test("the host's check reads the dirty gate and never captures the page", () => 
   }
 });
 
-// Pressing Ctrl+S to answer HTML Clay's Quit dialog and then "Check and quit" at once:
+// Pressing Ctrl+S to answer Hyperclay Desktop's Quit dialog and then "Check and quit" at once:
 // the save's own event reports the page clean without waiting for the settle pause.
 test("a save reports the page clean at once", async () => {
   edit();

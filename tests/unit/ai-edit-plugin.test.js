@@ -283,7 +283,7 @@ describe("with a ready ai-edit helper", () => {
     // Only a person pressing Stop goes quietly; a host-side cancellation says so.
     handle.settle({ state: "cancelled" });
     await flush();
-    expect(barStatus().textContent).toBe("HTML Clay stopped this edit.");
+    expect(barStatus().textContent).toBe("Hyperclay Desktop stopped this edit.");
     expect(barButton("close").hidden).toBe(false);
   });
 
@@ -420,7 +420,7 @@ describe("with a ready ai-edit helper", () => {
     expect(barButton("stop").hidden).toBe(true);
   });
 
-  test("a host-side cancellation reverts and reports HTML Clay stopped this edit", async () => {
+  test("a host-side cancellation reverts and reports Hyperclay Desktop stopped this edit", async () => {
     clickSection(mountPage());
     await submit("tighten this");
 
@@ -430,7 +430,7 @@ describe("with a ready ai-edit helper", () => {
 
     expect(heading().textContent).toBe("Old heading");
     expect(barShown()).toBe(true);
-    expect(barStatus().textContent).toBe("HTML Clay stopped this edit.");
+    expect(barStatus().textContent).toBe("Hyperclay Desktop stopped this edit.");
     expect(barStatus().getAttribute("data-tone")).toBe("warn");
     expect(barButton("close").hidden).toBe(false);
     expect(barButton("keep").hidden).toBe(true);

@@ -1529,7 +1529,7 @@ export function createSteps(inst, options) {
     const articles = represented ? represented.querySelectorAll(ARTICLE_SEL) : liveArticles;
     const tags = represented ? represented.querySelectorAll(TAG_SEL) : document.querySelectorAll(TAG_SEL);
     if (!articles.length && !tags.length) return { ok: false, reason: "no-blockeditor" };
-    // A page saved without its merge state (HTML Clay, an outside edit, a download)
+    // A page saved without its merge state (Hyperclay Desktop, an outside edit, a download)
     // is booted from its article alone: the seed is deterministic, so every tab
     // rebuilding the same article holds the same state and their edits merge. The tag
     // that states it is built here but reaches the document only for the first save

@@ -1,8 +1,8 @@
-// The tab side of headless services (clay.use("service:<slug>")): a page HTML
-// Clay serves calls an installed service by the ops it declares. Calls are short
+// The tab side of headless services (clay.use("service:<slug>")): a page Hyperclay
+// Desktop serves calls an installed service by the ops it declares. Calls are short
 // POSTs; every call of the page hears its progress and result on one event
 // stream per tab, so a page calling several services never uses up the browser's
-// connections. HTML Clay checks everything again: nothing here is a security
+// connections. Hyperclay Desktop checks everything again: nothing here is a security
 // boundary.
 
 // SLOTS bound how many calls a tab has open at once, so a page that calls
@@ -10,7 +10,7 @@
 // connections of their own.
 const SLOTS = { call: 2, meta: 1 };
 // RECONNECT_WAITS are the pauses before each try to reopen the event stream.
-// When every try fails, HTML Clay is gone and waiting calls end as host-stopped.
+// When every try fails, Hyperclay Desktop is gone and waiting calls end as host-stopped.
 const RECONNECT_WAITS = [250, 1000, 2000, 4000, 8000];
 // HELLO_WAIT is how long a fresh stream may take to say hello.
 const HELLO_WAIT = 10000;
@@ -121,7 +121,7 @@ function makeTabServiceClient(post) {
         });
       } catch {
         if (signal?.aborted) throw new ServiceError("cancelled", "The call was cancelled.");
-        throw new ServiceError("host_stopped", "HTML Clay is not running.");
+        throw new ServiceError("host_stopped", "Hyperclay Desktop is not running.");
       }
       const reply = await res.json().catch(() => null);
       if (reply?.ok === true) return reply.value;
@@ -132,7 +132,7 @@ function makeTabServiceClient(post) {
   }
 
   // watched holds the calls this tab waits on, by id. A call is started once
-  // HTML Clay answered its invoke POST; before that the host does not know it,
+  // Hyperclay Desktop answered its invoke POST; before that the host does not know it,
   // so a reconnect must not ask for its result.
   const watched = new Map();
 
@@ -291,13 +291,13 @@ function makeTabServiceClient(post) {
             listening = null;
           }
           if (stream.idle) {
-            if (!said) fail(new ServiceError("host_stopped", "HTML Clay is not running."));
+            if (!said) fail(new ServiceError("host_stopped", "Hyperclay Desktop is not running."));
             return;
           }
           dropped = true;
           if (!said) {
             failures++;
-            fail(new ServiceError("host_stopped", "HTML Clay is not running."));
+            fail(new ServiceError("host_stopped", "Hyperclay Desktop is not running."));
           }
           reconnect();
         });
@@ -305,13 +305,13 @@ function makeTabServiceClient(post) {
     return listening;
   }
 
-  // reconnect reopens the stream while this tab waits on calls. When HTML Clay
+  // reconnect reopens the stream while this tab waits on calls. When Hyperclay Desktop
   // stays unreachable, every waiting call ends as host-stopped.
   function reconnect() {
     if (watched.size === 0) return;
     if (failures > RECONNECT_WAITS.length) {
       failures = 0;
-      for (const w of [...watched.values()]) w.reject(new ServiceError("host_stopped", "HTML Clay is not running."));
+      for (const w of [...watched.values()]) w.reject(new ServiceError("host_stopped", "Hyperclay Desktop is not running."));
       return;
     }
     setTimeout(() => {

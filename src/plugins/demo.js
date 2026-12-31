@@ -25,7 +25,7 @@
 // returning visitors' old saved bodies morph over the new page.
 //
 // ClayJS adds this plugin by itself on a page opened from disk (file://), so a
-// plain HTML file keeps its edits in this browser until HTML Clay or another host
+// plain HTML file keeps its edits in this browser until Hyperclay Desktop or another host
 // opens it. On such a page the file can also change under the browser's copy (an
 // agent rewrites it): a copy made before the file changed on disk is moved aside
 // (EARLIER_KEY) instead of covering the new file.

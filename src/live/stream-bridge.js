@@ -63,7 +63,7 @@ export function onStream(handler) {
 const flushers = new Set();
 
 /**
- * A live room: save what it holds when the host asks (HTML Clay's `{"type":"flush"}` before it
+ * A live room: save what it holds when the host asks (Hyperclay Desktop's `{"type":"flush"}` before it
  * quits or restarts for an update). `flush` returns a promise. Returns an unsubscribe function.
  */
 export function onHostFlush(flush) {

@@ -10,7 +10,7 @@ import { serializeLive } from "../../../src/live/ops.js";
 import { untilBaselineSettled } from "../../helpers/until.js";
 
 /**
- * A page saved without its merge state (HTML Clay stores nothing, an outside edit
+ * A page saved without its merge state (Hyperclay Desktop stores nothing, an outside edit
  * leaves the article and its record disagreeing, a download carries neither) has
  * one article and no page tag. The plugin rebuilds the merge state from the
  * article, puts the tag before it, and boots exactly as if it had been saved with

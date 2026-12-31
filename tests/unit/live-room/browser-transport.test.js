@@ -3,7 +3,7 @@
  */
 // clay.liveRoom's browser transport against the reference host behind a page server: the host
 // keeps the region, the page server serves it inside a whole page stamped with its document ETag
-// and takes saves of the whole page, as hyperclay and HTML Clay do. The stream is the bridge live
+// and takes saves of the whole page, as hyperclay and Hyperclay Desktop do. The stream is the bridge live
 // sync feeds (stream-bridge.js), fed here the way live sync feeds it.
 import { JSDOM } from "jsdom";
 import { createReferenceHost } from "../../live-room/host/reference-host.mjs";
@@ -66,9 +66,9 @@ function hosted({ room = true } = {}) {
     return host.fetch(`${forwarded.pathname}${forwarded.search}`, { method: init.method, headers, body: init.body });
   };
   // Live sync's side of the stream: room events by name (hyperclay), and a change to the file as
-  // HTML Clay's live lane tells it, an unnamed notification frame.
+  // Hyperclay Desktop's live lane tells it, an unnamed notification frame.
   let seq = 0;
-  // A save of a sheet with a record is told as a bare stamp, `{ etag }` (HTML Clay, 2026-11-20).
+  // A save of a sheet with a record is told as a bare stamp, `{ etag }` (Hyperclay Desktop, 2026-11-20).
   const notice = (event) => ({ type: "notification", msg: "The file changed on disk", seq: ++seq, data: { kind: "external-change", etag: event.etag } });
   const stamp = (event) => ({ etag: event.etag });
   const stream = (clientId, told = notice) => {
@@ -185,10 +185,10 @@ test("the mode follows what the host announces: file-only on a host with the fil
   expect(() => none.submit(set("r1", "c1", "x"))).toThrow(/no live room or file contract/);
 });
 
-// Bug it catches: HTML Clay's notice that the file changed on disk is ignored (it is a notification
+// Bug it catches: Hyperclay Desktop's notice that the file changed on disk is ignored (it is a notification
 // frame, not a push with an ETag), so an agent's write to the file never shows until a reload and
 // the next edit is made against values the person never saw.
-test("an outside change to the file, told the way HTML Clay tells it, shows in the tab", async () => {
+test("an outside change to the file, told the way Hyperclay Desktop tells it, shows in the tab", async () => {
   const w = hosted({ room: false });
   w.stream("ana");
   const ana = w.join({ idleMs: 60_000, maxMs: 120_000 });
@@ -200,7 +200,7 @@ test("an outside change to the file, told the way HTML Clay tells it, shows in t
   await until(() => ana.view()?.rows.r2.cells.c2 === "agent");
 });
 
-// Bug it catches: HTML Clay tells a file-mode window about another window's save with a bare
+// Bug it catches: Hyperclay Desktop tells a file-mode window about another window's save with a bare
 // stamp (`{ etag }`, no type), and a transport that only reacts to notification frames never shows
 // the save, so the person edits values a coworker already changed.
 test("another window's save, told as a bare stamp, shows in the tab", async () => {
@@ -233,7 +233,7 @@ test("typing ten edits reads the page far fewer times than once per edit", async
   expect(reads() - before).toBeLessThan(5);
 });
 
-// Bug it catches: on a host that mints save tokens (HTML Clay) the copy routes go out with no
+// Bug it catches: on a host that mints save tokens (Hyperclay Desktop) the copy routes go out with no
 // token, so the host cannot tell which document a recovery copy belongs to and refuses it.
 test("on a token host the copy routes carry the save token in the path, and no cookies", async () => {
   const sent = [];

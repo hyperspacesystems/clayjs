@@ -4,23 +4,23 @@ import { appFileName, documentName, downloadHtml } from "./download.js";
 
 // An HTML file opened from disk (file://) has no host. The demo plugin keeps its edits in this
 // browser, and once the person has used the page for a while this card slides in to offer
-// HTML Clay, which saves every change into the file itself. The loader imports this only on a
+// Hyperclay Desktop, which saves every change into the file itself. The loader imports this only on a
 // file: page, so a reader of a site never loads it.
-const CONSOLE_LINE = "clayjs: file:// has no host, so changes to this HTML file are kept in this browser; HTML Clay saves them into the file.";
+const CONSOLE_LINE = "clayjs: file:// has no host, so changes to this HTML file are kept in this browser; Hyperclay Desktop saves them into the file.";
 export const COPY = {
   title: "Stored in browser only, not in the file",
-  body: "Install HTML Clay and every change saves into the file permanently. You can email, sync, or publish the file and other people see your changes to it.",
-  primary: "Get HTML Clay",
+  body: "Install Hyperclay Desktop and every change saves into the file permanently. You can email, sync, or publish the file and other people see your changes to it.",
+  primary: "Get Hyperclay Desktop",
   close: "Hide for 3 days",
   never: "Don't show again",
   footerFree: "Free for Mac, Windows, and Linux",
   footerSource: "Source code on GitHub",
   nextTitle: "Next: download your .htmlclay copy",
-  nextChanged: "Install HTML Clay, then download an .htmlclay copy with your changes baked in.",
-  nextUnchanged: "Install HTML Clay, then download an .htmlclay copy so every change saves into it.",
+  nextChanged: "Install Hyperclay Desktop, then download an .htmlclay copy with your changes baked in.",
+  nextUnchanged: "Install Hyperclay Desktop, then download an .htmlclay copy so every change saves into it.",
   nextButtonChanged: "Download with changes",
   nextButtonUnchanged: "Download as .htmlclay",
-  after: "Double click the file in your Downloads folder to open it in HTML Clay.",
+  after: "Double click the file in your Downloads folder to open it in Hyperclay Desktop.",
   afterPage: "A new file in your Downloads folder has your changes. Double click the file to open it.",
   earlier: "This file changed on disk, so your earlier browser edits were set aside.",
   earlierButton: "Download earlier edits",
@@ -147,7 +147,7 @@ function build({ earlier }) {
   if (earlier) actions.append(withIcon(ui.bevelButton(COPY.earlierButton, { theme, onClick: () => window.clay?.demo?.downloadEarlier?.() }), DOWNLOAD));
   let off = null;
   if (!earlier) {
-    // A plain .html file: nobody has said yet that they have HTML Clay, and a computer without it opens no .htmlclay file.
+    // A plain .html file: nobody has said yet that they have Hyperclay Desktop, and a computer without it opens no .htmlclay file.
     actions.append(download(COPY.nextButtonChanged, documentName() + ".html", COPY.afterPage));
     off = ui.bevelButton(COPY.never, { theme, onClick: never });
     actions.append(off);
@@ -236,7 +236,7 @@ export function watchUse(show, doc = document) {
 }
 
 // Asks the host once (hostMeta() is shared with the rest of the page) and, when no host
-// answered, prints one console line and, where show is true, waits to offer HTML Clay. A load
+// answered, prints one console line and, where show is true, waits to offer Hyperclay Desktop. A load
 // that moved older browser edits aside offers them at once, held or not: they are the
 // person's work.
 export function check({ show }) {

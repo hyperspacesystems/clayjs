@@ -65,7 +65,7 @@ export function installAdoption({
 }) {
   let last = source ? source.article.innerHTML : null;
   let lastEtag = null;
-  // A host that keeps no page data (HTML Clay) sends files with no page tag. What
+  // A host that keeps no page data (Hyperclay Desktop) sends files with no page tag. What
   // this tab saw on disk per data-rev, in the order it saw it: the boot article,
   // every frame, and every article this tab's own save sent. The base for a frame
   // is the last of those with its rev, else the last article on disk: an untouched

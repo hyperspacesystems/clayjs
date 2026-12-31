@@ -15,7 +15,7 @@ import { blocksFromYValue } from "../../src/page/ybind/decode.js";
  * - taking any section marked as a tool for one and skipping its body, so a script
  *   in a preserved block's section runs from the store;
  * - judging SapJS directives by the nearest sap-ignore rather than the way
- *   HTML Clay's fingerprint walks (a [sap] root under sap-ignore compiles);
+ *   Hyperclay Desktop's fingerprint walks (a [sap] root under sap-ignore compiles);
  * - checking a store that joined a room, whose page is newer than the file, so the
  *   mount or restoreArticle drops what the room added.
  */

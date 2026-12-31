@@ -1,6 +1,6 @@
 import { jest } from "@jest/globals";
 
-// Scenario: elem.exec.<name>() runs the attribute <name> as code, and HTML Clay
+// Scenario: elem.exec.<name>() runs the attribute <name> as code, and Hyperclay Desktop
 // counts that attribute as code only when the page's code names it in a
 // literal exec call. In an app window, a name the page builds at run time gets
 // one console warning that links to the docs.
@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 // Guards: a developer who builds exec names at run time learns, once per name,
-// that HTML Clay cannot see those attributes as code, and one who writes the
+// that Hyperclay Desktop cannot see those attributes as code, and one who writes the
 // name literally (in a script, in a handler, or in an attribute an exec call
 // names) hears nothing. Bugs that fail it: a scan that skips handler
 // attributes, so a literal call inside onclick still warns; a scan that does
@@ -40,7 +40,7 @@ test("only a name no literal exec call names warns, once", async () => {
   }
 });
 
-// Guards: the scan walks the page the way HTML Clay's code fingerprint does:
+// Guards: the scan walks the page the way Hyperclay Desktop's code fingerprint does:
 // a handler inside a template is code, and a SapJS directive outside a sap root
 // is not. Bugs that fail it: a scan that stops at template.content, so a
 // literal call inside it still warns, or one that treats every sap directive as
@@ -62,7 +62,7 @@ test("a handler in a template is seen, and a sap directive outside a sap root is
   }
 });
 
-// Guards: elem.exec in an HTML Clay app window runs the check, and a page in
+// Guards: elem.exec in a Hyperclay Desktop app window runs the check, and a page in
 // a tab never loads it. Bugs that fail it: the exec getter not calling the
 // check, or calling it outside app windows.
 test("an exec call in an app window runs the check, and nowhere else", async () => {

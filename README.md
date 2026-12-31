@@ -31,7 +31,7 @@ Type into it, then open the file in a text editor: your words are in the HTML.
 
 **Something has to write the bytes.** clayjs runs in the browser; it makes the document
 and posts it, and a host puts it on disk. The shortest path is
-[HTML Clay](https://htmlclay.com), a desktop app: rename the file to `.htmlclay` and
+[Hyperclay Desktop](https://htmlclay.com), a desktop app: rename the file to `.htmlclay` and
 double-click it, and it serves the file at `http://127.0.0.1` and writes every save back.
 [hyperclay.com](https://hyperclay.com) hosts the same file online. Your own server needs
 one route, about twenty lines: see [the endpoint spec](https://clayjs.com/docs/endpoint).
@@ -85,7 +85,7 @@ runs, not what downloads, and `await clay.loaded.ui` and the other satellites wo
 without tags of their own (they are always on, so clay-ui's automatic save toasts run
 on your page unless you handle the `clay:save-*` events yourself). If the page already
 had satellite tags, delete them: a second `sap.js` mounts a second runtime. Saving
-still needs a host that writes the file; [HTML Clay](https://htmlclay.com) does that
+still needs a host that writes the file; [Hyperclay Desktop](https://htmlclay.com) does that
 on the machine itself, with no network.
 The two things that still reach out, and why they fail soft, are on
 [clayjs.com/docs/offline](https://clayjs.com/docs/offline).

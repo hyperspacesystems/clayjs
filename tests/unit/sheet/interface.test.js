@@ -6413,7 +6413,7 @@ test("an open editor whose text differs from its cell is unsaved work until Ente
   ui.dispose();
 });
 
-// Bug: HTML Clay's Quit and a mode switch flush the page, and a cell typed but not entered answered
+// Bug: Hyperclay Desktop's Quit and a mode switch flush the page, and a cell typed but not entered answered
 // "blocked", so the person could not quit or switch mode without pressing Enter first.
 test("a flush enters the open editor's text as Enter does, as one undo step", async () => {
   const { Sap, ui, inst } = await start();

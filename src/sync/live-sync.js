@@ -1206,7 +1206,7 @@ class LiveSync {
         this.lastSeenSeq = seq;
       }
 
-      // A host about to quit or restart for an update (HTML Clay) waits for every stream on the
+      // A host about to quit or restart for an update (Hyperclay Desktop) waits for every stream on the
       // document to close. Each live room saves what it holds first; then the stream closes
       // and opens again after a pause, so a restarted host is back in sync without a reload.
       if (data.type === "flush") {

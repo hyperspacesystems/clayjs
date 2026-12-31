@@ -1,6 +1,6 @@
 import { jest } from "@jest/globals";
 
-// Scenario: clay.use for the app powers in an HTML Clay app window. The
+// Scenario: clay.use for the app powers in a Hyperclay Desktop app window. The
 // launcher's `clay` handler answers every call with a value: {ok, value} or
 // {ok: false, code}. These tests stand in for it.
 
@@ -276,7 +276,7 @@ test("setMenu sends sections and null removes", async () => {
   expect(sent.filter((m) => m.method === "setMenu")).toHaveLength(2);
 });
 
-test("onRevoke hears the powers HTML Clay took back", async () => {
+test("onRevoke hears the powers Hyperclay Desktop took back", async () => {
   const { use } = await fresh();
   fakeHandler(() => ({ ok: true, value: { platform: "macos", document: { name: "journal.html" } } }));
   const app = await use("app");
@@ -402,10 +402,10 @@ test("full-access: running lists this window's commands, and stop and wait act o
   expect(await full.running()).toEqual([]);
 });
 
-// Guards: on an HTML Clay that never says a command started, running() rejects
+// Guards: on a Hyperclay Desktop that never says a command started, running() rejects
 // with a code the page can check. Bug that fails it: an empty list while a
 // command runs.
-test("full-access: running rejects as unavailable on an older HTML Clay", async () => {
+test("full-access: running rejects as unavailable on an older Hyperclay Desktop", async () => {
   const { use } = await fresh();
   fakeHandler((m) => (m.method === "use" ? { ok: true, value: {} } : "hold"));
   const full = await use("full-access");

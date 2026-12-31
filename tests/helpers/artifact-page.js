@@ -52,7 +52,7 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
 
   /**
    * Opens the page in a browser of its own. `kept` is what that browser has in localStorage. With `app` it is an app
-   * window of HTML Clay: `app(message, hear)` answers what the page sends over the bridge, and `hear` sends it an event.
+   * window of Hyperclay Desktop: `app(message, hear)` answers what the page sends over the bridge, and `hear` sends it an event.
    */
   host.open = async ({ at = url, page = host.html, kept = {}, app } = {}) => {
     const warnings = [];

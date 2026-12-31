@@ -2,7 +2,7 @@ import { jest } from "@jest/globals";
 
 // Scenario: the client's side of local identity. A host that names people answers
 // /_/meta with the person connected right now (an account on hyperclay.com, a Profile
-// setting on HTML Clay and Hyperclay Local), and signing in or out changes who writes
+// setting on Hyperclay Desktop and Hyperclay Local), and signing in or out changes who writes
 // next without touching who already wrote. A host that names nobody leaves the name
 // this browser chose, and its id, exactly as they are.
 

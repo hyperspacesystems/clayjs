@@ -524,7 +524,7 @@ async function sendRequest(el, comment, quote) {
   await mergeEngine();
   if (!session || session.handle !== handle) return;
   if (outcome.state === 'done') onDone(outcome.result || {});
-  else if (outcome.state === 'cancelled') onError('HTML Clay stopped this edit.');
+  else if (outcome.state === 'cancelled') onError('Hyperclay Desktop stopped this edit.');
   else onError(outcome.error || 'the helper reported an error');
 }
 
@@ -603,7 +603,7 @@ async function sendSessionTurn(el, comment, quote) {
     closeBar();
     return;
   }
-  onError(outcome.error || 'HTML Clay could not send this edit to the session.');
+  onError(outcome.error || 'Hyperclay Desktop could not send this edit to the session.');
 }
 
 // A page area's request. Nothing morphs and no save hold is taken, so the page keeps
@@ -649,7 +649,7 @@ async function sendTargetRequest(target, comment, quote) {
   const outcome = await handle.done;
   if (session !== live) return;
   if (outcome.state !== 'done') {
-    if (outcome.state === 'cancelled') onError('HTML Clay stopped this edit.');
+    if (outcome.state === 'cancelled') onError('Hyperclay Desktop stopped this edit.');
     else onError(outcome.error || 'the helper reported an error');
     return;
   }

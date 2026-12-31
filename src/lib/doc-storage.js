@@ -1,6 +1,6 @@
 // Browser storage for one document. Two documents on one origin (every file on a
 // hyperclay.com subdomain) otherwise share every key an app writes. An installed
-// HTML Clay app receives data-clay-app="<id>" on <html> so its keys survive file
+// Hyperclay Desktop app receives data-clay-app="<id>" on <html> so its keys survive file
 // renames on that origin, copying any pre-existing path-keyed entries once.
 
 const migrated = new WeakMap();

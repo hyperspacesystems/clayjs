@@ -156,7 +156,7 @@ test("work a save cannot write, with clean bytes, is reported as 'blocked'", asy
   }
 });
 
-// Bug: HTML Clay's Quit asks clay.save.flush, and a sheet cell typed but not entered (work whose
+// Bug: Hyperclay Desktop's Quit asks clay.save.flush, and a sheet cell typed but not entered (work whose
 // owner can finish it) answered 'blocked', so Quit reported unsaved work.
 test("registered work that can finish on its own is finished first and lands in the saved bytes", async () => {
   await settleBaseline();

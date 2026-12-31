@@ -17,7 +17,7 @@ is what a real clayjs page looks like.
 clayjs is client-side. It turns the page into a document and posts the edited document
 back, but something else has to write the bytes. Pick a host:
 
-**[HTML Clay](https://htmlclay.com)**, the desktop app, is the shortest path. Rename
+**[Hyperclay Desktop](https://htmlclay.com)**, the desktop app, is the shortest path. Rename
 `notes.html` to `notes.htmlclay` and double-click it. The app serves it at
 `http://127.0.0.1`, opens it in your browser, and writes every save back to the file on
 disk. Nothing about the file depends on the app: rename it back to `.html` and any
@@ -35,7 +35,7 @@ yourself, which is one line before the script tag.
 [clay.standalone.js](https://clayjs.com/v1/clay.standalone.js), put it beside
 `notes.html`, and change the script tag to `<script src="clay.standalone.js"></script>`
 (and drop any satellite tags; the file carries them). The page then loads with no
-connection, and HTML Clay saves it with none either. See
+connection, and Hyperclay Desktop saves it with none either. See
 [clayjs.com/offline](https://clayjs.com/offline).
 
 ## What to try once it is running

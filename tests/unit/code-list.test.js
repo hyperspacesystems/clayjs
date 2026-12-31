@@ -11,7 +11,7 @@ import {
 } from "../../src/core/code-attrs.js";
 
 /**
- * HTML Clay's code fingerprint embeds tests/fixtures/codeset/code-list.json, and ai-edit
+ * Hyperclay Desktop's code fingerprint embeds tests/fixtures/codeset/code-list.json, and ai-edit
  * and page boot read src/core/code-attrs.js to refuse replies or store entries that add
  * code. Both directions must agree: a name in JS only
  * is ignored by the fingerprint, and a name in code-list.json only is accepted by ai-edit.

@@ -192,7 +192,7 @@ test("agent offers notify, bound and the host's label, with no list", async () =
   expect("list" in agent).toBe(false);
 });
 
-// Guards: a page opened before HTML Clay uploads the link still finds the agent
+// Guards: a page opened before Hyperclay Desktop uploads the link still finds the agent
 // action, because the boot answer is asked again. Bug that fails it: a memoized
 // host answer with no agent action kept for the whole page.
 test("agent is found when the link appears after the page booted", async () => {

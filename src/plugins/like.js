@@ -18,7 +18,7 @@
  * `clay:like` fires on the element after a successful toggle, with `{ item, on,
  * count }`; `clay:like-failed` fires when a toggle the visitor asked for failed with
  * a message. Cancel it to draw your own message instead of the toast. A host without
- * likes (a file opened from disk, HTML Clay) answers without counts, and the
+ * likes (a file opened from disk, Hyperclay Desktop) answers without counts, and the
  * elements stay inert.
  *
  * `toggle` never rejects, matching message and upload.
@@ -97,7 +97,7 @@ async function request(method, body) {
   const data = await res.json().catch(() => null);
   if (!data) {
     // A host without likes answers its HTML page at 200, or refuses the unknown path with a
-    // plain 404 or 405 (HTML Clay, Hyperclay Local). Hyperclay's own refusals are JSON.
+    // plain 404 or 405 (Hyperclay Desktop, Hyperclay Local). Hyperclay's own refusals are JSON.
     if (res.ok || (method === "GET" && (res.status === 404 || res.status === 405))) {
       return { ok: false, unsupported: true, error: null };
     }
