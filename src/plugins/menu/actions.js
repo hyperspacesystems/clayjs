@@ -5,7 +5,7 @@ import { modeRefusalText } from "../../core/mode-refusal.js";
 import { downloadHtml, documentName, portableHtml } from "../../core/download.js";
 import { keys, revealLabel } from "./preferences.js";
 import { hostMeta } from "../../core/host-meta.js";
-import { newDocumentLabels } from "./new-document-item.js";
+import { newDocumentLabels, openMade } from "./new-document-item.js";
 
 const RESUME_KEY = "menu-resume";
 const READY_MS = 5000;
@@ -229,7 +229,7 @@ export function attachActions({ addItem, removeItem, note, currentMode }) {
       const response = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Document-URL": location.href } });
       body = await response.json().catch(() => null);
       if (response.ok && body?.ok !== false) {
-        if (typeof body?.href === "string") window.open(body.href, "_blank", "noopener");
+        if (typeof body?.href === "string") openMade(body.href);
         done?.();
         return;
       }

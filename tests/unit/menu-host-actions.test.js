@@ -222,7 +222,8 @@ test("a host action the host does itself is a button that posts, opens what it a
     }
     return notFound();
   });
-  const opened = jest.spyOn(window, "open").mockImplementation(() => null);
+  const tab = { opener: window };
+  const opened = jest.spyOn(window, "open").mockImplementation(() => tab);
 
   gooOf().click();
   for (const id of ["clay.reveal", "clay.duplicate", "clay.export"]) {
@@ -239,7 +240,9 @@ test("a host action the host does itself is a button that posts, opens what it a
   gooOf().click();
   buttonOf("clay.duplicate").click();
   await flush();
-  expect(opened).toHaveBeenCalledWith("http://localhost/notes-copy.html", "_blank", "noopener");
+  // Without "noopener", which hides from the page that a popup blocker refused the tab.
+  expect(opened).toHaveBeenCalledWith("http://localhost/notes-copy.html", "_blank");
+  expect(tab.opener).toBeNull();
 
   gooOf().click();
   buttonOf("clay.export").click();

@@ -51,6 +51,15 @@ function extractableRules(rules) {
   return active;
 }
 
+// The page a host made. It opens after the host answers, so a popup blocker may refuse it; then
+// this tab goes there. "noopener" would make window.open answer null even when it opened, so
+// opener is cut here.
+export function openMade(href) {
+  const opened = window.open(href, "_blank");
+  if (opened) opened.opener = null;
+  else window.location.assign(href);
+}
+
 // "New [item name]": this page with its data emptied, as a new file the host keeps or
 // the browser downloads. Offered only where the page says what a blank copy is, with a
 // starting values tag (its template's choice); a page without one would keep data its rules
@@ -72,11 +81,7 @@ export function addNewDocumentItem({ addItem, note }) {
         pending = null;
       }
       if (result?.ok && typeof result.href === "string") {
-        // Opened after the host answers, so a popup blocker may refuse it; then this tab goes.
-        // "noopener" would make window.open answer null even when it opened, so opener is cut here.
-        const opened = window.open(result.href, "_blank");
-        if (opened) opened.opener = null;
-        else window.location.assign(result.href);
+        openMade(result.href);
       } else if (!result?.ok) note(result?.message || "Couldn't make a new document. Try again.");
     },
   });
