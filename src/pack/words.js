@@ -8,6 +8,7 @@ export const WORDS = {
   done: (name, entries, whole) => `Downloaded ${name}${entries ? ` with ${count(entries, "1 saved entry", "saved entries")}` : whole ? " as one file" : ""}.`,
   stays: (n) => count(n, "1 file stays on the web and needs internet to show.", "files stay on the web and need internet to show."),
   online: "This file needs internet to work, so download again to get one that works without it.",
+  stopped: "You closed the window before the download started.",
   smallerTitle: "Full-size photos are too large for one file",
   smaller: ({ photos, bytes, side }) => `Fit ${count(photos, "the photo", "photos")} into one HTML file at ${side} pixels wide, about ${size(bytes)} in total, or download a zip for full size. The page on the web does not change.`,
   smallerFile: "Download one HTML file",

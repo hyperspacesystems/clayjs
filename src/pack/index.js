@@ -102,7 +102,9 @@ export async function downloadPage({ html: page, name, say, ask = askInWindow, s
   const base = release ?? (await releaseHere());
   const html = withPublicClayjs(page, base, address);
   const linked = async () => (await save(leaving(html), name, "text/html"), "linked");
-  const waiting = setTimeout(() => say(WORDS.working(name)), SAY_WORKING_MS);
+  let working = false;
+  const waiting = setTimeout(() => (working = true, say(WORDS.working(name))), SAY_WORKING_MS);
+  const nothing = () => (working && say(WORDS.stopped), null);
   let gathered, fitted;
   try {
     gathered = await gather(html, { address, read, parse: await parserFor(html), clayjs: base && runtimeFrom({ base, read }) });
@@ -115,7 +117,7 @@ export async function downloadPage({ html: page, name, say, ask = askInWindow, s
     clearTimeout(waiting);
   }
   const left = new Set(gathered.stays.filter(({ why }) => why !== "gone").map(({ href }) => href)).size;
-  const stays = left ? WORDS.stays(left) : "";
+  const stays = gathered.runtimeLost ? WORDS.online : left ? WORDS.stays(left) : "";
   const done = (kind, file) => (say([WORDS.done(file, entriesIn(html), kind === "file"), kind === "file" ? stays : ""].filter(Boolean).join(" ")), kind);
   const asFile = async () => (await save(leaving(await write(gathered, fitted.smaller)), name, "text/html"), done("file", name));
   const asZip = async () => {
@@ -127,10 +129,10 @@ export async function downloadPage({ html: page, name, say, ask = askInWindow, s
   if (fitted.state === "smaller") {
     const text = WORDS.smaller({ photos: gathered.photos.length, bytes: sizeOf(gathered, fitted.smaller), side: fitted.side });
     const answer = await ask({ title: WORDS.smallerTitle, text, stays, first: WORDS.smallerFile, second: WORDS.smallerZip });
-    return answer === "first" ? asFile() : answer === "second" ? asZip() : null;
+    return answer === "first" ? asFile() : answer === "second" ? asZip() : nothing();
   }
   const answer = await ask({ title: WORDS.largeTitle, text: WORDS.large, stays, first: WORDS.largeZip, second: WORDS.largeFile });
-  return answer === "first" ? asZip() : answer === "second" ? done(await linked(), name) : null;
+  return answer === "first" ? asZip() : answer === "second" ? done(await linked(), name) : nothing();
 }
 
 const namedIn = (name) => name.split("/").map(encodeURIComponent).join("/");
@@ -147,14 +149,15 @@ const namedIn = (name) => name.split("/").map(encodeURIComponent).join("/");
  * @param {Function} [app.read]
  * @param {Function} [app.save]
  */
-export async function downloadPages({ zip, name, address, say, save = saveFile, read = readAs(address), release = null }) {
+export async function downloadPages({ zip, name, address, say, save = saveFile, read = null, release = null }) {
   const waiting = setTimeout(() => say(WORDS.working(name)), SAY_WORKING_MS);
   const left = new Set();
   let whole = zip;
   let note = "";
+  let online = false;
   try {
     const base = release ?? (await releaseHere());
-    const clayjs = base && runtimeFrom({ base, read });
+    const clayjs = base && runtimeFrom({ base, read: read ?? readAs(address) });
     const files = await filesIn(zip);
     const beside = new Set(files.map((file) => new URL(namedIn(file.name), address).href));
     const packed = [];
@@ -166,12 +169,14 @@ export async function downloadPages({ zip, name, address, say, save = saveFile, 
       }
       const at = new URL(namedIn(path), address).href;
       const html = withPublicClayjs(page, base, at);
-      const gathered = await gather(html, { address: at, read: async (href, kind) => (beside.has(href) ? null : read(href, kind)), parse: await parserFor(html), clayjs });
+      const readHere = read ?? readAs(at);
+      const gathered = await gather(html, { address: at, read: async (href, kind) => (beside.has(href) ? null : readHere(href, kind)), parse: await parserFor(html), clayjs });
+      online ||= gathered.runtimeLost;
       for (const { href, why } of gathered.stays) if (why !== "gone" && !beside.has(href)) left.add(href);
       packed.push({ name: path, blob: new Blob([leaving(await write(gathered, (await fit(gathered)).smaller))]) });
     }
     whole = await zipOf(packed);
-    note = left.size ? WORDS.stays(left.size) : "";
+    note = online ? WORDS.online : left.size ? WORDS.stays(left.size) : "";
   } catch (error) {
     console.warn("clayjs: the pages could not be packed, so their files stay on the web", error);
     note = WORDS.online;

@@ -19,7 +19,7 @@ const NOTICE = "/* ClayJS, https://clayjs.com. Third-party code inside keeps its
 // an import of it here would split it from that and cost each page view one more request.
 const RELEASE = /^\/(?:v(\d+)|(\d+\.\d+\.\d+))\/(.+)$/;
 // Scripts that are one file each. sap.js looks for its plugins beside itself, and takes the ones that are there before it.
-const ONE_FILE = new Set(["sap.js", "clay-data.js"]);
+const isOneFile = (path) => path === "sap.js" || path === "clay-data.js" || /^sap-plugins\/[\w-]+\.js$/.test(path);
 const SAP_PLUGINS = { grid: ["grid", "grid-functions", "grid-formats", "grid-regex"] };
 
 const listed = (params, key) => (params.get(key) ?? "").split(",").map((name) => name.trim()).filter(Boolean);
@@ -90,11 +90,12 @@ async function gzipped(text) {
   return btoa(binary);
 }
 
-// sap.js as one text with the plugins that the page's own markup names, which register themselves before it.
+// sap.js as one text with its plugins that the page's own markup names, which register themselves before it. A plugin of the
+// page itself is in the page.
 async function withSapPlugins(code, html, text) {
   const named = new Set();
   for (const { attrs } of tagsIn(html)) if (attrs.sap) for (const name of attrs.plugins?.value.match(/[\w-]+/g) ?? []) named.add(name);
-  const files = [...named].flatMap((name) => SAP_PLUGINS[name] ?? [name]);
+  const files = [...named].flatMap((name) => SAP_PLUGINS[name] ?? []);
   return [...(await Promise.all(files.map((name) => text("sap-plugins/" + name + ".js")))), code].join("\n;");
 }
 
@@ -128,8 +129,8 @@ export function runtimeFrom({ base, read }) {
     const manifest = await manifestOf();
     if (!manifest.packed) return null;
     const scripts = hrefs.map((href) => ({ href, ...scriptAt(href, manifest.version) }));
-    if (scripts.some(({ path }) => !manifest.packed.scripts[path] && !ONE_FILE.has(path))) return null;
-    const chunked = scripts.filter(({ path }) => !ONE_FILE.has(path));
+    if (scripts.some(({ path }) => !manifest.packed.scripts[path] && !isOneFile(path))) return null;
+    const chunked = scripts.filter(({ path }) => !isOneFile(path));
     const chunks = chunked.length ? chunksFor(manifest, { html, scripts: chunked }) : [];
     const packed = {};
     const queue = [...chunks];

@@ -135,12 +135,14 @@ export async function gather(html, { address, read, parse = null, clayjs = null 
   }
 
   const runtimeAt = places.filter(({ kind, href }) => href && isClayjs(kind, href));
+  let runtimeLost = false;
   async function runtimeHere() {
     if (!clayjs || !runtimeAt.length || policy.has("clayjs") || runtimeAt.some(({ kind }) => kind !== "script" || policy.has(kind))) return null;
     try {
       return await clayjs([...new Set(runtimeAt.map(({ href }) => href))], html);
     } catch (error) {
       console.warn("clayjs: ClayJS stays on the web", error);
+      runtimeLost = true;
       return null;
     }
   }
@@ -236,6 +238,7 @@ export async function gather(html, { address, read, parse = null, clayjs = null 
   const goes = places.filter(({ file }) => !file.stays);
   return {
     html,
+    runtimeLost,
     places: goes,
     stays: places.flatMap(({ href, address: named, kind, file }) => (file.stays ? [{ href: href ?? named, kind, why: file.stays }] : file.left)),
     photos: [...new Set(goes.filter(({ file }) => file.photo).map(({ file }) => file))],

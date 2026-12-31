@@ -94,6 +94,16 @@ test("ClayJS inside a downloaded file gives way to the host's own, and a save na
   expect(projectRuntimeHTML(other, options).html).toBe(other);
 });
 
+// Catches: a file whose packed address ends the attribute it stands in, so the page a host serves runs a handler that the
+// file does not show.
+test("a packed address that would end its own attribute is not taken for ClayJS", () => {
+  const clay = "https://clayjs.com/v1/clay.js";
+  for (const [quote, tail] of [['"', '" onload="steal()'], ["'", "?a' onload='steal()"], ["", "?a onload=steal()"]]) {
+    const page = `<!doctype html><script src=${quote}${packed({ type: "text/javascript;charset=utf-8", from: clay + tail, base64: "b2xkKCk=" })}${quote}></script>`;
+    expect(projectRuntimeHTML(page, options).html).toBe(page);
+  }
+});
+
 test("every canonical-only vector canonicalizes exactly", () => {
   for (const entry of htmlVectors.canonicalOnly) {
     const actual = canonicalizeRuntimeHTML(entry.input, { releases, documentURL }).html;

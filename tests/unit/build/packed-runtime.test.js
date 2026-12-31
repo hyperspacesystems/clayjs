@@ -120,6 +120,25 @@ test("the scripts of a page go in with the chunks once, and the page comes back 
   expect(unpack(out)).toBe(html);
 });
 
+// Bug: a page that writes "&amp;" in the address of ClayJS, as HTML asks for, lost every plugin behind it once it was opened
+// from a disk, so its buttons did nothing.
+test("a packed script reads its own address as the page meant it", async () => {
+  const out = await write(await gathered('<script src="https://clayjs.com/v1/clay-router.js?a=1&amp;b=2&#38;c=3"></script>'));
+  const [piece] = packedIn(out);
+  const script = { src: out.slice(piece.start, piece.end), dataset: {}, getAttribute: () => null };
+  const address = /new URL\(decodeURIComponent\(.*?location\.href\)/.exec(inside(out, piece))[0];
+  const url = new Function("location", address.match(/[\w$]+(?=\.src\b)/)[0], "return " + address)({ href: "file:///tmp/a.html" }, script);
+  expect([url.href, url.searchParams.get("b"), url.searchParams.get("c")]).toEqual(["https://clayjs.com/v1/clay-router.js?a=1&b=2&c=3", "2", "3"]);
+});
+
+// Bug: an app with a SapJS plugin of its own, or a tag for one of ours, got no ClayJS into its file at all.
+test("a plugin that the page brings itself, or by a tag of its own, keeps nothing out", async () => {
+  const html = '<script src="https://clayjs.com/v1/sap-plugins/grid.js"></script><script src="https://clayjs.com/v1/sap.js"></script><main sap plugins="my-own">';
+  const page = await gathered(html);
+  expect([page.stays, page.runtimeLost]).toEqual([[], false]);
+  expect(inside(await write(page), packedIn(await write(page))[0])).toBe(await readFile(path.join(root, "entries/sap-plugins/grid.js"), "utf8"));
+});
+
 test("sap.js brings the plugins that the page's markup asks for", async () => {
   const html = '<script src="https://clayjs.com/v1/sap.js"></script><main sap plugins="grid">';
   const out = await write(await gathered(html));

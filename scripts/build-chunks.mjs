@@ -362,9 +362,9 @@ function bootstrapSource(payload) {
 const PRELUDE = "/* clay:chunk-prelude */";
 
 // Every script of ClayJS once more, for a page that has ClayJS in it (src/pack/runtime.js). It reads its address from the
-// packed one, preloads nothing, and gets its chunks from the registry in the first ClayJS script of the page
+// packed one, which is as the page wrote it, preloads nothing, and gets its chunks from the registry in the first ClayJS script of the page
 // (src/pack/registry.js), also when it runs before that one.
-const PACKED_ADDRESS = 'new URL(decodeURIComponent((/;from=([^;,]*)/.exec(script.src.slice(0, 8000)) || [])[1] || ""), location.href)';
+const PACKED_ADDRESS = 'new URL(decodeURIComponent((/;from=([^;,]*)/.exec(script.src.slice(0, 8000)) || [])[1] || "").replace(/&(?:amp|#38|#x26);/gi, "&"), location.href)';
 const PACKED_PRELUDE = `var __clayPacked = clay.__packed = clay.__packed || {};
   if (!__clayPacked.load) {
     var __clayOpened = new Promise(function (resolve) { __clayPacked.open = resolve; });

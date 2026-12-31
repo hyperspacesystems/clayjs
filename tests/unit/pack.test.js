@@ -253,6 +253,22 @@ describe("a download", () => {
     expect(said).toEqual(["Downloaded app.zip."]);
   });
 
+  // Bug: a host gives a picture only to the page it belongs to, and the pictures of every page but the first were missing.
+  test("reads what a page of a zip shows as that page, and says so when ClayJS cannot be read", async () => {
+    globalThis.location = new URL(PAGE);
+    const { downloadPages } = await import("../../src/pack/index.js");
+    const { WORDS } = await import("../../src/pack/words.js");
+    const { zipOf } = await import("../../src/pack/zip.js");
+    const zip = await zipOf([{ name: "week.html", blob: new Blob(['<script src="https://clayjs.com/v1/clay.js"></script><img src="/_/uploads/0123456789abcdef/c.png">']) }]);
+    const asked = {}, said = [], realFetch = globalThis.fetch;
+    globalThis.fetch = async (href, { referrer }) => ((asked[new URL(href).pathname] = referrer), new Response("", { status: 503 }));
+    try {
+      await downloadPages({ zip, name: "app.zip", address: "https://ann.example.com/k7/", release: "https://ann.example.com/_/lib/", say: (text) => said.push(text), save() {} });
+    } finally { globalThis.fetch = realFetch; }
+    expect(asked["/_/uploads/0123456789abcdef/c.png"]).toBe("https://ann.example.com/k7/week.html");
+    expect(said).toEqual(["Downloaded app.zip. " + WORDS.online]);
+  });
+
   // Bug: the internet stopped for a moment, "Downloaded app.zip." stood there, and the app did not work on the plane.
   test("gives what the host sent when it cannot be packed, and says that this file needs internet", async () => {
     globalThis.location = new URL(PAGE);

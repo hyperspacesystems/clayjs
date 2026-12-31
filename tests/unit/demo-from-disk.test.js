@@ -88,13 +88,13 @@ test("a copy moved aside takes its head live tag with it, and the file's tag sta
   expect(localStorage.getItem(KEY + ":live")).toBeNull();
 });
 
-async function save({ body, live = '{"from":"save"}' }) {
+async function save({ body, live = '{"from":"save"}' }, status = 200) {
   const capture = document.implementation.createHTMLDocument("");
   capture.head.innerHTML = `${LIVE_TAG}${live}</script>`;
   capture.body.innerHTML = body;
   document.dispatchEvent(new CustomEvent("clay:snapshot-ready", { detail: { documentElement: capture.documentElement } }));
   const response = await window.fetch("/_/save", { method: "POST", body: "" });
-  expect(response.status).toBe(200);
+  expect(response.status).toBe(status);
 }
 
 // Bug: every save stored ClayJS and the photos of a downloaded app once more, so the third app somebody opened from her
@@ -118,6 +118,21 @@ test("a save stores what the person did and not the files that the page itself h
   // A photo that the file no longer holds is shown from the address it came from.
   await load({ saved: stored, body: '<p id="x">new</p>' + script });
   expect(document.querySelector("img").getAttribute("src")).toBe("uploads/a.png");
+});
+
+// Bug: the browser had room for the text of a page and not for the data in its head. The next time, the old data came back
+// under the new text.
+test("a save that has no room for all of it leaves the copy from before whole", async () => {
+  const live = JSON.stringify({ blockeditor: '{"from":"browser"}' });
+  await load({ live });
+  const { setItem } = localStorage;
+  localStorage.setItem = (key, value) => {
+    if (key.endsWith(":live") && value.length > 100) throw new DOMException("full", "QuotaExceededError");
+    setItem(key, value);
+  };
+  await save({ body: '<p id="x">newer</p>', live: "x".repeat(200) }, 507);
+  localStorage.setItem = setItem;
+  expect([localStorage.getItem(KEY), localStorage.getItem(KEY + ":live")]).toEqual([OLD_BODY, live]);
 });
 
 test("a save stores the capture's head live tag beside its body", async () => {

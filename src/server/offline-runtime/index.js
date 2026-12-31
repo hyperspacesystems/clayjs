@@ -1,5 +1,5 @@
 import { parse } from "../../vendor/parse5.vendor.js";
-import { addressOf } from "../../pack/form.js";
+import { addressOf, fits } from "../../pack/form.js";
 import {
   canonicalizeRuntimeURL,
   parseRuntimeURL,
@@ -51,9 +51,10 @@ function elements(doc) {
 
 // ClayJS that a download put into the file counts as the address it came from, so a host that has ClayJS serves its own and
 // never a second or an older copy. That address is kept as the page wrote it, "&amp;" and all.
-function authored(value, raw) {
+// One that would end its own attribute there is no such address.
+function authored(value, raw, quote) {
   const text = addressOf(value);
-  if (text === value) return { value, raw };
+  if (text === value || !fits(quote || "=", text)) return { value, raw };
   return { value: attributeOf(elements(parse(`<p title="${text}">`)).find((node) => node.tagName === "p"), "title").value, raw: text };
 }
 
@@ -68,7 +69,7 @@ function candidates(doc, html) {
     if (!bounds) continue;
     found.push({
       node,
-      ...authored(attributeOf(node, name).value, html.slice(location.startOffset + bounds.start, location.startOffset + bounds.end)),
+      ...authored(attributeOf(node, name).value, html.slice(location.startOffset + bounds.start, location.startOffset + bounds.end), bounds.quote),
       valueStart: location.startOffset + bounds.start,
       valueEnd: location.startOffset + bounds.end,
       startOffset: node.sourceCodeLocation.startTag?.startOffset ?? node.sourceCodeLocation.startOffset,

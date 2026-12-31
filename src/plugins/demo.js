@@ -138,7 +138,9 @@ document.addEventListener("clay:snapshot-ready", (event) => {
 function store(html) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   doc.querySelectorAll(CHROME_SELECTOR).forEach((node) => node.remove());
+  let before = [];
   try {
+    before = [KEY, LIVE_KEY].map((key) => [key, localStorage.getItem(key)]);
     localStorage.setItem(KEY, withoutFiles(doc.body.outerHTML));
     if (snapshotLive) localStorage.setItem(LIVE_KEY, JSON.stringify(snapshotLive));
     else localStorage.removeItem(LIVE_KEY);
@@ -146,6 +148,13 @@ function store(html) {
     storedLast = snapshotNow();
     return true;
   } catch {
+    // Half of a save is a page that does not fit itself, so the copy from before stays whole.
+    try {
+      for (const [key, value] of before) {
+        if (value === null) localStorage.removeItem(key);
+        else if (localStorage.getItem(key) !== value) localStorage.setItem(key, value);
+      }
+    } catch {}
     return false;
   }
 }

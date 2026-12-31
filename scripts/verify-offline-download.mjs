@@ -22,7 +22,7 @@ const TYPED = "Zebra 4321";
 // The parts a bought app is made of: ClayJS with plugins it loads later, SapJS with a list, and text that is typed.
 const OWN_PAGE = `<!doctype html>
 <html autosave opens-in="edit"><head><meta charset="utf-8"><title>Plant shop</title>
-<script src="${BASE}clay.js?plugins=autosave,undo,indicator,menu,persist,sortable&amp;exclude=source"></script>
+<script src="${BASE}clay.js?exclude=source&amp;plugins=autosave,undo,indicator,menu,persist,sortable"></script>
 <script src="${BASE}sap.js" defer></script></head>
 <body><h1 contenteditable>Plants</h1><p><input type="text" persist></p>
 <button type="button" onclick="this.nextElementSibling.insertAdjacentHTML('beforeend', '<li>One more plant</li>')">Add a plant</button><ul sortable></ul>
