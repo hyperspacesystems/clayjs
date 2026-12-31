@@ -6,7 +6,7 @@ const APP_FILE = /[^/]\.(?:htmlclay|hyperclay)$/i;
 const FILE_IN_PATH = /^(.*?[^/]\.(?:html|htmlclay|hyperclay))(?:\/|$)/i;
 
 // What a new app file gets. A file that has one of the two app endings keeps it.
-export const NEW_ENDING = ".htmlclay";
+export const NEW_ENDING = ".hyperclay";
 
 export const isPageName = (name) => ENDING.test(name);
 export const withoutEnding = (name) => String(name).replace(ENDING, "$1");

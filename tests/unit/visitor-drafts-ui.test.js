@@ -279,7 +279,7 @@ test("the error card's download carries the live page, not the stale stored draf
   const { blobs, downloads } = await withDownloadStubs(() => { prevented = clickDownload().defaultPrevented; });
 
   expect(prevented).toBe(true);
-  expect(downloads).toEqual([{ href: "blob:clay-test", download: "notes.htmlclay" }]);
+  expect(downloads).toEqual([{ href: "blob:clay-test", download: "notes.hyperclay" }]);
   expect(blobs).toHaveLength(1);
   expect(blobs[0].type).toBe("text/html");
   expect(await readBlob(blobs[0])).toContain("typed but never stored");
@@ -307,13 +307,13 @@ test("the error card's download drops copy-only content the live page keeps", as
   expect(clay.getHTML()).toBe(live);
 });
 
-test("the error card names the download after the page, index.htmlclay at the root", async () => {
+test("the error card names the download after the page, index.hyperclay at the root", async () => {
   await bootPage({ slot: "ui-error-download-root", url: "/" });
   await triggerStorageError();
 
   const { downloads } = await withDownloadStubs(() => clickDownload());
 
-  expect(downloads).toEqual([{ href: "blob:clay-test", download: "index.htmlclay" }]);
+  expect(downloads).toEqual([{ href: "blob:clay-test", download: "index.hyperclay" }]);
 });
 
 test("a download that cannot be made keeps the live page open, asks for a retry, and records nothing", async () => {

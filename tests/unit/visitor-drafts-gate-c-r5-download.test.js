@@ -61,7 +61,7 @@ for (const entry of ["link", "API"]) {
       await waitFor(() => downloads.length > 0 || clicks.includes(false), "download outcome", 4500);
       expect(performance.now() - started).toBeGreaterThanOrEqual(2999);
       expect(clicks.every(Boolean)).toBe(true);
-      expect(downloads).toEqual(["notes.htmlclay"]);
+      expect(downloads).toEqual(["notes.hyperclay"]);
       expect(blobs).toHaveLength(1);
       expect(await blobText(blobs[0])).toContain('value="typed just before download"');
       expect(JSON.parse(localStorage.getItem(key)).data.note).toBe("saved before download");

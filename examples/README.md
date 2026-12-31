@@ -18,7 +18,7 @@ clayjs is client-side. It turns the page into a document and posts the edited do
 back, but something else has to write the bytes. Pick a host:
 
 **[Hyperclay Desktop](https://htmlclay.com)**, the desktop app, is the shortest path. Rename
-`notes.html` to `notes.htmlclay` and double-click it. The app serves it at
+`notes.html` to `notes.hyperclay` and double-click it. The app serves it at
 `http://127.0.0.1`, opens it in your browser, and writes every save back to the file on
 disk. Nothing about the file depends on the app: rename it back to `.html` and any
 browser still opens it.

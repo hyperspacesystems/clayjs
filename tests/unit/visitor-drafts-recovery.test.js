@@ -164,7 +164,7 @@ test("download builds the chosen copy through the HTML download path without cha
   const recovery = createRecovery({ store: t.store, session: t.session, getHTML: t.html, download });
   await recovery.download(copy());
   const { html, name } = download.mock.calls[0][0];
-  expect(name).toMatch(/\.htmlclay$/);
+  expect(name).toMatch(/\.hyperclay$/);
   const parsed = new DOMParser().parseFromString(html, "text/html");
   expect(parsed.querySelector("#title").textContent).toBe("earlier title");
   expect(parsed.querySelector("#note").value).toBe("earlier note");

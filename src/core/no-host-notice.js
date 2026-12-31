@@ -1,6 +1,7 @@
 import { hostMeta, hostMetaOutcome } from "./host-meta.js";
 import { set, make } from "../lib/hostile-css.js";
-import { appFileName, documentName, downloadHtml } from "./download.js";
+import { documentName, downloadHtml } from "./download.js";
+import { NEW_ENDING } from "../lib/page-name.js";
 
 // An HTML file opened from disk (file://) has no host. The demo plugin keeps its edits in this
 // browser, and once the person has used the page for a while this card slides in to offer
@@ -15,11 +16,11 @@ export const COPY = {
   never: "Don't show again",
   footerFree: "Free for Mac, Windows, and Linux",
   footerSource: "Source code on GitHub",
-  nextTitle: "Next: download your .htmlclay copy",
-  nextChanged: "Install Hyperclay Desktop, then download an .htmlclay copy with your changes baked in.",
-  nextUnchanged: "Install Hyperclay Desktop, then download an .htmlclay copy so every change saves into it.",
+  nextTitle: "Next: download your .hyperclay copy",
+  nextChanged: "Install Hyperclay Desktop, then download a .hyperclay copy with your changes baked in.",
+  nextUnchanged: "Install Hyperclay Desktop, then download a .hyperclay copy so every change saves into it.",
   nextButtonChanged: "Download with changes",
-  nextButtonUnchanged: "Download as .htmlclay",
+  nextButtonUnchanged: "Download as .hyperclay",
   after: "Double click the file in your Downloads folder to open it in Hyperclay Desktop.",
   afterPage: "A new file in your Downloads folder has your changes. Double click the file to open it.",
   earlier: "This file changed on disk, so your earlier browser edits were set aside.",
@@ -147,7 +148,7 @@ function build({ earlier }) {
   if (earlier) actions.append(withIcon(ui.bevelButton(COPY.earlierButton, { theme, onClick: () => window.clay?.demo?.downloadEarlier?.() }), DOWNLOAD));
   let off = null;
   if (!earlier) {
-    // A plain .html file: nobody has said yet that they have Hyperclay Desktop, and a computer without it opens no .htmlclay file.
+    // A plain .html file: nobody has said yet that they have Hyperclay Desktop, and a computer without it opens no .hyperclay file.
     actions.append(download(COPY.nextButtonChanged, documentName() + ".html", COPY.afterPage));
     off = ui.bevelButton(COPY.never, { theme, onClick: never });
     actions.append(off);
@@ -164,7 +165,7 @@ function build({ earlier }) {
     const changed = hasEdits();
     title.textContent = COPY.nextTitle;
     text.textContent = changed ? COPY.nextChanged : COPY.nextUnchanged;
-    const save = download(changed ? COPY.nextButtonChanged : COPY.nextButtonUnchanged, appFileName(), COPY.after, "primary");
+    const save = download(changed ? COPY.nextButtonChanged : COPY.nextButtonUnchanged, documentName() + NEW_ENDING, COPY.after, "primary");
     actions.replaceChildren(save);
     save.focus({ preventScroll: true });
   }

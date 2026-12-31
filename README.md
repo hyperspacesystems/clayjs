@@ -31,7 +31,7 @@ Type into it, then open the file in a text editor: your words are in the HTML.
 
 **Something has to write the bytes.** clayjs runs in the browser; it makes the document
 and posts it, and a host puts it on disk. The shortest path is
-[Hyperclay Desktop](https://htmlclay.com), a desktop app: rename the file to `.htmlclay` and
+[Hyperclay Desktop](https://htmlclay.com), a desktop app: rename the file to `.hyperclay` and
 double-click it, and it serves the file at `http://127.0.0.1` and writes every save back.
 [hyperclay.com](https://hyperclay.com) hosts the same file online. Your own server needs
 one route, about twenty lines: see [the endpoint spec](https://clayjs.com/docs/endpoint).
