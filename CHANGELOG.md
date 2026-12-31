@@ -4,10 +4,15 @@
 
 ### Added
 - Get one HTML file up to 7.5 MB with the photos, fonts, style sheets, and scripts the page shows, ready to open without internet. "Download a copy" in the ClayJS menu reads files with the downloader's rights and shrinks large photos or offers a full-size zip.
-- A downloaded page has ClayJS in it, with SapJS and every plugin the page can load, so the file works without internet when it is opened from disk. HTML Clay puts its own ClayJS in its place. A page that names another version of ClayJS than the site has keeps loading it from the web, and the note after the download counts it.
-- A page opened from disk keeps its edits in the browser without storing the photos and scripts the file already has, so a page of several megabytes no longer fills the browser's storage.
+- Downloaded HTML files now include ClayJS, SapJS, and every plugin the page can load, so the page works without internet when opened from disk. HTML Clay uses its own ClayJS in place of the one in the file, and a page that names a different version than the site has keeps loading ClayJS from the web.
 - Read and restore packed `data:` addresses (`data:<type>;from=<encoded>;base64,...`, plus `;of=<first 16 of the SHA-256>` when bytes changed) with `@panphora/clayjs/server/pack`: `packedIn(html)` lists `type`, `from`, `of`, `dataStart`, and `end`, and `unpack(html, backFor)` restores each address that `backFor` returns or leaves the file in the page on `null`.
 - `<div apps>`: a creator's apps on sale on a page of her own domain, each with its picture, name, price and a link to try it, and a form that mails somebody who bought one the links to their copies. Load it with `?plugins=apps`.
+
+### Changed
+- A page opened from disk now leaves out the photos and scripts already in the HTML file when it stores changes in the browser. Pages of several megabytes no longer fill the browser's storage.
+
+### Fixed
+- A page opened from disk now stores changes when you leave it as well as 2 to 5 seconds after an edit, so text typed right before clicking a link is kept. When the browser has no room for the changes, it asks before you leave.
 
 ## [1.37.0] - 2026-12-27
 
