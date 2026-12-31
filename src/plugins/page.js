@@ -248,7 +248,7 @@ function showBlocked(inst, code, message, state = "blocked") {
   clearRetry(inst);
   dismissGeneric();
   inst.cannotSave = true;
-  showAction(inst, state, code, message, { label: downloadLabel(code), onClick: downloadPageCopy });
+  showAction(inst, state, code, message, { label: downloadLabel(code), onClick: () => downloadTypedCopy(inst) });
 }
 
 // A file opened from disk is saved into this browser, and the chip keeps saying so.
@@ -349,6 +349,14 @@ function tabFileOf(inst, base = captureForSaveAndComparison({ emitForSync: false
 }
 
 const downloadTabCopy = (inst) => downloadSnapshot(inst.tabFile ?? tabFileOf(inst));
+
+// The page as it stands in this tab: on a room that keeps the host's order, typing it has not confirmed is in the
+// tab's document only, and a capture of the page would leave it out.
+function downloadTypedCopy(inst) {
+  if (!inst.binding || !pageCode) return downloadPageCopy();
+  inst.tabValue = pageCode.yValueOf(inst.binding.ydoc);
+  return downloadTabCopy(inst);
+}
 
 // The page an article shows, read the way a page is seeded from one; null when it cannot be read.
 function valueOfArticle(html) {

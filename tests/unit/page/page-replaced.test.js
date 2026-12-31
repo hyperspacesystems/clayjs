@@ -776,6 +776,21 @@ test("a tab whose live connection is refused for good offers its words as a down
   expect(chip().textContent).toBe("You can no longer edit this page. Download a copy to keep your changes.Download");
 });
 
+// Bug: the copy was drawn from what the room had confirmed, so the words typed after the refusal were not in it.
+test("the copy of a tab that lost its page holds the words typed after the refusal", async () => {
+  const value = seedValue(BLOCKS);
+  const { page, storeOf } = await load({ html: pageHtml(value), head: tagHtml(value), liveData: true, answer: () => ({ status: 404 }) });
+  await page.ready;
+  enterHostMode(storeOf("blockeditor"));
+  await flushAsync();
+  const { onStreamRefused } = await import("../../../src/sync/stream-refused.js");
+  await onStreamRefused({ url: "https://example.com/_/sync" }, { lane: "live", stands: () => true });
+  await until(() => chip()?.dataset.state === "blocked", { what: "the save chip" });
+  appendToPage(page.view, " TYPED AFTER");
+  await flushAsync();
+  expect(await readDownload(() => chip().querySelector("button").click())).toContain("TYPED AFTER");
+});
+
 // A browser with no session storage cannot remember the last reload, so it never reloads by itself.
 test("with no session storage the tab offers Reload instead of reloading over and over", async () => {
   const storage = jest.spyOn(window, "sessionStorage", "get").mockReturnValue(undefined);
