@@ -28,7 +28,7 @@ const codeOf = (text) => sha256(text.replace(CHUNK_NAME, '"#"')).slice(0, 16);
 // What one build of the runtime entries needs: the loader's tables, the package, and the
 // logical paths esbuild builds.
 async function chunkPlan(root) {
-  const { MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF } = await import(pathToFileURL(path.join(root, "src/loader-logic.js")).href);
+  const { MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, IMPLIES } = await import(pathToFileURL(path.join(root, "src/loader-logic.js")).href);
   const { version, name: pkgName } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   const satellites = await satelliteTargets(root);
   const bootImports = Object.values(BOOT_IMPORTS).flat();
@@ -45,7 +45,7 @@ async function chunkPlan(root) {
     ...EDIT_BOOT_IMPORTS,
     ...EDITOR_BOOT_IMPORTS,
   ])];
-  return { MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, version, pkgName, satellites, coreExports, logical };
+  return { MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, IMPLIES, version, pkgName, satellites, coreExports, logical };
 }
 
 function chunkOptions({ coreExports, logical }, { root, outdir, plugins }) {
@@ -108,7 +108,7 @@ async function keptFiles(outdir) {
   return kept;
 }
 
-async function finishChunks({ MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, version, pkgName, satellites, coreExports }, result, { root, outdir, kept }) {
+async function finishChunks({ MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, IMPLIES, version, pkgName, satellites, coreExports }, result, { root, outdir, kept }) {
   const rel = (p) => path.relative(outdir, path.resolve(root, p)).split(path.sep).join("/");
   const entries = {};
   const files = {};
@@ -200,7 +200,8 @@ async function finishChunks({ MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, ve
   const runtime = `manifest-${sha256(code).slice(0, 8).toUpperCase()}.js`;
   const editCode = `export default ${JSON.stringify({ entries: editEntries, imports: editImports, bootImports: editBootImports, editBootImports: [...EDIT_BOOT_IMPORTS, ...EDIT_DYNAMIC_IMPORTS], editorBootImports: EDITOR_BOOT_IMPORTS })};\n`;
   const editRuntime = `manifest-edit-${sha256(editCode).slice(0, 8).toUpperCase()}.js`;
-  for (const [name, body] of [[runtime, code], [editRuntime, editCode]]) {
+  const packed = await packedScripts({ root, entries, satellites });
+  for (const [name, body] of [[runtime, code], [editRuntime, editCode], ...packed.files]) {
     await writeFile(path.join(outdir, name), body);
     files[name] = { sha256: sha256(body), code: codeOf(body), bytes: Buffer.byteLength(body), contentType: "text/javascript; charset=utf-8", imports: [], dynamicImports: [] };
   }
@@ -211,7 +212,11 @@ async function finishChunks({ MODULES, CORE_WAVES, PLUGIN_PATHS, READER_HALF, ve
   // (src/lib/runtime-swap.js): each plugin's paths, with its reader half's.
   const pathsOf = (spec) => [spec?.path, spec?.ownerPath].filter(Boolean);
   const plugins = Object.fromEntries(Object.entries(PLUGIN_PATHS).map(([name, spec]) => [name, [...pathsOf(spec), ...pathsOf(PLUGIN_PATHS[READER_HALF[name]])]]));
-  const manifest = { schema: 1, package: pkgName, version, build, runtime, edit: editRuntime, entries, files, satellites, swap: SWAPS, plugins, core: [...CORE_WAVES.always, ...CORE_WAVES.editOnly] };
+  // What a page brings in, for the ClayJS that goes into a downloaded page (src/pack/runtime.js): the plugins that load
+  // unasked, what each one brings with it, and the libraries that only clay.assets asks for.
+  const defaults = Object.entries(PLUGIN_PATHS).filter(([, spec]) => spec.default).map(([name]) => name);
+  const assets = result.metafile.inputs["src/lib/assets.js"].imports.filter((i) => i.kind === "dynamic-import").map((i) => i.path.replace(/^src\//, ""));
+  const manifest = { schema: 1, package: pkgName, version, build, runtime, edit: editRuntime, entries, files, satellites, swap: SWAPS, plugins, defaults, implies: IMPLIES, assets, packed: packed.names, core: [...CORE_WAVES.always, ...CORE_WAVES.editOnly] };
   // Written whole or not at all: an open tab may read it the moment a watch build ends.
   const target = path.join(outdir, "manifest.json");
   await writeFile(`${target}.tmp`, `${JSON.stringify(manifest, null, 1)}\n`);
@@ -355,6 +360,39 @@ function bootstrapSource(payload) {
 }
 
 const PRELUDE = "/* clay:chunk-prelude */";
+
+// Every script of ClayJS once more, for a page that has ClayJS in it (src/pack/runtime.js). It reads its address from the
+// packed one, preloads nothing, and gets its chunks from the registry in the first ClayJS script of the page
+// (src/pack/registry.js), also when it runs before that one.
+const PACKED_ADDRESS = 'new URL(decodeURIComponent((/;from=([^;,]*)/.exec(script.src.slice(0, 8000)) || [])[1] || ""), location.href)';
+const PACKED_PRELUDE = `var __clayPacked = clay.__packed = clay.__packed || {};
+  if (!__clayPacked.load) {
+    var __clayOpened = new Promise(function (resolve) { __clayPacked.open = resolve; });
+    __clayPacked.load = function (file) { return __clayOpened.then(function (load) { return load(file); }); };
+  }
+  // Where a host tells a page that ClayJS changed on its disk, this one can only load again (src/lib/runtime-swap.js).
+  clay.__runtime = clay.__runtime || Promise.resolve({ chunks: false });
+`;
+
+async function packedScripts({ root, entries, satellites }) {
+  const names = { registry: null, scripts: {} };
+  const files = [];
+  const emit = (name, body) => {
+    const file = `packed-${name}-${sha256(body).slice(0, 8).toUpperCase()}.js`;
+    files.push([file, body]);
+    return file;
+  };
+  const registry = await readFile(path.join(root, "src/pack/registry.js"), "utf8");
+  names.registry = emit("registry", registry.slice(registry.indexOf("\n(function") + 1));
+  for (const [name, target] of Object.entries(satellites)) {
+    let code = await readFile(path.join(root, "entries", name), "utf8");
+    code = replaceOnce(code, "new URL(script.src, location.href)", PACKED_ADDRESS, `entries/${name}`);
+    code = replaceOnce(code, PRELUDE, PACKED_PRELUDE, `entries/${name}`);
+    code = replaceOnce(code, `import(base + "/src/${target}")`, `__clayPacked.load(${JSON.stringify(entries[target])})`, `entries/${name}`);
+    names.scripts[name] = emit(name.replace(/\.js$/, ""), (await esbuild.transform(code, { minify: true, target: "es2020" })).code);
+  }
+  return { names, files };
+}
 
 export async function emitBootstraps({ root, outdir, manifest, satellites }) {
   const loader = manifest.entries["loader.js"];

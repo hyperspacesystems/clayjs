@@ -33,6 +33,7 @@ import { STRIP_FROM_SAVE } from "../lib/region-policy.js";
 import { isEditMode } from "../core/is-edit-mode.js";
 import { ownedBytes } from "../lib/owned-regions.js";
 import { documentName, downloadHtml } from "../core/download.js";
+import { packed, packedIn, spliced } from "../pack/form.js";
 
 const KEY = "clay:demo:" +
   (document.documentElement.getAttribute("demo-key") || window.location.pathname);
@@ -67,6 +68,28 @@ const CHROME_SELECTOR = [
   ".squire-image-resize-container",
 ].join(",");
 
+// A downloaded page has its photos and ClayJS in it (pack/form.js), several megabytes that a save would store once more, and
+// a browser gives every file on this disk about five together. What the file itself holds is stored as its address with no
+// bytes, and gets them back from the file.
+const inFile = new Map();
+if (fromDisk) {
+  const page = document.documentElement.outerHTML;
+  for (const { start, end, from } of packedIn(page)) if (!inFile.has(from)) inFile.set(from, page.slice(start, end));
+}
+
+function withoutFiles(html) {
+  if (!inFile.size) return html;
+  return spliced(html, packedIn(html)
+    .filter(({ start, end, from }) => inFile.get(from) === html.slice(start, end))
+    .map(({ start, end, type, from }) => ({ start, end, put: packed({ type, from, base64: "" }) })));
+}
+
+function withFiles(html) {
+  return spliced(html, packedIn(html)
+    .filter(({ end, dataStart }) => dataStart === end)
+    .map(({ start, end, from }) => ({ start, end, put: inFile.get(from) ?? from })));
+}
+
 let failNextSave = false;
 let snapshotBody = null;
 let snapshotLive = null;
@@ -82,7 +105,7 @@ function headLive(root) {
   const out = {};
   for (const tag of root.querySelectorAll(HEAD_LIVE)) {
     const name = liveName(tag);
-    if (name) out[name] = tag.textContent;
+    if (name) out[name] = withoutFiles(tag.textContent);
   }
   return Object.keys(out).length ? out : null;
 }
@@ -93,7 +116,7 @@ function putHeadLive(stored) {
   if (!live || typeof live !== "object") return;
   for (const tag of document.querySelectorAll(HEAD_LIVE)) {
     const name = liveName(tag);
-    if (name && typeof live[name] === "string") tag.textContent = live[name];
+    if (name && typeof live[name] === "string") tag.textContent = withFiles(live[name]);
   }
 }
 
@@ -137,7 +160,7 @@ window.fetch = (url, options = {}) => {
       const doc = new DOMParser().parseFromString(html, "text/html");
       doc.querySelectorAll(CHROME_SELECTOR).forEach((node) => node.remove());
       try {
-        localStorage.setItem(KEY, doc.body.outerHTML);
+        localStorage.setItem(KEY, withoutFiles(doc.body.outerHTML));
         if (snapshotLive) localStorage.setItem(LIVE_KEY, JSON.stringify(snapshotLive));
         else localStorage.removeItem(LIVE_KEY);
       } catch {
@@ -184,7 +207,7 @@ async function restore() {
     const live = localStorage.getItem(LIVE_KEY);
     if (live) putHeadLive(live);
   } catch {}
-  const doc = new DOMParser().parseFromString(saved, "text/html");
+  const doc = new DOMParser().parseFromString(withFiles(saved), "text/html");
 
   // The body was stored from an edit-mode page, so every [editable] in it carries
   // the contenteditable richclay adds at runtime. Morphing that into a view-mode
@@ -230,14 +253,14 @@ export const demo = {
     if (!body) return false;
     const current = typeof window.clay?.getHTML === "function" ? window.clay.getHTML({ purpose: "export" }) : document.documentElement.outerHTML;
     const doc = new DOMParser().parseFromString(typeof current === "string" ? current : "", "text/html");
-    const old = new DOMParser().parseFromString(body, "text/html");
+    const old = new DOMParser().parseFromString(withFiles(body), "text/html");
     doc.body.replaceWith(doc.importNode(old.body, true));
     let live = null;
     try { live = JSON.parse(localStorage.getItem(EARLIER_LIVE_KEY) || "null"); } catch {}
     if (live && typeof live === "object") {
       for (const tag of doc.querySelectorAll(HEAD_LIVE)) {
         const name = liveName(tag);
-        if (name && typeof live[name] === "string") tag.textContent = live[name];
+        if (name && typeof live[name] === "string") tag.textContent = withFiles(live[name]);
       }
     }
     return downloadHtml({ html: "<!DOCTYPE html>\n" + doc.documentElement.outerHTML, name: documentName() + "-earlier.html" });

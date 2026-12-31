@@ -21,6 +21,7 @@ const NONLITERAL = {
   "import(R.dir + file)": "a bootstrap imports a chunk the manifest names",
   "import(dir + file)": "a bootstrap imports a chunk a code swap names, from the folder it booted from",
   'import(R.dir + R.manifest.entries["loader.js"])': "clay.js imports the loader chunk the manifest names",
+  "import(urlOf(all, name))": "ClayJS inside a downloaded page imports a chunk that the page itself holds",
 };
 const TREE_FALLBACK = /^import\(__clayChunks\.tree \+ "\/(src\/[^"]+)"\)$/;
 // artifact.js loads from its own address, which is the root of the release, also when it runs from its source file.

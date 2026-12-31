@@ -2,6 +2,7 @@
  * @jest-environment-options {"url": "file:///tmp/app.html"}
  */
 import { jest } from "@jest/globals";
+import { packed } from "../../src/pack/form.js";
 
 // Scenario: a page opened from disk keeps its edits in this browser, and the file can
 // change under that copy (an agent rewrites it). A copy made against an older file moves
@@ -30,12 +31,12 @@ function setFileTime(value) {
 
 const LIVE_TAG = '<script type="application/json" merge="blockeditor" clay="live">';
 
-async function load({ base = undefined, live = undefined } = {}) {
+async function load({ base = undefined, live = undefined, saved = OLD_BODY, body = '<p id="x">new</p>' } = {}) {
   jest.resetModules();
   localStorage.clear();
   document.head.innerHTML = `${LIVE_TAG}{"from":"file"}</script>`;
-  document.body.innerHTML = '<p id="x">new</p>';
-  localStorage.setItem(KEY, OLD_BODY);
+  document.body.innerHTML = body;
+  if (saved) localStorage.setItem(KEY, saved);
   if (live !== undefined) localStorage.setItem(KEY + ":live", live);
   if (base !== undefined) localStorage.setItem(KEY + ":base", base);
   setFileTime("01/02/2020 10:00:00");
@@ -87,14 +88,41 @@ test("a copy moved aside takes its head live tag with it, and the file's tag sta
   expect(localStorage.getItem(KEY + ":live")).toBeNull();
 });
 
-test("a save stores the capture's head live tag beside its body", async () => {
-  await load();
+async function save({ body, live = '{"from":"save"}' }) {
   const capture = document.implementation.createHTMLDocument("");
-  capture.head.innerHTML = `${LIVE_TAG}{"from":"save"}</script>`;
-  capture.body.innerHTML = '<p id="x">saved</p>';
+  capture.head.innerHTML = `${LIVE_TAG}${live}</script>`;
+  capture.body.innerHTML = body;
   document.dispatchEvent(new CustomEvent("clay:snapshot-ready", { detail: { documentElement: capture.documentElement } }));
   const response = await window.fetch("/_/save", { method: "POST", body: "" });
   expect(response.status).toBe(200);
+}
+
+// Bug: every save stored ClayJS and the photos of a downloaded app once more, so the third app somebody opened from her
+// disk could keep nothing ("storage is full").
+test("a save stores what the person did and not the files that the page itself holds, and a load puts both together", async () => {
+  const photo = packed({ type: "image/png", from: "uploads/a.png", base64: "QUFB".repeat(5000) });
+  const script = `<script type="text/plain" src="${packed({ type: "text/javascript;charset=utf-8", from: "https://clayjs.com/v1/clay.js", of: "0123456789abcdef", base64: "Q0NDQ".repeat(9999) })}"></script>`;
+  const own = "data:image/png;base64," + "QkJC".repeat(50);
+  const page = (text, picture = photo) => `<p id="x">${text}</p><img src="${picture}"><img src="${own}">${script}`;
+  await load({ saved: null, body: page("new") });
+  await save({ body: page("typed"), live: JSON.stringify({ src: photo }) });
+  const stored = localStorage.getItem(KEY);
+  expect(stored.length).toBeLessThan(1000);
+  expect(stored).toContain(own);
+  expect(localStorage.getItem(KEY + ":live").length).toBeLessThan(200);
+
+  await load({ saved: stored, live: JSON.stringify({ blockeditor: JSON.stringify({ src: photo }) }), body: page("new") });
+  expect(document.body.innerHTML).toBe(page("typed"));
+  expect(headTag()).toBe(JSON.stringify({ src: photo }));
+
+  // A photo that the file no longer holds is shown from the address it came from.
+  await load({ saved: stored, body: '<p id="x">new</p>' + script });
+  expect(document.querySelector("img").getAttribute("src")).toBe("uploads/a.png");
+});
+
+test("a save stores the capture's head live tag beside its body", async () => {
+  await load();
+  await save({ body: '<p id="x">saved</p>' });
   expect(localStorage.getItem(KEY)).toContain("saved");
   expect(JSON.parse(localStorage.getItem(KEY + ":live"))).toEqual({ blockeditor: '{"from":"save"}' });
 });

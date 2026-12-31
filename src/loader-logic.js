@@ -247,7 +247,7 @@ const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "ind
 // document editor. Its grip and its keys move blocks through clay.sortable.move, so
 // it brings sortable too, and its images crop through clay.quickcrop and store through
 // clay.upload, so it brings both.
-const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit", "menu"], sheet: ["sync", "live-room", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status"] };
+export const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit", "menu"], sheet: ["sync", "live-room", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status"] };
 
 // A Document's editor owns its article's rich text, so richclay (for [editable]) has
 // nothing to do there; plugins=blockeditor,richclay still loads it.

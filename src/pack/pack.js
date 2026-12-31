@@ -13,7 +13,7 @@ const PHOTO = /^image\/(?:jpeg|png|webp|avif|bmp)$/;
 const PHOTO_MIN = 100 * 1024;
 const AT_ONCE = 6;
 
-// ClayJS finds its other files by its own address and is far too large for one page. artifact.js needs nothing else.
+// ClayJS finds its other files by its own address, so it goes in as a whole (runtime.js) or not at all. artifact.js needs nothing else.
 const CLAYJS = /^https?:\/\/(?:(?:[\w-]+\.)*clayjs\.com\/|(?:cdn\.jsdelivr\.net\/npm|unpkg\.com)\/(?:@panphora\/clayjs|hyperclayjs)\b|(?:[\w-]+\.)*hyperclay\.com\/(?:public\/)?js\/|[^/]+\/(?:_\/(?:lib|clayjs)|js\/vendor\/hyperclayjs)\/)/i;
 const ARTIFACT = /\/artifact\.js(?:[?#]|$)/i;
 // A script that loads its other files from where it came from finds nothing from a packed address.
@@ -24,6 +24,7 @@ const lookedFor = (text) => [...text.matchAll(LOOKS_FOR)].map(([, name]) => name
 const LOADS_OTHERS = /\bcreateElement\(\s*["'`]script\b|\bimport\s*\(/;
 const asksForItsAddress = (text) => OWN_ADDRESS.test(text) || (/\bcurrentScript\b/.test(text) && LOADS_OTHERS.test(text));
 const isCode = (kind) => kind === "script" || kind === "module";
+const isClayjs = (kind, href) => (isCode(kind) || kind === "folder") && CLAYJS.test(href) && !ARTIFACT.test(href);
 
 const TYPES = { woff2: "font/woff2", woff: "font/woff", ttf: "font/ttf", otf: "font/otf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", bmp: "image/bmp", ico: "image/x-icon", mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg", wav: "audio/wav", vtt: "text/vtt" };
 const SAME_TYPE = { "image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg", "image/vnd.microsoft.icon": "image/x-icon" };
@@ -54,6 +55,7 @@ function keptOut(html) {
     for (const [kind, names] of Object.entries(DIRECTIVES)) {
       const sources = [...names, "default-src"].map((each) => rules.find(([rule]) => rule === each)).find(Boolean);
       if (sources && !sources.includes("data:")) out.add(kind);
+      if (kind === "script" && sources && !sources.includes("blob:")) out.add("clayjs");
     }
   }
   return out;
@@ -111,8 +113,9 @@ function wanted(css, at, letters) {
  * @param {string} how.address - the page's own address
  * @param {(href: string, kind: string) => Promise<{ blob: Blob, type?: string } | { gone: true } | null>} how.read - null for a file that cannot be read
  * @param {Function} [how.parse] - es-module-lexer's parse. Without it a module that imports others stays on the web
+ * @param {ReturnType<import("./runtime.js").runtimeFrom>} [how.clayjs] - without it ClayJS stays on the web
  */
-export async function gather(html, { address, read, parse = null }) {
+export async function gather(html, { address, read, parse = null, clayjs = null }) {
   const base = baseOf(html, address);
   const { origin } = new URL(address);
   const policy = keptOut(html);
@@ -130,6 +133,18 @@ export async function gather(html, { address, read, parse = null }) {
     if (names.has(href) && names.get(href) !== raw) modulesStay = true;
     names.set(href, raw);
   }
+
+  const runtimeAt = places.filter(({ kind, href }) => href && isClayjs(kind, href));
+  async function runtimeHere() {
+    if (!clayjs || !runtimeAt.length || policy.has("clayjs") || runtimeAt.some(({ kind }) => kind !== "script" || policy.has(kind))) return null;
+    try {
+      return await clayjs([...new Set(runtimeAt.map(({ href }) => href))], html);
+    } catch (error) {
+      console.warn("clayjs: ClayJS stays on the web", error);
+      return null;
+    }
+  }
+  const runtime = (await runtimeHere()) ?? new Map();
 
   function readOnce(href, kind) {
     if (!reads.has(href)) reads.set(href, Promise.resolve(read(href, kind)).catch(() => null));
@@ -167,7 +182,12 @@ export async function gather(html, { address, read, parse = null }) {
 
   async function fileOf(href, kind, trail) {
     if (new URL(href).origin !== origin && !href.startsWith("https:")) return { stays: "not-https" };
-    if ((isCode(kind) || kind === "folder") && CLAYJS.test(href) && !ARTIFACT.test(href)) return { stays: "clayjs" };
+    if (isClayjs(kind, href)) {
+      const script = runtime.get(href);
+      if (!script) return { stays: "clayjs" };
+      const other = script.code !== (await script.file.text());
+      return { href, kind, type: "text/javascript;charset=utf-8", blob: new Blob([script.code]), of: other ? await nameOf(script.file) : null, changed: other ? script.code : null, left: [], looks: [] };
+    }
     // A page in a frame, a drawing with many icons and a folder of modules are more than one file.
     if (!LARGEST[kind]) return { stays: "not-one-file" };
     if (policy.has(kind)) return { stays: "policy" };
@@ -212,6 +232,7 @@ export async function gather(html, { address, read, parse = null }) {
   for (const place of places) {
     if (["sheet", "script"].includes(place.kind) && !place.file.stays && looked.some((name) => place.href.includes(name))) place.file = { stays: "looked-for" };
   }
+  if (runtimeAt.some(({ file }) => file.stays)) for (const place of runtimeAt) place.file = { stays: "clayjs" };
   const goes = places.filter(({ file }) => !file.stays);
   return {
     html,

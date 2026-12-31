@@ -1,4 +1,5 @@
 import { parse } from "../../vendor/parse5.vendor.js";
+import { addressOf } from "../../pack/form.js";
 import {
   canonicalizeRuntimeURL,
   parseRuntimeURL,
@@ -48,6 +49,14 @@ function elements(doc) {
   return found;
 }
 
+// ClayJS that a download put into the file counts as the address it came from, so a host that has ClayJS serves its own and
+// never a second or an older copy. That address is kept as the page wrote it, "&amp;" and all.
+function authored(value, raw) {
+  const text = addressOf(value);
+  if (text === value) return { value, raw };
+  return { value: attributeOf(elements(parse(`<p title="${text}">`)).find((node) => node.tagName === "p"), "title").value, raw: text };
+}
+
 function candidates(doc, html) {
   const found = [];
   for (const node of elements(doc)) {
@@ -59,8 +68,7 @@ function candidates(doc, html) {
     if (!bounds) continue;
     found.push({
       node,
-      value: attributeOf(node, name).value,
-      raw: html.slice(location.startOffset + bounds.start, location.startOffset + bounds.end),
+      ...authored(attributeOf(node, name).value, html.slice(location.startOffset + bounds.start, location.startOffset + bounds.end)),
       valueStart: location.startOffset + bounds.start,
       valueEnd: location.startOffset + bounds.end,
       startOffset: node.sourceCodeLocation.startTag?.startOffset ?? node.sourceCodeLocation.startOffset,

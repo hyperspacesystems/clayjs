@@ -58,6 +58,18 @@ test("puts what a page shows into the page, and gives back the same page, letter
   expect(unpack(out)).toBe(html);
 });
 
+// Catches: a bought app that loses the text that says what its owner may do with it, or gets a picture in the middle of it.
+test("the license of a bought app stays as it is written", async () => {
+  const license = `<script type="text/plain" data-app-license>
+License for "paper.webp" & 'web.css' (https://cdn.example.com/react.js)
+</script>`;
+  const html = `<!doctype html><head>${license}<title>Shop</title></head><img src="paper.webp">`;
+  const out = await packedPage(html);
+  expect(packedIn(out)).toHaveLength(1);
+  expect(out).toContain(license);
+  expect(unpack(out)).toBe(html);
+});
+
 test("leaves on the web what would not work inside the file", async () => {
   const stays = async (html) => (await gathered(html)).stays.map(({ href, why }) => [href, why]);
   expect(await stays('<a href="/_/uploads/0123456789abcdef/c.png">c</a><script src="https://clayjs.com/v1/clay.js?plugins=menu"></script>')).toEqual([["https://clayjs.com/v1/clay.js?plugins=menu", "clayjs"]]);

@@ -5,6 +5,7 @@ import { downloadHtml, wholeUploads, withoutPageStore } from "../core/download.j
 import { gather, sizeOf, write } from "./pack.js";
 import { fit } from "./photos.js";
 import { tagsIn } from "./places.js";
+import { runtimeFrom } from "./runtime.js";
 import { WORDS } from "./words.js";
 import { zipOf } from "./zip.js";
 
@@ -25,6 +26,12 @@ async function saveFile(contents, name, type) {
 }
 const onTheWeb = () => /^https?:$/.test(location.protocol);
 const leaving = (html) => (onTheWeb() ? wholeUploads(html) : html);
+
+// The folder of the ClayJS that this page runs. A page that runs none says where one is.
+async function releaseHere() {
+  const booted = await globalThis.clay?.__runtime;
+  return booted?.chunks ? new URL("..", booted.dir).href : null;
+}
 
 const parserFor = async (html) => (/type\s*=\s*["']?(?:module|importmap)\b/i.test(html) ? (await import("../vendor/es-module-lexer.vendor.js")).parse : null);
 
@@ -69,16 +76,18 @@ async function askInWindow(question) {
  * @param {string} page.name - the name of the file
  * @param {(text: string) => void} page.say - shows a short note
  * @param {Function} [page.ask] - gets { title, text, stays, first, second } and answers "first", "second" or null
+ * @param {string} [page.release] - the address of the folder with the ClayJS that goes into the file
  * @param {Function} [page.read]
  * @param {Function} [page.save]
  * @returns {Promise<"file"|"zip"|"linked"|null>} what was downloaded. Null when the person closed the window
  */
-export async function downloadPage({ html, name, say, ask = askInWindow, read = readFile, save = saveFile, address = location.href }) {
+export async function downloadPage({ html, name, say, ask = askInWindow, read = readFile, save = saveFile, address = location.href, release = null }) {
   const linked = async () => (await save(leaving(html), name, "text/html"), "linked");
   const waiting = setTimeout(() => say(WORDS.working(name)), SAY_WORKING_MS);
   let gathered, fitted;
   try {
-    gathered = await gather(html, { address, read, parse: await parserFor(html) });
+    const base = release ?? (await releaseHere());
+    gathered = await gather(html, { address, read, parse: await parserFor(html), clayjs: base && runtimeFrom({ base, read }) });
     fitted = await fit(gathered);
   } catch (error) {
     console.warn("clayjs: the page could not be packed, so its files stay on the web", error);
@@ -87,7 +96,7 @@ export async function downloadPage({ html, name, say, ask = askInWindow, read = 
   } finally {
     clearTimeout(waiting);
   }
-  const left = new Set(gathered.stays.filter(({ why }) => why !== "clayjs" && why !== "gone").map(({ href }) => href)).size;
+  const left = new Set(gathered.stays.filter(({ why }) => why !== "gone").map(({ href }) => href)).size;
   const stays = left ? WORDS.stays(left) : "";
   const done = (kind, file) => (say([WORDS.done(file, entriesIn(html), kind === "file"), kind === "file" ? stays : ""].filter(Boolean).join(" ")), kind);
   const asFile = async () => (await save(leaving(await write(gathered, fitted.smaller)), name, "text/html"), done("file", name));

@@ -14,6 +14,7 @@ import {
   canonicalizeRuntimeHTML,
   projectRuntimeHTML,
 } from "../../src/server/offline-runtime/index.js";
+import { packed } from "../../src/pack/form.js";
 import { buildServerOfflineRuntime } from "../../scripts/build-server-offline-runtime.mjs";
 
 const ROOT = path.resolve(new URL("../..", import.meta.url).pathname);
@@ -68,6 +69,29 @@ test("a projection without a descriptor rewrites every runtime URL and inserts n
       local: "/_/clayjs/1.15.2/clay.js?plugins=blockeditor&exclude=richclay",
     },
   ]);
+});
+
+// Catches: an app that was downloaded with ClayJS in it runs that old copy for years in HTML Clay, or two copies at once.
+// HTML Clay's Go twin of this test is internal/clayruntime/packed_test.go.
+test("ClayJS inside a downloaded file gives way to the host's own, and a save names its address", () => {
+  // As src/pack writes it: the address letter for letter as the page had it.
+  const inFile = (from) => packed({ type: "text/javascript;charset=utf-8", from, of: "0123456789abcdef", base64: "b2xkKCk=" });
+  const clay = "https://clayjs.com/v1/clay.js?plugins=menu,undo&exclude=source";
+  const chart = inFile("https://cdn.example/chart.js");
+  const page = (first) => `<!doctype html><script src="${first}" defer></script><script src="${chart}"></script>`;
+
+  for (const written of [clay, clay.replaceAll("&", "&amp;")]) {
+    const project = projectRuntimeHTML(page(inFile(written)), options);
+    expect(project.mappings).toEqual([{ original: clay, local: "/_/clayjs/1.15.2/clay.js?plugins=menu,undo&exclude=source" }]);
+    expect(project.html).toContain(`src="${written.replace("https://clayjs.com/v1/", "/_/clayjs/1.15.2/")}"`);
+    expect(project.html).toContain(chart);
+    expect(project.html).not.toContain(inFile(written));
+    expect(canonicalizeRuntimeHTML(project.html, { releases, documentURL }).html).toBe(page(written));
+  }
+
+  // A release that this host lacks: the file's own ClayJS stays, all of it.
+  const other = page(inFile(clay)) + `<script src="${inFile("https://clayjs.com/1.0.1/clay.js")}"></script>`;
+  expect(projectRuntimeHTML(other, options).html).toBe(other);
 });
 
 test("every canonical-only vector canonicalizes exactly", () => {
