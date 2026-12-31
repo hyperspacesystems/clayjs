@@ -225,6 +225,9 @@ export function attachActions({ addItem, removeItem, note, currentMode }) {
   // with a page to open (a duplicate) or a reason it could not.
   async function askHost(url, done, failed) {
     let body = null;
+    // The host works on the saved file. What was typed a moment ago waits for the autosave, so it is
+    // saved first; when that fails the page says so itself.
+    if (document.documentElement.hasAttribute("autosave") && clay().hasUnsavedChanges?.()) await clay().save?.flush?.().catch(() => {});
     try {
       const response = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Document-URL": location.href } });
       body = await response.json().catch(() => null);

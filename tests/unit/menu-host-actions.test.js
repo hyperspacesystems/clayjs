@@ -251,6 +251,29 @@ test("a host action the host does itself is a button that posts, opens what it a
   opened.mockRestore();
 });
 
+test("a page that saves by itself saves what was typed a moment ago before the host works on the file", async () => {
+  const meta = metaDocument({ actions: { duplicate: { post: "/_/duplicate/tok" } } });
+  await boot({ meta });
+  const order = [];
+  window.fetch = jest.fn(async (url, options = {}) => {
+    if (options.method === "POST") order.push("duplicate");
+    return metaResponse({ ok: true });
+  });
+  window.clay.hasUnsavedChanges = () => true;
+  window.clay.save = { flush: async () => { order.push("save"); throw new Error("Save failed"); } };
+
+  gooOf().click();
+  buttonOf("clay.duplicate").click();
+  await flush();
+  expect(order).toEqual(["duplicate"]);
+
+  document.documentElement.setAttribute("autosave", "");
+  gooOf().click();
+  buttonOf("clay.duplicate").click();
+  await flush();
+  expect(order).toEqual(["duplicate", "save", "duplicate"]);
+});
+
 test("New blank document is the first item when the page has an api rules tag, opens the created page or shows the refusal, and is absent without an api tag", async () => {
   const rulesTag = '<script type="application/json" data-rules-name="api" data-rules-version="1">{"title":"h1"}</script>';
   const apiHead = rulesTag + '<script type="application/json" clay-new-document>{}</script>';
