@@ -59,6 +59,7 @@ const fileTimeKnown = fromDisk && Number.isFinite(fileTime) &&
 let movedAside = false;
 let site = null;
 let otherPagesChanged = false;
+let leaves = 0;
 // What the demo's fake server must not persist. The region half comes from
 // region-policy's STRIP_FROM_SAVE rather than being re-listed here: this used to
 // name "[save-remove]" alone and so missed the canonical clay="no-save" spelling,
@@ -80,10 +81,8 @@ const CHROME_SELECTOR = [
 // a browser gives every file on this disk about five together. What the file itself holds is stored as its address with no
 // bytes, and gets them back from the file.
 const inFile = new Map();
-if (fromDisk) {
-  const page = document.documentElement.outerHTML;
-  for (const { start, end, from } of packedIn(page)) if (!inFile.has(from)) inFile.set(from, page.slice(start, end));
-}
+const asFiled = fromDisk ? document.documentElement.outerHTML : "";
+for (const { start, end, from } of packedIn(asFiled)) if (!inFile.has(from)) inFile.set(from, asFiled.slice(start, end));
 
 function withoutFiles(html) {
   if (!inFile.size) return html;
@@ -171,6 +170,7 @@ function losesOnLeave() {
   if (snapshotNow() === storedLast) return false;
   if (!snapshotBody || !store(snapshotBody)) return true;
   site?.leave(html);
+  leaves += 1;
   return false;
 }
 
@@ -200,6 +200,7 @@ window.fetch = (url, options = {}) => {
   if (method !== "POST" || !isSaveUrl(url)) {
     return realFetch(url, options);
   }
+  const leavesBefore = leaves;
   return new Promise((resolve) => {
     setTimeout(() => {
       if (failNextSave) {
@@ -218,7 +219,8 @@ window.fetch = (url, options = {}) => {
         }));
         return;
       }
-      const siteData = site?.save(html);
+      // Leaving the page has stored newer values than this save was sent with.
+      const siteData = leaves === leavesBefore ? site?.save(html) : null;
       resolve(new Response(JSON.stringify({ msg: "Saved in your browser", msgType: "success", ...(siteData ? { siteData } : {}) }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -232,7 +234,7 @@ const namesShared = () => /\bsite\b/.test(document.querySelector('script[data-ru
 
 async function restore() {
   const opening = fromDisk && namesShared()
-    ? import("./demo-site.js").then(({ openSite }) => openSite(fileTimeKnown ? fileTime : 0)).catch(() => null)
+    ? import("./demo-site.js").then(({ openSite }) => openSite({ html: withoutFiles(asFiled), withoutFiles, withFiles })).catch(() => null)
     : null;
   const own = await restoreOwn();
   site = await opening;

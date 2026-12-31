@@ -4,13 +4,20 @@
 //
 // The folder that has site.json is the app, as on a host. A page without one shares nothing, so two apps that lie side by
 // side in Downloads do not change each other.
+//
+// Kept for each value, both as JSON: `was`, what the pages' files say, and `value`, what it is now. A page whose file says
+// something else is a newer one, or another app in the same place, and shows its own. The time of the file cannot tell: Safari
+// gives the time of the load. `but` lists the pages that hold a value of their own which no other page can show.
 import { isEditMode } from "../core/is-edit-mode.js";
 import { captureForSave } from "../core/snapshot.js";
-import { behindOn, putShared, ready, settleShared, sharedIn, takeShared } from "../core/site-edits.js";
+import { behindOn, problemWith, putShared, ready, settleShared, sharedIn, sharedOf, takeShared } from "../core/site-edits.js";
+import { bytesUnsaved } from "../core/unsaved-warning.js";
+import { autosaveActive } from "../lib/autosave-state.js";
 
 // Pages in folders inside the app belong to it too. More levels than this would only look around on the person's disk.
 const LEVELS = 4;
-const WAIT_MS = 1000;
+// A disk in the network can be slow, and a page that opens without its values would put older ones over newer ones later.
+const WAIT_MS = 5000;
 
 // A preload says whether a file is there, also where a page may not read it.
 function isThere(href) {
@@ -40,14 +47,19 @@ async function siteFile() {
 }
 
 /**
- * @param {number} fileTime - when this page's file last changed, or 0. A file that changed after a value wins over it
+ * @param {object} page
+ * @param {string} page.html - this page as its file has it
+ * @param {(text: string) => string} page.withoutFiles - leaves out the bytes that the file has
+ * @param {(text: string) => string} page.withFiles - puts them in again
  * @returns {Promise<object|null>} null when this page is not part of an app with shared values
  */
-export async function openSite(fileTime) {
+export async function openSite({ html: own, withoutFiles, withFiles }) {
   const file = await Promise.race([siteFile(), new Promise((done) => setTimeout(done, WAIT_MS, null))]);
   if (!file) return null;
   await ready;
   const key = "clay:demo:" + file;
+  const here = window.location.pathname;
+  const filed = sharedOf(own);
   let seen = null;
 
   function kept() {
@@ -58,28 +70,36 @@ export async function openSite(fileTime) {
       return {};
     }
   }
-  const values = (from) => Object.fromEntries(Object.entries(from).filter(([, one]) => one?.at > fileTime).map(([name, one]) => [name, one.value]));
   function keep(all) {
+    const text = JSON.stringify(all);
     try {
-      localStorage.setItem(key, JSON.stringify(all));
+      localStorage.setItem(key, text);
+      seen = text;
       return true;
     } catch {
       return false;
     }
   }
+  const forHere = (all) => Object.fromEntries(Object.entries(all)
+    .filter(([name, one]) => one?.was !== undefined && one.was === filed[name] && !one.but?.includes(here))
+    .map(([name, one]) => [name, JSON.parse(withFiles(one.value))]));
 
-  // Another tab of the app can have changed a value while this one was out of sight.
-  document.addEventListener("visibilitychange", () => {
+  // Another tab or window of the app can have changed a value while the person was not in this one.
+  function catchUp() {
     if (document.visibilityState !== "visible") return;
     const before = seen;
-    const now = values(kept());
+    const values = forHere(kept());
     if (seen === before) return;
-    if (isEditMode) takeShared(now, captureForSave({ emitForSync: false }));
-    else putShared(now);
-  });
+    if (!isEditMode) putShared(values);
+    // Taking a value saves the page, and here only the person says when.
+    else if (!autosaveActive() && bytesUnsaved()) seen = before;
+    else takeShared(values, captureForSave({ emitForSync: false }));
+  }
+  document.addEventListener("visibilitychange", catchUp);
+  window.addEventListener("focus", catchUp);
 
   const site = {
-    put: () => putShared(values(kept())),
+    put: () => putShared(forHere(kept())),
     // What a host answers about shared values. The page's own copy is stored already and stays, whatever happens here.
     save(html) {
       const page = sharedIn(html);
@@ -87,21 +107,24 @@ export async function openSite(fileTime) {
       const all = kept();
       const written = [];
       const refused = [];
-      const refuse = (name, code) => { delete all[name]; refused.push({ key: name, code }); };
       for (const name of page.keys) {
-        const value = page.now[name] === undefined ? null : JSON.parse(page.now[name]);
-        if (value === null) refuse(name, "unreadable");
-        else if (Array.isArray(value) && !value.length) refuse(name, "empty-list");
-        else {
-          all[name] = { at: Date.now(), value };
+        const code = problemWith(name, page.now[name], own);
+        if (!code) {
+          all[name] = { was: filed[name], value: withoutFiles(page.now[name]) };
           written.push(name);
+        } else {
+          refused.push({ key: name, code });
+          if (all[name]) all[name].but = [...new Set([...(all[name].but ?? []), here])];
         }
       }
       if (page.keys.length && !keep(all)) {
-        for (const name of written.splice(0)) refuse(name, "store-too-large");
+        for (const name of written.splice(0)) {
+          delete all[name];
+          refused.push({ key: name, code: "store-too-large" });
+        }
         keep(all);
       }
-      const current = behindOn(values(all), page);
+      const current = behindOn(forHere(all), page);
       const behind = Object.keys(current).length > 0;
       return written.length || refused.length || behind ? { written, refused, ...(behind ? { current } : {}) } : null;
     },

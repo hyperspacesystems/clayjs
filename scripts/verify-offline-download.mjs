@@ -32,9 +32,9 @@ const OWN_PAGE = `<!doctype html>
 // A page of an app whose pages all show the shop's name. On the web that name is in the site.json beside them.
 const shopPage = (title, other) => `<!doctype html>
 <html autosave opens-in="edit"><head><meta charset="utf-8"><title>${title}</title>
-<script type="application/json" data-rules-name="api" data-rules-version="1">{"site":{"name":".shop"}}</script>
+<script type="application/json" data-rules-name="api" data-rules-version="1">{"site":{"name":".shop","logo":{"alt":".logo@alt","src":".logo@src"}}}</script>
 <script src="${BASE}clay.js?plugins=autosave"></script></head>
-<body><b class="shop" contenteditable>Pie Shop</b><h1 contenteditable>${title}</h1><p contenteditable>We bake.</p><ul><li contenteditable>Apple</li></ul>
+<body><img class="logo" alt="Pie" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><b class="shop" contenteditable>Pie Shop</b><h1 contenteditable>${title}</h1><p contenteditable>We bake.</p><ul><li contenteditable>Apple</li></ul>
 <button type="button" onclick="document.body.insertAdjacentHTML('beforeend', '<i>pressed</i>')">Press</button><a href="${other}">Next page</a></body></html>`;
 
 async function release(href) {
@@ -116,9 +116,11 @@ async function checkApp(browser, folder) {
     await page.goto(at("app/index.html"));
     await ready(page);
     await page.locator(".shop").fill(TYPED);
+    await page.evaluate(() => { document.querySelector(".logo").alt = "Pie with a crust"; });
     await page.locator("a").click();
     await page.waitForURL(/contact/);
     found.nextPage = await nameOn(page);
+    found.logo = await page.evaluate(() => { const logo = document.querySelector(".logo"); return logo.alt + (logo.naturalWidth ? "" : ", no picture"); });
     // A headless tab is always visible, so it is told that somebody came back to it.
     found.openTab = await tab.evaluate(() => (document.dispatchEvent(new Event("visibilitychange")), document.querySelector(".shop").innerText));
     await page.goto(at("alone.html"));
@@ -142,7 +144,7 @@ async function checkApp(browser, folder) {
   } finally {
     await context.close();
   }
-  const wanted = { nextPage: TYPED, openTab: TYPED, pageOutside: "Pie Shop", fileName: "about.html", download: TYPED, pressed: "pressed" };
+  const wanted = { nextPage: TYPED, logo: "Pie with a crust", openTab: TYPED, pageOutside: "Pie Shop", fileName: "about.html", download: TYPED, pressed: "pressed" };
   return { ok: JSON.stringify(found) === JSON.stringify(wanted), ...found };
 }
 

@@ -55,6 +55,16 @@ test("what the page's own script does while it starts is not stored as somebody'
   put("clock", "");
 });
 
+test("words typed while the page still starts are stored, also when what this browser keeps arrives after them", () => {
+  document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  put("day", "Sunday");
+  saveModule.startFromKeptCopy();
+  expect(leave()).toEqual({ asked: false, stored: expect.stringContaining("Sunday") });
+  put("day", "Friday");
+  leave();
+  kept.set(KEY, FROM_LAST_WEEK);
+});
+
 test("a page that saves only by hand asks about new work, not about what this browser gave back", () => {
   setAutosaveActive(false);
   document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));

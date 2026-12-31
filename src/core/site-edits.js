@@ -20,6 +20,7 @@ import { addSaveHeaderSource } from "./save-core.js";
 import { onSaveAccepted } from "./save-accepted.js";
 import { getLastSavedContents, savePageThrottled } from "./save.js";
 import Mutation from "../lib/mutation.js";
+import { gateMarkDirty } from "../lib/dirty-gate.js";
 
 export const SITE_DATA_HEADER = "Site-Data";
 
@@ -75,6 +76,22 @@ function valuesOf(root) {
   return Object.fromEntries(Object.entries(site).map(([key, value]) => [key, JSON.stringify(value)]));
 }
 
+// The engine writes no data: address. On a page from disk every photo is one, so a name stands for it while the engine writes.
+const PHOTO = "clay-photo:";
+const PHOTO_AT = ["src", "href", "poster"];
+
+function writeValue(root, key, value, rule) {
+  const photos = [];
+  const named = JSON.parse(JSON.stringify(value), (_, one) => (typeof one === "string" && one.startsWith("data:image/") ? PHOTO + (photos.push(one) - 1) : one));
+  try {
+    engine.applyData(root, { site: { [key]: named } }, { site: { [key]: rule[key] } });
+  } finally {
+    if (photos.length) for (const name of PHOTO_AT) {
+      for (const element of root.querySelectorAll(`[${name}^="${PHOTO}"]`)) element.setAttribute(name, photos[element.getAttribute(name).slice(PHOTO.length)]);
+    }
+  }
+}
+
 const parse = (html) => new DOMParser().parseFromString(html, "text/html").documentElement;
 
 function read(html) {
@@ -107,7 +124,7 @@ function takeCurrent(current, sent, refused) {
     const fields = new Map([...root.querySelectorAll("[data-richclay], [richclay], [editable], [clay-editable]")].map((field) => [field, field.innerHTML]));
     Mutation.pause();
     try {
-      engine.applyData(root, { site: { [key]: value } }, { site: { [key]: rule[key] } });
+      writeValue(root, key, value, rule);
       baseline[key] = valuesOf(root)[key];
       refreshed.set(key, { sent: sent[key], value: baseline[key] });
       applied.push(key);
@@ -126,11 +143,35 @@ function takeCurrent(current, sent, refused) {
   // records the older value: typing that value back would then look like no change and
   // never be saved. Ask for the same automatic save live sync asks for after it applies a
   // frame, which stores what the page now shows and moves the record to it.
-  if (applied.length) savePageThrottled();
+  if (applied.length) {
+    gateMarkDirty();
+    savePageThrottled();
+  }
   return applied;
 }
 
-// The four below are for a page opened from disk, which has no host: plugins/demo-site.js keeps the values in this browser.
+// From here to settleShared: for a page opened from disk, which has no host. plugins/demo-site.js keeps the values in this browser.
+
+/** The shared values a page has, each as JSON. */
+export const sharedOf = (html) => valuesOf(parse(html));
+
+const emptied = (value) => (Array.isArray(value) ? !value.length || value.some(emptied) : value !== null && typeof value === "object" && Object.values(value).some(emptied));
+
+/**
+ * Why no other page can show this value, by the name a host gives it, or null. A copy of the page takes the value and has to
+ * give the same one back. An emptied list has no row left to make the next one from.
+ */
+export function problemWith(key, json, html) {
+  const value = JSON.parse(json ?? "null");
+  if (emptied(value)) return "empty-list";
+  const root = parse(html);
+  try {
+    writeValue(root, key, value, siteRule(root));
+    return valuesOf(root)[key] === json ? null : "unreadable";
+  } catch {
+    return "unreadable";
+  }
+}
 
 /** The shared values of a captured page, and which of them the person changed. Null while this tab has no record to compare with. */
 export function sharedIn(html) {
@@ -153,7 +194,7 @@ export function putShared(values) {
   for (const [key, value] of Object.entries(values)) {
     if (live[key] === undefined || live[key] === JSON.stringify(value)) continue;
     try {
-      engine.applyData(root, { site: { [key]: value } }, { site: { [key]: rule[key] } });
+      writeValue(root, key, value, rule);
       changed = true;
     } catch (error) {
       console.error(`clayjs: the shared value "${key}" could not be put on this page`, error);

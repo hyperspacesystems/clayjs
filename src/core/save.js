@@ -2055,7 +2055,7 @@ export function onlyStarting() { return !baselineSettledAt && !bootUserEdited; }
  * revision stays as it is, or the settled capture would take this for a save and not run.
  */
 export function startFromKeptCopy() {
-  if (!isEditMode || baselineSettledAt) return;
+  if (!isEditMode || baselineSettledAt || bootUserEdited) return;
   const revision = baselineRevision;
   takeBaselines();
   baselineRevision = revision;
