@@ -53,9 +53,9 @@ export function hasUnsavedChanges({ leaving = false } = {}) {
   if (leaving ? hasUnkeptState() : hasUnsavedState()) return true;
   if (isDraftMode) return draftStoreFailed() || draftUnconfirmed();
 
-  // The demo plugin saves the page's bytes into this browser's own storage, so
-  // leaving loses none of them.
-  if (window.clay?.demo) return false;
+  // The demo plugin saves the page's bytes into this browser's own storage. It stores
+  // the last of them on the way out, and says when it could not.
+  if (window.clay?.demo) return leaving && window.clay.demo.losesOnLeave?.() === true;
 
   return bytesUnsaved();
 }

@@ -15,8 +15,10 @@
 // localStorage is instant, and the saving state only shows past save.js's
 // 500ms debounce, so an instant answer would keep it invisible.
 //
-// Demo mode never shows the leave-page warning: nothing it saves is worth a
-// prompt, so an unsaved demo edit never blocks a click away.
+// A demo on the web never shows the leave-page warning: nothing it saves is worth a
+// prompt, so an unsaved demo edit never blocks a click away. A file opened from disk is
+// somebody's own, so leaving it stores what a save has not stored yet, and the warning
+// comes when that cannot be done or when the page saves only by hand.
 //
 // The storage key includes <html demo-key> (fallback: the page's pathname).
 // Bump the attribute whenever the page's authored content changes, or
@@ -33,6 +35,9 @@ import { STRIP_FROM_SAVE } from "../lib/region-policy.js";
 import { isEditMode } from "../core/is-edit-mode.js";
 import { ownedBytes } from "../lib/owned-regions.js";
 import { documentName, downloadHtml } from "../core/download.js";
+import { captureForSave } from "../core/snapshot.js";
+import { bytesUnsaved } from "../core/unsaved-warning.js";
+import { autosaveActive } from "../lib/autosave-state.js";
 import { packed, packedIn, spliced } from "../pack/form.js";
 
 const KEY = "clay:demo:" +
@@ -125,6 +130,34 @@ document.addEventListener("clay:snapshot-ready", (event) => {
   snapshotLive = headLive(event.detail.documentElement);
 });
 
+// False when the browser has no room for it, or gives none.
+function store(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll(CHROME_SELECTOR).forEach((node) => node.remove());
+  try {
+    localStorage.setItem(KEY, withoutFiles(doc.body.outerHTML));
+    if (snapshotLive) localStorage.setItem(LIVE_KEY, JSON.stringify(snapshotLive));
+    else localStorage.removeItem(LIVE_KEY);
+    if (fromDisk) localStorage.setItem(BASE_KEY, document.lastModified);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A save comes seconds after the last change, and every link between the pages of an app is a way to leave before that.
+function losesOnLeave() {
+  if (!fromDisk || !bytesUnsaved()) return false;
+  if (!autosaveActive()) return true;
+  captureForSave();
+  return !snapshotBody || !store(snapshotBody);
+}
+
+if (fromDisk) {
+  window.addEventListener("pagehide", losesOnLeave);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") losesOnLeave(); });
+}
+
 function postedHtml(raw) {
   return typeof raw === "string" ? raw : "";
 }
@@ -156,22 +189,12 @@ window.fetch = (url, options = {}) => {
         }));
         return;
       }
-      const html = snapshotBody || postedHtml(options.body);
-      const doc = new DOMParser().parseFromString(html, "text/html");
-      doc.querySelectorAll(CHROME_SELECTOR).forEach((node) => node.remove());
-      try {
-        localStorage.setItem(KEY, withoutFiles(doc.body.outerHTML));
-        if (snapshotLive) localStorage.setItem(LIVE_KEY, JSON.stringify(snapshotLive));
-        else localStorage.removeItem(LIVE_KEY);
-      } catch {
+      if (!store(snapshotBody || postedHtml(options.body))) {
         resolve(new Response(JSON.stringify({ msg: "Couldn't save in this browser (storage is full or blocked)", msgType: "error" }), {
           status: 507,
           headers: { "Content-Type": "application/json" },
         }));
         return;
-      }
-      if (fromDisk) {
-        try { localStorage.setItem(BASE_KEY, document.lastModified); } catch {}
       }
       resolve(new Response(JSON.stringify({ msg: "Saved in your browser", msgType: "success" }), {
         status: 200,
@@ -232,6 +255,7 @@ export const ready = restore();
 export const demo = {
   key: KEY,
   fromDisk,
+  losesOnLeave,
   failNext() { failNextSave = true; },
   reset() {
     localStorage.removeItem(KEY);
