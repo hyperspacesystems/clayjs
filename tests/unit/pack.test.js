@@ -221,6 +221,46 @@ describe("a download", () => {
     expect(said).toEqual(["Downloaded old.html.", "Downloaded old.html as one file."]);
   });
 
+  // Bug: a page of a host that has its own ClayJS names it by an address that works only there, so the file has no ClayJS at
+  // all on a disk, and an old one for good when it is uploaded again.
+  test("names ClayJS by its public address in the file", async () => {
+    globalThis.location = new URL(PAGE);
+    const { downloadPage } = await import("../../src/pack/index.js");
+    const saved = [], asked = [];
+    const tags = (home) => `<link rel="stylesheet" href="${home}fonts/inter.css"><script src='${home}clay.js?plugins=sync&amp;exclude=menu'></script><script>"/_/lib/clay.js"</script>`;
+    await downloadPage({ html: tags("/_/lib/"), name: "a.html", address: PAGE, release: "https://ann.example.com/_/lib/", say() {}, save: (contents) => saved.push(contents), read: async (href) => (asked.push(href), null) });
+    expect(saved).toEqual([tags("https://clayjs.com/v1/")]);
+    expect(asked).toContain("https://ann.example.com/_/lib/m/manifest.json");
+  });
+
+  // Bug: a bought app of several pages comes as a zip whose pages need the web, or lose the pictures that lie beside them.
+  test("puts what each page of a zip shows from the web into that page, and leaves what lies beside it", async () => {
+    globalThis.location = new URL(PAGE);
+    const { downloadPages } = await import("../../src/pack/index.js");
+    const { filesIn, zipOf } = await import("../../src/pack/zip.js");
+    const file = (name, text) => ({ name, blob: new Blob([text]) });
+    const page = '<script src="https://cdn.example.com/react.js"></script><img src="../uploads/dépôt 1.jpg"><img src="/_/uploads/0123456789abcdef/c.png"><a href="../index.html">Home</a>';
+    const zip = await zipOf([file("index.html", "<h1>Shop</h1>"), file("orders/new order.html", page), file("uploads/dépôt 1.jpg", "photo"), file("site.json", "{}")]);
+    const saved = [], said = [], asked = [];
+    await downloadPages({ zip, name: "app.zip", address: "https://ann.example.com/k7/", say: (text) => said.push(text), save: (contents, name, type) => saved.push({ contents, name, type }), read: (href) => (asked.push(href), read(href)) });
+    expect([saved.length, saved[0].name, saved[0].type]).toEqual([1, "app.zip", "application/zip"]);
+    const files = Object.fromEntries(await Promise.all((await filesIn(saved[0].contents)).map(async ({ name, blob }) => [name, await blob.text()])));
+    expect(Object.keys(files)).toEqual(["index.html", "orders/new order.html", "uploads/dépôt 1.jpg", "site.json"]);
+    expect([files["index.html"], files["uploads/dépôt 1.jpg"], files["site.json"]]).toEqual(["<h1>Shop</h1>", "photo", "{}"]);
+    expect(packedIn(files["orders/new order.html"]).map(({ from }) => from)).toEqual(["https://cdn.example.com/react.js", "/_/uploads/0123456789abcdef/c.png"]);
+    expect(unpack(files["orders/new order.html"])).toBe(page);
+    expect(asked.some((href) => href.includes("k7/uploads"))).toBe(false);
+    expect(said).toEqual(["Downloaded app.zip."]);
+  });
+
+  test("gives the zip as it came when its pages cannot be packed", async () => {
+    globalThis.location = new URL(PAGE);
+    const { downloadPages } = await import("../../src/pack/index.js");
+    const zip = new Blob(["no zip"]), saved = [];
+    await downloadPages({ zip, name: "app.zip", address: PAGE, say() {}, save: (contents) => saved.push(contents), read });
+    expect(saved).toEqual([zip]);
+  });
+
   test("downloads nothing when the person closes the window", async () => {
     const { saved, said } = await start({ size: 9 * MB });
     expect([saved, said]).toEqual([[], []]);

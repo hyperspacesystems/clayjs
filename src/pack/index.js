@@ -2,23 +2,26 @@
 // person who downloads, so a file gets in only when the page would show it to them.
 import { stripCopyContent } from "../core/copy-content.js";
 import { downloadHtml, wholeUploads, withoutPageStore } from "../core/download.js";
+import { spliced } from "./form.js";
 import { gather, sizeOf, write } from "./pack.js";
 import { fit } from "./photos.js";
 import { tagsIn } from "./places.js";
 import { runtimeFrom } from "./runtime.js";
 import { WORDS } from "./words.js";
-import { zipOf } from "./zip.js";
+import { filesIn, zipOf } from "./zip.js";
 
 const READ_MS = 30000;
 const SAY_WORKING_MS = 1000;
 const IN_ZIP_MIN = 100 * 1024;
+const PUBLIC_CLAYJS = "https://clayjs.com/v1/";
 
-async function readFile(href) {
+// A file is read as the page itself reads it. A host can give one only to the page it belongs to.
+const readAs = (page) => async (href) => {
   const own = new URL(href).origin === location.origin;
-  const response = await fetch(href, { credentials: own ? "same-origin" : "omit", signal: AbortSignal.timeout(READ_MS) });
+  const response = await fetch(href, { ...(own ? { credentials: "same-origin", referrer: page } : { credentials: "omit" }), signal: AbortSignal.timeout(READ_MS) });
   if (response.status === 404 || response.status === 410) return { gone: true };
   return response.ok ? { blob: await response.blob(), type: response.headers.get("Content-Type") ?? "" } : null;
-}
+};
 
 // A Blob, because downloadHtml would read a page of 7 MB once more for what stays behind in a copy.
 async function saveFile(contents, name, type) {
@@ -31,6 +34,20 @@ const leaving = (html) => (onTheWeb() ? wholeUploads(html) : html);
 async function releaseHere() {
   const booted = await globalThis.clay?.__runtime;
   return booted?.chunks ? new URL("..", booted.dir).href : null;
+}
+
+// A host that has its own ClayJS can name it by an address that works only there. The file gets the public one, so it also
+// works from a disk that has internet, in HTML Clay and on another host.
+function withPublicClayjs(html, base, address) {
+  if (!base || base.startsWith(PUBLIC_CLAYJS)) return html;
+  const folder = new URL(base).pathname;
+  const changes = [];
+  for (const { name, attrs } of tagsIn(html)) {
+    const named = name === "script" ? attrs.src : name === "link" ? attrs.href : null;
+    const at = named?.value.indexOf(folder) ?? -1;
+    if (at >= 0 && URL.canParse(named.value, address) && new URL(named.value, address).href.startsWith(base)) changes.push({ start: named.start, end: named.start + at + folder.length, put: PUBLIC_CLAYJS });
+  }
+  return spliced(html, changes);
 }
 
 const parserFor = async (html) => (/type\s*=\s*["']?(?:module|importmap)\b/i.test(html) ? (await import("../vendor/es-module-lexer.vendor.js")).parse : null);
@@ -81,12 +98,13 @@ async function askInWindow(question) {
  * @param {Function} [page.save]
  * @returns {Promise<"file"|"zip"|"linked"|null>} what was downloaded. Null when the person closed the window
  */
-export async function downloadPage({ html, name, say, ask = askInWindow, read = readFile, save = saveFile, address = location.href, release = null }) {
+export async function downloadPage({ html: page, name, say, ask = askInWindow, save = saveFile, address = location.href, read = readAs(address), release = null }) {
+  const base = release ?? (await releaseHere());
+  const html = withPublicClayjs(page, base, address);
   const linked = async () => (await save(leaving(html), name, "text/html"), "linked");
   const waiting = setTimeout(() => say(WORDS.working(name)), SAY_WORKING_MS);
   let gathered, fitted;
   try {
-    const base = release ?? (await releaseHere());
     gathered = await gather(html, { address, read, parse: await parserFor(html), clayjs: base && runtimeFrom({ base, read }) });
     fitted = await fit(gathered);
   } catch (error) {
@@ -113,6 +131,53 @@ export async function downloadPage({ html, name, say, ask = askInWindow, read = 
   }
   const answer = await ask({ title: WORDS.largeTitle, text: WORDS.large, stays, first: WORDS.largeZip, second: WORDS.largeFile });
   return answer === "first" ? asZip() : answer === "second" ? done(await linked(), name) : null;
+}
+
+const namedIn = (name) => name.split("/").map(encodeURIComponent).join("/");
+
+/**
+ * Downloads an app of several pages: the zip that its host makes, with everything a page shows from the web in that page. The
+ * pictures and other files that lie beside the pages stay there.
+ * @param {object} app
+ * @param {Blob} app.zip
+ * @param {string} app.name - the name of the zip
+ * @param {string} app.address - where the folder with the pages is on the web, with a slash at its end
+ * @param {(text: string) => void} app.say
+ * @param {string} [app.release]
+ * @param {Function} [app.read]
+ * @param {Function} [app.save]
+ */
+export async function downloadPages({ zip, name, address, say, save = saveFile, read = readAs(address), release = null }) {
+  const waiting = setTimeout(() => say(WORDS.working(name)), SAY_WORKING_MS);
+  const left = new Set();
+  let whole = zip;
+  try {
+    const base = release ?? (await releaseHere());
+    const clayjs = base && runtimeFrom({ base, read });
+    const files = await filesIn(zip);
+    const beside = new Set(files.map((file) => new URL(namedIn(file.name), address).href));
+    const packed = [];
+    for (const { name: path, blob } of files) {
+      const page = /\.(?:html?|htmlclay)$/i.test(path) ? textOf(await blob.arrayBuffer()) : null;
+      if (page === null) {
+        packed.push({ name: path, blob });
+        continue;
+      }
+      const at = new URL(namedIn(path), address).href;
+      const html = withPublicClayjs(page, base, at);
+      const gathered = await gather(html, { address: at, read: async (href, kind) => (beside.has(href) ? null : read(href, kind)), parse: await parserFor(html), clayjs });
+      for (const { href, why } of gathered.stays) if (why !== "gone" && !beside.has(href)) left.add(href);
+      packed.push({ name: path, blob: new Blob([leaving(await write(gathered, (await fit(gathered)).smaller))]) });
+    }
+    whole = await zipOf(packed);
+  } catch (error) {
+    console.warn("clayjs: the pages could not be packed, so their files stay on the web", error);
+    left.clear();
+  } finally {
+    clearTimeout(waiting);
+  }
+  await save(whole, name, "application/zip");
+  say([WORDS.done(name, 0, false), left.size ? WORDS.stays(left.size) : ""].filter(Boolean).join(" "));
 }
 
 function textOf(bytes) {

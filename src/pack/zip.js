@@ -1,4 +1,4 @@
-// A zip of files as they are. Photos do not get smaller in one, so nothing is compressed.
+// A zip of files as they are. Photos do not get smaller in one, so nothing is compressed, here and on the hosts that make one.
 const TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   for (let bit = 0; bit < 8; bit += 1) n = n & 1 ? (n >>> 1) ^ 0xedb88320 : n >>> 1;
   return n;
@@ -38,4 +38,22 @@ export async function zipOf(files, when = new Date()) {
   }
   const length = list.reduce((sum, part) => sum + part.byteLength, 0);
   return new Blob([...parts, ...list, header([4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, length], [4, at], [2, 0])], { type: "application/zip" });
+}
+
+/** The files of a zip in which nothing is compressed. @param {Blob} zip @returns {Promise<{ name: string, blob: Blob }[]>} */
+export async function filesIn(zip) {
+  const read = async (from, length) => new DataView(await zip.slice(from, from + length).arrayBuffer());
+  const end = await read(Math.max(0, zip.size - 22), 22);
+  if (end.byteLength < 22 || end.getUint32(0, true) !== 0x06054b50) throw new Error("clayjs: this is no zip");
+  const list = await read(end.getUint32(16, true), end.getUint32(12, true));
+  const files = [];
+  for (let at = 0; at < list.byteLength; at += 46 + list.getUint16(at + 28, true) + list.getUint16(at + 30, true) + list.getUint16(at + 32, true)) {
+    if (list.getUint16(at + 10, true)) throw new Error("clayjs: a file in this zip is compressed");
+    const name = new TextDecoder().decode(new Uint8Array(list.buffer, at + 46, list.getUint16(at + 28, true)));
+    const start = list.getUint32(at + 42, true);
+    const own = await read(start, 30);
+    const from = start + 30 + own.getUint16(26, true) + own.getUint16(28, true);
+    files.push({ name, blob: zip.slice(from, from + list.getUint32(at + 24, true)) });
+  }
+  return files;
 }
