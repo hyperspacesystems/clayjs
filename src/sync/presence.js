@@ -121,6 +121,8 @@ class Presence {
     this.count = null;
     this.tip = null;
     this.corner = CORNERS[0];
+    // Set by a plugin that makes the squares press something, and called with them after every draw.
+    this.dress = null;
     this._gate = null;
   }
 
@@ -205,6 +207,7 @@ class Presence {
     // The overlap belongs between squares, so the leftmost one does not pull
     // itself into the count beside it.
     if (this.stack.firstElementChild) set(this.stack.firstElementChild, 'margin-left', '0');
+    this.dress?.(this.stack);
 
     if (anonymous > 0) {
       this.count.textContent = `+${anonymous} viewing`;

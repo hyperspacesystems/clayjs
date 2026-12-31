@@ -8,9 +8,9 @@ import { PresenceStore } from "../../../src/sync/presence-store.js";
 import {
   createPageAwareness,
   installPageAwareness,
-  colorOf,
 } from "../../../src/page/awareness.js";
 import { decodeSelection } from "../../../src/page/ybind/awareness.js";
+import { personColor } from "../../../src/lib/person-face.js";
 import { RECORD } from "./fixtures/all-kinds.js";
 
 /**
@@ -193,7 +193,7 @@ test("two sessions by one person draw two carets", () => {
   expect(new Set(carets(b).map((el) => el.style.getPropertyValue("--blockeditor-remote-color"))).size).toBe(1);
 });
 
-test("a person's colour comes from the fixed palette, never from the frame", () => {
+test("a person's caret has the colour of their face, never one from the frame", () => {
   const a = tab(), b = tab();
   caretIn(a, "q", 1);
   b.presence.receive({
@@ -202,7 +202,7 @@ test("a person's colour comes from the fixed palette, never from the frame", () 
   });
   pump();
   expect(carets(b)).toHaveLength(1);
-  expect(carets(b)[0].style.getPropertyValue("--blockeditor-remote-color")).toBe(colorOf("p_eve"));
+  expect(carets(b)[0].style.getPropertyValue("--blockeditor-remote-color")).toBe(personColor("p_eve"));
   expect(carets(b)[0].querySelector("img")).toBeNull();
   expect(names(b)).toEqual(["<img src=x onerror=alert(1)>"]);
 });

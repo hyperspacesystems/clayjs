@@ -64,6 +64,8 @@ export const PLUGIN_PATHS = {
   // editOnly: an owner who opens a document in view needs the switch that gets
   // them into edit, and the group draws nothing for a reader who cannot edit.
   menu:      { path: "plugins/menu.js",            editOnly: false, default: false },
+  // editOnly: false, because a reader sees everybody's cursor and sends none.
+  "live-cursors": { path: "plugins/live-cursors.js", editOnly: false, default: false },
   // A top application menu bar (File, Edit, View...) mounted in [clay-menubar-slot].
   // Not editOnly: viewer tools can offer View or Export menus too, while editOnly
   // flags or clay-menubar-slot="edit" hide editing menus in view mode.
@@ -203,6 +205,7 @@ export const MODULES = {
   "sheet/parts/tabs.js":       () => import("./sheet/parts/tabs.js"),
   "sheet/parts/status.js":     () => import("./sheet/parts/status.js"),
   "plugins/upgrade.js":         () => import("./plugins/upgrade.js"),
+  "plugins/live-cursors.js":    () => import("./plugins/live-cursors.js"),
   "live-room/client.js":        () => import("./live-room/client.js"),
 };
 
@@ -210,7 +213,7 @@ export const MODULES = {
 // plugin that registers a document transform to have registered it first.
 // The sheet's parts before the sheet, which draws the ones it finds.
 // The sheet after derive: its windows follow the Grid that derive's grid plugin makes.
-const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "menubar", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "blockeditor", "message", "like", "comments", "newsletter", "apps", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status", "sheet", "bind-text", "source"];
+const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "menubar", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "live-cursors", "blockeditor", "message", "like", "comments", "newsletter", "apps", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status", "sheet", "bind-text", "source"];
 
 // A plugin that cannot do its whole job alone. hypercms reads the cropper through
 // a capability lookup (`clay.quickcrop`) and silently uploads the raw file when it
@@ -247,7 +250,7 @@ const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "ind
 // document editor. Its grip and its keys move blocks through clay.sortable.move, so
 // it brings sortable too, and its images crop through clay.quickcrop and store through
 // clay.upload, so it brings both.
-export const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit", "menu"], sheet: ["sync", "live-room", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status"] };
+export const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "live-cursors": ["sync"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit", "menu"], sheet: ["sync", "live-room", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status"] };
 
 // A Document's editor owns its article's rich text, so richclay (for [editable]) has
 // nothing to do there; plugins=blockeditor,richclay still loads it.
@@ -262,7 +265,7 @@ export const READER_HALF = { blockeditor: "blockeditor-view", sheet: "sheet-view
 // upgrade only asks the host for a newer version once `clay.ready` resolves.
 // The editor half of `blockeditor` owns AI editing, so only a page that asked for it can wait
 // for the wire and the composer; everywhere else they are ordinary plugins.
-const LATE = new Set(["source", "sortable", "menu", "upgrade"]);
+const LATE = new Set(["source", "sortable", "menu", "upgrade", "live-cursors"]);
 const LATE_WITH_PAGE = new Set(["wire", "ai-edit"]);
 
 function parseCsv(params, key, enabled, apply) {
@@ -282,7 +285,7 @@ function parseCsv(params, key, enabled, apply) {
 // Each of these talks to the host or writes outside the visitor's own record, so a
 // page that keeps its edits in this browser cannot carry them. A page document keeps
 // page and live: the editor runs on a store this browser keeps.
-const DRAFT_DROPS = ["sync", "live", "live-room", "blockeditor", "upload", "quickcrop", "cms", "people", "menu", "upgrade", "wire", "ai-edit", "demo", "source"];
+const DRAFT_DROPS = ["sync", "live-cursors", "live", "live-room", "blockeditor", "upload", "quickcrop", "cms", "people", "menu", "upgrade", "wire", "ai-edit", "demo", "source"];
 
 // The one core module a document asks for by what it declares: shared site values are
 // tracked only on a page whose rules tag names them, and only where a save reaches the

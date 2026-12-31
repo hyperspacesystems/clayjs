@@ -30,7 +30,7 @@ const GRIP =
 const SECTIONS = [
   ["clay.new", "clay.duplicate", "clay.previous"],
   ["clay.undo", "clay.cms", "clay.ai", "clay.code"],
-  ["seo", "clay.share", "clay.people"],
+  ["seo", "clay.share", "clay.people", "clay.cursors"],
   ["clay.download", "clay.export", "clay.reveal", "clay.app"],
   ["clay.versions"],
   ["clay.appearance", "clay.look", "clay.look.use", "blockeditor.assignees", "blockeditor.dates"],

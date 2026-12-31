@@ -48,7 +48,7 @@ async function started(lane = "live") {
 }
 
 describe("stream bridge", () => {
-  test("open, the three events, error and stop reach a handler", async () => {
+  test("open, every event, error and stop reach a handler", async () => {
     const seen = [];
     const off = bridge.onStream({
       open: (info) => seen.push(["open", info]),
@@ -60,6 +60,7 @@ describe("stream bridge", () => {
     sse.dispatchEvent(new MessageEvent("data", { data: JSON.stringify({ seq: 1 }) }));
     sse.dispatchEvent(new MessageEvent("data-state", { data: JSON.stringify({ epoch: "e" }) }));
     sse.dispatchEvent(new MessageEvent("data-writer", { data: JSON.stringify({ writer: "w" }) }));
+    sse.dispatchEvent(new MessageEvent("pointers", { data: JSON.stringify({ people: [] }) }));
     sse.dispatchEvent(new MessageEvent("data", { data: "{not json" }));
     expect(bridge.currentStream()).toEqual({ clientId: sync.clientId, lane: "live" });
     sse.onerror();
@@ -72,6 +73,7 @@ describe("stream bridge", () => {
       ["data", { seq: 1 }],
       ["data-state", { epoch: "e" }],
       ["data-writer", { writer: "w" }],
+      ["pointers", { people: [] }],
       ["close"],
       ["open", { clientId: sync.clientId, lane: "live" }],
       ["close"],

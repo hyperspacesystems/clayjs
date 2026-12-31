@@ -151,8 +151,9 @@ test("carries the core, every plugin and every satellite", () => {
   // (2026-12-25, 10,421,519 measured locally), then to 10.49 MB for the Block editor's native form
   // block, presets and field controls (2026-12-26, 10,455,088 measured on the box).
   // Then to 10.6 MB for the files a download packs, about 60 KB of it the module lexer, and to 10.62 MB
-  // for ClayJS inside a downloaded page (2026-12-30, 10,602,483 measured locally).
-  expect(bundle.length).toBeLessThan(10_620_000);
+  // for ClayJS inside a downloaded page (2026-12-30, 10,602,483 measured locally), then to 10.65 MB for
+  // live-cursors, 24 KB of it (2026-12-31, 10,640,806 measured on the box).
+  expect(bundle.length).toBeLessThan(10_650_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

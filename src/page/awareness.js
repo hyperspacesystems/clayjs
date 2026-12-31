@@ -14,6 +14,7 @@ import { presence as presenceStore } from "../sync/presence-store.js";
 import { PRESENCE_VERSION } from "../sync/presence-target.js";
 import { hostMeta } from "../core/host-meta.js";
 import { styleWithLegacyId } from "../lib/style.js";
+import { personColor } from "../lib/person-face.js";
 
 const { Plugin, PluginKey } = state;
 const { Decoration, DecorationSet } = pmView;
@@ -25,20 +26,10 @@ const STYLE_CSS = `
 .blockeditor-remote-selection { background-color: color-mix(in srgb, var(--blockeditor-remote-color, currentColor) 22%, transparent); }
 .blockeditor-remote-caret { position: relative; display: inline-block; width: 0; height: 1.1em; vertical-align: text-bottom; }
 .blockeditor-remote-caret::before { content: ""; position: absolute; inset-inline-start: -1px; top: 0; bottom: 0; width: 2px; background: var(--blockeditor-remote-color, currentColor); }
-.blockeditor-remote-name { position: absolute; inset-inline-start: -1px; bottom: 100%; padding: 1px 4px; border-radius: 4px; background: var(--blockeditor-remote-color, currentColor); color: #fff; font-size: 10px; line-height: 1.4; white-space: nowrap; pointer-events: none; }
+.blockeditor-remote-name { position: absolute; inset-inline-start: -1px; bottom: 100%; padding: 1px 4px; border-radius: 4px; background: var(--blockeditor-remote-color, currentColor); color: #FFFCF6; font-size: 10px; line-height: 1.4; white-space: nowrap; pointer-events: none; }
 .blockeditor-remote-cell { outline: 2px solid var(--blockeditor-remote-color, currentColor); outline-offset: -2px; }
 .blockeditor-remote-block { box-shadow: inset 2px 0 0 var(--blockeditor-remote-color, currentColor); }
 `;
-
-// A fixed palette, chosen for contrast against both page themes. A peer's id
-// picks the colour; a peer never supplies one.
-const PALETTE = ["#2F5E9E", "#8A3B6E", "#3E6A28", "#8A5A1E", "#5E4596", "#1F5A8A"];
-export const colorOf = (id) => {
-  const text = typeof id === "string" ? id : "";
-  let hash = 0;
-  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
-  return PALETTE[hash % PALETTE.length];
-};
 
 const caretElement = (doc, name, color) => {
   const bar = doc.createElement("span");
@@ -73,7 +64,7 @@ export function decorationsFor({ binding, doc, snapshot, epoch }) {
   const decorations = [];
   for (const person of snapshot.people ?? []) {
     if (person.you) continue;
-    const color = colorOf(person.id);
+    const color = personColor(person.id);
     const name = labelOf(person);
     for (const session of person.sessions ?? []) {
       if (session.you) continue;

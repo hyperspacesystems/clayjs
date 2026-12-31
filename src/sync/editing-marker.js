@@ -162,7 +162,7 @@ class EditingMarker {
         ...RESET,
         'box-sizing:border-box', `height:${CHIP_HEIGHT}px`, 'padding:1px 6px',
         `font:${ui.CHIP_FONT}`, 'letter-spacing:.02em', 'white-space:nowrap',
-        'max-width:180px', 'overflow:hidden', 'text-overflow:ellipsis',
+        'max-width:180px', 'overflow:hidden', 'text-overflow:ellipsis', 'pointer-events:none',
         `background-color:${personColor(editor.id)}`, `color:${FACE}`,
         `box-shadow:0 0 0 1px ${FACE}`,
       ], editor.name));

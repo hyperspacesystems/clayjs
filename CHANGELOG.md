@@ -8,14 +8,17 @@
 - Read and restore packed `data:` addresses (`data:<type>;from=<encoded>;base64,...`, plus `;of=<first 16 of the SHA-256>` when bytes changed) with `@panphora/clayjs/server/pack`: `packedIn(html)` lists `type`, `from`, `of`, `dataStart`, and `end`, and `unpack(html, backFor)` restores each address that `backFor` returns or leaves the file in the page on `null`.
 - `<div apps>`: a creator's apps on sale on a page of her own domain, each with its picture, name, price and a link to try it, and a form that mails somebody who bought one the links to their copies. Load it with `?plugins=apps`.
 - Pages opened from disk in a folder with `site.json` now store changes to shared values in that browser, and other pages in the folder show them when they open or when you return to an open tab. ClayJS looks for `site.json` in the page's folder and up to three folders above it, and writes nothing to the HTML files or `site.json`. A page file whose own value changed on disk after the edit keeps it, and an emptied list stays on the page where you emptied it.
+- The `live-cursors` plugin shows each editor's mouse to teammates on an HTML file as a colored arrow and name tag tied to the element under it. Teammates can hide cursors for themselves, `clay="no-cursors"` skips an element, and nothing reaches undo or the saved file. Load it with `?plugins=live-cursors`.
 
 ### Changed
 - On a page opened from disk, the "Stored in browser only, not in the file" card now shows "Download with changes" right away instead of only after you press "Get HTML Clay". The button downloads a new HTML file with all changes in it and leaves the opened file as it was.
 - A page opened from disk now leaves out the photos and scripts already in the HTML file when it stores changes in the browser. Pages of several megabytes no longer fill the browser's storage.
+- Another person's caret in the block editor now matches the color of their face in the corner. Before, the two colors could differ.
 
 ### Fixed
 - A page opened from disk now stores changes when you leave it as well as 2 to 5 seconds after an edit, so text typed right before clicking a link is kept. When the browser has no room for the changes, it asks before you leave.
 - When a save finds that another page changed a shared value in `site.json`, such as the site's name or menu, the page shows the newer value and ClayJS saves the page automatically. ClayJS skipped that automatic save because the page counted as unchanged, so typing the older value back did not save.
+- Clicks on the name on the outline around a block another person is editing now reach the page underneath instead of stopping on the name.
 
 ## [1.37.0] - 2026-12-27
 

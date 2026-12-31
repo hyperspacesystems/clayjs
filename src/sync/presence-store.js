@@ -56,6 +56,7 @@ export class PresenceStore {
     this.explicit = false;
     this.connecting = null;
     this.n = 0;
+    this.pointerN = 0;
     this.sentKey = null;
     this.timer = null;
     this.timerKind = null;
@@ -352,6 +353,21 @@ export class PresenceStore {
     this.cancel();
     if (!this.owner || this.target === null) return;
     this.flush();
+  }
+
+  /**
+   * Send where this tab's mouse is, or null when it left. It rides the target's lease and
+   * session and touches nothing of the target: its own count, no timer, no held value, so a
+   * mouse and a caret never wait for each other. Returns null when this tab may not send.
+   *
+   * @param {null|Object} pointer
+   * @returns {?Promise<boolean>}
+   */
+  sendPointer(pointer) {
+    const token = this.session?.token;
+    if (!this.owner || !token) return null;
+    this.pointerN += 1;
+    return Promise.resolve(this.owner.send({ v: PRESENCE_VERSION, session: token, n: this.pointerN, pointer })).then(Boolean, () => false);
   }
 
   emit() {

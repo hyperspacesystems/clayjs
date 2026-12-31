@@ -63,6 +63,7 @@ export const MODULE_SUPPORT = {
   // A binding has no import-time work, and its disposal belongs to the application's own
   // participant.
   "plugins/bind-text.js": "neutral",
+  "plugins/live-cursors.js": "neutral",
   // The view plan's reader, owned by the transition rather than a lease: the controller
   // prepares no lease for a `"reader"` row.
   "plugins/page-view.js": "reader",

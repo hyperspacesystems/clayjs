@@ -335,6 +335,7 @@ Plugins add editing, sync, and UI features to `clay.js`. Most are off by default
 | `source` | on | no | byte-preserving saves, `clay.source` |
 | `sync` | off | yes | live sync, `clay.conflicts`, `clay.morph`, presence and the editing marker |
 | `live` | off | yes | `clay.live(name)`: a `clay="live"` JSON tag as a live object |
+| `live-cursors` | off | yes | teammates' live cursors and name tags on the page, `clay="no-cursors"`, and live sync |
 | `sortable` | off | no | the `sortable` attribute, `window.Sortable`, `clay:sorted` |
 | `undo` | off | no | `clay.undo` (whole-page undo over DOM mutations and `editable` fields; leaves Cmd+Z to form controls) |
 | `blocks` | off; loaded in edit on a page with an `editable="blocks"` container | no | editing a finished page block by block, [`editable="blocks"`](https://clayjs.com/docs/advanced/blocks/); implies `undo`, `sortable`, `upload` and `quickcrop`; left out when `richclay` is off |
@@ -1621,6 +1622,8 @@ function reconcile() {
 
 **Showing who is on a record.** Build a map from record id to people out of each snapshot. Skip `you: true`, keep only targets with `kind: "record"` whose id is a live record on this page, and count a person once however many tabs they have. Write names with `textContent`. A slot a script creates carries `clay="no-save no-watch no-snapshot"`. A slot inside an `each=` `<template>` carries `clay="no-save no-watch"` instead: `no-snapshot` is stripped inside `<template>` content too, which would delete the slot from the file, while `no-save` leaves the `<template>` intact, strips the slot from the saved `each=` rows, and ClayJS strips `each=` rows (`sap-drawn`) from comparison and merge inputs. Repaint only when the names change, so a renewal announces nothing. A badge is advisory: it never blocks editing and never reaches a record.
 
+**Mice.** Loading `?plugins=live-cursors` adds everybody's mouse on the same presence request and stream. Only editors send positions, `clay="no-cursors"` excludes an element, and cursors stay out of the snapshot from `getSnapshot()` with no page API. See [live-cursors](https://clayjs.com/docs/plugins/live-cursors/).
+
 **Hosts.** The client picks exactly one transport from `/_/meta` (`connect` in `presence-store.js`):
 
 - hyperclay.com relays presence through the host. The target goes to `POST /_/presence`, and the roster comes back as a named `presence` event on the HTML file's stream, with one person per account and one session per tab.
@@ -1629,7 +1632,7 @@ function reconcile() {
 
 In view mode the reader draws the roster too. It takes the roster from the stream it already follows, as a named `presence` event, so it opens no second connection. The roster UI is a first-use download that comes with the first presence frame, and a reader that receives no frame downloads none of it. A reader publishes no target and joins no writable room, because its lease has no write half: a target a page sets in view mode sends nothing. Its roster goes away when its stream closes.
 
-Each part needs its own extension: `presence` for the roster, `presence-editing` for the generic editing marker, `record-awareness-v1` for record targets, and `blockeditor-awareness-v1` for remote carets.
+Each part needs its own extension: `presence` for the roster, `presence-editing` for the generic editing marker, `presence-pointers` for mice, `record-awareness-v1` for record targets, and `blockeditor-awareness-v1` for remote carets.
 
 **Runtime only.** The roster UI is marked `clay="no-save no-watch no-snapshot"` (`RUNTIME_ONLY` in `src/ui/bevel-controls.js`, applied in `src/sync/presence.js`). It never reaches a save, a snapshot, or the page's own change detection, and a roster change is not an edit. Remote carets are editor decorations, not document content ([Remote carets](https://clayjs.com/docs/plugins/blockeditor/#remote-carets)). All three tokens are needed: `no-save` alone only keeps a name out of the file, and the snapshot clone that peers receive is emitted before the save-only regions are stripped, so `no-snapshot` is what keeps a name out of that clone, while `no-watch` is what keeps a roster change from counting as an edit (`src/sync/presence.js:15-28`).
 

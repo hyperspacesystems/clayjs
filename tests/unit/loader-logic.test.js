@@ -150,6 +150,17 @@ describe("resolveModules", () => {
   // The menu draws the Edit switch and claygoo, which nothing on first paint reads,
   // so a Document with `plugins=blockeditor,menu` loads it after the reader is ready in
   // both modes: a reader's first paint and first keystroke do not pay for it.
+  test("live-cursors is late, brings sync in view and edit, and never reaches a visitor's draft", () => {
+    for (const editing of [true, false]) {
+      const { plugins, late } = resolveModules(params({ plugins: "live-cursors" }), editing);
+      expect(plugins).toContain("sync/live-sync.js");
+      expect(late).toContain("plugins/live-cursors.js");
+    }
+    const draft = resolveModules(params({ plugins: "live-cursors" }), true, { isDraftMode: true });
+    expect([...draft.plugins, ...draft.late]).not.toContain("plugins/live-cursors.js");
+    expect(resolveModules(params({ plugins: "sync" }), true).late).not.toContain("plugins/live-cursors.js");
+  });
+
   test("menu is late in view and edit, and stays out of the boot list", () => {
     const view = resolveModules(params({ plugins: "blockeditor,menu" }), false);
     expect(view.plugins).not.toContain("plugins/menu.js");

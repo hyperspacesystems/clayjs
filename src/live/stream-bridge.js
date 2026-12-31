@@ -4,7 +4,7 @@
 // module carries them across, so neither side imports the other and a page without either
 // plugin pays for one small module.
 
-export const LIVE_EVENTS = Object.freeze(["data", "data-state", "data-writer", "room"]);
+export const LIVE_EVENTS = Object.freeze(["data", "data-state", "data-writer", "room", "pointers"]);
 
 const handlers = new Set();
 let current = null;
