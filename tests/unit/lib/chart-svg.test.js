@@ -84,7 +84,7 @@ test("every chart type with special characters and nulls, plus empty models, pas
     { width: 360, height: 220 },
   );
   expect(drawingProblem(hostile)).toBeNull();
-  expect(hostile).not.toContain("-0");
+  expect(hostile).not.toMatch(/-0(?!\.\d)/);
   expect(hostile).not.toContain("NaN");
   expect(hostile).not.toContain("Infinity");
 
@@ -301,6 +301,17 @@ test("the rule's options draw: series colors, axis titles (none on a pie), the l
 });
 
 
+// Bug: a bar of 0.004 says 0.
+test("small values keep the digits that count, beside a mark and in the description", () => {
+  const svg = chartSvg({ type: "column", title: "", stacked: false, labels: true, categories: ["a", "b", "c"], xs: null, series: [{ name: "Share", values: [0.004, -0.0125, 1.25] }] }, { width: 520, height: 320 });
+  const holder = document.createElement("div");
+  holder.innerHTML = svg;
+  const texts = [...holder.querySelectorAll("text")].map((el) => el.textContent);
+  expect(texts).toEqual(expect.arrayContaining(["0.004", "-0.0125", "1.25"]));
+  expect(holder.querySelector("desc").textContent).toContain("0.004");
+  expect(drawingProblem(svg)).toBeNull();
+});
+
 // Bug: on a pie with exactly nine slices, the ninth slice took the second slice's color even when
 // the rule picked its own.
 test("a nine-slice pie draws a picked ninth color, and the second palette color by default", () => {
@@ -321,4 +332,14 @@ test("a nine-slice pie draws a picked ninth color, and the second palette color 
   };
   expect(fills(chartSvg(model(picked), { width: 320, height: 220 })).slice(0, 9)).toEqual(picked);
   expect(fills(chartSvg(model(undefined), { width: 320, height: 220 }))[8]).toBe(CHART_COLOURS[1]);
+});
+
+// Bug: a chart on a slide keeps its old colors when the deck gets another theme, or a color from outside brings
+// markup along.
+test("an app can give its own colors, a theme's variables too, and nothing that is no color", () => {
+  const model = (palette) => ({ type: "column", title: "", stacked: false, categories: ["a"], xs: null, series: [{ name: "One", values: [1] }, { name: "Two", values: [2] }, { name: "Three", values: [3] }], palette });
+  const draw = (palette) => chartSvg(model(palette), { width: 320, height: 220 });
+  const own = draw(["var(--slide-accent)", "#123456"]);
+  expect([...new Set([...own.matchAll(/fill="(var[^"]*|#123456)"/g)].map(([, paint]) => paint))]).toEqual(["var(--slide-accent)", "#123456"]);
+  expect(draw(['#fff" onload="steal()', "url(#x)"])).toBe(draw(undefined));
 });

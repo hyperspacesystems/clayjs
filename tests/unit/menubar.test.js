@@ -55,7 +55,7 @@ test("mounts into [clay-menubar-slot], switches menus on hover and arrow keys, r
       id: "view",
       label: "View",
       items: () => [
-        { id: "grid", label: "Show grid", checked: showGrid, run: () => { showGrid = !showGrid; ran.push(`grid:${showGrid}`); } },
+        { id: "grid", label: "Show grid", shown: showGrid, checked() { return this.shown; }, run: () => { showGrid = !showGrid; ran.push(`grid:${showGrid}`); } },
       ],
     },
   ], { label: "Diagram menus" });
@@ -120,6 +120,27 @@ test("Escape goes back to the name of the menu that was open", async () => {
   }
 });
 
+// Bug: an item written the way the app kit's are showed "Mod+E" as it stands, and a hidden row left its line behind.
+test("an item's keys are shown for this computer, and a color pick still gets the menu it came from", async () => {
+  const { menubar } = await bootMenubar("<main></main>", "view");
+  const picked = [];
+  menubar.set([{ label: "File", items: [
+    { label: "New", editOnly: true, run: () => {} },
+    { type: "separator" },
+    { label: "Export", keys: "Mod+Shift+E", run: () => {} },
+    { label: "Close", keys: "Esc", run: () => {} },
+    { type: "swatches", label: "Color", colors: ["#8F6310"], current: () => "#8F6310", run: (hex, at) => picked.push([hex, at.menu]) },
+    { type: "separator" },
+  ] }]);
+  await menubar.open("File");
+  const shadow = document.querySelector('[data-clay-ui="menubar"]').shadowRoot;
+  expect([...shadow.querySelectorAll("[data-menu-detail]")].map((el) => el.textContent)).toEqual(["Ctrl+Shift+E", "Esc"]);
+  expect(shadow.querySelectorAll('[role="separator"]')).toHaveLength(0);
+  expect(shadow.querySelector("[data-swatch]").getAttribute("aria-checked")).toBe("true");
+  shadow.querySelector("[data-swatch]").click();
+  expect(picked).toEqual([["#8F6310", "File"]]);
+});
+
 // Bug: editOnly menus or clay-menubar-slot="edit" stayed visible to view-mode readers,
 // or left double separators when edit-only items were filtered out.
 test("hides editOnly items, menus, and clay-menubar-slot='edit' bars in view mode, and restores them on clay:modechange", async () => {
@@ -172,4 +193,18 @@ test("hides editOnly items, menus, and clay-menubar-slot='edit' bars in view mod
   document.dispatchEvent(new CustomEvent("clay:modechange"));
   expect(editSlotBar.hidden).toBe(false);
   expect([...editSlotShadow.querySelectorAll("[data-top-menu]")].map((b) => b.getAttribute("data-top-menu"))).toEqual(["file"]);
+});
+
+// Bug: a page that keeps a `command` or a `type` of its own on its items lost those rows, or had them always off,
+// because an app's kit reads the same fields.
+test("an item keeps the fields a page has on it for itself", async () => {
+  const ran = [];
+  const { menubar } = await bootMenubar("<main></main>");
+  menubar.set([{ label: "File", items: [{ label: "Save", command: "save", run: () => ran.push("save") }, { label: "Print", type: "item", disabled: () => false, run: () => ran.push("print") }] }]);
+  for (const name of ["Save", "Print"]) {
+    expect(await menubar.open("File")).toBe(true);
+    const host = document.querySelector('[data-clay-ui="menubar"]');
+    [...host.shadowRoot.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === name).click();
+  }
+  expect(ran).toEqual(["save", "print"]);
 });

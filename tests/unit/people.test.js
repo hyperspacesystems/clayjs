@@ -46,6 +46,13 @@ test("a host that names me is clay.me, and author records me", async () => {
   expect(dataFor(A.id).textContent).toBe("Ada Chen");
 });
 
+// Bug it catches: a deck in a live room gets a name from outside of the room, and everybody's next save takes it away.
+test("identify writes nothing in the page", async () => {
+  const mod = await load({ meta: withPeople({ me: A, members: [A, B] }) });
+  expect((await mod.identify()).id).toBe(A.id);
+  expect(document.querySelector("[clay-people]")).toBeNull();
+});
+
 test("available() is the host's team, and null with no host", async () => {
   const hosted = await load({ meta: withPeople({ me: A, members: [A, B] }) });
   expect((await hosted.people.available()).map((p) => p.id)).toEqual([A.id, B.id]);
@@ -433,6 +440,24 @@ test("an author() in the same task opens no second prompt", async () => {
   expect(liA.dataset.by).toBe(liB.dataset.by);
   expect(liB.dataset.by).toBe(liC.dataset.by);
   expect(document.querySelectorAll("[data-clay-modal]").length).toBe(0);
+});
+
+// Bug it catches: somebody opens the page's menu over the question for their name, and the Escape that closes it throws
+// away the question and the comment they were writing.
+test("Escape goes to what stands over the name prompt first", async () => {
+  const mod = await load();
+  const { standOver } = await import("../../src/ui/standing.js");
+  const li = document.body.appendChild(document.createElement("li"));
+  const answer = mod.author(li);
+  await tick();
+  const over = document.body.appendChild(document.createElement("div"));
+  standOver(over, 1);
+  const escape = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  escape();
+  expect(dialog()).not.toBeNull();
+  over.remove();
+  escape();
+  expect(await answer).toBeNull();
 });
 
 test("a prompt whose element was removed from the page is asked again", async () => {

@@ -16,7 +16,8 @@ const guardedWindows = new WeakSet();
 // host, so a page's "is someone typing?" check sees no field and runs its shortcut (a
 // "/" that focuses search, an arrow that turns a slide). Typing and caret keys stop at
 // the window, before any page listener; the browser still types and moves the caret.
-// Enter, Escape and Tab pass, since the fields' own handlers use them.
+// Enter, Escape and Tab pass, since the fields' own handlers use them. What an app put into its kit
+// (data-app-content, appkit/content.js) hears the others too: a copy of the event, which stays in the root.
 const CARET_KEYS = new Set(["Backspace", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 
 function keepTypingInside(event) {
@@ -24,7 +25,12 @@ function keepTypingInside(event) {
   if (event.key?.length !== 1 && !CARET_KEYS.has(event.key)) return;
   const target = event.composedPath()[0];
   if (!target?.matches?.("input, textarea, select") && !target?.isContentEditable) return;
-  if (target.getRootNode().host?.localName === "clay-editor-ui") event.stopPropagation();
+  if (target.getRootNode().host?.localName !== "clay-editor-ui") return;
+  event.stopPropagation();
+  if (!target.closest("[data-app-content]")) return;
+  const { type, key, code, keyCode, shiftKey, repeat, isComposing } = event;
+  const copy = new target.ownerDocument.defaultView.KeyboardEvent(type, { key, code, keyCode, shiftKey, repeat, isComposing, bubbles: true, cancelable: true });
+  if (!target.dispatchEvent(copy)) event.preventDefault();
 }
 
 function guardTyping(win) {

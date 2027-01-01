@@ -50,5 +50,5 @@ test("owner edits, opens a dialog, autosave runs while it is open, then the dial
   process.stdout.write(`PROBE saved modal root ${last.includes("data-clay-modal")}; saved body tag ${(last.match(/<body[^>]*>/) || [""])[0]}\n`);
   process.stdout.write(`PROBE overflow while open ${JSON.stringify(openOverflow)}; saves while open ${whileOpen.length}, locked ${whileOpen.map(lockedBody)}; gate dirty after close ${dirtyAfterClose}; saves after close ${afterClose.length}; last saved body locked ${lockedBody(last)}; live overflow ${JSON.stringify(document.body.style.overflow)}\n`);
   expect(whileOpen.length).toBeGreaterThan(0);
-  expect(lockedBody(last)).toBe(false);
+  expect([...whileOpen, last].some(lockedBody)).toBe(false);
 }, 30000);

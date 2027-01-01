@@ -3,6 +3,7 @@
 // Everything it draws lives inside clay="editor-ui", so nothing enters saved HTML,
 // live-sync frames, dirty checks, undo history, or print output.
 import { mode as startMode } from "../core/is-edit-mode.js";
+import { readItems } from "../appkit/menu-items.js";
 import { createMenubar } from "../ui/bevel-menubar.js";
 import { resolveTheme } from "../ui/theme.js";
 import { themed } from "../ui/theme-parts.js";
@@ -10,64 +11,10 @@ import { themed } from "../ui/theme-parts.js";
 const currentMode = () =>
   window.clay && typeof window.clay.mode === "string" ? window.clay.mode : startMode;
 
-const isEditingMode = () => {
+export const isEditingMode = () => {
   const m = currentMode();
   return m === "edit" || m === "draft";
 };
-
-function trimSeparators(items) {
-  const out = [];
-  for (const item of items) {
-    if (item.type === "separator") {
-      if (out.length === 0 || out[out.length - 1].type === "separator") continue;
-    }
-    out.push(item);
-  }
-  if (out.length && out[out.length - 1].type === "separator") out.pop();
-  return out;
-}
-
-function resolveItems(source, ctx, editing) {
-  const raw = typeof source === "function" ? source(ctx) : source;
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    if (item.editOnly && !editing) continue;
-    if (item.type === "separator") {
-      out.push({ type: "separator" });
-      continue;
-    }
-    if (item.type === "swatches") {
-      const fn = item.run ?? item.onSelect;
-      out.push({
-        type: "swatches",
-        label: item.label,
-        colors: item.colors,
-        current: typeof item.current === "function" ? item.current() : item.current,
-        onSelect: fn ? (hex) => fn(hex, ctx) : undefined,
-      });
-      continue;
-    }
-    const hasSub = Array.isArray(item.items) || typeof item.items === "function";
-    const subItems = hasSub ? resolveItems(item.items, ctx, editing) : null;
-    const fn = item.run ?? item.onSelect;
-    const disabled = typeof item.disabled === "function" ? Boolean(item.disabled()) : Boolean(item.disabled);
-    const checked = typeof item.checked === "function" ? Boolean(item.checked()) : item.checked;
-    out.push({
-      id: item.id,
-      label: item.label ?? "",
-      detail: item.keys ?? item.detail,
-      disabled: hasSub && subItems.length === 0 ? true : disabled,
-      ...(typeof checked === "boolean" ? { checked } : {}),
-      danger: Boolean(item.danger),
-      font: item.font,
-      ...(hasSub ? { items: subItems } : {}),
-      onSelect: fn ? () => fn({ ...ctx, id: item.id ?? item.label ?? "" }) : undefined,
-    });
-  }
-  return trimSeparators(out);
-}
 
 function idOf(menu) {
   if (!menu || typeof menu !== "object") return "";
@@ -75,8 +22,12 @@ function idOf(menu) {
   return menu.label != null ? String(menu.label) : "";
 }
 
+const cleaned = (menus) => menus.filter((menu) => menu && typeof menu === "object" && menu.label).map((menu) => ({ ...menu }));
+
 function createMenubarController(doc = document) {
-  let definitions = [];
+  let definitions = []; // the page's own menus, and those that other scripts added
+  let own = []; // those of the app whose kit draws the bar
+  const places = new WeakMap(); // a menu -> the menu of the app that it stands before
   let barLabel = "Menu bar";
   let barEditOnly = false;
   let bar = null;
@@ -86,14 +37,25 @@ function createMenubarController(doc = document) {
   let activeMenuId = null;
   let openedFrom = null;
   let openSeq = 0;
+  let kit = null;
 
   const slotEditOnly = () =>
     doc.querySelector?.("[clay-menubar-slot]")?.getAttribute("clay-menubar-slot")?.trim() === "edit";
 
+  const isNamed = (menu, name) => idOf(menu) === name || menu.label === name;
+  const isCovered = (menu) => own.some((entry) => idOf(entry) === idOf(menu) || entry.label === menu.label);
+  function allMenus() {
+    const all = [...own];
+    for (const menu of definitions.filter((one) => !isCovered(one))) {
+      const at = places.has(menu) ? all.findIndex((entry) => isNamed(entry, places.get(menu))) : -1;
+      all.splice(at === -1 ? all.length : at, 0, menu);
+    }
+    return all;
+  }
   function visibleMenus() {
     const editing = isEditingMode();
-    if ((barEditOnly || slotEditOnly()) && !editing) return [];
-    return definitions.filter((menu) => menu && menu.label && !(menu.editOnly && !editing));
+    if (slotEditOnly() && !editing) return [];
+    return allMenus().filter((menu) => editing || !(menu.editOnly || (barEditOnly && !own.includes(menu))));
   }
 
   function loadMenuModule() {
@@ -101,7 +63,28 @@ function createMenubarController(doc = document) {
     return menuModulePromise;
   }
 
+  // While an app's kit is on the page (app-kit.js), it draws these menus with its tools, so there is one bar:
+  //   draw(menus)   the menus to show now, each with its id, label, disabled and items. The kit asks a disabled that is
+  //                 a function, and asks it again when it refreshes
+  //   open(id), close(), embedded
+  // menus are the app's. They stand before the others, in place of one with the same name, and go with the kit:
+  // set(), clear() and removeMenu() are for the others alone. Returns what gives the bar back.
+  function drawnBy(next, menus = []) {
+    removeBar();
+    kit = next;
+    own = cleaned(menus);
+    definitions.forEach(sayCovered);
+    refresh();
+    return () => {
+      if (kit !== next) return;
+      kit = null;
+      own = [];
+      refresh();
+    };
+  }
+
   function close() {
+    if (kit) return void kit.close();
     openSeq += 1;
     activeMenuId = null;
     dropdown?.close({ restoreFocus: false });
@@ -125,9 +108,7 @@ function createMenubarController(doc = document) {
     const { createMenu } = await loadMenuModule();
     if (seq !== openSeq || !ui) return false;
 
-    const editing = isEditingMode();
-    const ctx = { anchor, menu: id };
-    const items = resolveItems(def.items, ctx, editing);
+    const items = readItems(def.items, { ctx: { anchor, menu: id }, editing: isEditingMode() });
     if (!items.length) {
       close();
       return false;
@@ -187,27 +168,26 @@ function createMenubarController(doc = document) {
     ui = bar.mount({ parent: doc.body, before: doc.body?.firstChild ?? null });
   }
 
+  function removeBar() {
+    close();
+    dropdown?.dispose();
+    bar?.dispose();
+    dropdown = bar = ui = null;
+  }
+
   function refresh() {
     close();
-    const shown = visibleMenus();
-    if (!definitions.length) {
-      dropdown?.dispose();
-      dropdown = null;
-      bar?.dispose();
-      bar = null;
-      ui = null;
-      return;
-    }
+    const shown = visibleMenus().map((entry) => ({ id: idOf(entry), label: String(entry.label), disabled: typeof entry.disabled === "function" && !kit ? Boolean(entry.disabled()) : entry.disabled, items: entry.items }));
+    if (kit) return void kit.draw(shown);
+    if (!definitions.length) return removeBar();
     ensureMounted();
     bar.setLabel(barLabel);
-    bar.setMenus(
-      shown.map((entry) => ({
-        id: idOf(entry),
-        label: String(entry.label),
-        disabled: typeof entry.disabled === "function" ? Boolean(entry.disabled()) : Boolean(entry.disabled),
-      })),
-    );
+    bar.setMenus(shown);
     bar.setShown(shown.length > 0);
+  }
+
+  function sayCovered(menu) {
+    if (isCovered(menu)) console.warn(`clay.menubar: "${menu.label}" conflicts with an app menu, so the app's own menu is shown instead while the app is on the page`);
   }
 
   function set(menus = [], options = {}) {
@@ -216,7 +196,8 @@ function createMenubarController(doc = document) {
       if (options.label != null) barLabel = String(options.label);
       if ("editOnly" in options) barEditOnly = Boolean(options.editOnly);
     }
-    definitions = menus.filter((m) => m && typeof m === "object" && m.label).map((m) => ({ ...m }));
+    definitions = cleaned(menus);
+    definitions.forEach(sayCovered);
     refresh();
     return api;
   }
@@ -227,11 +208,13 @@ function createMenubarController(doc = document) {
     }
     const id = idOf(menu);
     const copy = { ...menu };
+    sayCovered(copy);
+    if (before != null) places.set(copy, before);
     const existing = definitions.findIndex((entry) => idOf(entry) === id);
     if (existing !== -1) {
       definitions[existing] = copy;
     } else if (before != null) {
-      const target = definitions.findIndex((entry) => idOf(entry) === before || entry.label === before);
+      const target = definitions.findIndex((entry) => isNamed(entry, before));
       if (target === -1) definitions.push(copy);
       else definitions.splice(target, 0, copy);
     } else {
@@ -243,7 +226,7 @@ function createMenubarController(doc = document) {
 
   function removeMenu(id) {
     const key = String(id ?? "");
-    const next = definitions.filter((entry) => idOf(entry) !== key && entry.label !== key);
+    const next = definitions.filter((entry) => !isNamed(entry, key));
     if (next.length !== definitions.length) {
       definitions = next;
       refresh();
@@ -260,19 +243,20 @@ function createMenubarController(doc = document) {
 
   async function open(id) {
     const key = String(id ?? "");
-    const target = visibleMenus().find((entry) => idOf(entry) === key || entry.label === key);
-    if (!target || !bar) return false;
+    const target = visibleMenus().find((entry) => isNamed(entry, key));
+    if (!target || !(kit ?? bar)) return false;
     const menuId = idOf(target);
+    if (kit) return kit.open(menuId);
     const btn = bar.buttonOf(menuId);
     if (!btn) return false;
     return handleOpen(menuId, btn, { focusFirst: true });
   }
 
   doc.addEventListener("clay:modechange", () => {
-    if (definitions.length) refresh();
+    if (definitions.length || own.length) refresh();
   });
   doc.addEventListener("clay:sync-applied", () => {
-    if (definitions.length && !ui?.host?.isConnected) refresh();
+    if (!kit && definitions.length && !ui?.host?.isConnected) refresh();
   });
 
   const api = {
@@ -283,12 +267,14 @@ function createMenubarController(doc = document) {
     close,
     clear,
     get embedded() {
-      return bar ? bar.embedded : Boolean(doc.querySelector?.("[clay-menubar-slot]"));
+      return (kit ?? bar)?.embedded ?? Boolean(doc.querySelector?.("[clay-menubar-slot]"));
     },
   };
 
-  return api;
+  return { api, drawnBy };
 }
 
-export const menubar = createMenubarController();
+const controller = createMenubarController();
+export const menubar = controller.api;
+export const drawnBy = controller.drawnBy;
 export default menubar;

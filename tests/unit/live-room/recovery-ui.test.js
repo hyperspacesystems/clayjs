@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import v8 from "node:v8";
+import "../../helpers/simple-fetch.js";
 import { createReferenceHost } from "../../live-room/host/reference-host.mjs";
 import { createRoomClient, connect } from "../../../src/live-room/room-client.js";
 import { serialize, parse } from "../../../src/live-room/core/record.js";
@@ -10,82 +10,6 @@ import { labLimits } from "../../../src/live-room/core/limits.js";
 import { codec as tiny } from "../../live-room/lab/codec-tiny/reducer.mjs";
 import { createSaveChip } from "../../../src/live-room/ui/save-chip.js";
 import { createRecoveryPanel } from "../../../src/live-room/ui/recovery-panel.js";
-
-globalThis.structuredClone ??= (value) => v8.deserialize(v8.serialize(value));
-
-if (!globalThis.Headers) {
-  class SimpleHeaders {
-    constructor(init = {}) {
-      this._map = new Map();
-      if (init instanceof SimpleHeaders) {
-        for (const [k, v] of init._map) this._map.set(k, v);
-      } else if (init && typeof init === "object") {
-        for (const [k, v] of Object.entries(init)) {
-          if (v !== undefined) this._map.set(String(k).toLowerCase(), String(v));
-        }
-      }
-    }
-    get(name) {
-      return this._map.get(String(name).toLowerCase()) ?? null;
-    }
-    set(name, value) {
-      this._map.set(String(name).toLowerCase(), String(value));
-    }
-    has(name) {
-      return this._map.has(String(name).toLowerCase());
-    }
-  }
-  globalThis.Headers = SimpleHeaders;
-}
-
-if (!globalThis.Request) {
-  class SimpleRequest {
-    constructor(input, init = {}) {
-      this.url = String(input);
-      this.method = String(init.method ?? "GET").toUpperCase();
-      this.headers = new globalThis.Headers(init.headers);
-      this._body = init.body === undefined ? "" : String(init.body);
-    }
-    async text() {
-      return this._body;
-    }
-    async json() {
-      return JSON.parse(this._body);
-    }
-    clone() {
-      return new SimpleRequest(this.url, {
-        method: this.method,
-        headers: this.headers,
-        body: this._body,
-      });
-    }
-  }
-  globalThis.Request = SimpleRequest;
-}
-
-if (!globalThis.Response) {
-  class SimpleResponse {
-    constructor(body = "", init = {}) {
-      this._body = body === undefined || body === null ? "" : String(body);
-      this.status = init.status ?? 200;
-      this.ok = this.status >= 200 && this.status < 300;
-      this.headers = new globalThis.Headers(init.headers);
-    }
-    async text() {
-      return this._body;
-    }
-    async json() {
-      return JSON.parse(this._body);
-    }
-    clone() {
-      return new SimpleResponse(this._body, {
-        status: this.status,
-        headers: this.headers,
-      });
-    }
-  }
-  globalThis.Response = SimpleResponse;
-}
 
 const RECORD = {
   v: 2,
@@ -957,6 +881,32 @@ describe("createRecoveryPanel", () => {
     expect(highlighted.at(-1)).toContain("s1/r26/c1");
     expect(highlighted.at(-1)).toContain("s1#rule:k1");
     expect(highlighted.at(-1).some((t) => /\/[0-9a-f]{8}$/.test(t))).toBe(false);
+  });
+
+  // Bug it catches: the panel shows "#5f3a..." as what a person saw, for an edit of a slide.
+  test("shows no print of the program's own as what the author of a deck edit saw", async () => {
+    const { codec: deck, typing } = await import("../../../src/slides/deck-codec.js");
+    const { doc } = deck.read('<main><section data-id="s1"><div data-id="box" title="' + "long ".repeat(20) + '"><p data-id="p1">Plan</p></div></section></main>');
+    const parts = [typing("Plan", 4, 0, " B", { slide: "s1", obj: "box", para: "p1", next: null }), { t: "set", slide: "s1", obj: "box", props: { "@title": "Short" } }];
+    const edits = [{ t: "batch", actions: parts }].map((action, n) => ({ e: "a:" + n, c: "a", n, out: "applied", action, saw: deck.seen(doc, action) }));
+    const live = { ...doc };
+    deck.apply(live, typing("Plan", 0, 4, "Coworker's plan", { slide: "s1", obj: "box", para: "p1", next: null }));
+    deck.apply(live, { t: "set", slide: "s1", obj: "box", props: { "@title": "Theirs" } });
+    const conflicts = edits.map(({ e, action, saw }) => ({ e, cells: deck.conflicts(live, action, saw) }));
+    expect(conflicts.map(({ cells }) => cells.length)).toEqual([2]);
+    const empty = Object.fromEntries(["applied", "kept", "misfit", "saved", "replaced", "counted", "refused", "held", "removed", "left"].map((key) => [key, []]));
+    const room = mockRoom(
+      { copies: 1, conflicts: 1 },
+      { view: () => live, copies: () => [{ id: "r-deck", v: 4, at: 1000, edits, refused: [], marks: [] }], notices: () => [{ kind: "restored", job: "j-deck", copy: "r-deck", ...empty, conflicts }] },
+    );
+    const slot = document.createElement("div");
+    document.body.append(slot);
+    const panel = createRecoveryPanel({ room, codec: deck, parent: slot });
+    openDisposables.push(panel);
+    panel.open();
+    expect(panel.el.textContent).toContain("Short");
+    expect(panel.el.textContent).toContain("Coworker's plan");
+    expect(panel.el.textContent).not.toMatch(/Saw then|#[0-9a-f]{8}/);
   });
 
   // Bug it catches: resolving a conflict in another tab left room.status.conflicts > 0, the save

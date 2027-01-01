@@ -106,6 +106,7 @@
     "check:share-vectors": "node scripts/sync-share-image-vectors.mjs --check",
     "build:live-room-core": "node scripts/build-live-room-core.mjs",
     "check:live-room-core": "node scripts/build-live-room-core.mjs --check",
+    "copy-to-hyper-html-api": "node scripts/copy-to-hyper-html-api.mjs",
     "build:skins": "node scripts/build-vendor-skins.mjs",
     "check:skins": "node scripts/build-vendor-skins.mjs --check",
     "vendor:optional": "node scripts/vendor-optional.mjs",

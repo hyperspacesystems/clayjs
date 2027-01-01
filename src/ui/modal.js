@@ -1,7 +1,10 @@
 import { bevelButton, setShown } from "./bevel-controls.js";
 import { set } from "../lib/hostile-css.js";
 import { bevelDialog, dismissOf } from "./bevel-dialog.js";
+import { holdScroll, isCovered, wasCovered } from "./standing.js";
 import { resolveTheme } from "./theme.js";
+
+let releaseScroll = () => {};
 
 // The theme one open() draws with. Internal: only dialogs.js sets it, so no page can
 // leave a value behind that makes the next open() throw.
@@ -120,17 +123,8 @@ const MicroModal = (() => {
     }
 
     scrollBehaviour (toggle) {
-      if (!this.config.disableScroll) return
-      const body = document.querySelector('body')
-      switch (toggle) {
-        case 'enable':
-          Object.assign(body.style, { overflow: '' })
-          break
-        case 'disable':
-          Object.assign(body.style, { overflow: 'hidden' })
-          break
-        default:
-      }
+      releaseScroll()
+      if (toggle === 'disable' && this.config.disableScroll) releaseScroll = holdScroll(this.modal)
     }
 
     addEventListeners () {
@@ -159,6 +153,7 @@ const MicroModal = (() => {
     }
 
     onKeydown (event) {
+      if (isCovered(this.modal)) return
       if (event.keyCode === 27) this.closeModal(event) // esc
       if (event.keyCode === 9) this.retainFocus(event) // tab
     }
@@ -347,7 +342,7 @@ const themodal = (() => {
         this._cleanupListeners?.();
         document.querySelectorAll('[data-clay-modal]').forEach(n => { dismissOf.get(n)?.(); n.remove(); });
         this.isShowing = false;
-        document.body.style.overflow = '';
+        releaseScroll();
       }
 
       // Expose this modal's dismiss so a later open()/close can settle it.
@@ -392,7 +387,7 @@ const themodal = (() => {
       function handleMousedown(event) {
         // Check if mousedown started on backdrop (overlay but not container)
         mousedownOnBackdrop = modalOverlayElem.contains(event.target) &&
-                              !modalContainerElem.contains(event.target);
+                              !modalContainerElem.contains(event.target) && !wasCovered(modalRootElem);
       }
 
       function handleClick(event) {

@@ -313,6 +313,26 @@ test("a timeout resolves as a timeout, not as the cancel its own abort would rep
   }
 });
 
+test("a large file that is still going up after two minutes does not time out", async () => {
+  const upload = await load();
+  const sent = installXhr();
+  jest.useFakeTimers();
+  try {
+    const promise = upload(file());
+    const req = await firstRequest(sent);
+    for (let part = 1; part <= 4; part++) {
+      jest.advanceTimersByTime(60000);
+      req._progress({ lengthComputable: true, loaded: part, total: 9 });
+    }
+    req.status = 200;
+    req.responseText = JSON.stringify({ uploads: [{ url: "/_/uploads/film.mp4" }] });
+    req._handlers.load();
+    expect((await promise).ok).toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test("an answer that lands after an abort emits no done and changes nothing", async () => {
   const upload = await load();
   const sent = installXhr();

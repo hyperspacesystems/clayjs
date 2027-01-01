@@ -65,6 +65,10 @@ export { LIVE_LIMITS, REFUSED_MS, COMPACTOR, createRooms, roomIsDirty, Persisten
 
 export { createOrderedRooms } from './ordered-room.js';
 
+export { REGIONS, findRegion, spliceRegion, commitRegion, replaceRecord } from '../../live-room/region.js';
+
+export { codec as deckCodec } from '../../slides/deck-codec.js';
+
 export { COMPACTION, ROOM_ERROR_STATUS, buildCandidate } from '../../live/page-compaction.js';
 
 export { createPageCompactor, pageCompactionWorkerUrl } from './page-compactor.js';

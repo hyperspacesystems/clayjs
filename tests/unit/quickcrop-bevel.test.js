@@ -7,6 +7,7 @@ jest.unstable_mockModule("../../src/vendor/quickcrop.vendor.js", () => ({ defaul
 
 const { quickcrop, bevelCropAdapter } = await import("../../src/plugins/quickcrop.js");
 const { default: themodal } = await import("../../src/ui/modal.js");
+const { standOver } = await import("../../src/ui/standing.js");
 
 const file = new Blob(["x"], { type: "image/png" });
 
@@ -99,6 +100,17 @@ test("frame: confirm, close, Escape and the backdrop each report once", () => {
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   expect(calls.cancel).toBe(1);
   document.removeEventListener("keydown", below);
+
+  // The page's menu stands over the crop: Escape is for the menu alone.
+  ({ calls, root, host } = openAdapter());
+  const over = document.body.appendChild(document.createElement("div"));
+  standOver(over, 1);
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(calls.cancel).toBe(0);
+  over.remove();
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(calls.cancel).toBe(1);
+  host.close();
 
   ({ calls, root, host } = openAdapter());
   const overlay = root.querySelector('[role="dialog"]').parentElement;

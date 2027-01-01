@@ -1,109 +1,13 @@
-import {
-  bevelBox,
-  bevelButton,
-  bevelText,
-} from "../ui/bevel-controls.js";
-import { bevelDialog, dismissOf } from "../ui/bevel-dialog.js";
+import { mountDialog } from "../appkit/surfaces.js";
+import { bevelBox, bevelButton, bevelText } from "../ui/bevel-controls.js";
+import { bevelDialog } from "../ui/bevel-dialog.js";
 import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
-import { mountEditorUI } from "../ui/editor-ui.js";
 import { resolveTheme } from "../ui/theme.js";
 
 // The menu moved to src/ui/bevel-menu.js, where the blocks layer shares it.
 export { SWATCHES, createMenu } from "../ui/bevel-menu.js";
 
-export function mountSheetDialog(doc, shell, { title, confirmLabel, confirmVariant = "primary", onConfirm, onCancel, getReturnFocus, container = null }) {
-  shell.root.setAttribute("sap-ignore", "");
-  shell.heading.textContent = title;
-  shell.panel.setAttribute("aria-label", title);
-
-  const buttonOpts = { theme: shell.theme, parts: ["dialog.button"], labelParts: ["dialog.buttonLabel"] };
-  const cancelBtn = bevelButton("Cancel", { ...buttonOpts, onClick: () => settle(false) });
-  const confirmBtn = bevelButton(confirmLabel, { variant: confirmVariant, ...buttonOpts });
-  confirmBtn.type = "submit";
-  shell.footer.append(cancelBtn, confirmBtn);
-
-  let done = false;
-  let pressedBackdrop = false;
-
-  const focusables = () =>
-    [...shell.panel.querySelectorAll('input:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex="0"]')].filter(
-      (el) => !el.hidden && el.getAttribute("aria-disabled") !== "true",
-    );
-
-  function onKeyDown(event) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      settle(false);
-      return;
-    }
-    if (event.key === "Tab") {
-      const nodes = focusables();
-      if (!nodes.length) return;
-      event.stopPropagation();
-      const active = shell.panel.getRootNode()?.activeElement ?? doc.activeElement;
-      const idx = nodes.indexOf(active);
-      if (idx === -1) {
-        event.preventDefault();
-        nodes[0].focus();
-      } else if (event.shiftKey && idx === 0) {
-        event.preventDefault();
-        nodes[nodes.length - 1].focus();
-      } else if (!event.shiftKey && idx === nodes.length - 1) {
-        event.preventDefault();
-        nodes[0].focus();
-      }
-    }
-  }
-
-  let detach = null;
-  function finish() {
-    if (done) return false;
-    done = true;
-    doc.removeEventListener("keydown", onKeyDown, true);
-    detach?.();
-    detach = null;
-    return true;
-  }
-
-  function settle(confirmed) {
-    if (!finish()) return;
-    getReturnFocus?.()?.focus?.();
-    if (confirmed) onConfirm?.();
-    else onCancel?.();
-  }
-
-  shell.close?.addEventListener("click", () => settle(false));
-  shell.panel.addEventListener("submit", (event) => {
-    event.preventDefault();
-    settle(true);
-  });
-  shell.overlay.addEventListener("mousedown", (event) => {
-    pressedBackdrop = event.target === shell.overlay;
-  });
-  shell.overlay.addEventListener("click", (event) => {
-    if (pressedBackdrop && event.target === shell.overlay) settle(false);
-    pressedBackdrop = false;
-  });
-  doc.addEventListener("keydown", onKeyDown, true);
-  dismissOf.set(shell.root, () => settle(false));
-
-  shell.root.setAttribute("aria-hidden", "false");
-  if (container) {
-    container.append(shell.root);
-    detach = () => shell.root.remove();
-  } else {
-    const mounted = mountEditorUI({
-      name: "sheet-dialog",
-      content: shell.root,
-      parent: doc.body,
-      attributes: { "sap-ignore": "" },
-    });
-    detach = () => mounted.remove();
-  }
-
-  return { shell, confirmBtn, cancelBtn, close: () => settle(false) };
-}
+export const mountSheetDialog = (doc, shell, options) => mountDialog(doc, shell, { name: "sheet-dialog", ...options });
 
 export function openMergeKeepDialog({ doc = document, theme = resolveTheme({ live: true }), items, totalCount, onConfirm, onCancel, getReturnFocus, container = null }) {
   const shell = bevelDialog({ zIndex: "2147483001", width: "420px", closable: true, titled: true, theme });

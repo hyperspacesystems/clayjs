@@ -128,11 +128,19 @@ test("title and labels are text, never markup", () => {
   expect(yes().querySelector("b")).toBeNull();
 });
 
-test("scroll: the body stops scrolling while open and scrolls again after", () => {
+// Bug: written on the body itself, it was in the file with the next save, and Undo brought it back with no modal open.
+test("scroll: the page is still while open, scrolls again after, and has nothing of it on its body", () => {
+  const overflow = () => getComputedStyle(document.body).overflow;
+  document.body.removeAttribute("style");
   open();
-  expect(document.body.style.overflow).toBe("hidden");
+  expect([overflow(), document.body.getAttribute("style")]).toEqual(["hidden", null]);
   themodal.close();
-  expect(document.body.style.overflow).toBe("");
+  expect([overflow(), document.body.getAttribute("style")]).not.toContain("hidden");
+
+  // A live update can take the dialog away, and then nobody closes it.
+  open();
+  dialog().closest("[data-clay-modal]").remove();
+  expect(overflow()).not.toBe("hidden");
 });
 
 test("focus: the first field in the content takes focus, unless disableFocus", () => {

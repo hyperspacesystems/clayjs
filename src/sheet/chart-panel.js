@@ -1,3 +1,4 @@
+import { anchorRect, guardPanel, placePanel } from "../appkit/surfaces.js";
 import { a1, colName, tabTable } from "./commit.js";
 import { colorMenuItems, createMenu, isKey, keyBetween, normalHex, openCustomColorDialog, recentColors, rememberColor } from "./format-commands.js";
 import { CHART_COLOURS } from "./charts.js";
@@ -70,76 +71,13 @@ function nextRulePos(rules) {
 }
 
 function rectOf(ctx, table, ruleId, anchor) {
-  if (anchor && typeof anchor.getBoundingClientRect === "function") {
-    const r = anchor.getBoundingClientRect();
-    if (r && (r.width > 0 || r.height > 0 || r.left !== 0 || r.top !== 0)) return r;
-  }
-  if (anchor && typeof anchor.left === "number" && typeof anchor.top === "number") {
-    const width = anchor.width ?? 0;
-    const height = anchor.height ?? 0;
-    return { left: anchor.left, top: anchor.top, right: anchor.left + width, bottom: anchor.top + height, width, height };
-  }
-  const cRect = ctx.chartRect?.(table, ruleId);
-  if (cRect && (cRect.width > 0 || cRect.height > 0)) {
-    return {
-      left: cRect.left,
-      top: cRect.top,
-      right: cRect.left + cRect.width,
-      bottom: cRect.top + cRect.height,
-      width: cRect.width,
-      height: cRect.height,
-    };
-  }
-  const btn = ctx.chrome.getButton?.("chart");
-  if (btn && typeof btn.getBoundingClientRect === "function") {
-    const r = btn.getBoundingClientRect();
-    if (r && (r.width > 0 || r.height > 0 || r.left !== 0 || r.top !== 0)) return r;
-  }
-  return { left: 16, top: 72, right: 136, bottom: 98, width: 120, height: 26 };
-}
-
-function placeSurface(win, panel, rect, targetWidth = 300, maxCap = 460) {
-  const vw = win?.innerWidth || 1024;
-  const vh = win?.innerHeight || 768;
-  const width = Math.min(targetWidth, Math.max(180, vw - 16));
-  const roomRight = vw - rect.right - 8;
-  const roomLeft = rect.left - 8;
-  if (rect.height > 120 && (roomRight >= width + 4 || roomLeft >= width + 4)) {
-    const left = roomRight >= width + 4 ? rect.right + 6 : Math.max(8, rect.left - width - 6);
-    const top = Math.max(8, Math.min(rect.top, vh - Math.min(panel.scrollHeight || 320, maxCap) - 8));
-    set(panel, "left", `${left}px`);
-    set(panel, "top", `${top}px`);
-    set(panel, "width", `${width}px`);
-    set(panel, "max-height", `${Math.min(maxCap, Math.max(120, vh - top - 8))}px`);
-    return;
-  }
-  const roomBelow = vh - rect.bottom - 8;
-  const roomAbove = rect.top - 8;
-  const panelHeight = panel.scrollHeight || 0;
-  const below = roomBelow >= 160 || roomBelow >= roomAbove;
-  const maxHeight = Math.min(maxCap, Math.max(120, below ? roomBelow : roomAbove));
-  const top = below ? rect.bottom + 4 : Math.max(8, rect.top - 4 - Math.min(panelHeight || maxHeight, maxHeight));
-  const left = Math.max(8, Math.min(rect.left, vw - width - 8));
-  set(panel, "left", `${left}px`);
-  set(panel, "top", `${top}px`);
-  set(panel, "width", `${width}px`);
-  set(panel, "max-height", `${maxHeight}px`);
-}
-
-function focusablesIn(panel) {
-  return [...panel.querySelectorAll("button, input, select, textarea")].filter(
-    (el) => !el.disabled && !el.hidden && !el.closest("[hidden]") && el.getAttribute("aria-disabled") !== "true",
+  const chart = ctx.chartRect?.(table, ruleId);
+  return (
+    anchorRect(anchor) ??
+    (chart?.width > 0 || chart?.height > 0 ? anchorRect(chart) : null) ??
+    anchorRect(ctx.chrome.getButton?.("chart")) ??
+    anchorRect({ left: 16, top: 72, width: 120, height: 26 })
   );
-}
-
-function trapTab(panel, doc, event) {
-  const nodes = focusablesIn(panel);
-  if (nodes.length === 0) return;
-  event.preventDefault();
-  const active = panel.getRootNode()?.activeElement ?? doc.activeElement;
-  const idx = nodes.indexOf(active);
-  const next = idx === -1 ? 0 : (idx + (event.shiftKey ? -1 : 1) + nodes.length) % nodes.length;
-  nodes[next].focus();
 }
 
 function fieldOf(theme, labelText, control) {
@@ -411,9 +349,7 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
   function close(restoreFocus = true) {
     if (closed) return;
     closed = true;
-    doc.removeEventListener("mousedown", onOutside, true);
-    doc.removeEventListener("pointerdown", onOutside, true);
-    doc.removeEventListener("keydown", onKey, true);
+    release();
     colorMenu.close();
     panel.remove();
     if (restoreFocus) ctx.editor?.textarea?.focus?.();
@@ -468,24 +404,7 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
     close(true);
   }
 
-  function onOutside(event) {
-    const path = event.composedPath?.() ?? [event.target];
-    if (path.includes(panel)) return;
-    close(false);
-  }
-
   function onKey(event) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
-      return;
-    }
-    if (event.key === "Tab") {
-      event.stopPropagation();
-      trapTab(panel, doc, event);
-      return;
-    }
     const target = event.composedPath?.()[0] ?? event.target;
     if (event.key === "Enter" && (target === sourceInput || target === titleInput)) {
       event.preventDefault();
@@ -494,10 +413,8 @@ export function openChartPanel(ctx, { tab, id }, anchor = null) {
     }
   }
 
-  placeSurface(win, panel, rectOf(ctx, table, id, anchor));
-  doc.addEventListener("mousedown", onOutside, true);
-  doc.addEventListener("pointerdown", onOutside, true);
-  doc.addEventListener("keydown", onKey, true);
+  placePanel(panel, rectOf(ctx, table, id, anchor), { maxHeight: 460, beside: true });
+  const release = guardPanel(panel, { onClose: close, onKey, everyStop: true });
 
   typeSelect.focus();
 

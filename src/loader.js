@@ -473,6 +473,8 @@ function attachPluginMember(path, mod, namespaces = loaded) {
     Object.defineProperty(clay, "me", { get: mod.currentMe, configurable: true, enumerable: true });
   } else if (path === "plugins/menubar.js") {
     clay.menubar = mod.menubar;
+  } else if (path === "plugins/app-kit.js") {
+    clay.appKit = mod.appKit;
   } else if (path === "plugins/message.js") {
     clay.message = mod.message;
   } else if (path === "plugins/like.js") {
@@ -498,6 +500,8 @@ function attachPluginMember(path, mod, namespaces = loaded) {
     clay.demo = mod.demo;
   } else if (path === "sheet/sheet.js") {
     clay.sheet = mod.sheet;
+  } else if (path.startsWith("slides/")) {
+    clay.slides = mod.slides;
   } else if (path === "plugins/richclay.js") {
     clay.RichClay = mod.RichClay || mod.default;
   } else if (path === "plugins/quickcrop.js") {

@@ -63,6 +63,7 @@ test("a code block at boot loads the feature once, with its picker and its colou
   const { view, calls } = open({ c: CODE }, { highlight: { tokenize: run, delay: 0 } });
   await until(() => picker(view) !== null, { what: "the language picker" });
   expect(calls).toEqual(["code"]);
+  await until(() => tokens.length > 0, { what: "the first run of the highlighter" });
   expect(tokens).toEqual([["const x = 1", "javascript"]]);
   expect(view.dom.querySelector("pre").dataset.lang).toBe("javascript");
   await until(() => decos(view).length === 1, { what: "one highlight decoration" });

@@ -578,12 +578,10 @@ describe("the discard arms before it fires", () => {
     buttonSaying(/Accept theirs/).click();
     expect(buttonSaying(/Yes, drop my edits/)).toBeDefined();
 
-    await new Promise((r) => setTimeout(r, 5100));
+    await until(() => buttonSaying(/Accept theirs/), { timeout: 9000, what: "the button to disarm itself" });
 
     // Armed no longer: the next press arms again instead of dropping anything.
-    const again = buttonSaying(/Accept theirs/);
-    expect(again).toBeDefined();
-    again.click();
+    buttonSaying(/Accept theirs/).click();
     expect(buttonSaying(/Yes, drop my edits/)).toBeDefined();
   }, 10000);
 

@@ -68,7 +68,7 @@ function click(el) {
 }
 
 function press(el, key) {
-  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  const event = new KeyboardEvent("keydown", { key, keyCode: { Escape: 27, Tab: 9 }[key] ?? 0, bubbles: true, composed: true, cancelable: true });
   el.dispatchEvent(event);
   return event;
 }
@@ -241,6 +241,34 @@ test("a click outside closes the list", async () => {
 
   click(document.body);
   expect(listOf().hidden).toBe(true);
+});
+
+// Bug it catches: somebody opens the menu while the page asks them something, and what closes the menu cancels the question
+// too, with what they wrote. In Safari the button that was pressed has no focus, so Escape does not start in the menu.
+test("Escape and a press outside close the menu alone when it stands over a question", async () => {
+  await boot();
+  const { ask } = await import("../../src/ui/dialogs.js");
+  const question = jest.fn();
+  ask("Rename the table", null, "Head table").then(question, question);
+  await flush();
+  const shade = document.querySelector("[data-clay-modal]");
+  const pressOn = (el) => {
+    for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) el.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true, cancelable: true }));
+  };
+  for (const shut of [() => pressOn(shade.firstElementChild), () => press(shade.querySelector("input"), "Escape"), () => press(gooOf(), "Escape")]) {
+    pressOn(gooOf());
+    expect(listOf().hidden).toBe(false);
+    // The Tab key stays in the menu too.
+    listOf().querySelector("button").focus();
+    press(listOf().querySelector("button"), "Tab");
+    expect(shade.contains(document.activeElement)).toBe(false);
+    shut();
+    await flush();
+    expect([listOf().hidden, shade.isConnected, question.mock.calls.length]).toEqual([true, true, 0]);
+  }
+  press(shade.querySelector("input"), "Escape");
+  await flush();
+  expect(question).toHaveBeenCalledTimes(1);
 });
 
 test("addItem appends items and a duplicate id replaces", async () => {

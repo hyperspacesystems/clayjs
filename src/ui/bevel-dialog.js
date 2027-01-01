@@ -4,7 +4,10 @@
 import { style, set } from "../lib/hostile-css.js";
 import { bevelBox, bevelSurface, bevelText, uiLook, protectIcon, restyleBox } from "./bevel-controls.js";
 import { TOKENS, FONT_SANS, RULES, GLYPHS } from "./bevel.js";
+import { standOver, wasCovered } from "./standing.js";
 import { themed, tokenRulesFor, partRules, markParts } from "./theme-parts.js";
+
+export { isCovered } from "./standing.js";
 
 // A frame's own way to settle itself. The modal is a singleton and clears every frame
 // when it opens; a frame it does not own (the crop dialog) registers here, so it is
@@ -28,6 +31,19 @@ export function keepFocusIn(container, event) {
     nodes[0].focus();
     event.preventDefault();
   }
+}
+
+// Calls back for a press that begins and ends on the ground around the panel, and not for one that closed a menu over
+// the dialog.
+export function onPressBeside({ root, overlay }, fn) {
+  let began = false;
+  overlay.addEventListener("mousedown", (event) => {
+    began = event.target === overlay && !wasCovered(root);
+  });
+  overlay.addEventListener("click", (event) => {
+    if (began && event.target === overlay) fn();
+    began = false;
+  });
 }
 
 // The dashboard's dialog (Bevel's React dialog with the dashboard's overrides), drawn
@@ -109,7 +125,7 @@ export function bevelDialog({ zIndex = "100", width = "600px", closable = false,
   set(root, "color-scheme", known ? theme.scheme : uiLook(area).scheme);
 
   const overlay = bevelBox("div", [
-    "position:fixed", "inset:0", `z-index:${zIndex}`, "overflow:auto",
+    "position:fixed", "inset:0", `z-index:${standOver(root, zIndex)}`, "overflow:auto",
     "display:flex", "align-items:flex-start", "justify-content:center",
     "padding:min(96px, 10vh) 16px 16px",
     `background:color-mix(in srgb, ${TOKENS.ground} 72%, transparent)`,

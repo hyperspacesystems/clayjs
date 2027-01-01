@@ -799,3 +799,17 @@ describe("resolveModules on a page opened from disk", () => {
       .not.toContain("plugins/demo.js");
   });
 });
+
+describe("the slides editor", () => {
+  test("comes with what it needs to save, name people and store files", () => {
+    const { plugins } = resolveModules(params({ plugins: "slides" }), true);
+    expect(plugins.filter((path) => path.startsWith("slides/"))).toEqual(["slides/slides.js"]);
+    expect(plugins).toEqual(expect.arrayContaining(["plugins/upload.js", "plugins/people.js", "live-room/client.js"]));
+  });
+
+  test("a reader of the page gets the half that shows the deck, and nothing that edits", () => {
+    const { plugins } = resolveModules(params({ plugins: "slides" }), false);
+    expect(plugins.filter((path) => path.startsWith("slides/"))).toEqual(["slides/slides-view.js"]);
+    expect(plugins).not.toContain("plugins/upload.js");
+  });
+});

@@ -86,6 +86,19 @@ const SELECTORS = {
   status: ["bottomShadow", "[data-sheet-status]"],
 };
 
+// Bug: a phone's edit bar kept a cream line above it on a page with its own colors.
+test("the phone's edit bar takes the page's border color", async () => {
+  window.clayTheme = { tokens: { border: "#3a4452" } };
+  const { chrome } = await start(NAMES);
+  delete window.clayTheme;
+  chrome.setLayout("phone");
+  chrome.setTouch(true);
+  chrome.setEditing(true);
+  const bar = chrome.nameBox.parentElement;
+  expect(bar.style.position).toBe("fixed");
+  expect(bar.style.borderTop).toBe("1px solid #3a4452");
+});
+
 // Bug: a missing part still drew an empty bar, or the interface called into it and an edit threw.
 test.each([[[]], ...NAMES.map((gone) => [NAMES.filter((name) => name !== gone)])])(
   "with only %j loaded, the grid draws those parts alone, and typing, undo and bold work",

@@ -21,6 +21,10 @@
 // conflicts, unseen and review take a saw that may be stale or null (null: nothing was seen)
 // review(action, saw, cells) -> the saw after a person looked at the conflicting cells
 // holds(doc, action) -> whether the document already shows what the action writes
+// named(doc, like), when it is there -> doc with the ids of like for what has none of its own, so that what somebody
+//   wrote by hand is known again after another program wrote the file anew
+// room, when it is there -> the word a host announces when it can hold such a document; without it
+//   "ordered-room"
 // describe(action, doc) -> { title, cells: [{ target, label, stored }] }
 // current(doc, target) -> the value now                    preview(doc, actions) -> a new doc
 //

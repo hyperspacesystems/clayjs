@@ -52,6 +52,8 @@ const STATUS_CELL_CAP = 100_000;
 const CHANGED_MSG = "Can't undo: those cells changed after this step.";
 const REDONE_MSG = "Can't redo: those cells changed after this step.";
 
+// The menu bar, as Google Sheets names it.
+const TOP_MENUS = ["File", "Edit", "View", "Insert", "Format", "Data", "Help"];
 const LAZY_TOOLBAR_IDS = [
   "number-format",
   "currency",
@@ -310,6 +312,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       if (guardSel && !sameSelection(sel, snap)) return;
       fn(mod);
     });
+  }
+  // What a tool gives: at once when it is loaded, else a promise of it.
+  function fromLazy(holder, fn) {
+    let given;
+    const later = new Promise((resolve) => runLazy(holder, (mod) => resolve((given = fn(mod)))));
+    return given ?? later;
   }
   const gridOf = (table) => (table && typeof win.Sap?.grid === "function" ? win.Sap.grid(table) : null);
   const rawHistory = createHistory(workbook, gridOf);
@@ -1215,41 +1223,32 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
       }
     },
     onCancel: () => editor.cancel(),
-    onMoreMenu: (items, btn) => runLazy(cmdTool, (b) => ensureCommands(b).menu.open({ anchor: btn, label: "More tools", items })),
+    // Every menu the frame opens (a top menu, More) is the sheet's one dropdown.
+    openMenu: (options) => fromLazy(cmdTool, (b) => ensureCommands(b).menu.open(options)),
     onQuickKey: (text) => editor.insertText(text),
     onLayoutChange: () => {
       if (disposed || !sel) return;
       if (liveMenu?.isOpen) liveMenu.close({ restoreFocus: false });
       syncUI();
     },
-    onTopMenu: (name, anchor) => openTopMenu(name, anchor),
+    menus: TOP_MENUS.map((name) => ({ id: name, label: name, items: () => topMenuItems(name) })),
     activeAnchor: () => (sel ? cellElement({ tab: sel.tab, ...sel.anchor }) : null),
   });
 
-  // The menu bar's menus. File lists import and export, which come with the CSV tool.
-  function openTopMenu(name, anchor) {
-    if (disposed || !sel) return;
-    runLazy(cmdTool, (b) => {
-      const cmds = ensureCommands(b);
-      const show = (fileItems = []) => {
-        const items = cmds.actions.topMenuItems(name, {
+  // What a menu of the menu bar lists, read each time it opens. File lists import and export,
+  // which come with the CSV tool.
+  function topMenuItems(name) {
+    if (disposed || !sel) return null;
+    return fromLazy(cmdTool, (b) => {
+      const list = (fileItems = []) =>
+        ensureCommands(b).actions.topMenuItems(name, {
           fileItems,
           view: { ...viewPrefs, hasFormulaBar: chrome.has("formulaBar") },
           onToggleView: toggleView,
           onLink: () => openLinkForm(),
           onPrint: () => win.print?.(),
         });
-        const opened = cmds.menu.open({
-          anchor,
-          label: name,
-          items,
-          onStep: (delta) => chrome.stepTopMenu(delta),
-          onClose: () => chrome.topMenuOpened(null),
-        });
-        chrome.topMenuOpened(opened ? name : null);
-      };
-      if (name === "File") runLazy(csvTool, (c) => show(c.importExportItems(sharedCtx())));
-      else show();
+      return name === "File" ? fromLazy(csvTool, (c) => list(c.importExportItems(sharedCtx()))) : list();
     });
   }
 

@@ -16,6 +16,8 @@ const escAttr = (v) => {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/\u00A0/g, "&nbsp;");
 };
 const num = (n) => !Number.isFinite(n) ? "0" : Math.abs(n) >= 1e15 ? String(BigInt(Math.round(n))) : String(Number(n.toFixed(2)) || 0);
+// A value as words: 0.004 is not 0.
+const said = (v) => v && Math.abs(v) < 1 ? String(Number(v.toPrecision(3))) : num(v);
 const cut = (raw, maxPx, sz = 11) => {
   const s = flat(raw), m = Math.floor(maxPx / (sz * 0.58));
   if (!s || m <= 0) return "";
@@ -47,7 +49,7 @@ function buildDesc(type, series, cats, xs) {
     for (let i = 0; i < vals.length; i++) {
       const v = vals[i];
       if (!isNum(v) || (type === "pie" && v <= 0) || (type === "scatter" && !isNum(xs?.[i]))) continue;
-      if (++total <= 200) { const c = flat(cats?.[i] ?? "") || (type === "scatter" ? num(xs[i]) : ""); items.push(c ? `${c}: ${num(v)}` : num(v)); shown += 1; }
+      if (++total <= 200) { const c = flat(cats?.[i] ?? "") || (type === "scatter" ? num(xs[i]) : ""); items.push(c ? `${c}: ${said(v)}` : said(v)); shown += 1; }
     }
     if (items.length) groups.push(`${flat(list[s]?.name ?? "").trim() || `Series ${s + 1}`}: ${items.join(", ")}`);
   }
@@ -85,15 +87,19 @@ function thinPts(pts, thin) {
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;
+const PAINT = /^(?:#[0-9a-f]{6}|var\(--[\w-]+\))$/i;
 const PLACES = new Set(["top", "bottom", "left", "right", "none"]);
 
 export function chartSvg(model, size = {}) {
   const W = Math.max(120, Math.round(Number(size?.width) || 480)), H = Math.max(80, Math.round(Number(size?.height) || 300));
   const type = TYPES.has(model?.type) ? model.type : "column", stacked = Boolean(model?.stacked) && /column|bar|area/.test(type);
   // The rule's options: series colors in order (the palette after them), the legend's place,
-  // axis titles (a pie has no axes) and a value beside each mark.
+  // axis titles (a pie has no axes) and a value beside each mark. palette is other colors than
+  // these eight, and can name the page's own: var(--accent).
   const own = Array.isArray(model?.colors) ? model.colors.filter((hex) => HEX.test(hex)) : [];
-  const colOf = (i) => own[i] ?? CHART_COLOURS[i % 8];
+  const given = Array.isArray(model?.palette) ? model.palette.filter((paint) => PAINT.test(paint)) : [];
+  const palette = given.length > 1 ? given : CHART_COLOURS;
+  const colOf = (i) => own[i] ?? palette[i % palette.length];
   const place = PLACES.has(model?.legend) ? model.legend : null, labels = Boolean(model?.labels);
   const xTitle = type === "pie" ? "" : flat(model?.xTitle ?? "").trim(), yTitle = type === "pie" ? "" : flat(model?.yTitle ?? "").trim();
   const xt = xTitle ? 18 : 0, yt = yTitle ? 18 : 0;
@@ -105,14 +111,14 @@ export function chartSvg(model, size = {}) {
   if (tCut) parts.push(txt(10, 16, tCut, "start", 12, ' font-weight="600"'));
   if (!desc.total) return [...parts, txt(W / 2, 8 + th + (H - 16 - th) / 2, "No numbers to chart", "middle", 12, ' opacity="0.65"'), "</svg>"].join("");
   const by = 8 + th, bw = W - 16, bh = Math.max(16, H - 16 - th - xt);
-  const mark = (x, y, v, anchor = "middle") => labels && desc.total <= 200 && parts.push(txt(x, y, num(v), anchor, 10));
+  const mark = (x, y, v, anchor = "middle") => labels && desc.total <= 200 && parts.push(txt(x, y, said(v), anchor, 10));
 
   if (type === "pie") {
     const vals = series[0]?.values ?? [], ls = [];
     let sum = 0;
     for (let i = 0; i < vals.length; i++) if (isNum(vals[i]) && vals[i] > 0) { ls.push({ label: flat(cats[i] ?? ""), v: vals[i] }); sum += vals[i]; }
     if (ls.length > 64) ls.splice(63, ls.length, { label: "Other", v: ls.slice(63).reduce((a, b) => a + b.v, 0) });
-    const sl = ls.map((e, i) => ({ label: e.label, f: e.v / sum, suffix: `${num(Math.round((e.v / sum) * 1e3) / 10)}%`, color: own[i] ?? CHART_COLOURS[(ls.length > 1 && i === ls.length - 1 && !(i % 8) ? 1 : i) % 8] }));
+    const sl = ls.map((e, i) => ({ label: e.label, f: e.v / sum, suffix: `${num(Math.round((e.v / sum) * 1e3) / 10)}%`, color: own[i] ?? palette[(ls.length > 1 && i === ls.length - 1 && !(i % palette.length) ? 1 : i) % palette.length] }));
     const leg = legend(sl, W, H, 8, by, bw, bh, place), { x, y, w, h } = leg.area, cx = x + w / 2, cy = y + h / 2, r = Math.max(8, Math.min(w, h) / 2 - 4);
     parts.push("<g>");
     const full = sl.find((slice) => slice.f >= 0.9999);

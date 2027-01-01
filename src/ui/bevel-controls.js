@@ -44,7 +44,7 @@ function onRules(theme) {
   return [`background:color-mix(in srgb, ${t.surface || TOKENS.surface}, ${accent} 14%)`, `border-color:${accent}`, `color:${accent}`];
 }
 
-const media = (query) => typeof matchMedia === 'function' && matchMedia(query).matches;
+export const media = (query) => typeof matchMedia === 'function' && matchMedia(query).matches;
 
 let keyboardModality = false;
 const focusedButtons = new Set();
@@ -212,14 +212,17 @@ export function bevelButton(label, { variant = 'default', small = false, onClick
   return b;
 }
 
-export function bevelIconButton(svg, { label, onClick = null, theme = null, parts = [], labelParts = [] }) {
+// square: as wide as bevelButton makes it high for a finger, for a button with room beside it.
+export function bevelIconButton(svg, { label, onClick = null, theme = null, parts = [], labelParts = [], square = false, variant = 'default' }) {
+  const width = !square ? 26 : media('(max-width: 760px)') ? 44 : media('(pointer: coarse)') ? 40 : 26;
   const b = bevelButton('', {
     small: true,
+    variant,
     onClick,
     theme,
     parts,
     labelParts,
-    extra: ['width:26px', 'height:26px', 'padding:0', 'display:inline-grid', 'place-items:center'],
+    extra: [`width:${width}px`, 'height:26px', 'padding:0', 'display:inline-grid', 'place-items:center'],
     labelExtra: ['display:inline-grid', 'width:12px', 'height:12px', 'pointer-events:none'],
   });
   b.firstChild.innerHTML = svg;

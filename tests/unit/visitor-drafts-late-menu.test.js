@@ -88,22 +88,19 @@ const MOVED = {
   body: `<h1 id="title" onbeforesave="${STAMP_TITLE}">${SERVED.title}</h1><input id="note" persist value="${SERVED.note}"><ul id="rows"><li item cms-template data-id=""><span class="n"></span></li>${SERVED.rows.map((r) => `<li item data-id="${r.id}"><span class="n">${r.name}</span></li>`).join("")}</ul>`,
 };
 
-// The dialog's scroll lock is an ordinary body style write, so opening and closing the dialog
-// count as changes: the next autosave then clears a lock that a save taken while the dialog was
-// open wrote into the file (Opus, drafts r6 review). The menu's Restore still keeps every
-// original copy (the test below); only Escape during the restore transaction can add one.
-test("the recovery dialog's scroll lock is a counted change, and closing it clears the lock", async () => {
+// The page is held still by a style sheet that no save sees. Written on <body>, the lock was a change of the page:
+// an autosave while the dialog was open put it into the file.
+test("the recovery dialog holds the page still without a change that a save would keep", async () => {
   const t = await open(MOVED);
   await keep(t.w, ids(2).map((id) => [id, copy(id, { ...SERVED, note: "kept " + id.slice(1) })]));
   const token = gateTokenNow();
   const root = await openRecovery(t.recovery());
-  expect(document.body.style.overflow).toBe("hidden");
+  expect(getComputedStyle(document.body).overflow).toBe("hidden");
   expect(root.closest("[data-clay-modal]").getAttribute("clay")).toBe("no-save no-watch no-snapshot");
-  expect(gateUnchangedSince(token)).toBe(false);
-  const closing = gateTokenNow();
   modal.close();
-  expect(document.body.style.overflow).toBe("");
-  expect(gateUnchangedSince(closing)).toBe(false);
+  expect(getComputedStyle(document.body).overflow).not.toBe("hidden");
+  expect(document.body.hasAttribute("style")).toBe(false);
+  expect(gateUnchangedSince(token)).toBe(true);
 });
 
 test("a watched edit made in the same task as the dialog's scroll write is still counted", async () => {

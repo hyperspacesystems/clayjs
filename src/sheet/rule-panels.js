@@ -1,3 +1,4 @@
+import { anchorRect, guardPanel, placePanel } from "../appkit/surfaces.js";
 import { a1, colIndex, rowIndex, tabTable } from "./commit.js";
 import { isKey, keyBetween } from "./format-commands.js";
 import { commandArea, ownerOf, selectionBox } from "./selection.js";
@@ -192,15 +193,8 @@ export function summarizeRule(rule) {
 }
 
 function rectOf(ctx, anchor) {
-  if (anchor && typeof anchor.getBoundingClientRect === "function") {
-    const r = anchor.getBoundingClientRect();
-    if (r && (r.width > 0 || r.height > 0 || r.left !== 0 || r.top !== 0)) return r;
-  }
-  if (anchor && typeof anchor.left === "number" && typeof anchor.top === "number") {
-    const width = anchor.width ?? 0;
-    const height = anchor.height ?? 0;
-    return { left: anchor.left, top: anchor.top, right: anchor.left + width, bottom: anchor.top + height, width, height };
-  }
+  const given = anchorRect(anchor);
+  if (given) return given;
   const sel = ctx.getSel();
   if (sel) {
     const table = tabTable(ctx.workbook, sel.tab);
@@ -208,50 +202,10 @@ function rectOf(ctx, anchor) {
     const box = selectionBox(view, sel);
     if (table && box) {
       const cb = ctx.overlays.cellBox(table, ctx.windowOf(table), box.active.r, box.active.c);
-      if (cb) return { left: cb.left, top: cb.top, right: cb.left + cb.width, bottom: cb.top + cb.height, width: cb.width, height: cb.height };
+      if (cb) return anchorRect(cb);
     }
   }
-  return { left: 16, top: 72, right: 136, bottom: 98, width: 120, height: 26 };
-}
-
-function placeSurface(win, panel, rect, targetWidth, maxCap = 480) {
-  const vw = win?.innerWidth || 1024;
-  const vh = win?.innerHeight || 768;
-  const width = Math.min(targetWidth, Math.max(180, vw - 16));
-  const roomBelow = vh - rect.bottom - 8;
-  const roomAbove = rect.top - 8;
-  const panelHeight = panel.scrollHeight || 0;
-  const below = roomBelow >= 160 || roomBelow >= roomAbove;
-  const maxHeight = Math.min(maxCap, Math.max(120, below ? roomBelow : roomAbove));
-  const top = below ? rect.bottom + 4 : Math.max(8, rect.top - 4 - Math.min(panelHeight || maxHeight, maxHeight));
-  const left = Math.max(8, Math.min(rect.left, vw - width - 8));
-  set(panel, "left", `${left}px`);
-  set(panel, "top", `${top}px`);
-  set(panel, "width", `${width}px`);
-  set(panel, "max-height", `${maxHeight}px`);
-}
-
-function focusablesIn(panel) {
-  return [...panel.querySelectorAll("button, input, select, textarea")].filter(
-    (el) => !el.disabled && !el.hidden && !el.closest("[hidden]") && el.getAttribute("aria-disabled") !== "true",
-  );
-}
-
-function trapTab(panel, doc, event) {
-  const nodes = focusablesIn(panel);
-  if (nodes.length === 0) return;
-  const active = panel.getRootNode()?.activeElement ?? doc.activeElement;
-  const idx = nodes.indexOf(active);
-  if (idx === -1) {
-    event.preventDefault();
-    nodes[0].focus();
-  } else if (event.shiftKey && idx === 0) {
-    event.preventDefault();
-    nodes[nodes.length - 1].focus();
-  } else if (!event.shiftKey && idx === nodes.length - 1) {
-    event.preventDefault();
-    nodes[0].focus();
-  }
+  return anchorRect({ left: 16, top: 72, width: 120, height: 26 });
 }
 
 export function toggleCheckboxRule(ctx) {
@@ -609,7 +563,7 @@ export function openPickList(ctx, { tab, r, c }) {
         : rectOf(ctx, null);
 
   // At most ~8 rows shown (8 * 28px + gaps + padding = 246px) before scrolling.
-  placeSurface(win, panel, rect, Math.min(300, Math.max(rect.width || 140, 140)), 246);
+  placePanel(panel, rect, { width: Math.min(300, Math.max(rect.width || 140, 140)), maxHeight: 246 });
   paintActive(true);
   if (optionEntries.length === 0) panel.focus();
 
@@ -639,7 +593,6 @@ export function openDropdownPanel(ctx, anchor = null) {
   if (!table || !grid || !box) return null;
 
   const doc = ctx.doc;
-  const win = ctx.win;
   const theme = ctx.chrome.theme;
   const area = commandArea(view, sel);
   // The dropdown the selection sits in: one cell inside C1:C3 opens that rule, not a second one
@@ -785,9 +738,7 @@ export function openDropdownPanel(ctx, anchor = null) {
     if (closed) return;
     closed = true;
     notice.clear();
-    doc.removeEventListener("mousedown", onOutside, true);
-    doc.removeEventListener("pointerdown", onOutside, true);
-    doc.removeEventListener("keydown", onKey, true);
+    release();
     panel.remove();
     if (restoreFocus) ctx.editor?.textarea?.focus?.();
   }
@@ -844,26 +795,8 @@ export function openDropdownPanel(ctx, anchor = null) {
     close(true);
   }
 
-  function onOutside(event) {
-    const path = event.composedPath?.() ?? [event.target];
-    if (path.includes(panel)) return;
-    close(false);
-  }
-
-  function onKey(event) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
-      return;
-    }
-    if (event.key === "Tab") trapTab(panel, doc, event);
-  }
-
-  placeSurface(win, panel, rectOf(ctx, anchor), 300, 440);
-  doc.addEventListener("mousedown", onOutside, true);
-  doc.addEventListener("pointerdown", onOutside, true);
-  doc.addEventListener("keydown", onKey, true);
+  placePanel(panel, rectOf(ctx, anchor), { maxHeight: 440 });
+  const release = guardPanel(panel, { onClose: close });
 
   (modeSelect.value === "source" ? sourceInput : itemsInput).focus();
 
@@ -939,9 +872,8 @@ export function openConditionalPanel(ctx, anchor = null) {
   if (!table || !grid) return null;
 
   const doc = ctx.doc;
-  const win = ctx.win;
   const theme = ctx.chrome.theme;
-  const anchorRect = rectOf(ctx, anchor);
+  const hangFrom = rectOf(ctx, anchor);
 
   const panel = bevelSurface("div", [...PANEL_CSS, "width:min(320px, 100vw - 16px)", `color-scheme:${theme.scheme}`], { theme });
   panel.setAttribute("role", "dialog");
@@ -963,9 +895,7 @@ export function openConditionalPanel(ctx, anchor = null) {
     if (closed) return;
     closed = true;
     notice.clear();
-    doc.removeEventListener("mousedown", onOutside, true);
-    doc.removeEventListener("pointerdown", onOutside, true);
-    doc.removeEventListener("keydown", onKey, true);
+    release();
     panel.remove();
     if (restoreFocus) ctx.editor?.textarea?.focus?.();
   }
@@ -1072,7 +1002,7 @@ export function openConditionalPanel(ctx, anchor = null) {
     footer.append(addBtn, closeBtn);
 
     panel.append(title, list, footer);
-    placeSurface(win, panel, anchorRect, 320, 480);
+    placePanel(panel, hangFrom, { width: 320 });
     addBtn.focus();
   }
 
@@ -1345,7 +1275,7 @@ export function openConditionalPanel(ctx, anchor = null) {
     footer.append(cancelBtn, doneBtn);
 
     panel.append(heading, rangeField, kindSelect, whenBox, scaleBox, footer);
-    placeSurface(win, panel, anchorRect, 320, 520);
+    placePanel(panel, hangFrom, { width: 320, maxHeight: 520 });
     rangeInput.focus();
 
     function saveRule() {
@@ -1408,26 +1338,8 @@ export function openConditionalPanel(ctx, anchor = null) {
     }
   }
 
-  function onOutside(event) {
-    const path = event.composedPath?.() ?? [event.target];
-    if (path.includes(panel)) return;
-    close(false);
-  }
-
-  function onKey(event) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
-      return;
-    }
-    if (event.key === "Tab") trapTab(panel, doc, event);
-  }
-
   ctx.chrome.topRoot.append(panel);
-  doc.addEventListener("mousedown", onOutside, true);
-  doc.addEventListener("pointerdown", onOutside, true);
-  doc.addEventListener("keydown", onKey, true);
+  const release = guardPanel(panel, { onClose: close });
   renderList();
 
   return {

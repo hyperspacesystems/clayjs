@@ -4,14 +4,24 @@ import {
   bevelButton,
   bevelSurface,
   bevelText,
+  media,
   protectIcon,
 } from "./bevel-controls.js";
 import { FONT_MONO, FONT_SANS, TOKENS } from "./bevel.js";
+import { standOver, wasCovered } from "./standing.js";
 import { resolveTheme } from "./theme.js";
+import { themed } from "./theme-parts.js";
 import { set } from "../lib/hostile-css.js";
 
 const CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
 const SUBMENU_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+
+// A color in one way of writing it: a style gives rgb(194, 65, 12) for #C2410C. A name that is no color stays as it is.
+function sameColor(color) {
+  const { style } = document.createElement("i");
+  style.color = color;
+  return style.color || String(color).toLowerCase();
+}
 
 // 10 columns by 3 rows of off-value swatches derived from Bevel tokens (darkest #0B0C13, lightest #F6F7F9).
 export const SWATCHES = [
@@ -69,13 +79,19 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
   const doc = container.ownerDocument ?? document;
   const win = doc.defaultView ?? window;
   let active = null;
+  // The page's own color for something when its theme has one, else Bevel's.
+  const tone = (token, fallback) => (themed(theme) && theme.tokens[token]) || fallback;
+  // A square of a grid is as wide as its menu can be on a phone, where a finger has to hit one of ten.
+  const squareWidth = (cols) => (media("(max-width: 760px)") ? `clamp(20px, calc((100vw - 64px) / ${cols}), 34px)` : media("(pointer: coarse)") ? "28px" : "20px");
+  // A button of the page itself is in the file, and so is what is written on it.
+  const isOurs = (anchor) => Boolean(anchor) && (anchor.getRootNode?.() !== doc || Boolean(anchor.closest('[clay~="editor-ui"]')));
 
   function close({ restoreFocus = false } = {}) {
     if (!active) return;
     const { surface, anchor, cleanup, onClose } = active;
     active = null;
     cleanup();
-    if (anchor) anchor.removeAttribute("aria-expanded");
+    if (isOurs(anchor)) anchor.removeAttribute("aria-expanded");
     surface.remove();
     onClose?.();
     if (restoreFocus) getReturnFocus()?.focus?.();
@@ -97,7 +113,8 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
   }
 
   function open({ items = [], anchor = null, x = 0, y = 0, label = "", onClose = null, onStep = null, focusFirst = false } = {}) {
-    if (active && anchor && active.anchor === anchor) {
+    // Two menus can hang from one place, each with a label of its own.
+    if (active && anchor && active.anchor === anchor && active.label === label) {
       close({ restoreFocus: true });
       return null;
     }
@@ -115,7 +132,6 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
       "position:fixed",
       `left:${left}px`,
       `top:${top}px`,
-      "z-index:2147483000",
       "display:flex",
       "flex-direction:column",
       "gap:2px",
@@ -126,6 +142,8 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
       `color-scheme:${theme.scheme}`,
       `box-shadow:6px 6px 0 color-mix(in srgb, ${TOKENS.ink} 10%, transparent)`,
     ], { theme });
+    const z = standOver(surface, 2147483000);
+    set(surface, "z-index", `${z}`);
     surface.setAttribute("role", "menu");
     if (label) surface.setAttribute("aria-label", label);
     surface.tabIndex = -1;
@@ -133,6 +151,9 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
     const entries = [];
     const hasRadio = items.some((it) => typeof it?.checked === "boolean");
     let activeSub = null;
+    // A menu beside this one lists plain rows. What it cannot draw, such as colors or one more menu, opens in this one's place.
+    const isList = (rows) => !rows.some((it) => it?.type === "swatches" || it?.type === "sizes");
+    const inPlace = (it) => ({ ...it, items: undefined, onSelect: () => open({ anchor, x, y, label: it.label, items: it.items, onStep }) });
 
     function closeSubmenu() {
       if (!activeSub) return;
@@ -166,7 +187,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
           "padding:0 10px",
           "justify-content:space-between",
           `font:${isRadio && item.checked ? "600" : "500"} 12.5px/1.25 ${FONT_SANS}`,
-          `color:${item.danger ? TOKENS.ox : TOKENS.ink}`,
+          ...(item.disabled ? [] : [`color:${TOKENS.ink}`]),
         ],
         labelExtra: [
           "display:inline-flex",
@@ -178,7 +199,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
       });
       const span = btn.firstChild;
       span.textContent = "";
-      const leftPart = bevelBox("span", ["display:inline-flex", "align-items:center", "gap:6px"], { theme });
+      const leftPart = bevelBox("span", ["display:inline-flex", "align-items:center", "gap:6px", "color:inherit"], { theme });
       if (indentCheck) appendCheck(leftPart, Boolean(item.checked), theme);
       const mainText = bevelText("span", ["font:inherit", "color:inherit", ...(item.font ? [`font-family:${item.font}`] : [])], item.label ?? "", { theme, role: null });
       leftPart.append(mainText);
@@ -205,6 +226,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
       }
       if (item.id) btn.setAttribute("data-menu-item", item.id);
       if (item.disabled) btn.setDisabled(true);
+      else if (item.danger) btn.pin({ color: tone("danger", TOKENS.ox) });
       btn.tabIndex = -1;
       return btn;
     }
@@ -223,7 +245,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
         "position:fixed",
         `left:${subLeft}px`,
         `top:${subTop}px`,
-        "z-index:2147483001",
+        `z-index:${z + 1}`,
         "display:flex",
         "flex-direction:column",
         "gap:2px",
@@ -241,8 +263,9 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
 
       const subHasRadio = entry.subItems.some((it) => typeof it?.checked === "boolean");
       const subEntries = [];
-      for (const subItem of entry.subItems) {
-        if (!subItem) continue;
+      for (const given of entry.subItems) {
+        if (!given) continue;
+        const subItem = Array.isArray(given.items) ? inPlace(given) : given;
         if (subItem.type === "separator") {
           const sep = bevelBox("div", ["height:1px", "margin:3px 2px", `background:${TOKENS["line-2"]}`], { theme });
           sep.setAttribute("role", "separator");
@@ -311,7 +334,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
       subSurface.addEventListener("keydown", onSubKeyDown);
       entry.el.setAttribute("aria-expanded", "true");
       container.append(subSurface);
-    fitInView(subSurface, subTop);
+      fitInView(subSurface, subTop);
       activeSub = {
         surface: subSurface,
         parentBtn: entry.el,
@@ -323,8 +346,9 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
       if (focusFirst) setSubFocus(0);
     }
 
-    for (const item of items) {
-      if (!item) continue;
+    for (const given of items) {
+      if (!given) continue;
+      const item = Array.isArray(given.items) && !isList(given.items) ? inPlace(given) : given;
       if (item.type === "separator") {
         const sep = bevelBox("div", [
           "height:1px",
@@ -336,43 +360,73 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
         continue;
       }
       if (item.type === "swatches") {
-        const palette = item.colors ?? SWATCHES;
-        const current = (item.current ?? "").toLowerCase();
+        const palette = (item.colors ?? SWATCHES).map((color) => (typeof color === "string" ? { hex: color, label: color } : color));
+        const current = sameColor(item.current ?? "");
         const cols = 10;
         const grid = bevelBox("div", [
           "display:grid",
-          `grid-template-columns:repeat(${cols}, 20px)`,
+          `grid-template-columns:repeat(${cols}, max-content)`,
           "gap:3px",
           "padding:4px",
         ], { theme });
         grid.setAttribute("role", "group");
         if (item.label) grid.setAttribute("aria-label", item.label);
         palette.forEach((swatch, idx) => {
-          const checked = current === swatch.hex.toLowerCase();
+          // A color can have a name of its own (a theme's accent), which is what is chosen then.
+          const value = swatch.value ?? swatch.hex;
+          const checked = current === sameColor(value);
           const sw = bevelButton("", {
             small: true,
-            onClick: () => choose(() => item.onSelect?.(swatch.hex)),
+            onClick: () => choose(() => item.onSelect?.(value)),
             theme,
-            extra: [
-              "width:20px",
-              "min-width:20px",
-              "height:20px",
-              "min-height:20px",
-              "padding:0",
-              `background:${swatch.hex}`,
-              `border:${checked ? `2px solid ${TOKENS.brass}` : `1px solid ${TOKENS["line-3"]}`}`,
-            ],
+            extra: [`width:${squareWidth(cols)}`, "min-width:20px", "height:20px", "min-height:20px", "padding:0", "forced-color-adjust:none"],
           });
+          // Pinned, because a page's theme has a color of its own for every button.
+          sw.pin({ background: swatch.hex, border: checked ? `2px solid ${tone("accent", TOKENS.brass)}` : `1px solid ${TOKENS["line-3"]}` });
           sw.setAttribute("role", "menuitemradio");
           sw.setAttribute("aria-label", swatch.label);
           sw.setAttribute("aria-checked", checked ? "true" : "false");
           sw.setAttribute("data-swatch", swatch.hex);
           sw.tabIndex = -1;
           sw.addEventListener("pointerenter", closeSubmenu);
-          entries.push({ el: sw, disabled: false, checked, swatchCols: cols, swatchIdx: idx, onSelect: () => item.onSelect?.(swatch.hex) });
+          entries.push({ el: sw, disabled: false, checked, swatchCols: cols, swatchIdx: idx, onSelect: () => item.onSelect?.(value) });
           grid.append(sw);
         });
         surface.append(grid);
+        continue;
+      }
+
+      // How large a new table is: the boxes up to the one under the pointer light up.
+      if (item.type === "sizes") {
+        const { cols = 8, rows = 6 } = item;
+        const words = bevelText("div", ["padding:4px 6px 2px", `font:500 12px/1.3 ${FONT_SANS}`, `color:${TOKENS["ink-2"]}`, "font-variant-numeric:tabular-nums"], item.label ?? "", { theme });
+        const grid = bevelBox("div", ["display:grid", `grid-template-columns:repeat(${cols}, max-content)`, "gap:3px", "padding:4px"], { theme });
+        grid.setAttribute("role", "group");
+        if (item.label) grid.setAttribute("aria-label", item.label);
+        const boxes = Array.from({ length: cols * rows }, (_, idx) => {
+          const [col, row] = [(idx % cols) + 1, Math.floor(idx / cols) + 1];
+          const el = bevelButton("", {
+            small: true,
+            theme,
+            onClick: () => choose(() => item.onSelect?.(col, row)),
+            extra: [`width:${squareWidth(cols)}`, "min-width:20px", "height:20px", "min-height:20px", "padding:0", "box-shadow:none"],
+          });
+          el.setAttribute("role", "menuitem");
+          el.setAttribute("aria-label", `${col} × ${row}`);
+          el.setAttribute("data-size", `${col}x${row}`);
+          el.tabIndex = -1;
+          const light = () => {
+            closeSubmenu();
+            boxes.forEach((box, at) => box.pin({ background: at % cols < col && at < row * cols ? TOKENS["teal-soft"] : TOKENS.surface }));
+            words.textContent = `${col} × ${row}`;
+          };
+          el.addEventListener("pointerenter", light);
+          el.addEventListener("focus", light);
+          entries.push({ el, disabled: false, checked: false, swatchCols: cols, swatchIdx: idx, onSelect: () => item.onSelect?.(col, row) });
+          return el;
+        });
+        grid.append(...boxes);
+        surface.append(grid, words);
         continue;
       }
 
@@ -519,7 +573,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
 
     function onDocMouseDown(event) {
       const path = event.composedPath?.() ?? [event.target];
-      if (path.includes(surface)) return;
+      if (path.includes(surface) || wasCovered(surface)) return;
       if (activeSub && path.includes(activeSub.surface)) return;
       if (anchor && path.includes(anchor)) return;
       close({ restoreFocus: true });
@@ -528,13 +582,14 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
     surface.addEventListener("keydown", onKeyDown);
     doc.addEventListener("mousedown", onDocMouseDown, true);
 
-    if (anchor) anchor.setAttribute("aria-expanded", "true");
+    if (isOurs(anchor)) anchor.setAttribute("aria-expanded", "true");
     container.append(surface);
     fitInView(surface, top);
 
     active = {
       surface,
       anchor,
+      label,
       onClose,
       cleanup() {
         closeSubmenu();

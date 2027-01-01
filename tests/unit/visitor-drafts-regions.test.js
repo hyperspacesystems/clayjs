@@ -10,6 +10,7 @@ import { createStore, draftKey, rawRegionInner, spliceRawRegion } from "../../sr
 import { openSession } from "../../src/plugins/visitor-drafts/session.js";
 import { openDrafts } from "../../src/plugins/visitor-drafts/idb.js";
 import { createRecovery } from "../../src/plugins/visitor-drafts/recovery.js";
+import { codec } from "../../src/slides/deck-codec.js";
 
 globalThis.structuredClone ??= (value) => deserialize(serialize(value));
 
@@ -157,6 +158,29 @@ test("an untouched region is not recorded even when canonical markup differs fro
   expect(w.parsed()).toEqual({ ...record, w: { rev: 1, reset: "" } });
   expect(w.parsed().v).toBe(1);
   expect(w.parsed().full).toBeUndefined();
+});
+
+// Bug it catches: the deck codec writes `>` in an attribute as `&gt;` and some browsers write it bare, so
+// a visitor who changed nothing on a slide got a draft, and never saw the owner's later slides.
+test("a deck nobody touched is not recorded, whichever way the browser writes its attributes", async () => {
+  const w = world();
+  const rules = JSON.stringify({ docName: "#docName", deck: "[deck]@codec(deck)" });
+  const { doc: deck, record } = codec.read('<main class="deck"><section class="slide" data-id="s1" data-skip><img data-id="p" alt="Q3 > Q2 &amp; Q1"><div data-id="t"><p data-id="a">a&nbsp;b &lt; c</p></div><video data-id="v" controls loop muted playsinline src="a.mp4"></video></section></main>');
+  const bytes = codec.write(deck, record);
+  const pageWith = (inner) => `<html visitor-drafts="${w.slot}"><head><script type="application/json" data-rules-name="api" data-rules-version="2">${rules}</script></head><body><h1 id="docName">Edited</h1><div deck>${inner}</div></body></html>`;
+  const doc = new DOMParser().parseFromString(pageWith(bytes).replace("Edited", "Served"), "text/html");
+  expect(doc.querySelector("[deck]").innerHTML).not.toBe(bytes);
+  const store = createStore({ doc, storage: localStorage, path: w.path, now: () => new Date(w.clock) });
+  store.restore();
+  const session = await openSession({ store, storage: localStorage, doc, now: () => w.clock, reload: () => {} });
+  await session.first.catch(() => {});
+  doc.getElementById("docName").textContent = "Edited";
+  store.capture(pageWith(bytes), { at: 1 });
+  await session.sync();
+  expect("regions" in (await storedRecord(w))).toBe(false);
+  store.capture(pageWith(bytes.replace("Q3", "Q4")), { at: 2 });
+  await session.sync();
+  expect("regions" in (await storedRecord(w))).toBe(true);
 });
 
 // Bug: a long tab's rows were split into groups when the page opened, and that counted as an edit:

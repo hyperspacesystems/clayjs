@@ -163,6 +163,9 @@ function isNarrowScreen(win) {
   return width > 0 && width <= 760;
 }
 
+// These codecs say what the author saw as a print of the value, which is nothing to show a person.
+const SAW_IS_A_PRINT = new Set(["sheet", "deck"]);
+
 function describeEntry(codec, entry, doc, conflictCells = null) {
   const action = entry?.action;
   const raw = action && typeof codec?.describe === "function" ? codec.describe(action, doc) : null;
@@ -170,7 +173,7 @@ function describeEntry(codec, entry, doc, conflictCells = null) {
   const describedCells = Array.isArray(raw?.cells) ? raw.cells : [];
 
   if (describedCells.length > 0) {
-    const digestSaw = codec?.name === "sheet";
+    const digestSaw = SAW_IS_A_PRINT.has(codec?.name);
     return {
       title,
       cells: describedCells.map((cell, index) => ({
@@ -637,6 +640,7 @@ export function createRecoveryPanel({
   onReveal,
   onDownload,
   onConflictsHighlight,
+  revealLabel = "Show in sheet",
   parent = null,
   theme = null,
 } = {}) {
@@ -1349,7 +1353,7 @@ export function createRecoveryPanel({
     setControlDisabled(keepRestBtn, controlsDisabled);
     applyTouchTarget(keepRestBtn, narrow);
 
-    const revealBtn = bevelButton("Show in sheet", {
+    const revealBtn = bevelButton(revealLabel, {
       small: true,
       variant: "quiet",
       theme: surfaceTheme,
@@ -1499,7 +1503,7 @@ export function createRecoveryPanel({
     copyBtn.setAttribute("data-focus-key", `copy-val:${itemKey}`);
     applyTouchTarget(copyBtn, narrow);
 
-    const revealBtn = bevelButton("Show in sheet", {
+    const revealBtn = bevelButton(revealLabel, {
       small: true,
       variant: "quiet",
       theme: surfaceTheme,

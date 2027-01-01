@@ -150,9 +150,10 @@ export function createMenubar({
       if (item.disabled) btn.setDisabled(true);
       btn.addEventListener("mousedown", (e) => e.preventDefault());
       btn.addEventListener("pointerenter", () => {
-        if (openTop && openTop !== item.id && !item.disabled) onOpenMenu?.(item.id, btn, { focusFirst: false });
+        if (openTop && openTop !== item.id && !entry.disabled) onOpenMenu?.(item.id, btn, { focusFirst: false });
       });
-      entries.push({ ...item, btn });
+      const entry = { ...item, btn };
+      entries.push(entry);
       menubar.append(btn);
     }
     if (openTop && !entries.some((entry) => entry.id === openTop && !entry.disabled)) openTop = null;
@@ -179,6 +180,14 @@ export function createMenubar({
       return mounted;
     },
     setMenus,
+    setDisabled(id, off) {
+      const entry = entries.find((one) => one.id === id);
+      if (!entry || entry.disabled === off) return;
+      const stop = entries.find(({ btn }) => btn.tabIndex === 0)?.id;
+      entry.disabled = off;
+      entry.btn.setDisabled(off);
+      syncTabStops(stop);
+    },
     setLabel(nextLabel) {
       if (nextLabel) menubar.setAttribute("aria-label", String(nextLabel));
     },

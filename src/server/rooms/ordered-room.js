@@ -390,6 +390,7 @@ export function createOrderedRooms({ codecs, limits = REAL_LIMITS, now = Date.no
       try {
         source = read(probe, bytes, null);
         disk = read(probe, current, null);
+        source.state.wb = codecs[kindName].named?.(source.state.wb, (slot?.room?.gen ? slot.room : disk).state.wb) ?? source.state.wb;
       } catch {
         return null;
       }

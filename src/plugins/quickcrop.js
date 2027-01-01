@@ -9,8 +9,9 @@
 // through untouched. The stage itself is quickcrop's, and so is its geometry; its
 // skin keeps a page stylesheet off it.
 import vendorQuickcrop from "../vendor/quickcrop.vendor.js";
-import { bevelDialog, dismissOf, keepFocusIn } from "../ui/bevel-dialog.js";
+import { bevelDialog, dismissOf, keepFocusIn, onPressBeside } from "../ui/bevel-dialog.js";
 import { bevelButton } from "../ui/bevel-controls.js";
+import { holdScroll, isCovered } from "../ui/standing.js";
 import { installSkin } from "../ui/vendor-skin.js";
 import { CSS as SKIN, ROOTS as SKIN_ROOTS } from "../ui/skins/quickcrop.js";
 import { resolveTheme } from "../ui/theme.js";
@@ -101,16 +102,12 @@ export function createCropAdapter({ theme = null, confirmLabel = "Crop" } = {}) 
 
       close.addEventListener("click", () => onCancel());
       panel.addEventListener("submit", (event) => event.preventDefault());
-      let pressedOnBackdrop = false;
-      overlay.addEventListener("mousedown", (event) => { pressedOnBackdrop = event.target === overlay; });
-      overlay.addEventListener("click", (event) => {
-        if (pressedOnBackdrop && event.target === overlay) onCancel();
-        pressedOnBackdrop = false;
-      });
+      onPressBeside({ root, overlay }, () => onCancel());
       // Capture, and stopped there, so a dialog underneath (a CMS confirm through
       // clay.modal) does not take the same key as its own: Escape cancels this crop,
       // Tab stays inside it.
       const onKey = (event) => {
+        if (isCovered(root)) return;
         if (event.key === "Tab") {
           event.stopPropagation();
           keepFocusIn(panel, event);
@@ -122,17 +119,15 @@ export function createCropAdapter({ theme = null, confirmLabel = "Crop" } = {}) 
       };
       document.addEventListener("keydown", onKey, true);
 
-      // The page does not scroll behind the crop, as it did not under themodal. The
-      // previous value comes back, so a modal underneath keeps its own lock.
-      const overflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
+      // A modal underneath keeps its own.
+      const releaseScroll = holdScroll(root);
 
       let done = false;
       const finish = () => {
         if (done) return;
         done = true;
         document.removeEventListener("keydown", onKey, true);
-        document.body.style.overflow = overflow;
+        releaseScroll();
         root.remove();
       };
       // A modal opened on top supersedes this crop the way it supersedes itself: the

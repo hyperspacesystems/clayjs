@@ -70,6 +70,9 @@ export const PLUGIN_PATHS = {
   // Not editOnly: viewer tools can offer View or Export menus too, while editOnly
   // flags or clay-menubar-slot="edit" hide editing menus in view mode.
   menubar:   { path: "plugins/menubar.js",         editOnly: false, default: false },
+  // Menus, toolbar, page list, status line, panels and dialogs for an app, from one call. Readers have
+  // what is not marked for editing.
+  "app-kit": { path: "plugins/app-kit.js",         editOnly: false, default: false },
   wire:      { path: "plugins/wire.js",            editOnly: false, default: false },
   // A visitor's contact form to the document's owner. Not editOnly: visitors are
   // who send messages.
@@ -126,6 +129,9 @@ export const PLUGIN_PATHS = {
   "sheet-status":      { path: "sheet/parts/status.js",      editOnly: true, default: false },
   // The reader half of `sheet`, added by resolveModules in view mode, never named in a URL.
   "sheet-view": { path: "sheet/sheet-view.js",    editOnly: false, default: false, internal: true },
+  slides:    { path: "slides/slides.js",          editOnly: true,  default: false },
+  // The reader half of `slides`, like the sheet's.
+  "slides-view": { path: "slides/slides-view.js", editOnly: false, default: false, internal: true },
   // The update check a starter template copy gets from its own hyper-source meta.
   upgrade:   { path: "plugins/upgrade.js",         editOnly: false, default: false },
 };
@@ -180,6 +186,7 @@ export const MODULES = {
   "plugins/people.js":          () => import("./plugins/people.js"),
   "plugins/menu.js":            () => import("./plugins/menu.js"),
   "plugins/menubar.js":         () => import("./plugins/menubar.js"),
+  "plugins/app-kit.js":         () => import("./plugins/app-kit.js"),
   "plugins/wire.js":            () => import("./plugins/wire.js"),
   "plugins/message.js":         () => import("./plugins/message.js"),
   "plugins/like.js":            () => import("./plugins/like.js"),
@@ -204,6 +211,8 @@ export const MODULES = {
   "sheet/parts/formula-bar.js":() => import("./sheet/parts/formula-bar.js"),
   "sheet/parts/tabs.js":       () => import("./sheet/parts/tabs.js"),
   "sheet/parts/status.js":     () => import("./sheet/parts/status.js"),
+  "slides/slides.js":           () => import("./slides/slides.js"),
+  "slides/slides-view.js": () => import("./slides/slides-view.js"),
   "plugins/upgrade.js":         () => import("./plugins/upgrade.js"),
   "plugins/live-cursors.js":    () => import("./plugins/live-cursors.js"),
   "live-room/client.js":        () => import("./live-room/client.js"),
@@ -213,7 +222,7 @@ export const MODULES = {
 // plugin that registers a document transform to have registered it first.
 // The sheet's parts before the sheet, which draws the ones it finds.
 // The sheet after derive: its windows follow the Grid that derive's grid plugin makes.
-const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "menubar", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "live-cursors", "blockeditor", "message", "like", "comments", "newsletter", "apps", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status", "sheet", "bind-text", "source"];
+const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "indicator", "sortable", "undo", "blocks", "unsent", "quickcrop", "upload", "people", "menu", "menubar", "app-kit", "upgrade", "cms", "blockeditor-view", "sync", "live", "live-room", "live-cursors", "blockeditor", "message", "like", "comments", "newsletter", "apps", "analytics", "wire", "ai-edit", "ai", "programs", "derive", "sheet-view", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status", "sheet", "slides", "slides-view", "bind-text", "source"];
 
 // A plugin that cannot do its whole job alone. hypercms reads the cropper through
 // a capability lookup (`clay.quickcrop`) and silently uploads the raw file when it
@@ -250,7 +259,7 @@ const PLUGIN_ORDER = ["visitor-drafts", "demo", "visitor-menu", "richclay", "ind
 // document editor. Its grip and its keys move blocks through clay.sortable.move, so
 // it brings sortable too, and its images crop through clay.quickcrop and store through
 // clay.upload, so it brings both.
-export const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "live-cursors": ["sync"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit", "menu"], sheet: ["sync", "live-room", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status"] };
+export const IMPLIES = { blocks: ["undo", "sortable", "upload", "quickcrop"], cms: ["quickcrop", "upload", "menu"], "live-cursors": ["sync"], "app-kit": ["menubar"], "ai-edit": ["wire"], ai: ["wire"], programs: ["wire"], blockeditor: ["live", "sync", "upload", "wire", "ai-edit", "menu"], sheet: ["sync", "live-room", "sheet-menus", "sheet-toolbar", "sheet-formula-bar", "sheet-tabs", "sheet-status"], slides: ["sync", "live-room", "people", "upload"] };
 
 // A Document's editor owns its article's rich text, so richclay (for [editable]) has
 // nothing to do there; plugins=blockeditor,richclay still loads it.
@@ -258,7 +267,7 @@ const DISPLACES = { blockeditor: ["richclay"] };
 
 // An editor whose readers need a half of their own: a page in view mode that asks for
 // the editor loads the reader half instead (the editor is edit only).
-export const READER_HALF = { blockeditor: "blockeditor-view", sheet: "sheet-view" };
+export const READER_HALF = { blockeditor: "blockeditor-view", sheet: "sheet-view", slides: "slides-view" };
 
 // No first paint or keystroke waits for these. source keeps the file's bytes outside
 // the edited parts stable; a save before it installs is the ordinary full serialization.

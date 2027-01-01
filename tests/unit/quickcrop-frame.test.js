@@ -1,4 +1,5 @@
 import { jest } from "@jest/globals";
+import { holdScroll } from "../../src/ui/standing.js";
 
 // The crop dialog's lifecycle beside themodal: a modal opened on top cancels the crop
 // cleanly, the page does not scroll behind it, and Tab stays inside it.
@@ -40,15 +41,20 @@ test("a modal opened on top of a crop cancels the crop and takes its listeners w
 });
 
 test("the page does not scroll behind the crop, and a lock from underneath survives it", async () => {
+  const isStill = () => getComputedStyle(document.body).overflow === "hidden";
   const first = await openCrop();
-  expect(document.body.style.overflow).toBe("hidden");
+  expect(isStill()).toBe(true);
   first.handle.close();
-  expect(document.body.style.overflow).toBe("");
+  expect(isStill()).toBe(false);
 
-  document.body.style.overflow = "hidden";
+  const under = document.body.appendChild(document.createElement("div"));
+  const release = holdScroll(under);
   const second = await openCrop();
   second.handle.close();
-  expect(document.body.style.overflow).toBe("hidden");
+  expect(isStill()).toBe(true);
+  release();
+  expect(isStill()).toBe(false);
+  under.remove();
 });
 
 test("Tab and Shift+Tab stay inside the crop dialog", async () => {

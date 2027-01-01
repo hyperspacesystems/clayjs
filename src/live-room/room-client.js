@@ -538,9 +538,13 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
         error: failure ?? saveError,
       };
     },
+    // The most bytes one edit can have. A larger one is not taken.
+    largest: limits.actionBytes,
     // The action is recorded with what the author saw, before any other task can change the view.
     submit(action) {
       if (!tab.state) throw new Error("clay.liveRoom: wait for room.ready before submitting an edit");
+      // The host refuses it for good, and every edit after it would wait behind it.
+      if (!codec.validate(action)) throw new Error("clay.liveRoom: this edit is malformed: " + JSON.stringify(action).slice(0, 200));
       const id = addEdit(env, tab, action, view(tab));
       if (!id) return null;
       const handle = { state: "pending" };
@@ -839,6 +843,7 @@ export function createFileClient({ page, codec, clientId, fetch, subscribe, limi
       const states = [...tab.edits.values()].map((one) => one.state);
       return { mode: "file", connected: !closed, pending: states.filter((state) => state === "pending").length, unsaved: 0, unknownSave: Boolean(tab.unknown), generation: tab.base?.record.gen ?? null, through: null, copies: store.copies().length, unstored: tab.unstored.length + kept.length, restoring: false, pendingMarks: 0, conflicts: 0, error: failure ?? saveError };
     },
+    largest: Infinity,
     submit(action) {
       if (!tab.base) throw new Error("clay.liveRoom: wait for room.ready before submitting an edit");
       const id = fileEdit(env, tab, action);
@@ -901,13 +906,20 @@ async function announced(fetch) {
   return Array.isArray(meta?.extensions) ? meta.extensions : [];
 }
 
-// The mode is fixed for the page load: room mode on a host that announces `ordered-room`, file-only
+// What a host announces when it holds rooms for this codec's documents: `ordered-room` for a
+// workbook, and the codec's own `room` for any other kind (`ordered-room:deck`), because a host from
+// before that kind has no codec to open such a room with.
+export const roomOf = (codec) => codec.room ?? "ordered-room";
+// Whether edits of such a document can be saved on a host at all, through a room or by file.
+export const hasRoom = (codec, extensions) => extensions.includes(roomOf(codec)) || extensions.includes("ordered-file");
+
+// The mode is fixed for the page load: room mode on a host that announces the codec's room, file-only
 // mode on one that announces `ordered-file`, and neither otherwise (the edits stay in the tab).
 // `extensions` is the host's list when the caller already has it (a browser's host discovery).
 export async function connect(options) {
   const extensions = options.extensions ?? (await announced(options.fetch));
   const copies = options.copies ?? extensions.includes("recovery-copies");
-  if (extensions.includes("ordered-room")) return createRoomClient({ ...options, copies });
+  if (extensions.includes(roomOf(options.codec))) return createRoomClient({ ...options, copies });
   if (extensions.includes("ordered-file")) return createFileClient({ ...options, copies });
   return null;
 }

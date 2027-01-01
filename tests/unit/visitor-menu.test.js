@@ -32,7 +32,7 @@ function clearRoot() {
   for (const name of Array.from(root.attributes, (attribute) => attribute.name)) root.removeAttribute(name);
 }
 
-async function boot({ draft = true, body = BODY, params } = {}) {
+async function boot({ draft = true, body = BODY, params, rules = RULES } = {}) {
   jest.resetModules();
   sessionStorage.clear();
   localStorage.clear();
@@ -42,7 +42,7 @@ async function boot({ draft = true, body = BODY, params } = {}) {
   clearRoot();
   if (draft) document.documentElement.setAttribute("visitor-drafts", "draft-slot-1");
   window.history.replaceState({}, "", SLOT);
-  document.head.innerHTML = draft ? RULES : "";
+  document.head.innerHTML = draft ? rules : "";
   document.body.innerHTML = body;
   const fetchMock = jest.fn(async () => ({
     ok: false,
@@ -215,6 +215,56 @@ test("Switch brings an earlier draft back and tells the page, as another tab's w
   click(inside(document).find((el) => el.tagName === "BUTTON" && el.textContent.trim() === "Switch"));
   await flush();
   expect(told).toEqual([[true, "The Night Train"]]);
+});
+
+// Bug: a deck or a workbook is no plain value, so Duplicate kept a presentation's name and lost its slides.
+test("a part of the page with a format of its own is kept, emptied and brought back with the rest", async () => {
+  await boot({
+    rules: '<script data-rules-name="api" data-rules-version="2" type="application/json">{"title":"h1","deck":"[deck]@codec(deck)"}</script>',
+    body: BODY + '<div><div deck hidden><p>starter</p></div></div><script type="application/json" clay-new-document="talk">{"title":"New talk"}</script>',
+  });
+  const root = document.querySelector("[deck]");
+  // An editor that holds its own text, and shows something else.
+  let text = "<p hidden>starter</p>";
+  const { own } = await import("../../src/lib/owned-regions.js");
+  own("[deck]", { serialize: () => text, revision: () => 1 });
+  const taken = [];
+  document.addEventListener("clay:drafts-region-external", ({ detail }) => {
+    if (root.matches(detail.selector)) taken.push((text = root.innerHTML));
+  });
+  document.addEventListener("clay:newdocument", () => (root.innerHTML = "<p>empty</p>"), { once: true });
+  const inside = (at) => [...at.querySelectorAll("*")].flatMap((el) => [el, ...(el.shadowRoot ? inside(el.shadowRoot) : [])]);
+  const press = (id) => (click(gooOf()), click(listOf().querySelector('[data-menu-id="clay.' + id + '"]')), flush());
+  const inList = async (words) => {
+    await press("previous");
+    await flush();
+    click(inside(document).filter((el) => el.tagName === "BUTTON" && el.textContent.trim() === words).at(-1));
+    await flush();
+  };
+
+  document.getElementById("title").textContent = "Monday";
+  text = "<p>my own words</p>";
+  await press("duplicate");
+  expect(taken).toEqual([]);
+  text = "<p>changed since</p>";
+  await press("new");
+  expect([text, document.getElementById("title").textContent]).toEqual(["<p>empty</p>", "New talk"]);
+  await inList("Switch");
+  expect([text, document.getElementById("title").textContent]).toEqual(["<p>my own words</p>", "Monday"]);
+  await inList("Restore");
+  expect([text, document.getElementById("title").textContent]).toEqual(["<p>starter</p>", "start"]);
+});
+
+test("slides that nobody touched are the starter example, so opening another file keeps no copy of them", async () => {
+  const { own } = await boot({
+    rules: '<script data-rules-name="api" data-rules-version="2" type="application/json">{"title":"h1","deck":"[deck]@codec(deck)"}</script>',
+    body: LIST_BODY + '<div><div deck><p hidden>starter</p></div></div>',
+  }).then(() => import("../../src/lib/owned-regions.js"));
+  let text = "<p hidden>starter</p>";
+  own("[deck]", { serialize: () => text, revision: () => 1 });
+  expect(await window.clay.newDocument.replace(() => {})).toEqual({ result: undefined, kept: false });
+  text = "<p hidden>mine</p>";
+  expect(await window.clay.newDocument.replace(() => {})).toEqual({ result: undefined, kept: true });
 });
 
 const LIST_BODY = BODY + '<script type="application/json" clay-new-document="list">{"title":"New list"}</script>';

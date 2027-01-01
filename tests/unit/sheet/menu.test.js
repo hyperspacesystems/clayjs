@@ -3,8 +3,23 @@
  */
 import { afterEach, describe, expect, jest, test } from "@jest/globals";
 import { createMenu, SWATCHES } from "../../../src/sheet/menu.js";
+import { standOver } from "../../../src/ui/standing.js";
 
-function setupHost() {
+// What was last set on each element, as the code said it: jsdom leaves out a value it does not know, such as
+// inherit for a color, light-dark() and clamp().
+function watchStyles() {
+  const proto = CSSStyleDeclaration.prototype;
+  const original = proto.setProperty;
+  const said = new WeakMap();
+  proto.setProperty = function (prop, value, priority) {
+    if (prop === "all") said.set(this, new Map());
+    else if (said.has(this)) said.get(this).set(prop, String(value).trim());
+    return original.call(this, prop, value, priority);
+  };
+  return { of: (el, prop) => said.get(el.style)?.get(prop) ?? "initial", stop: () => (proto.setProperty = original) };
+}
+
+function setupHost(theme) {
   document.body.innerHTML = "";
   const textarea = document.createElement("textarea");
   document.body.append(textarea);
@@ -15,7 +30,7 @@ function setupHost() {
   document.body.append(host);
   const anchor = document.createElement("button");
   container.append(anchor);
-  const menu = createMenu({ container, getReturnFocus: () => textarea });
+  const menu = createMenu({ container, theme, getReturnFocus: () => textarea });
   return { textarea, host, shadow, container, anchor, menu };
 }
 
@@ -62,6 +77,63 @@ describe("sheet Bevel menu", () => {
     }
 
     menu.dispose();
+  });
+
+  // Bug: a row that was off looked like every other row, so did one that deletes, and on a page with its own colors
+  // every square of the color menu looked like a button with nothing in it.
+  test.each([
+    ["with its own colors", { bevel: false, scheme: "light", parts: {}, tokens: { text: "#101010", mutedText: "#606060", danger: "#a01010", surface: "#fafafa", border: "#c0c0c0", accent: "#1010a0" } }],
+    ["without", undefined],
+  ])("on a page %s, a row that is off, a row that deletes and a color each look like what they are", (_, theme) => {
+    const { shadow, menu } = setupHost(theme);
+    const styles = watchStyles();
+    menu.open({
+      items: [
+        { id: "on", label: "Copy" },
+        { id: "off", label: "Paste", disabled: true },
+        { id: "gone", label: "Delete", danger: true },
+        { id: "gone-off", label: "Delete all", danger: true, disabled: true },
+        // An app takes the color from a style, where a browser writes it like this.
+        { type: "swatches", colors: ["#123456", "#654321"], current: "rgb(101, 67, 33)" },
+      ],
+    });
+    styles.stop();
+    // The color the words are drawn in: their own, or that of the first box around them that has one.
+    const ink = (el) => (styles.of(el, "color") === "inherit" ? ink(el.parentElement) : styles.of(el, "color"));
+    const [on, off, gone, goneOff] = ["on", "off", "gone", "gone-off"].map((id) => {
+      const row = shadow.querySelector(`[data-menu-item="${id}"]`);
+      return ink([...row.querySelectorAll("span")].filter((el) => !el.children.length && el.textContent).at(-1));
+    });
+    expect(new Set([on, off, gone]).size).toBe(3);
+    expect(goneOff).toBe(off);
+    expect([on, off, gone]).not.toContain("initial");
+    if (theme) expect([on, off, gone]).toEqual(["text", "mutedText", "danger"].map((token) => theme.tokens[token]));
+    const squares = [...shadow.querySelectorAll("[data-swatch]")];
+    for (const name of ["pointerenter", "pointerleave"]) {
+      squares[0].dispatchEvent(new Event(name));
+      expect(squares.map((el) => el.style.backgroundColor || el.style.background)).toEqual(["rgb(18, 52, 86)", "rgb(101, 67, 33)"]);
+    }
+    expect(squares[1].style.borderWidth).toBe("2px");
+    expect(squares.map((el) => el.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+  });
+
+  // Bug: on a phone the squares of a color or table size menu were 20 pixels wide, so a finger took the one beside it.
+  test("on a phone the squares of a grid are as wide as the screen has room for", () => {
+    const width = (matches) => {
+      window.matchMedia = (query) => ({ matches: query.includes(matches) });
+      const { shadow, menu } = setupHost();
+      const styles = watchStyles();
+      menu.open({ items: [{ type: "swatches", colors: ["#123456"] }, { type: "sizes" }] });
+      styles.stop();
+      return ["[data-swatch]", "[data-size]"].map((square) => styles.of(shadow.querySelector(square), "width"));
+    };
+    try {
+      expect(width("nothing")).toEqual(["20px", "20px"]);
+      expect(width("coarse")).toEqual(["28px", "28px"]);
+      for (const wide of width("max-width")) expect(wide).toContain("100vw");
+    } finally {
+      delete window.matchMedia;
+    }
   });
 
   // Bug: arrow keys, Home/End, Enter and Space failed to move through enabled items or choose and return focus to the textarea.
@@ -152,7 +224,7 @@ describe("sheet Bevel menu", () => {
 
   // Bug: Escape or clicking outside left the menu open or stranded focus away from the sheet's textarea.
   test("Escape, clicking outside, and clicking the open anchor button close the menu and return focus to the textarea", () => {
-    const { textarea, anchor, menu } = setupHost();
+    const { shadow, textarea, anchor, menu } = setupHost();
 
     const s1 = menu.open({
       anchor,
@@ -170,6 +242,12 @@ describe("sheet Bevel menu", () => {
       items: [{ id: "one", label: "One", onSelect: () => {} }],
     });
     expect(menu.isOpen).toBe(true);
+    // A press in a dialog that opened over the menu is not one beside it.
+    const over = document.body.appendChild(document.createElement("div"));
+    standOver(over, 1);
+    over.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true }));
+    expect(menu.isOpen).toBe(true);
+    over.remove();
     document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true }));
     expect(menu.isOpen).toBe(false);
     expect(document.activeElement).toBe(textarea);
@@ -185,6 +263,11 @@ describe("sheet Bevel menu", () => {
     });
     expect(menu.isOpen).toBe(false);
     expect(document.activeElement).toBe(textarea);
+
+    // Two buttons of an app can hang their menus from the same place.
+    const [sort, color] = ["Sort", "Color"].map((label) => () => menu.open({ anchor, label, items: [{ id: "one", label: "One", onSelect: () => {} }] }));
+    const shown = () => shadow.querySelector('[role="menu"]')?.getAttribute("aria-label") ?? null;
+    expect([sort, color, color].map((press) => (press(), shown()))).toEqual(["Sort", "Color", null]);
   });
 
   // Bug: submenu items lacked aria-haspopup, failed to open/close on ArrowRight/ArrowLeft, or outside-mousedown closed the menu when clicking a submenu item.
@@ -248,38 +331,13 @@ describe("sheet Bevel menu", () => {
 
   // Bug: a menu item's text fell back to the browser's default font because bevelBox reset all styles without restoring the font.
   test("menu item text inherits the menu's font through every wrapper", () => {
-    const { anchor, menu } = setupHost();
-    const proto = globalThis.CSSStyleDeclaration?.prototype;
-    const original = proto?.setProperty;
-    const inherited = new WeakSet();
-    if (proto) {
-      proto.setProperty = function (prop, value, priority) {
-        if ((prop === "font" || prop === "font-family") && String(value).trim() === "inherit") inherited.add(this);
-        return original.call(this, prop, value, priority);
-      };
-    }
-    try {
-      menu.open({
-        anchor,
-        label: "Options",
-        items: [{ id: "plain", label: "Plain", onSelect: () => {} }],
-      });
-      const btn = anchor.getRootNode().querySelector('[data-menu-item="plain"]');
-      expect(btn).not.toBeNull();
-      const textSpan = [...btn.querySelectorAll("span")].find(
-        (el) => el.children.length === 0 && el.textContent === "Plain",
-      );
-      expect(textSpan).not.toBeUndefined();
-      for (let el = textSpan; el && el !== btn; el = el.parentElement) {
-        const style = el.style;
-        const font = style.getPropertyValue("font");
-        const family = style.getPropertyValue("font-family");
-        expect(font === "inherit" || family === "inherit" || inherited.has(style)).toBe(true);
-      }
-    } finally {
-      if (proto) proto.setProperty = original;
-      menu.dispose();
-    }
+    const { shadow, menu } = setupHost();
+    const styles = watchStyles();
+    menu.open({ items: [{ id: "plain", label: "Plain", onSelect: () => {} }] });
+    styles.stop();
+    const btn = shadow.querySelector('[data-menu-item="plain"]');
+    const words = [...btn.querySelectorAll("span")].find((el) => !el.children.length && el.textContent === "Plain");
+    for (let el = words; el !== btn; el = el.parentElement) expect(styles.of(el, "font")).toBe("inherit");
   });
 });
 

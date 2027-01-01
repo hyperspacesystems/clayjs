@@ -8,13 +8,15 @@
  * page code and no visual code, so a reader can validate a frame without any of
  * them, and the host can validate the same value without decoding Yjs.
  *
- * Three shapes are accepted for `editing`:
+ * These shapes are accepted for `editing`:
  *
  *   null                      nobody is anywhere
  *   "1.2"                     the legacy dotted block path, unchanged
  *   {kind:"record", id, field?}  a Kanban/Journal record (fieldless journals too)
  *   {kind:"blockeditor", v:1, epoch, generation, selection}  a Document's page target
  *   {kind:"grid", v:1, tab, anchor:[row, col], head:[row, col], edit?:true}  a Sheet cursor
+ *   {kind:"deck", v:1, slide, ids:[...], edit?:true}  the slide somebody is on, and what they have
+ *                             selected there; with edit, they are typing in it
  *
  * Anything else is refused rather than repaired: a frame this module cannot read
  * draws nothing, and a target it cannot read is never published.
@@ -53,6 +55,7 @@ const BLOCKS_KEYS = new Set(['kind', 'ids']);
 const CELL_KEYS = new Set(['kind', 'block', 'row', 'col']);
 const POSITION_KEYS = new Set(['block', 'rel']);
 const GRID_KEYS = new Set(['kind', 'v', 'tab', 'anchor', 'head', 'edit']);
+const DECK_KEYS = new Set(['kind', 'v', 'slide', 'ids', 'edit']);
 
 // Kanban's ids are ASCII and at most 128 characters. Nothing else is an id.
 const RECORD_ID = /^[\x20-\x7e]+$/;
@@ -171,6 +174,17 @@ function gridTarget(value) {
   return withinSize(target) ? accept(target) : refuse('size');
 }
 
+function deckTarget(value) {
+  if (!onlyKeys(value, DECK_KEYS)) return refuse('key');
+  if (value.v !== PRESENCE_VERSION) return refuse('version');
+  if (!pageId(value.slide)) return refuse('slide');
+  if (!Array.isArray(value.ids) || value.ids.length > MAX_SELECTION_IDS || !value.ids.every(pageId)) return refuse('ids');
+  if (value.edit !== undefined && value.edit !== true) return refuse('edit');
+  const target = { kind: 'deck', v: PRESENCE_VERSION, slide: value.slide, ids: [...value.ids] };
+  if (value.edit) target.edit = true;
+  return withinSize(target) ? accept(target) : refuse('size');
+}
+
 /**
  * Read one `editing` value.
  *
@@ -184,6 +198,7 @@ export function validateTarget(value) {
   if (value.kind === 'record') return recordTarget(value);
   if (value.kind === 'blockeditor') return pageTarget(value);
   if (value.kind === 'grid') return gridTarget(value);
+  if (value.kind === 'deck') return deckTarget(value);
   return refuse('kind');
 }
 
@@ -248,7 +263,7 @@ export function normalizeSelfSession(value) {
  * The legacy dotted path and a clear keep the single-field shape every host
  * already accepts, character for character. A record or page target uses the
  * extended envelope once the connection has issued a session token; before that a
- * record or a grid cursor may still travel in the single-field shape, and a page target — whose
+ * record or a sheet or deck cursor may still travel in the single-field shape, and a page target — whose
  * coordinates need the envelope — has no body at all.
  *
  * @param {{target: *, session?: ?{token: string}, n?: number}} request
@@ -257,7 +272,7 @@ export function normalizeSelfSession(value) {
 export function requestBody({ target = null, session = null, n = 0 }) {
   if (target === null || target === undefined || typeof target === 'string') return { editing: target ?? null };
   const token = session && typeof session.token === 'string' && session.token.length ? session.token : null;
-  if (!token) return target.kind === 'record' || target.kind === 'grid' ? { editing: target } : null;
+  if (!token) return target.kind === 'blockeditor' ? null : { editing: target };
   if (!Number.isSafeInteger(n) || n < 0) return null;
   return { v: PRESENCE_VERSION, session: token, n, editing: target };
 }

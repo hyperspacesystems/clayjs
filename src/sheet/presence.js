@@ -15,13 +15,11 @@
  */
 
 import { hostMeta } from "../core/host-meta.js";
-import { personColor } from "../lib/person-face.js";
+import { MAX_SHOWN, NAME_MS, createMoves, dotsOf, peersOf } from "../sync/peers.js";
 import { presence as presenceStore } from "../sync/presence-store.js";
 import { PRESENCE_VERSION } from "../sync/presence-target.js";
 
-export const MAX_SHOWN = 8;
-export const NAME_MS = 2000;
-const MAX_DOTS = 3;
+export { MAX_SHOWN, NAME_MS };
 
 const CSS = `
 .sheet-presence-box {
@@ -70,18 +68,7 @@ export function gridTargetOf(selection, editing = false) {
   return target;
 }
 
-export function peerCursors(snapshot, tab = null) {
-  const cursors = [];
-  for (const person of snapshot?.people ?? []) {
-    const name = typeof person.name === "string" && person.name.trim() ? person.name.trim() : "Someone";
-    for (const session of person.sessions ?? []) {
-      const target = session.editing;
-      if (session.you || !target || target.kind !== "grid" || target.v !== PRESENCE_VERSION || (tab !== null && target.tab !== tab)) continue;
-      cursors.push({ id: session.id, person: person.id, name, color: personColor(person.you ? session.id : person.id), target });
-    }
-  }
-  return cursors;
-}
+export const peerCursors = (snapshot, tab = null) => peersOf(snapshot, "grid").filter(({ target }) => tab === null || target.tab === tab);
 
 const inside = (box, x, y) => x >= box.left && x < box.left + box.width && y >= box.top && y < box.top + box.height;
 
@@ -92,7 +79,7 @@ export function createGridPresence({ ui, first, store = presenceStore, max = MAX
   let marksOf = null;
   let sent = null;
   let disposed = false;
-  const moved = new Map();
+  const moves = createMoves(keyOf, clock);
   let drawn = [];
   let pointer = null;
   let hovered = null;
@@ -135,30 +122,12 @@ export function createGridPresence({ ui, first, store = presenceStore, max = MAX
     store.setTarget(target);
   }
 
-  function track(cursors) {
-    const now = clock();
-    const seen = new Set();
-    for (const cursor of cursors) {
-      seen.add(cursor.id);
-      const key = keyOf(cursor.target);
-      if (moved.get(cursor.id)?.key !== key) moved.set(cursor.id, { key, at: now });
-    }
-    for (const id of [...moved.keys()]) if (!seen.has(id)) moved.delete(id);
-  }
-
-  const lastMove = (cursor) => moved.get(cursor.id)?.at ?? 0;
-
   function paintDots(inst, cursors) {
     const strip = inst.chrome?.tabStrip;
     if (!strip) return;
-    const byTab = new Map();
-    for (const cursor of [...cursors].sort((a, b) => lastMove(b) - lastMove(a))) {
-      const list = byTab.get(cursor.target.tab) ?? [];
-      if (list.length < MAX_DOTS && !list.some((one) => one.person === cursor.person)) list.push(cursor);
-      byTab.set(cursor.target.tab, list);
-    }
+    const byTab = dotsOf(moves.newest(cursors), ({ tab }) => tab);
     for (const btn of strip.querySelectorAll("[data-tab-id]")) {
-      const colors = (byTab.get(btn.getAttribute("data-tab-id")) ?? []).map((cursor) => cursor.color);
+      const colors = byTab.get(btn.getAttribute("data-tab-id")) ?? [];
       let dots = btn.querySelector(":scope > [data-presence-dots]");
       if (colors.length === 0) {
         dots?.remove();
@@ -194,7 +163,7 @@ export function createGridPresence({ ui, first, store = presenceStore, max = MAX
     let wake = Infinity;
     const named = new Set();
     for (const { id } of drawn) {
-      const since = phone ? (tapped?.id === id ? now - tapped.at : Infinity) : now - (moved.get(id)?.at ?? -Infinity);
+      const since = phone ? (tapped?.id === id ? now - tapped.at : Infinity) : now - moves.at({ id });
       if (since < NAME_MS) wake = Math.min(wake, NAME_MS - since);
       if (since < NAME_MS || id === hovered) named.add(id);
     }
@@ -211,13 +180,13 @@ export function createGridPresence({ ui, first, store = presenceStore, max = MAX
     const into = marksIn(inst.overlays);
     const tab = inst.tabs.activeId;
     const cursors = peerCursors(store.getSnapshot());
-    track(cursors);
+    moves.track(cursors);
     paintDots(inst, cursors);
-    const placed = cursors
+    const placed = moves
+      .newest(cursors)
       .filter((cursor) => cursor.target.tab === tab)
       .map((cursor) => ({ cursor, span: inst.cellsSpan(tab, cursor.target.anchor, cursor.target.head) }))
       .filter(({ span }) => span)
-      .sort((a, b) => lastMove(b.cursor) - lastMove(a.cursor))
       .slice(0, max);
     into.draw(
       placed.map(({ cursor, span }) => ({

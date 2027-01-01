@@ -1,5 +1,6 @@
 import CLAYGOO from "./claygoo.svg.js";
 import { mountEditorUI } from "../../ui/editor-ui.js";
+import { isCovered, standOver, stepDown } from "../../ui/standing.js";
 
 const SKIN_VERSION = "1";
 const EDGE_GAP = 8;
@@ -99,6 +100,9 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
 
   function setExpanded(open) {
     list.hidden = !open;
+    if (open) standOver(list, 2147482000);
+    else stepDown(list);
+    document[open ? "addEventListener" : "removeEventListener"]("keydown", onKeydown, true);
     opener.setAttribute("aria-expanded", open ? "true" : "false");
     if (!topLayer) return;
     if (open) {
@@ -493,14 +497,17 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
     window.addEventListener("scroll", () => { if (topLayer && isOpen()) placeList(); }, { capture: true, passive: true });
   }
 
+  // Heard while the menu is open. Safari does not focus a button that is pressed, so the key can come from anywhere. It is
+  // for the menu alone.
+  function onKeydown(event) {
+    if (event.key !== "Escape" || !list.isConnected || isCovered(list)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+    opener.focus();
+  }
+
   root.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      if (!isOpen()) return;
-      event.preventDefault();
-      close();
-      opener.focus();
-      return;
-    }
     if (event.target === goo && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       if (isOpen()) close();

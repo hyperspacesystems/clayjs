@@ -185,6 +185,15 @@ test("the mode follows what the host announces: file-only on a host with the fil
   expect(() => none.submit(set("r1", "c1", "x"))).toThrow(/no live room or file contract/);
 });
 
+// Bug it catches: a deck opened as a plain file, or on a host with no room for it, that says it is
+// connecting for ten seconds before it says that it cannot save there.
+test("a host with no room and no file contract is known at once, with no stream to wait for", async () => {
+  const w = hosted({ room: false });
+  const none = w.join({ discover: async () => ({ spec: 1, extensions: ["ordered-room:other"] }) });
+  await Promise.race([none.ready, new Promise((resolve) => setTimeout(resolve, 500))]);
+  expect(none.status.mode).toBe("unavailable");
+});
+
 // Bug it catches: Hyperclay Desktop's notice that the file changed on disk is ignored (it is a notification
 // frame, not a push with an ETag), so an agent's write to the file never shows until a reload and
 // the next edit is made against values the person never saw.

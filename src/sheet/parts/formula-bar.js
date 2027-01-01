@@ -137,7 +137,7 @@ export function buildFormulaBar({ doc, win, theme, tone, activeElement, onGoTo, 
     "min-height": "52px",
     padding: "6px 8px calc(6px + env(safe-area-inset-bottom))",
     "flex-wrap": "wrap",
-    "border-top": `1px solid ${TOKENS["line-2"]}`,
+    "border-top": `1px solid ${tone("border", TOKENS["line-2"])}`,
   };
   const BAR = {
     position: "static",

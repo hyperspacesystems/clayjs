@@ -1,6 +1,6 @@
 import { planted } from "./planted.mjs";
 import { serialize, parse, page, parsePage, DOC, ledgerBytes } from "./record.mjs";
-import { act } from "./codec.mjs";
+import { act, codec } from "./codec.mjs";
 import { resolved, trimLedger, ledgerMarks, W } from "./ledger.mjs";
 import { COPY_VERSION, preview } from "./recover.mjs";
 import { seenBy } from "./conflict.mjs";
@@ -185,7 +185,8 @@ export function outsideFold(env, source, current) {
   }
   const folded = trimLedger(merged, Math.max(source.state.floor, current.state.floor), env.limits.ledgerCap);
   const epoch = Math.max(current.record.epoch, folded.floor) + 1;
-  const state = { wb: source.state.wb, seen: Object.fromEntries(folded.kept), lineage: [], cut: [current.record.gen, current.record.through, {}], floor: folded.floor };
+  const wb = codec().named?.(source.state.wb, current.state.wb) ?? source.state.wb;
+  const state = { wb, seen: Object.fromEntries(folded.kept), lineage: [], cut: [current.record.gen, current.record.through, {}], floor: folded.floor };
   const record = { v: 2, doc: current.record.doc ?? DOC, gen: nextGen(env, epoch), epoch, commit: nextCommit(env), parent: current.record.commit, through: 0, room: null, mode: "file", restored: source.record.commit };
   return { record, body: serialize(record, state) };
 }

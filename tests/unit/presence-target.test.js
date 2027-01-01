@@ -229,6 +229,31 @@ describe("a grid target", () => {
   });
 });
 
+const DECK = { kind: "deck", v: 1, slide: "k3f9", ids: ["t7qa", "g5ph"] };
+
+describe("a deck target", () => {
+  // Bug it catches: a person who looks at a slide with nothing selected shown on no slide at all.
+  test("a place in a deck is accepted with its slide and what is selected there, also when that is nothing", () => {
+    expect(accepted(DECK)).toEqual(DECK);
+    expect(accepted({ ...DECK, ids: [] })).toEqual({ ...DECK, ids: [] });
+    expect(accepted({ ...DECK, edit: true })).toEqual({ ...DECK, edit: true });
+  });
+
+  test("ids, the version and the edit mark are checked, and nothing else rides along", () => {
+    refused({ ...DECK, v: 2 }, "version");
+    refused({ ...DECK, slide: "" }, "slide");
+    refused({ ...DECK, ids: undefined }, "ids");
+    refused({ ...DECK, ids: ["t7qa", 5] }, "ids");
+    refused({ ...DECK, ids: Array.from({ length: MAX_SELECTION_IDS + 1 }, (_, at) => "o" + at) }, "ids");
+    refused({ ...DECK, edit: false }, "edit");
+    refused({ ...DECK, text: "what I am typing" }, "key");
+  });
+
+  test("travels on a host that issues no session", () => {
+    expect(requestBody({ target: accepted(DECK) })).toEqual({ editing: DECK });
+  });
+});
+
 describe("the target key", () => {
   test("is stable across key order and distinct across targets", () => {
     const one = accepted({ kind: "record", id: "c1", field: "title" });

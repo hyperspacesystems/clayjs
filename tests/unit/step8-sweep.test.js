@@ -8,6 +8,7 @@ import All from "../../src/dom/all.js";
 import getDataFromForm from "../../src/dom/form-data.js";
 import cookie from "../../src/lib/cookie.js";
 import { ask } from "../../src/ui/dialogs.js";
+import modal from "../../src/ui/modal.js";
 import { enableAdminResources, disableAdminResources } from "../../src/core/admin-resources.js";
 
 afterEach(() => {
@@ -131,6 +132,7 @@ test("ask(): a default value cannot close the value attribute", async () => {
   expect(input.hasAttribute("onfocus")).toBe(false);
   expect(input.getAttribute("value")).toBe('" onfocus=x');
   expect(document.querySelector("[data-clay-modal]").innerHTML).toContain("&quot; onfocus=x");
+  modal.close();
 });
 
 // 6

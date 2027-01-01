@@ -328,7 +328,12 @@ export function postFile(file, { onProgress, signal, taskId, attempt, requiredAc
       return fail("This browser could not start the upload", "error", "error");
     }
 
-    timeoutId = setTimeout(onTimeout, UPLOAD_TIMEOUT_MS);
+    // A large file takes longer than that, and is fine as long as it goes on.
+    function wait() {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(onTimeout, UPLOAD_TIMEOUT_MS);
+    }
+    wait();
 
     if (signal) {
       if (signal.aborted) return onAbort();
@@ -337,6 +342,7 @@ export function postFile(file, { onProgress, signal, taskId, attempt, requiredAc
 
     xhr.upload.addEventListener("progress", (event) => {
       if (settled) return;
+      wait();
       if (!event.lengthComputable) return;
       const detail = {
         loaded: event.loaded,

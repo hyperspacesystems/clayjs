@@ -332,14 +332,17 @@ export function spliceRawRegion(html, selector, inner) {
   return found ? html.slice(0, found.start) + inner + html.slice(found.end) : null;
 }
 
-// Compares served DOM innerHTML (which writes bare boolean attributes as `attr=""` and `\u00a0`
-// as `&nbsp;`) against serialized region bytes so an untouched sheet is never falsely recorded.
+// Compares served DOM innerHTML (which writes attributes without a value as `attr=""` and `\u00a0`
+// as `&nbsp;`, and in some browsers `<` in an attribute as it is) against serialized region bytes so
+// an untouched sheet or deck is never falsely recorded.
 function servedRegionMark(inner) {
   return textMark(
     inner
       .replace(/&nbsp;/g, "\u00a0")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
       .replace(/<(?:"[^"]*"|'[^']*'|[^>"'])+>/g, (tag) =>
-        tag.replace(/\s(grid|item|sheet-commit|rules|stale|hidden|n|t|open|stacked|spill|labels)=""(?=[\s/>])/gi, " $1"),
+        tag.replace(/=""(?=[\s/>])/g, ""),
       )
       // The sheet engine splits a long tab's rows into groups when it opens, which is no edit.
       .replaceAll("</tbody><tbody>\n", "")

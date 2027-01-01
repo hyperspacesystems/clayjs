@@ -2,8 +2,8 @@
 // client speaks the reference host's routes and region bytes; this transport maps them onto the
 // host port of plan 09 section 2.1, the same mapping hyperclay's headless client adapter keeps
 // (hyperclay tests/helpers/ordered-room-client.js):
-// - `/_/file` reads the page fresh from the host and answers its region (the `[sheet-workbook]`
-//   element's inner bytes) with the page's document ETag;
+// - `/_/file` reads the page fresh from the host and answers its region (region.js) with the page's
+//   document ETag;
 // - `/_/save` puts the client's region bytes into the page it read with that ETag (or, through
 //   `page`, into the page as ClayJS saves it) and sends it to the host's save route with If-Match;
 // - room and copy routes go to the host with the document named by Document-URL;
@@ -12,7 +12,7 @@ import { onStream, currentStream, onHostFlush } from "../live/stream-bridge.js";
 import { saveToken } from "../core/host-attrs.js";
 import { STRIP_FROM_SAVE } from "../lib/region-policy.js";
 import { findRegion, spliceRegion } from "./region.js";
-import { connect } from "./room-client.js";
+import { connect, hasRoom, roomOf } from "./room-client.js";
 
 const PAGES_KEPT = 4;
 const STREAM_WAIT_MS = 10_000;
@@ -289,16 +289,16 @@ export function liveRoom(name, { codec, page = null, extras = null, documentUrl,
   });
   const ready = (async () => {
     const extensions = (await discover())?.extensions ?? [];
-    const clientId = await streamClientId(extensions.includes("ordered-room") ? Infinity : STREAM_WAIT_MS, stopped);
+    if (!hasRoom(codec, extensions)) {
+      mode = "unavailable";
+      return;
+    }
+    const clientId = await streamClientId(extensions.includes(roomOf(codec)) ? Infinity : STREAM_WAIT_MS, stopped);
     if (clientId === null) {
       mode = "closed";
       return;
     }
     inner = await connect({ page: name, codec, clientId, fetch: transport.fetch, subscribe: transport.subscribe, extensions, extras, ...timings });
-    if (!inner) {
-      mode = "unavailable";
-      return;
-    }
     for (const [listener, held] of listeners) held.off = inner.subscribe(listener);
     await inner.ready;
     mode = inner.status.mode;
@@ -313,6 +313,9 @@ export function liveRoom(name, { codec, page = null, extras = null, documentUrl,
     ready,
     get status() {
       return inner ? inner.status : { mode, connected: false, pending: 0, unsaved: 0, unknownSave: false, generation: null, through: null, copies: 0, unstored: 0, restoring: false, pendingMarks: 0, conflicts: 0, error: null };
+    },
+    get largest() {
+      return inner?.largest ?? Infinity;
     },
     submit: (action) => need().submit(action),
     flush: () => (inner ? inner.flush() : Promise.resolve({})),

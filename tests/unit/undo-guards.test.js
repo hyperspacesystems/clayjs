@@ -18,6 +18,9 @@
  *     change to it cannot make the recorded edit unsafe.
  */
 
+import { mountDialog } from "../../src/appkit/surfaces.js";
+import { bevelDialog } from "../../src/ui/bevel-dialog.js";
+
 const FIXTURE = `
   <article id="card" data-id="card" sap>
     <span id="count" attr:count="1">1</span>
@@ -105,6 +108,23 @@ test("a derived, tab-local or route attribute change after an edit does not refu
   expect(receipt).toEqual({ ok: true, entryId: expect.any(String), label: "Edit", direction: "undo", caret: { node: expect.anything(), offset: expect.any(Number) } });
   expect(refusals).toHaveLength(0);
   expect(text().textContent).toBe("authored");
+});
+
+test("an undo key in a dialog leaves the page behind it alone", async () => {
+  await enter();
+  await edit("typed");
+  const press = (target) => {
+    const event = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, composed: true, cancelable: true });
+    target.dispatchEvent(event);
+    return [text().textContent, event.defaultPrevented];
+  };
+  const { shell, close } = mountDialog(document, bevelDialog({ titled: true, theme: null }), { name: "app-dialog", title: "Add a guest", confirmLabel: "Add" });
+  shell.body.innerHTML = '<input type="checkbox">';
+  expect(press(shell.body.querySelector("input"))).toEqual(["typed", true]);
+  close();
+  document.body.insertAdjacentHTML("beforeend", '<div data-clay-modal clay="editor-ui"><button>OK</button></div>');
+  expect(press(document.querySelector("[data-clay-modal] button"))[0]).toBe("typed");
+  expect(press(document.body)).toEqual(["authored", true]);
 });
 
 test("a peer's change to the edited text skips the undo, announced once", async () => {

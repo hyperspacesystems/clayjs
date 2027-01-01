@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Things on a stage</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 12px; height: 900px; }
+  nav button { margin: 0 4px 6px 0; }
+</style>
+<p>Serve the repo (<code>npm run dev</code>) and open <code>/tests/manual/objects.html</code>. Nothing here is saved.</p>
+<nav></nav>
+<main></main>
+<script type="module">
+  import { mountObjectStage } from "../browser/fixtures/object-stage.js";
+  const zoom = Math.min(1, (innerWidth - 24) / 1280);
+  const stage = mountObjectStage(document.querySelector("main"), {
+    zoom,
+    left: 12,
+    top: 190,
+    things: {
+      photo: { x: 0, y: 0, w: 1280, h: 720, locked: true, html: "A locked photo" },
+      title: { x: 120, y: 80, w: 700, h: 90, html: "A title: double click to type" },
+      card: { x: 120, y: 260, w: 300, h: 220, group: "g", html: "A card" },
+      words: { x: 150, y: 330, w: 240, h: 60, group: "g", html: "and its words" },
+      picture: { x: 560, y: 260, w: 320, h: 180, ratio: true, html: "A picture" },
+      turned: { x: 960, y: 300, w: 200, h: 120, r: 30, html: "Turned" },
+    },
+  });
+  const nav = document.querySelector("nav");
+  const names = ["align-left", "align-center", "align-right", "align-top", "align-middle", "align-bottom", "distribute-across", "distribute-down", "group", "ungroup", "lock", "order-front", "order-forward", "order-backward", "order-back", "select-all"];
+  const buttons = names.map((name) => {
+    const button = nav.appendChild(document.createElement("button"));
+    button.textContent = stage.commands.label(name).replace("COPY: ", "");
+    button.onclick = () => stage.commands.run(name);
+    return [name, button];
+  });
+  const refresh = () => buttons.forEach(([name, button]) => {
+    button.disabled = !stage.commands.can(name);
+    button.ariaPressed = String(stage.commands.isChecked(name));
+  });
+  stage.commands.onChange(refresh);
+  stage.root.addEventListener("pointerup", () => setTimeout(refresh));
+  refresh();
+</script>

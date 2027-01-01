@@ -7,6 +7,8 @@ import { cp, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pictures } from './fixtures/pictures.mjs';
+import { realInput } from './fixtures/real-input.mjs';
 
 // A spec asks for this with executeServerCommand('chunk-route', { block: true }):
 // every request under /dist/m/ is answered 404 until it is asked again with
@@ -146,6 +148,6 @@ export default {
   files: ['tests/browser/**/*.test.js', '!tests/browser/share-image-panel.test.js'],
   browsers: [playwrightLauncher({ product: 'chromium', launchOptions: chromeOptions() })],
   testFramework: { config: { timeout: '20000' } },
-  plugins: [chunkRoutes, clayjsCom, mixedReleases, mixedFiles, staleSatellite],
+  plugins: [realInput, pictures, chunkRoutes, clayjsCom, mixedReleases, mixedFiles, staleSatellite],
   reporters: [summaryReporter(), defaultReporter()],
 };

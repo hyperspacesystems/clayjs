@@ -438,6 +438,8 @@ function undoLease(record) {
         bindKeys: true,
         editableKeys: 'page',
         ownKeysIn: ['.blockeditor-editor'],
+        // From a dialog, it would take back the page behind, where nobody sees it.
+        shadowKeydownIn: [...undo.defaults.shadowKeydownIn, '[data-clay-modal]', '[data-clay-dialog]'],
         typingBreak: 'sentence',
         refused: 'skip',
         holdReplay: () => holds.size > 0,

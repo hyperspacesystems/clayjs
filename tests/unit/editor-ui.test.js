@@ -64,6 +64,28 @@ describe("mountEditorUI", () => {
     expect(document.head.querySelector("style")).toBeNull();
   });
 
+  test("a field of ClayJS keeps its typing to itself, and a field that an app put in hears it, with the page outside", () => {
+    const heard = [];
+    const content = panel();
+    content.insertAdjacentHTML("beforeend", '<div data-app-content><input id="own"></div>');
+    mountEditorUI({ name: "app", content });
+    const onPage = () => heard.push("page");
+    document.addEventListener("keydown", onPage);
+    const own = content.querySelector("#own");
+    own.addEventListener("keydown", (event) => {
+      heard.push(event.key);
+      if (event.key === "ArrowDown") event.preventDefault();
+    });
+    const press = (target, key) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect([press(content.querySelector(".clay-test-field"), "a"), press(own, "b"), press(own, "ArrowDown")]).toEqual([false, false, true]);
+    expect(heard).toEqual(["b", "ArrowDown"]);
+    document.removeEventListener("keydown", onPage);
+  });
+
   test("remove() takes the host and everything inside away", () => {
     const ui = mountEditorUI({ name: "menu", content: panel() });
     ui.remove();

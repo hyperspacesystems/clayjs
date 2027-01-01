@@ -153,7 +153,9 @@ test("carries the core, every plugin and every satellite", () => {
   // Then to 10.6 MB for the files a download packs, about 60 KB of it the module lexer, and to 10.62 MB
   // for ClayJS inside a downloaded page (2026-12-30, 10,602,483 measured locally), then to 10.65 MB for
   // live-cursors, 24 KB of it (2026-12-31, 10,640,806 measured on the box).
-  expect(bundle.length).toBeLessThan(10_650_000);
+  // Then to 11.3 MB for the app kit, the codec of a deck, and the Slides editor, which is not released
+  // (2027-01-01, 11,262,343 measured on the box).
+  expect(bundle.length).toBeLessThan(11_300_000);
 });
 
 // The chunk build adds a generated bootstrap per entry that has a target, plus the

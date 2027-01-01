@@ -223,13 +223,12 @@ function unavailable() {
 }
 
 /**
- * Stamp `el` with the current person's id, recording them in the document.
- * Resolves the person's record, or null when they cancel the name prompt.
- * Rejects with code "people-unavailable" when the host failed to answer.
+ * Who the person at this page is: their record, or null when they cancel the name prompt.
+ * It writes nothing in the document. An owned region, such as a deck in a live room, records
+ * the name itself. Rejects with code "people-unavailable" when the host failed to answer.
  */
-export async function author(el, attr = "data-by") {
+export async function identify() {
   if (!window.clay?.isEditMode) throw new Error("clay.author: this page is not in edit mode");
-  if (!(el instanceof Element)) throw new TypeError("clay.author: needs an element");
   // Attribution belongs to the session that asked for it. Asking the host who I am and
   // asking a person their name both take long enough for the page to leave edit, and a
   // stamp recorded afterwards would credit a session that has already ended.
@@ -259,6 +258,20 @@ export async function author(el, attr = "data-by") {
     me = record(chosen);
     emit();
   }
+  return me;
+}
+
+/**
+ * Stamp `el` with the current person's id, recording them in the document.
+ * Resolves and rejects as `identify` does.
+ */
+export async function author(el, attr = "data-by") {
+  if (!window.clay?.isEditMode) throw new Error("clay.author: this page is not in edit mode");
+  if (!(el instanceof Element)) throw new TypeError("clay.author: needs an element");
+  const { generation } = modeState();
+  const me = await identify();
+  if (!me) return null;
+  refuseIfStale(generation);
   add(me);
   el.setAttribute(attr, me.id);
   return me;
@@ -348,13 +361,9 @@ async function promptForName() {
       submit();
     });
     close?.addEventListener("click", () => finish(null));
-    let pressedOnBackdrop = false;
-    overlay.addEventListener("mousedown", (event) => { pressedOnBackdrop = event.target === overlay; });
-    overlay.addEventListener("click", (event) => {
-      if (pressedOnBackdrop && event.target === overlay) finish(null);
-      pressedOnBackdrop = false;
-    });
+    ui.onPressBeside({ root, overlay }, () => finish(null));
     const onKey = (event) => {
+      if (ui.isCovered(root)) return;
       if (event.key === "Tab") {
         event.stopPropagation();
         ui.keepFocusIn(panel, event);

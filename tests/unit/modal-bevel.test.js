@@ -29,7 +29,7 @@ test("hostile-proof: every chrome element, caller content left out of the check"
   const caller = dialog().querySelector('[data-caller="1"]');
   expect(expectHostileProof(root(), { skip: (el) => caller.contains(el) })).toBeGreaterThanOrEqual(10);
   expectCallsResolved(calls, root());
-  expect(document.head.querySelector("style")).toBeNull();
+  expect(document.head.querySelector('style:not([clay~="editor-ui"])')).toBeNull();
   expect(document.querySelector("#micromodal, .micromodal, .micromodal-parent")).toBeNull();
 });
 

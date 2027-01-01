@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+- `@panphora/clayjs/server/rooms` now exports `deckCodec`, so a host can run a live room for a presentation and announce `ordered-room:deck` in its extensions. Hosts that announce only `ordered-room` still accept workbooks only.
+- `@panphora/clayjs/server/rooms` now exports `findRegion`, `spliceRegion`, `commitRegion` and `replaceRecord` to find a workbook or presentation in an HTML file and write a new one in its place.
+
+### Changed
+- `submit` on `clay.liveRoom` now throws right away when the codec rejects an edit. Before, the host rejected that edit permanently, and every later edit waited behind it unsaved with no error message.
+- A page on a host that cannot save changes (with no live room and no file contract) now reports that right away instead of saying it is connecting for 10 seconds.
+
+### Fixed
+- ClayJS now finds the workbook in pages whose HTML was written by hand with an unclosed tag, two attributes with no space between them or an SVG with an empty `<title/>`. Before, people could not edit those pages together.
+- On a page with its own colors, the row behind a Sheet's tools, the line above a phone's edit bar and the mark that shows where a dragged tab lands now use the page's colors. Before, they kept the colors ClayJS uses by itself.
+- ClayJS no longer changes the page's `<body>` while `clay.confirm()`, `clay.ask()`, `clay.tell()`, `clay.modal`, or the picture crop dialog (`clay.quickcrop`) is open. Before, it wrote `overflow: hidden` on `<body>` so the page behind did not scroll. Saving at that moment wrote that style into the file, and Undo could bring it back after the dialog closed so the page stopped scrolling.
+- Pressing outside a menu opened over `clay.confirm()`, `clay.ask()`, or `clay.modal` now closes only the menu. Before, it closed the dialog underneath too and lost anything typed in it.
+- Pressing Escape or outside the ClayJS page menu (the round logo button) while it is open over `clay.ask()` or another dialog now closes only the menu. Before, it closed the dialog underneath too and lost anything typed in it. In Safari, Escape now also closes the page menu right after pressing its button, where it did nothing before.
+- Pressing Escape while a menu or another dialog is open over the picture crop dialog (`clay.quickcrop`) or the `people` plugin's name dialog now closes only what is on top. Before, it closed the dialog underneath too.
+- Disabled rows in ClayJS menus, including the menu bar, app menus, and right-click menus, are now gray. Before, they looked the same as other rows.
+- Danger rows such as Delete in ClayJS menus are now red, and use the theme's danger color on themed pages. Before, they had the same color as other rows.
+- Color swatches in ClayJS menus now show their color on pages with custom colors. Before, every square was drawn as an empty button.
+- Color swatches in ClayJS menus now mark the square of the color in use even when the page gives it as `rgb(194, 65, 12)`, the format browsers return from an element's style. Before, only a hex color was marked.
+- On phones, squares for choosing a color or the size of a new table in ClayJS menus now stretch to fit the screen width, from 20 to 34 pixels wide. Before, they were 20 pixels wide.
+
 ## [1.38.0] - 2026-12-31
 
 ### Added

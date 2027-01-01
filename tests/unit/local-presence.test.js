@@ -354,12 +354,12 @@ test("a sheet cursor set in one tab reaches the other tab over the same-browser 
   expect(editingOf(b, a.transport.sessionId)).toBeNull();
 });
 
-test("a host that announces only grid awareness gets the same-browser channel", async () => {
+test.each(["grid-awareness-v1", "deck-awareness-v1"])("a host that announces only %s gets the same-browser channel", async (word) => {
   global.fetch = jest.fn(() => Promise.resolve({
     ok: true,
     text: async () => JSON.stringify({
       spec: 1,
-      extensions: ["grid-awareness-v1"],
+      extensions: [word],
       document: { awareness: { transport: "broadcast", scope: "id:sheet-1", label: "This computer" } },
     }),
   }));

@@ -316,7 +316,7 @@ export class PresenceStore {
         const awareness = meta?.document && typeof meta.document === 'object' ? meta.document.awareness : null;
         if (
           awareness && awareness.transport === 'broadcast' &&
-          ['blockeditor-awareness-v1', 'record-awareness-v1', 'grid-awareness-v1'].some((name) => extensions.includes(name))
+          ['blockeditor-awareness-v1', 'record-awareness-v1', 'grid-awareness-v1', 'deck-awareness-v1'].some((name) => extensions.includes(name))
         ) {
           const scope = typeof awareness.scope === 'string' && awareness.scope ? awareness.scope : null;
           return import('./local-presence.js').then(({ localPresence }) => {

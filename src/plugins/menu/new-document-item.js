@@ -1,4 +1,7 @@
 import { engine, extractData, applyData, blankData } from "../../vendor/hyper-html-api-data.vendor.js";
+import { matchOwnedRoot } from "../../lib/owned-regions.js";
+// Only for the build: taken alone, owned-regions.js would be a file of its own, one more request for every page.
+import "../../lib/region-policy.js";
 
 const STARTING = 'script[type="application/json"][clay-new-document]';
 const MAX_PREVIOUS_DRAFTS = 15;
@@ -49,6 +52,22 @@ function extractableRules(rules) {
     active[key] = rule;
   }
   return active;
+}
+
+// A part of the page with a format of its own (a sheet's tabs, a deck's slides) is kept as the text a file would
+// have of it: { selector: text }. A page's rules can say nothing about its sheet.
+function regionSelectors(rules) {
+  const named = Object.values(rules || {}).map((rule) => engine.codecOf(rule)?.selector);
+  return [...new Set([...named, "[sheet-workbook]"])].filter((selector) => selector && document.querySelector(selector));
+}
+const regionsOf = (snapshot) => snapshot.regions ?? (typeof snapshot.workbook === "string" ? { "[sheet-workbook]": snapshot.workbook } : {});
+
+function fileText(el) {
+  try {
+    return matchOwnedRoot(el)?.serialize(el, { purpose: "copy" }) ?? el.innerHTML;
+  } catch {
+    return el.innerHTML;
+  }
 }
 
 // The page a host made. It opens after the host answers, so a popup blocker may refuse it; then
@@ -132,7 +151,8 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
     try {
       if (Object.keys(rules).length) data = extractData(document, rules);
     } catch {}
-    const workbook = document.querySelector("[sheet-workbook]")?.innerHTML ?? null;
+    const regions = {};
+    for (const selector of regionSelectors(found?.rules)) regions[selector] = fileText(document.querySelector(selector));
     const article = document.querySelector("article[data-blockeditor]");
     const liveStores = {};
     for (const tag of document.querySelectorAll('script[type="application/json"][merge][clay~="live"]')) {
@@ -154,7 +174,7 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
       title,
       savedAt: new Date().toISOString(),
       data,
-      workbook,
+      regions,
       blockeditor,
     };
   }
@@ -168,10 +188,11 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
         applyData(document, snapshot.data, rules);
       } catch {}
     }
-    if (typeof snapshot.workbook === "string") {
-      const wb = document.querySelector("[sheet-workbook]");
-      if (wb) wb.innerHTML = snapshot.workbook;
-      workbookReplaced();
+    for (const [selector, html] of Object.entries(regionsOf(snapshot))) {
+      const el = document.querySelector(selector);
+      if (!el) continue;
+      el.innerHTML = html;
+      regionReplaced(selector);
     }
     if (snapshot.blockeditor) {
       const article = document.querySelector("article[data-blockeditor]");
@@ -199,11 +220,10 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
     try { window.clay?.undo?.clear?.(); } catch {}
   }
 
-  // A sheet's workbook was written over from outside its engine, as another draft tab's write is:
-  // the sheet builds its tabs again from the new markup, so "+" and undo act on the tabs shown.
-  function workbookReplaced() {
-    if (!document.querySelector("[sheet-workbook]")) return;
-    document.dispatchEvent(new CustomEvent("clay:drafts-region-external", { detail: { selector: "[sheet-workbook]" } }));
+  // A region was written over from outside its owner, as another draft tab's write is: the owner reads the new
+  // markup, so what is shown, saved and undone next is that.
+  function regionReplaced(selector) {
+    document.dispatchEvent(new CustomEvent("clay:drafts-region-external", { detail: { selector } }));
   }
 
   // Keep the untouched starter example in memory on load so a reload with no edits leaves
@@ -249,7 +269,11 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
   // The page as it was before the visitor touched it needs no keeping: the starter example is always there.
   function isStarter(draft) {
     const starter = bootStarter ?? readJson(starterKey(), null);
-    return Boolean(starter) && ["data", "workbook", "blockeditor"].every((part) => JSON.stringify(starter[part]) === JSON.stringify(draft[part]));
+    if (!starter || ["data", "blockeditor"].some((part) => JSON.stringify(starter[part]) !== JSON.stringify(draft[part]))) return false;
+    // The starter was kept before its owner was there, so an attribute can be spelled in another way.
+    const spelled = (html) => Object.assign(document.createElement("template"), { innerHTML: html ?? "" }).innerHTML;
+    const [was, now] = [regionsOf(starter), regionsOf(draft)];
+    return Object.keys({ ...was, ...now }).every((selector) => was[selector] === now[selector] || spelled(was[selector]) === spelled(now[selector]));
   }
 
   async function replaceVisitorDraft(change) {
@@ -285,7 +309,7 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
       }
     }
     document.dispatchEvent(new CustomEvent("clay:newdocument", { detail: { document, live: true } }));
-    workbookReplaced();
+    regionSelectors(found?.rules).forEach(regionReplaced);
     forgetHistory();
     try { window.Sap?.refresh?.(); } catch {}
     try { window.clay?.visitorDrafts?.saveNow?.(); } catch {}
