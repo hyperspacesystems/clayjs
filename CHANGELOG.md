@@ -4,21 +4,32 @@
 
 ### Added
 - Get one HTML file up to 7.5 MB with the photos, fonts, style sheets, and scripts the page shows, ready to open without internet. "Download a copy" in the ClayJS menu reads files with the downloader's rights and shrinks large photos or offers a full-size zip.
-- Downloaded HTML files now include ClayJS, SapJS, and every plugin the page can load, so the page works without internet when opened from disk. HTML Clay uses its own ClayJS in place of the one in the file, and a page that names a different version than the site has keeps loading ClayJS from the web.
+- Downloaded HTML files now include ClayJS, SapJS, and every plugin the page can load, so the page works without internet when opened from disk. Hyperclay Desktop uses its own ClayJS in place of the one in the file, and a page that names a different version than the site has keeps loading ClayJS from the web.
 - Read and restore packed `data:` addresses (`data:<type>;from=<encoded>;base64,...`, plus `;of=<first 16 of the SHA-256>` when bytes changed) with `@panphora/clayjs/server/pack`: `packedIn(html)` lists `type`, `from`, `of`, `dataStart`, and `end`, and `unpack(html, backFor)` restores each address that `backFor` returns or leaves the file in the page on `null`.
 - `<div apps>`: a creator's apps on sale on a page of her own domain, each with its picture, name, price and a link to try it, and a form that mails somebody who bought one the links to their copies. Load it with `?plugins=apps`.
 - Pages opened from disk in a folder with `site.json` now store changes to shared values in that browser, and other pages in the folder show them when they open or when you return to an open tab. ClayJS looks for `site.json` in the page's folder and up to three folders above it, and writes nothing to the HTML files or `site.json`. A page file whose own value changed on disk after the edit keeps it, and an emptied list stays on the page where you emptied it.
 - The `live-cursors` plugin shows each editor's mouse to teammates on an HTML file as a colored arrow and name tag tied to the element under it. Teammates can hide cursors for themselves, `clay="no-cursors"` skips an element, and nothing reaches undo or the saved file. Load it with `?plugins=live-cursors`.
+- Give a page a desktop-style menu bar (File, Edit, View) with `?plugins=menubar` and `clay.menubar.set(menus)`, in `<div clay-menubar-slot></div>` or at the top by default. `editOnly` hides menus or items from readers, `clay-menubar-slot="edit"` hides the whole bar, and nothing is saved in the HTML file. The page's code handles keyboard shortcuts; the bar only shows them.
+- New HTML file apps that ClayJS gives you now use `.hyperclay` instead of `.htmlclay` as their file ending. ClayJS reads `.html`, `.htm`, `.htmlclay` and `.hyperclay` names as pages. Hyperclay Desktop 2.5.0 and newer opens `.hyperclay` files and still opens `.htmlclay`, while HTML Clay 2.4.0 and older does not open `.hyperclay`.
+- For a page with full access in Hyperclay Desktop, `clay.use("full-access")` now provides `readText`, `readBytes`, `writeText`, `writeBytes`, `list`, `stat`, `mkdir` and `remove` in a browser tab too, each taking an absolute path. Before, only app windows had them and a tab could only run commands. On an older desktop app, each one rejects with the code `unavailable`.
+- `running()` on `clay.use("full-access")` now works in an app window too: it lists the commands this window started that are still running, each with its command line, process id, newest output, `stop()` and `wait()`. Before, only tabs had it.
 
 ### Changed
-- On a page opened from disk, the "Stored in browser only, not in the file" card now shows "Download with changes" right away instead of only after you press "Get HTML Clay". The button downloads a new HTML file with all changes in it and leaves the opened file as it was.
+- On a page opened from disk, the "Stored in browser only, not in the file" card now shows "Download with changes" right away instead of only after you press "Get Hyperclay Desktop". The button downloads a new HTML file with all changes in it and leaves the opened file as it was.
 - A page opened from disk now leaves out the photos and scripts already in the HTML file when it stores changes in the browser. Pages of several megabytes no longer fill the browser's storage.
 - Another person's caret in the block editor now matches the color of their face in the corner. Before, the two colors could differ.
+- The HTML Clay desktop app is now called Hyperclay Desktop, so ClayJS notices and buttons use the new name, including "Get Hyperclay Desktop" in place of "Get HTML Clay".
+- After Cmd+S or Ctrl+S, the page now says "Saved" once the host confirms the save, including when there was nothing new to save. Before, a page with neither the `indicator` plugin nor `clay-ui.js` said nothing when a save worked. On a page opened from disk it says "Saved in your browser" because the HTML file itself did not change, and `clay.saveFeedback = "own"` turns it off for pages that show their own.
 
 ### Fixed
 - A page opened from disk now stores changes when you leave it as well as 2 to 5 seconds after an edit, so text typed right before clicking a link is kept. When the browser has no room for the changes, it asks before you leave.
 - When a save finds that another page changed a shared value in `site.json`, such as the site's name or menu, the page shows the newer value and ClayJS saves the page automatically. ClayJS skipped that automatic save because the page counted as unchanged, so typing the older value back did not save.
 - Clicks on the name on the outline around a block another person is editing now reach the page underneath instead of stopping on the name.
+- "Duplicate" in the ClayJS menu on a page with `autosave` now saves the page first, so what you typed in the last moment is no longer missing when the host copies the saved file. When the browser blocks the new tab, the copy now opens in the same tab.
+- When another page takes the place of the open page and you download what you typed, words the host had not confirmed yet are now in the download too.
+- When a visitor brings back an earlier draft with Switch, the page now gets the `clay:drafts-restored` event, so a page that draws its own parts can draw them again.
+- When a page opened from disk shares values through `site.json` and the browser's storage has no room for a new value, the other pages now keep the previous value. Before, the value was removed from all of them.
+- Downloading a page as a zip no longer fails when one of its pictures of 100 KB or more has a percent sign in its name, such as "50% off.jpg".
 
 ## [1.37.0] - 2026-12-27
 
