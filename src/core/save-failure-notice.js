@@ -47,21 +47,22 @@ export function clearFailures() {
   for (const [message] of Object.values(TOASTS)) dismissPersistent(message);
 }
 
-export function reportExplicitSaved(msg = "Saved", { alreadyToasted = false } = {}) {
+function reportExplicitSaved({ alreadyToasted = false } = {}) {
   if (isDraftMode || window.clay?.saveFeedback === "own") return;
   if (saveFeedback.chip) {
     if (!alreadyToasted) import("../plugins/indicator-chip.js").then((m) => m.show("saved"), () => {});
     return;
   }
   if (alreadyToasted && saveFeedback.toasts && saveFeedback.savedToast) return;
-  (window.clay?.toast ?? toast)(msg || "Saved", "success");
+  // A page opened from disk keeps its changes in this browser, and "Saved" alone would say that they are in the file.
+  (window.clay?.toast ?? toast)(window.clay?.demo ? "Saved in your browser" : "Saved", "success");
 }
 
 export async function saved(result, ok, wait, busy) {
   if (isDraftMode) return;
   const ready = () => ok() && document.documentElement.getAttribute("savestatus") === "saved";
   if (result?.ok && result.msgType !== "warning") {
-    reportExplicitSaved("Saved", { alreadyToasted: true });
+    reportExplicitSaved({ alreadyToasted: true });
     return;
   }
   if (result?.msgType === "skipped" && result.msg === "Save already in progress") {
@@ -71,10 +72,10 @@ export async function saved(result, ok, wait, busy) {
     } catch {
       return;
     }
-    if (ready()) reportExplicitSaved("Saved", { alreadyToasted: false });
+    if (ready()) reportExplicitSaved();
     return;
   }
   if (result?.msgType === "skipped" && result.msg === "No changes to save" && ready()) {
-    reportExplicitSaved("Saved", { alreadyToasted: false });
+    reportExplicitSaved();
   }
 }

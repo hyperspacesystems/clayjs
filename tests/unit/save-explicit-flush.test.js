@@ -68,6 +68,27 @@ test("Cmd+S says Saved only after the server has confirmed a save", async () => 
   expect(savedToasts()).toEqual([]);
 });
 
+test("on a page opened from disk Cmd+S says that the changes are in this browser", async () => {
+  const pressSave = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", keyCode: 83, ctrlKey: true, metaKey: true, bubbles: true }));
+  const clay = (window.clay ??= {});
+  clay.demo = {};
+  try {
+    document.getElementById("content").textContent = "edited-from-disk";
+    pressSave();
+    await settle(150);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(savedToasts()).toEqual(["Saved in your browser"]);
+
+    document.querySelector('clay-editor-ui[data-clay-ui="toasts"]')?.remove();
+    pressSave();
+    await settle(120);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(savedToasts()).toEqual(["Saved in your browser"]);
+  } finally {
+    delete clay.demo;
+  }
+});
+
 test("Cmd+S commits a cell still being typed before it saves", async () => {
   const handle = typing("typed-before-cmd-s");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", keyCode: 83, ctrlKey: true, metaKey: true, bubbles: true }));
