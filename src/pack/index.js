@@ -3,7 +3,7 @@
 import { stripCopyContent } from "../core/copy-content.js";
 import { downloadHtml, wholeUploads, withoutPageStore } from "../core/download.js";
 import { isPageName } from "../lib/page-name.js";
-import { spliced } from "./form.js";
+import { decoded, spliced } from "./form.js";
 import { gather, sizeOf, write } from "./pack.js";
 import { fit } from "./photos.js";
 import { tagsIn } from "./places.js";
@@ -72,7 +72,8 @@ async function zipFor(gathered, name) {
   const taken = new Set();
   for (const { file } of gathered.places) {
     if (files.has(file) || !["picture", "media"].includes(file.kind) || file.blob.size < IN_ZIP_MIN) continue;
-    const last = decodeURIComponent(new URL(file.href).pathname.split("/").pop() || "file").replace(/[^\w.-]+/g, "-");
+    const coded = new URL(file.href).pathname.split("/").pop() || "file";
+    const last = (decoded(coded) ?? coded).replace(/[^\w.-]+/g, "-");
     const dot = last.lastIndexOf(".") > 0 ? last.lastIndexOf(".") : last.length;
     let free = last;
     for (let n = 2; taken.has(free.toLowerCase()); n += 1) free = last.slice(0, dot) + "-" + n + last.slice(dot);

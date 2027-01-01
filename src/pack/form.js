@@ -18,7 +18,8 @@ const HASH = / sha(?:384|512)-[A-Za-z0-9+/=]{64,88}\?packed(?=["'])/g;
 
 const encoded = (text) => encodeURIComponent(text).replace(/[!'()*~]/g, (char) => "%" + char.charCodeAt(0).toString(16).toUpperCase());
 
-function decoded(text) {
+/** The text without its percent codes, or null when a percent sign in it is only a percent sign. */
+export function decoded(text) {
   try {
     return decodeURIComponent(text);
   } catch {

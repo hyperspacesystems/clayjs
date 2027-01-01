@@ -208,6 +208,12 @@ describe("a download", () => {
     }
   });
 
+  test("gives a zip with a photo that has a percent sign in its name", async () => {
+    const { filesIn } = await import("../../src/pack/zip.js");
+    const { saved } = await start({ size: 9 * MB, answer: "first", page: '<img src="/_/uploads/0123456789abcdef/50% off.jpg">' });
+    expect((await filesIn(saved[0].contents)).map(({ name }) => name)).toEqual(["sign-up.html", "uploads/50-20off.jpg"]);
+  });
+
   // Bug: every accented letter of an old page is gone from the downloaded file, for good.
   test("saves a page in an older encoding as it is", async () => {
     globalThis.location = new URL(PAGE);
