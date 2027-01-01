@@ -12,13 +12,14 @@ const PAGE = "clay:demo:/tmp/shop/about.html";
 const SITE = "clay:demo:/tmp/shop/site.json";
 const kept = new Map();
 let noRoomFor = null;
+let room = 40;
 // jsdom gives a file: page no storage.
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
   value: {
     getItem: (key) => kept.get(key) ?? null,
     setItem: (key, value) => {
-      if (key === noRoomFor && String(value).length > 40) throw new DOMException("full", "QuotaExceededError");
+      if (key === noRoomFor && String(value).length > room) throw new DOMException("full", "QuotaExceededError");
       kept.set(key, String(value));
     },
     removeItem: (key) => { kept.delete(key); },
@@ -219,6 +220,18 @@ test("with no room for the shared values the page itself is still stored", async
   expect([ok, siteData.refused.map(({ code }) => code)]).toEqual([true, expect.arrayContaining(["store-too-large"])]);
   expect(kept.get(PAGE)).toContain("Rosa and Daughters");
   noRoomFor = null;
+});
+
+test("with no room for a longer value the other pages keep the one from before, and this page its own", async () => {
+  fromAnotherPage({ name: "Rosa's Pies" });
+  [noRoomFor, room] = [SITE, kept.get(SITE).length + 60];
+  const long = "Rosa and Daughters, " + "bakers of pies ".repeat(20);
+  put(".shop", long);
+  expect((await window.clay.save()).siteData.refused).toContainEqual({ key: "name", code: "store-too-large" });
+  expect(now("name")).toBe("Rosa's Pies");
+  (await openSite(asFiled())).put();
+  expect(text(".shop")).toBe(long);
+  [noRoomFor, room] = [null, 40];
 });
 
 // Safari gives no time of the file, so the value itself says whether the file is a newer one.

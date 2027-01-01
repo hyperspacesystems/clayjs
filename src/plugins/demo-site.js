@@ -118,11 +118,19 @@ export async function openSite({ html: own, withoutFiles, withFiles }) {
         }
       }
       if (page.keys.length && !keep(all)) {
-        for (const name of written.splice(0)) {
-          delete all[name];
+        // The other pages go on showing what was kept before, and this page its own.
+        const before = kept();
+        const tooLarge = written.splice(0);
+        for (const name of tooLarge) {
+          if (before[name]) all[name] = { ...before[name], but: [...new Set([...(before[name].but ?? []), here])] };
+          else delete all[name];
           refused.push({ key: name, code: "store-too-large" });
         }
-        keep(all);
+        // Without room even for that, an older value would come over this page's own when it opens again.
+        if (!keep(all)) {
+          for (const name of tooLarge) delete all[name];
+          keep(all);
+        }
       }
       const current = behindOn(forHere(all), page);
       const behind = Object.keys(current).length > 0;
