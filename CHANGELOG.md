@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.38.0] - 2026-12-31
+
 ### Added
 - Get one HTML file up to 7.5 MB with the photos, fonts, style sheets, and scripts the page shows, ready to open without internet. "Download a copy" in the ClayJS menu reads files with the downloader's rights and shrinks large photos or offers a full-size zip.
 - Downloaded HTML files now include ClayJS, SapJS, and every plugin the page can load, so the page works without internet when opened from disk. Hyperclay Desktop uses its own ClayJS in place of the one in the file, and a page that names a different version than the site has keeps loading ClayJS from the web.
@@ -30,6 +32,11 @@
 - When a visitor brings back an earlier draft with Switch, the page now gets the `clay:drafts-restored` event, so a page that draws its own parts can draw them again.
 - When a page opened from disk shares values through `site.json` and the browser's storage has no room for a new value, the other pages now keep the previous value. Before, the value was removed from all of them.
 - Downloading a page as a zip no longer fails when one of its pictures of 100 KB or more has a percent sign in its name, such as "50% off.jpg".
+- Escape in the menu bar goes back to the menu that was open.
+- The "Hide intro" button stays clear of the settings menu.
+- In the apps plugin, app pictures stay inside their frame.
+- On an older desktop app, asking an app window for its running commands says plainly that the app cannot list them.
+- When an upgrade finds two values that changed rows, the message names both values.
 
 ## [1.37.0] - 2026-12-27
 
