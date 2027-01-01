@@ -108,6 +108,18 @@ test("mounts into [clay-menubar-slot], switches menus on hover and arrow keys, r
   expect(clone.querySelector("[clay-menubar-slot]").innerHTML).toBe("");
 });
 
+// Bug: Escape gave the focus to the first menu ever opened, so a person using the keys lost their place.
+test("Escape goes back to the name of the menu that was open", async () => {
+  const { menubar } = await bootMenubar("<main></main>");
+  menubar.set(["File", "View"].map((label) => ({ label, items: [{ label: `${label} row`, run: () => {} }] })));
+  const shadow = document.querySelector('[data-clay-ui="menubar"]').shadowRoot;
+  for (const label of ["File", "View"]) {
+    await menubar.open(label);
+    press(shadow.activeElement, "Escape");
+    expect(shadow.activeElement).toBe(shadow.querySelector(`[data-top-menu="${label}"]`));
+  }
+});
+
 // Bug: editOnly menus or clay-menubar-slot="edit" stayed visible to view-mode readers,
 // or left double separators when edit-only items were filtered out.
 test("hides editOnly items, menus, and clay-menubar-slot='edit' bars in view mode, and restores them on clay:modechange", async () => {

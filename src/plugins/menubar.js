@@ -84,6 +84,7 @@ function createMenubarController(doc = document) {
   let dropdown = null;
   let menuModulePromise = null;
   let activeMenuId = null;
+  let openedFrom = null;
   let openSeq = 0;
 
   const slotEditOnly = () =>
@@ -135,8 +136,9 @@ function createMenubarController(doc = document) {
     dropdown ??= createMenu({
       container: ui.shadow,
       theme: resolveTheme({ live: true }),
-      getReturnFocus: () => bar?.buttonOf(id) ?? anchor ?? null,
+      getReturnFocus: () => bar?.buttonOf(openedFrom.id) ?? openedFrom.anchor ?? null,
     });
+    openedFrom = { id, anchor };
 
     activeMenuId = id;
     const opened = dropdown.open({
