@@ -56,7 +56,7 @@ function mount() {
       `</button>` +
       `<span class="clay-menu-divider" aria-hidden="true"></span>`,
   });
-  const { root, goo, slot, embedded, skin, addItem, removeItem, open, close, note: showNote, beforeOpen, focusedEl, mount: mountShell, attach, opener } = shell;
+  const { root, goo, slot, embedded, skin, addItem, removeItem, fileItems, open, close, note: showNote, beforeOpen, focusedEl, mount: mountShell, attach, opener } = shell;
   const hideSwitch = embedded && slot.hasAttribute("no-edit-switch");
   const grip = root.querySelector(".clay-menu-grip");
   const edit = root.querySelector(".clay-menu-edit");
@@ -226,7 +226,7 @@ function mount() {
   followCapability = applyHidden;
   if (currentMode() !== "edit") import("../core/host-permission.js").then((m) => m.checkHostPermission()).catch(() => {});
 
-  window.clay.menu = { addItem, removeItem, open, close, note: showNote, embedded, button: goo, attach };
+  window.clay.menu = { addItem, removeItem, fileItems, open, close, note: showNote, embedded, button: goo, attach };
   document.dispatchEvent(new CustomEvent("clay:menu-ready"));
 }
 

@@ -1,3 +1,4 @@
+import { removing } from "./deck-codec.js";
 import { LAST, inOrder, notesId } from "./deck-doc.js";
 import { LAYOUTS } from "./layouts.js";
 import { keyBetween, keysFor } from "./order-keys.js";
@@ -58,8 +59,8 @@ export function picture({ src, alt = "", width, height }, into = { x: 20, y: 20,
 
 // ---- slides ----
 
-function placeholder({ role, tag = "p", size, list, kind, ...box }) {
-  return { props: thing("box", { "@data-role": role, ...percents(box), ...(size ? { "css:font-size": size + "cqw" } : {}) }), paras: kind ? {} : line({ tag, ...(list ? { "@data-list": list } : {}) }) };
+function placeholder({ role, tag = "p", size, list, kind, middle, ...box }) {
+  return { props: thing("box", { "@data-role": role, ...(middle ? { "@data-middle": "yes" } : {}), ...(kind ? {} : { "@data-fit": "shrink" }), ...percents(box), ...(size ? { "css:font-size": size + "cqw" } : {}) }), paras: kind ? {} : line({ tag, ...(list ? { "@data-list": list } : {}) }) };
 }
 export function newSlide(layout) {
   const places = keysFor(LAYOUTS[layout].length);
@@ -71,6 +72,18 @@ export function newSlide(layout) {
 }
 
 export const isEmpty = (obj) => Boolean(obj.paras) && Object.values(obj.paras).every((para) => para.text === "");
+// A new picture, film, chart or table takes the place of a box that waits for a picture, or of an empty one that is
+// there for more than a title or a line.
+const SMALL = /^(?:title|subtitle|number|caption|.+-heading)$/;
+export const hasRoom = (node) => node?.props["@data-role"] !== undefined && node.props["@data-lock"] !== "yes" && node.props["@data-kind"] === "box" && isEmpty(node) && !SMALL.test(node.props["@data-role"]);
+// The places of some pictures side by side in one room.
+export function shareRoom({ x, y, w, h }, count) {
+  const GAP = 2;
+  const cols = count > 3 ? Math.ceil(Math.sqrt(count)) : count;
+  const rows = Math.ceil(count / cols);
+  const [wide, high] = [(w - GAP * (cols - 1)) / cols, (h - GAP * (rows - 1)) / rows];
+  return Array.from({ length: count }, (_, at) => ({ x: x + (at % cols) * (wide + GAP), y: y + Math.floor(at / cols) * (high + GAP), w: wide, h: high, fill: true }));
+}
 const LIKE = { body: "left", left: "body", subtitle: "caption", caption: "subtitle" };
 
 // Another layout for a slide: its boxes go to their new places, the ones it does not have yet are added, and
@@ -79,6 +92,7 @@ export function relayout(place, slide, layout) {
   const things = inOrder(slide.objs);
   const roles = new Set(LAYOUTS[layout].map(({ role }) => role));
   const roleOf = ([, obj]) => obj.props["@data-role"];
+  const isMiddle = (role) => LAYOUTS[slide.props["@data-layout"]]?.some((box) => box.role === role && box.middle);
   const used = new Set();
   const take = (role) => {
     const found = things.find((one) => roleOf(one) === role && !used.has(one[0])) ?? things.find((one) => LIKE[role] && roleOf(one) === LIKE[role] && !roles.has(LIKE[role]) && !used.has(one[0]));
@@ -94,7 +108,9 @@ export function relayout(place, slide, layout) {
     if (found) {
       const { x, y, w } = box;
       const high = found[1].props.h === undefined ? { "css:min-height": box.h + "%" } : { h: box.h };
-      actions.push({ t: "set", ...place, obj: found[0], props: { "@data-role": box.role, x, y, w, ...high, "css:font-size": box.size ? box.size + "cqw" : null } });
+      // A box that somebody centered themselves stays so.
+      const middle = box.middle ? { "@data-middle": "yes" } : isMiddle(roleOf(found)) ? { "@data-middle": null } : {};
+      actions.push({ t: "set", ...place, obj: found[0], props: { "@data-role": box.role, ...middle, x, y, w, ...high, "css:font-size": box.size ? box.size + "cqw" : null } });
       continue;
     }
     const id = newId();
@@ -108,7 +124,7 @@ export function relayout(place, slide, layout) {
     actions.push({ t: "add", ...place, obj: id, value: objs[id] });
     after = id;
   }
-  for (const [id, obj] of things) if (obj.props["@data-role"] && !used.has(id) && isEmpty(obj) && obj.props["@data-lock"] !== "yes") actions.push({ t: "del", ...place, obj: id });
+  for (const [id, obj] of things) if (obj.props["@data-role"] && !used.has(id) && isEmpty(obj) && obj.props["@data-lock"] !== "yes") actions.push(removing({ slides: { [place.slide]: { objs } } }, { ...place, obj: id }));
   return actions;
 }
 

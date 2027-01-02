@@ -217,6 +217,63 @@ test("Switch brings an earlier draft back and tells the page, as another tab's w
   expect(told).toEqual([[true, "The Night Train"]]);
 });
 
+// Bug: one press too many in the list took a whole talk away for good, and two talks with one name stood in it.
+test("Remove asks first, and a duplicate has a name of its own, also in the document", async () => {
+  await boot({ body: BODY + '<script type="application/json" clay-new-document="screenplay">{"title":"Untitled screenplay"}</script>' });
+  const inside = (root) => [...root.querySelectorAll("*")].flatMap((el) => [el, ...(el.shadowRoot ? inside(el.shadowRoot) : [])]);
+  const rows = () => inside(document).filter((el) => el.dataset?.draftId);
+  const names = () => rows().map((row) => row.querySelector("strong").textContent);
+  const press = async (row, words) => {
+    click(inside(row).find((el) => el.tagName === "BUTTON" && el.textContent.trim() === words));
+    await flush();
+  };
+  const fromMenu = async (id) => {
+    click(gooOf());
+    click(listOf().querySelector('[data-menu-id="clay.' + id + '"]'));
+    await flush();
+    await flush();
+  };
+  document.getElementById("title").textContent = "The Night Train";
+  await fromMenu("duplicate");
+  await fromMenu("duplicate");
+  await fromMenu("previous");
+  expect(names()).toEqual(["The Night Train copy 2", "The Night Train copy"]);
+  await press(rows()[0], "Remove");
+  await press(rows()[0], "Cancel");
+  await press(rows()[0], "Remove");
+  expect(names()).toHaveLength(2);
+  await press(rows()[0], "Remove");
+  expect(names()).toEqual(["The Night Train copy"]);
+  await press(rows()[0], "Switch");
+  expect(document.getElementById("title").textContent).toBe("The Night Train copy");
+});
+
+// Bug: an app's File menu keeps its own list of these, and offers what the page's author left out of the menu.
+test("an app's File menu gets what the menu has for the whole file, and only that", async () => {
+  await boot({ body: BODY + '<script type="application/json" clay-new-document="talk">{}</script>' });
+  await flush();
+  const rows = () => window.clay.menu.fileItems().map(({ type, label }) => type ?? label);
+  expect(rows()).toEqual(["New talk", "Duplicate talk", "separator", "Download copy"]);
+  document.getElementById("title").textContent = "Monday";
+  window.clay.menu.fileItems()[1].run();
+  expect(rows()).toEqual(["New talk", "Duplicate talk", "Previous talks (1)", "separator", "Download copy"]);
+  document.documentElement.setAttribute("clay-menu-deny", "download duplicate new");
+  expect(rows()).toEqual([]);
+  document.documentElement.removeAttribute("clay-menu-deny");
+});
+
+// Bug it catches: after Previous was closed the keys went nowhere, because an app's list or grid is in a shadow root.
+test("what opens from an app's File menu gives the focus back to where it was inside the app", async () => {
+  await boot();
+  const host = document.body.appendChild(document.createElement("div"));
+  const field = host.attachShadow({ mode: "open" }).appendChild(document.createElement("input"));
+  field.focus();
+  const run = jest.fn();
+  window.clay.menu.addItem({ id: "clay.previous", label: "Previous", run });
+  window.clay.menu.fileItems().find(({ id }) => id === "clay.previous").run();
+  expect(run).toHaveBeenCalledWith({ anchor: field });
+});
+
 // Bug: a deck or a workbook is no plain value, so Duplicate kept a presentation's name and lost its slides.
 test("a part of the page with a format of its own is kept, emptied and brought back with the rest", async () => {
   await boot({
@@ -230,7 +287,7 @@ test("a part of the page with a format of its own is kept, emptied and brought b
   own("[deck]", { serialize: () => text, revision: () => 1 });
   const taken = [];
   document.addEventListener("clay:drafts-region-external", ({ detail }) => {
-    if (root.matches(detail.selector)) taken.push((text = root.innerHTML));
+    if (root.matches(detail.selector) && detail.another) taken.push((text = root.innerHTML));
   });
   document.addEventListener("clay:newdocument", () => (root.innerHTML = "<p>empty</p>"), { once: true });
   const inside = (at) => [...at.querySelectorAll("*")].flatMap((el) => [el, ...(el.shadowRoot ? inside(el.shadowRoot) : [])]);
@@ -250,9 +307,15 @@ test("a part of the page with a format of its own is kept, emptied and brought b
   await press("new");
   expect([text, document.getElementById("title").textContent]).toEqual(["<p>empty</p>", "New talk"]);
   await inList("Switch");
-  expect([text, document.getElementById("title").textContent]).toEqual(["<p>my own words</p>", "Monday"]);
+  expect([text, document.getElementById("title").textContent]).toEqual(["<p>my own words</p>", "Monday copy"]);
   await inList("Restore");
   expect([text, document.getElementById("title").textContent]).toEqual(["<p>starter</p>", "start"]);
+  // Bug it catches: the example stood in the list twice once somebody had left it untouched.
+  await press("new");
+  await press("previous");
+  await flush();
+  const buttons = inside(document).filter((el) => el.tagName === "BUTTON").map((el) => el.textContent.trim());
+  expect(buttons).not.toContain("Restore");
 });
 
 test("slides that nobody touched are the starter example, so opening another file keeps no copy of them", async () => {

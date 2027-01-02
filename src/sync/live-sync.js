@@ -59,7 +59,7 @@ import { pageMaybeDirty, pauseGate, resumeGate, gateCaptureToken, gateClearIfUnc
 import { gestureSeen } from '../lib/user-gesture.js';
 import { SyncStream, pageHidden } from './stream.js';
 import { pageFileIn } from '../lib/page-name.js';
-import { streamOpened, streamClosed, streamEvent, streamMessage, hostFlush, LIVE_EVENTS } from '../live/stream-bridge.js';
+import { streamOpened, streamClosed, streamEvent, streamMessage, hostFlush, pageVersion, LIVE_EVENTS } from '../live/stream-bridge.js';
 import { conflicts, conflictLedger, loadConflicts } from './conflicts-facade.js';
 import { upgradeReplaces, stopForUpgrade } from './version-guard.js';
 // The clay.start registry, fetched off the boot path. Any app a merge could switch
@@ -456,6 +456,14 @@ class LiveSync {
     // The ticket of the latest frame of either lane whose morph has run. The
     // boot settle must not replace a base a morph already moved past.
     this._morphTicket = 0;
+    // The versions of the file that frames have named, in the order the host stored them, and which of
+    // them this tab took since its last save was captured. Taking one is taking those before it: a
+    // frame that waits gives its place to the next, so a version between two others may never be
+    // merged itself.
+    this._named = [];
+    this._taken = new Set();
+    // What a live room writes, when the page has one (live-sync-edit.js followRoom).
+    this._room = null;
     this.clientId = this.generateClientId();
 
     // Per-stream resume id for the htmlclay replay server's wire contract.
@@ -725,6 +733,8 @@ class LiveSync {
     this._diskBaseTicket = this._ticket();
     this._ownedUnmerged.clear();
     this._saveTicket = 0;
+    this._named = [];
+    this._taken.clear();
     this._savedSnapshot?.abort?.abort();
     this._savedSnapshot = null;
     this._applyGen++;
@@ -800,6 +810,7 @@ class LiveSync {
       this._resolveProfile(),
     ]).then(() => {
       if (this.isDestroyed || this._startGen !== gen) return;
+      if (this.lane === 'live') this._room = edit?.followRoom(this, readServedStamp) ?? null;
       this.connect();
     });
     // View-mode tabs are receive-only: saves are edit-gated upstream, so a
@@ -826,20 +837,15 @@ class LiveSync {
         this._relayCommit(event?.detail?.captureId, bytes);
       };
       document.addEventListener('clay:save-saved', this._saveSavedHandler);
-      // A 412 can arrive after this tab already merged the version that beat it:
-      // the winner's relay overtook the refusal. The refusal then names a stamp
+      // A 412 can arrive after this tab already merged the version that beat it, or
+      // a later one: their relays overtook the refusal. The refusal then names a version
       // this tab already holds, and nothing else would ever release the hold.
       // Deferred a microtask so the conflict notice's own listener has shown the
       // bar before this hides it.
       this._saveConflictHandler = (event) => {
         const refusedBy = event.detail && event.detail.etag;
         if (!refusedBy || event.detail.code === 'owned-merge-failed') return;
-        queueMicrotask(() => {
-          if (this.isDestroyed) return;
-          if (refusedBy !== lastSeenEtag()) return;
-          edit?.conflictResolvedBySync(refusedBy);
-          this._saveAfterMerge(pageMaybeDirty(), false);
-        });
+        queueMicrotask(() => this._settleRefusal(refusedBy));
       };
       document.addEventListener('clay:save-conflict', this._saveConflictHandler);
     }
@@ -900,6 +906,9 @@ class LiveSync {
       document.removeEventListener('clay:baseline-settled', this._settledHandler);
       this._settledHandler = null;
     }
+
+    this._room?.stop();
+    this._room = null;
 
     if (this._hiddenHandler) {
       document.removeEventListener('visibilitychange', this._hiddenHandler);
@@ -1043,6 +1052,36 @@ class LiveSync {
     if (typeof data.etag !== 'string' || typeof data.html === 'string') return false;
     this._log('Dropping a stamp that arrived with no document: nothing proves this tab holds those bytes');
     return true;
+  }
+
+  _hearVersion(etag) {
+    if (typeof etag === 'string' && etag) this._named.push(etag);
+  }
+
+  /** Adopt the stamp of a frame whose bytes, `html`, this tab now holds. */
+  _takeVersion(etag, html) {
+    pageVersion(etag, html);
+    recordEtag(etag);
+    for (const one of this._named.splice(0, this._named.indexOf(etag) + 1)) this._taken.add(one);
+    // With no save on its way and none refused there is nothing to answer.
+    if (this._saveTicket === 0) this._taken.clear();
+  }
+
+  _holdsVersion(etag) {
+    return etag === lastSeenEtag() || this._taken.has(etag);
+  }
+
+  /** A save was refused by this version: once the page holds it, saves go on. */
+  async _settleRefusal(refusedBy) {
+    if (this.isDestroyed) return;
+    if (!this._holdsVersion(refusedBy) && this._room?.wrote()) await this._room.take(refusedBy);
+    if (this.isDestroyed || !this._holdsVersion(refusedBy)) return;
+    edit?.conflictResolvedBySync(refusedBy);
+    this._saveAfterMerge(pageMaybeDirty(), false);
+  }
+
+  _answerRefusal(etag) {
+    edit?.conflictResolvedBySync(etag, (refusedBy) => this._holdsVersion(refusedBy));
   }
 
   /**
@@ -1251,6 +1290,7 @@ class LiveSync {
       }
 
       const etag = typeof data.etag === 'string' && data.etag ? data.etag : null;
+      this._hearVersion(etag);
 
       // On a host that stamps saves, every landed save is relayed with its stamp.
       // A live-lane frame without one is an older client's preview of a save that
@@ -1275,9 +1315,9 @@ class LiveSync {
       // being equal IS the proof that this tab holds those bytes.
       if (etag && html === this.lastHtml) {
         this._log(`Taking the stamp from a peer save of content already applied (seq=${seq})`);
-        recordEtag(etag);
+        this._takeVersion(etag, html);
         if (edit && edit.isSaveConflicted()) {
-          edit.conflictResolvedBySync(etag);
+          this._answerRefusal(etag);
           this._saveAfterMerge(pageMaybeDirty(), false);
         }
         return;
@@ -1315,6 +1355,7 @@ class LiveSync {
       // so this is the moment the save's bytes were true of the document. A
       // save made during a frame's await is still a save, and it is newer than
       // that frame.
+      this._taken.clear();
       this._saveTicket = this._ticket();
 
       const { documentElement: clone } = event.detail;
@@ -1651,6 +1692,7 @@ class LiveSync {
       }
       this._lastExternalSeq = seq;
     }
+    this._hearVersion(etag);
     const pending = {
       html,
       seq,
@@ -2552,7 +2594,7 @@ class LiveSync {
       ownedMerged = ownedFailed === false;
       if (!ownedFailed && !(this._acceptedSaveTicket > ticket)) {
         if (typeof etag === 'string' && etag) {
-          recordEtag(etag);
+          this._takeVersion(etag, html);
           stamped = true;
         } else {
           // Content nobody stamped: the DOM no longer holds the version this
@@ -2638,7 +2680,7 @@ class LiveSync {
     // isPaused is lifted so the convergence save's relay reaches peers.
     // Only where autosave is on: a manual-save page must never auto-write, so
     // there the merge stays local, still dirty, until the person saves.
-    if (stamped) edit?.conflictResolvedBySync(etag);
+    if (stamped) this._answerRefusal(etag);
     if (ownedMerged) edit?.ownedMergeRecovered(etag);
     this._saveAfterMerge(diverged, typedDuringWait);
   }
@@ -2766,7 +2808,7 @@ class LiveSync {
       ownedMerged = ownedFailed === false;
       if (!ownedFailed && !(this._acceptedSaveTicket > ticket)) {
         if (typeof etag === 'string' && etag) {
-          recordEtag(etag);
+          this._takeVersion(etag, html);
           stamped = true;
         } else {
           forgetRepresentedEtag();
@@ -2825,7 +2867,7 @@ class LiveSync {
     // (our edits + their bytes). The baseline was left pre-external, so the
     // save sees both as changes and writes the merge back. Only where
     // autosave is on, as in the peer lane.
-    if (stamped) edit?.conflictResolvedBySync(etag);
+    if (stamped) this._answerRefusal(etag);
     if (ownedMerged) edit?.ownedMergeRecovered(etag);
     this._saveAfterMerge(diverged, typedDuringWait);
     // A disk frame from a writer that does not paint (an agent, the data API)

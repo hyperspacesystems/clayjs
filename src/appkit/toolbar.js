@@ -47,8 +47,8 @@ function makeToolButton({ command, label, kind, icon, opens = true }, { theme, p
 //               id, or { command, ...more } for what its command does not say
 //   foldOrder   when the bar is too narrow, tools move into More in this order: the least used first.
 //               With none given, the last tool goes first
-//   phoneOrder  the few tools a phone's bar keeps, in order; the rest are in More
-//   phonePlace  "bottom" puts the bar at the bottom edge of a phone, where a thumb reaches it
+//   narrowOrder  the few tools a phone's bar keeps, in order; the rest are in More
+//   narrowPlace  "bottom" puts the bar at the bottom edge of a phone, where a thumb reaches it
 // How a tool looks, on its command or beside it here:
 //   kind        "button", "menu" (an icon that opens a menu) or "value" (a menu that shows a value,
 //               such as a font or a zoom level)
@@ -57,10 +57,10 @@ function makeToolButton({ command, label, kind, icon, opens = true }, { theme, p
 //               shows its name
 //   opens       false for a "value" tool whose press changes the value and opens no menu
 //   value       what a "value" tool shows until the app sets one
-//   phoneValue  a shorter value for a phone
+//   narrowValue  a shorter value for a phone
 //   minWidth    a width that keeps a "value" tool from jumping as its value changes
 //   emptyColor  what a color tool's bar shows with no color set: the ink, unless this says another
-//   phoneOnly   only a phone shows it
+//   narrowOnly   only a phone shows it
 // `topMenus` are the menus More lists on a phone: none on a page with no menu bar.
 export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTopMenu, onMoreMenu, spec }) {
   const { can, run } = commands;
@@ -68,8 +68,8 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
     label = "Tools",
     moreLabel = "More tools",
     groups,
-    phoneOrder = [],
-    phonePlace = "top",
+    narrowOrder = [],
+    narrowPlace = "top",
   } = spec;
   const edge = `1px solid ${tone("border", TOKENS["line-2"])}`;
   const look = { theme, part: `${name}.tool` };
@@ -136,11 +136,11 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
   // Tools the bar had no room for; More lists them.
   let folded = new Set();
   const shownIn = (id, at = layout) => {
-    if (toolById.get(id).phoneOnly) return at === "phone";
-    if (at === "phone") return phoneOrder.includes(id);
+    if (toolById.get(id).narrowOnly) return at === "narrow";
+    if (at === "narrow") return narrowOrder.includes(id);
     return !folded.has(id);
   };
-  const inMore = (id) => !toolById.get(id).phoneOnly && !shownIn(id);
+  const inMore = (id) => !toolById.get(id).narrowOnly && !shownIn(id);
 
   let extraMoreItems = [];
   const { btn: moreBtn } = makeToolButton({ command: "more", label: moreLabel, kind: "button", icon: "more" }, look, () => onMoreMenu(moreItems(), moreBtn, moreLabel));
@@ -149,7 +149,7 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
   toolbar.append(moreBtn);
 
   function paintMore() {
-    const phoneMenus = layout === "phone" && topMenus.length > 0 && !editing;
+    const phoneMenus = layout === "narrow" && topMenus.length > 0 && !editing;
     moreBtn.setDisabled(!phoneMenus && extraMoreItems.length === 0 && ![...buttonMeta.keys()].some((id) => inMore(id) && can(id)));
   }
 
@@ -166,7 +166,7 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
       items.push(...extraMoreItems);
     }
     // A phone has no room for the menu bar, so More opens each menu.
-    if (layout === "phone" && topMenus.length > 0) {
+    if (layout === "narrow" && topMenus.length > 0) {
       if (items.length) items.push({ type: "separator" });
       for (const menu of topMenus) items.push({ id: `menu-${menu.id.toLowerCase()}`, label: menu.label, disabled: Boolean(menu.disabled), onSelect: () => onTopMenu(menu.id, moreBtn) });
     }
@@ -179,7 +179,7 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
   }
 
   function showTools() {
-    const phone = layout === "phone";
+    const phone = layout === "narrow";
     for (const [id, meta] of buttonMeta) setShown(meta.btn, shownIn(id), meta.display);
     for (const [groupName, { groupEl, sep }] of groupEls) {
       const any = [...toolGroup].some(([id, group]) => group === groupName && shownIn(id));
@@ -194,7 +194,7 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
   function paintFold() {
     folded = new Set();
     showTools();
-    if (layout === "phone") return;
+    if (layout === "narrow") return;
     for (const id of foldOrder) {
       if (toolbar.scrollWidth <= toolbar.clientWidth) break;
       folded.add(id);
@@ -204,16 +204,16 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
 
   function setLayout(next) {
     layout = next;
-    const phone = layout === "phone";
+    const phone = layout === "narrow";
     set(toolbar, "justify-content", phone ? "space-between" : "flex-start");
     set(toolbar, "min-height", phone ? "52px" : "40px");
     set(toolbar, "padding", phone ? "0 4px" : "0 8px");
-    if (phonePlace === "bottom") {
+    if (narrowPlace === "bottom") {
       set(toolbar, "border-bottom", phone ? "none" : edge);
       set(toolbar, "border-top", phone ? edge : "none");
     }
     for (const [id, meta] of buttonMeta) {
-      const order = phone && phoneOrder.includes(id) ? String(phoneOrder.indexOf(id)) : "0";
+      const order = phone && narrowOrder.includes(id) ? String(narrowOrder.indexOf(id)) : "0";
       // A finger needs 44 px across as well as down.
       pinStyle(meta.btn, { order, "min-width": phone ? "44px" : (toolById.get(id).minWidth ?? "0"), height: phone ? "44px" : "30px" });
     }
@@ -226,6 +226,8 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
     const meta = buttonMeta.get(id);
     const val = next ? "true" : "false";
     if (!meta || meta.btn.getAttribute("aria-pressed") === val) return;
+    // A button that is never on is no switch, and a screen reader does not call it one.
+    if (!next && !commands.isSwitch(id) && !meta.btn.hasAttribute("aria-pressed")) return;
     meta.btn.setAttribute("aria-pressed", val);
     meta.btn.setOn(next);
   }
@@ -255,7 +257,7 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
 
   function paintValue(id) {
     const meta = buttonMeta.get(id);
-    const shown = (layout === "phone" && toolById.get(id)?.phoneValue) || values.get(id);
+    const shown = (layout === "narrow" && toolById.get(id)?.narrowValue) || values.get(id);
     if (meta?.textEl && shown != null && meta.textEl.textContent !== shown) meta.textEl.textContent = shown;
   }
   function setValue(id, next, ariaLabel) {
@@ -265,7 +267,7 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
     values.set(id, next);
     paintValue(id);
     // A longer label can push the bar past its edge, and a shorter one can make room.
-    if (changed && meta.textEl && layout && layout !== "phone" && (folded.size || toolbar.scrollWidth > toolbar.clientWidth)) paintFold();
+    if (changed && meta.textEl && layout && layout !== "narrow" && (folded.size || toolbar.scrollWidth > toolbar.clientWidth)) paintFold();
     if (ariaLabel && meta.btn.getAttribute("aria-label") !== ariaLabel) {
       meta.btn.setAttribute("aria-label", ariaLabel);
       meta.btn.title = ariaLabel;
@@ -276,7 +278,7 @@ export function buildToolbar({ theme, tone, name, commands, topMenus = [], onTop
 
   return {
     el: toolbar,
-    phonePlace,
+    narrowPlace,
     // Where a tool's menu or panel hangs: its button, or More when the button is folded away.
     button: (id) => (buttons.has(id) && inMore(id) ? moreBtn : (buttons.get(id) ?? null)),
     more: moreBtn,

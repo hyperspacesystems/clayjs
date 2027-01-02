@@ -3,8 +3,12 @@ import { finalizeControlForSave } from "../../vendor/control-serialize.vendor.js
 import { appFileName, downloadHtml } from "../../core/download.js";
 
 export const COPY = {
-  label: "Earlier drafts",
-  intro: "This page kept your earlier drafts aside, listed by time.",
+  label: "Earlier versions",
+  intro: "When you return and change something, this browser keeps the earlier version. The last eight stay. Restoring one puts what you have now in this list.",
+  none: "There are no earlier versions yet. This browser keeps the first one when you come back later and change something.",
+  blocked: "This browser cannot keep earlier versions in a private window or when storage is off. Use Download copy in the File menu to keep a copy yourself.",
+  restored: "Version restored. Reloading the page.",
+  remove: "Remove this version?",
 };
 
 export function createRecovery({ store, session, getHTML = () => window.clay.getHTML(), download = downloadHtml }) {
@@ -15,10 +19,8 @@ export function createRecovery({ store, session, getHTML = () => window.clay.get
     const rows = await session.listRecovery();
     return rows.map(({ mark, copy }) => {
       const record = recordOf(copy);
-      const fields = copy?.ops
-        ? new Set(copy.ops.flatMap((op) => [...Object.keys(op.keys ?? {}), ...Object.keys(op.regions ?? {})])).size
-        : Object.keys(record?.data ?? {}).length + Object.keys(record?.regions ?? {}).length;
-      return { mark, copy, savedAt: savedAt(copy), fields, available: Boolean(record) };
+      const { name, boardName, title } = record?.data ?? {};
+      return { mark, copy, savedAt: savedAt(copy), title: String(name || boardName || title || "").trim(), available: Boolean(record) };
     }).sort((a, b) => (Date.parse(b.savedAt) || 0) - (Date.parse(a.savedAt) || 0));
   }
 

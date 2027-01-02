@@ -7,6 +7,7 @@
 import { jest } from "@jest/globals";
 import { createSlidesApp } from "../../../src/slides/app.js";
 import { createDeck } from "../../../src/slides/deck.js";
+import { PARTS } from "../../helpers/slides-app.js";
 import { printWithNotes } from "../../../src/slides/handout.js";
 import { startShow } from "../../../src/slides/show.js";
 
@@ -112,7 +113,7 @@ test("goes back to a whole slide, and from there click by click", () => {
 });
 
 test("begins with the open slide, or the next one when that is skipped", () => {
-  start({ from: "b", skipped: true });
+  start({ from: "b" });
   expect(show.at).toBe("c");
   start({ from: "nobody" });
   expect(show.at).toBe("a");
@@ -134,8 +135,9 @@ test("after the last slide comes one dark screen, and after that the show ends o
   expect(ended).toEqual(["d"]);
 });
 
-// Bug it catches: a reader types the number that the list leaves out, and reads the price that its author hid.
-test("for a reader, a skipped slide has no number and is never shown", () => {
+// Bug it catches: a reader types the number that the list leaves out, and reads the price that its author hid, or the room
+// sees the count go from 1 to 3.
+test("a skipped slide has no number and is never shown", () => {
   start();
   key("End");
   expect(inShow("[role=toolbar] span:not([data-clay-part*=button] *)").textContent).toBe("3 / 3");
@@ -146,11 +148,13 @@ test("for a reader, a skipped slide has no number and is never shown", () => {
   }
 });
 
-test("a number and Enter goes to that slide of the list, skipped or not", () => {
-  start({ skipped: true });
+test("a number and Enter goes to that slide", () => {
+  start();
+  key("3");
+  key("Enter");
+  expect(show.at).toBe("d");
   key("2");
   key("Enter");
-  expect(show.at).toBe("b");
   key("1");
   key("Backspace");
   key("Enter");
@@ -247,7 +251,7 @@ test("a press goes on, one on a link opens the link, and on a phone the left sid
 test("the editor's own keys do nothing during a show, and the editor is on the slide where it ended", async () => {
   const root = page();
   const deck = createDeck(root, { changed: (how) => app?.changed(how) });
-  app = createSlidesApp({ deck });
+  app = createSlidesApp({ deck, ready: PARTS });
   app.stage.selection.set(["a1"]);
   const before = deck.serialize({ purpose: "save" });
   app.commands.run("present");
@@ -263,7 +267,7 @@ test("the editor's own keys do nothing during a show, and the editor is on the s
 test("a key that is held does not end the show, and nothing is chosen after it", () => {
   const root = page();
   const deck = createDeck(root, { changed: (how) => app?.changed(how) });
-  app = createSlidesApp({ deck });
+  app = createSlidesApp({ deck, ready: PARTS });
   app.stage.show("d");
   app.stage.selection.set(["d1"]);
   const before = deck.serialize({ purpose: "save" });
@@ -538,6 +542,17 @@ describe("the speaker's window", () => {
     expect(frame.isConnected).toBe(false);
   });
 
+  // Bug it catches: on a dark page the window is pale, with the page's pale letters on it.
+  test("has the colors of the page", () => {
+    const tokens = { background: "rgb(20, 24, 32)", surface: "rgb(30, 34, 42)", text: "rgb(240, 240, 235)", border: "rgb(70, 74, 82)" };
+    start({ notes: true, theme: { bevel: false, scheme: "dark", parts: {}, tokens } });
+    key("s");
+    const { style } = there().shadowRoot.querySelector("main");
+    expect([style.background, style.color]).toEqual([tokens.background, tokens.text]);
+    expect(there().shadowRoot.querySelector("main > :last-child").style.borderTop).toContain(tokens.border);
+    expect([...frame.contentDocument.querySelectorAll("style")].map((el) => el.textContent).join("") + [...(frame.contentDocument.adoptedStyleSheets ?? [])].flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)).join("")).toMatch(/slides-said\] \{[^}]*rgb\(240, 240, 235\)/);
+  });
+
   // Bug it catches: the speaker makes the notes larger, and after that the space bar does so again and again.
   test("after a press on one of its buttons, the keys are for the slides, and F and Tab are left alone", () => {
     start({ notes: true });
@@ -591,6 +606,17 @@ test("paper with notes has each slide that is not skipped with its notes, and le
   let paper = null;
   window.print = () => (paper = document.querySelector("[slides-handout]").cloneNode(true));
   await printWithNotes(root);
+  // Bug it catches: Safari does not listen to window.print() on a page with a live connection, and nothing happens.
+  window.print = jest.fn();
+  document.execCommand = jest.fn(() => true);
+  try {
+    await printWithNotes(root);
+    expect([document.execCommand.mock.calls, window.print.mock.calls]).toEqual([[["print"]], []]);
+  } finally {
+    delete document.execCommand;
+  }
+  // Bug it catches: the speaker's paper says "Slide 4" and the show "3 / 3".
+  expect([...paper.querySelectorAll("article > p")].map((number) => number.textContent)).toEqual(["1", "2", "3"]);
   expect([...paper.querySelectorAll("article")].map((sheet) => [sheet.querySelector("section").textContent.replace(/\s+/g, " "), sheet.lastElementChild.textContent])).toEqual([["TitleSecondFirstWith it", "Say hello"], ["OneTwoThree", ""], ["See this", ""]]);
   expect(paper.getAttribute("clay")).toContain("no-save");
   window.dispatchEvent(new Event("afterprint"));
@@ -606,14 +632,46 @@ describe("a reader of the page", () => {
     return slides;
   }
   const button = () => document.querySelector('[data-clay-ui="slides-present"]').shadowRoot.querySelector("[data-present]");
+  // The first press fetches the show.
+  async function isShown() {
+    for (let turn = 0; turn < 200 && !host(); turn++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(host()).not.toBe(null);
+  }
 
   test("shows the deck with the button, without the speaker's window", async () => {
     await open("");
     button().click();
-    expect(seen()).toEqual(["Title"]);
+    button().click();
+    await isShown();
+    expect([seen(), document.querySelectorAll('[data-clay-ui="slides-show"]').length]).toEqual([["Title"], 1]);
     expect(inShow('[data-show="speaker"]')).toBe(null);
     key("Escape");
     expect(host()).toBe(null);
+  });
+
+  // Bug it catches: a reader who presses Play leaves the page, or cannot open the video in a tab of its own.
+  test("plays a video on YouTube in its place, and opens its page with the keys for a new tab", async () => {
+    await open("");
+    const section = document.querySelector("section");
+    section.innerHTML = ["aqz-KE-bpKQ", "ScMzIvxBSi4"].map((id) => '<figure class="obj" data-kind="video"><a href="https://www.youtube.com/watch?v=' + id + '">A film</a></figure>').join("");
+    window.fetch = async () => ({});
+    const press = (link, more = {}) => link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...more }));
+    const [one, two] = section.querySelectorAll("a");
+    const playing = () => [...section.querySelectorAll("iframe")].map((el) => new URL(el.src).pathname);
+    const plays = async (path) => {
+      for (let turn = 0; turn < 200 && playing()[0] !== path; turn++) await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(playing()).toEqual([path]);
+    };
+    // jsdom opens no page, and says so.
+    window.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    press(one, { ctrlKey: true });
+    await settle();
+    expect(playing()).toEqual([]);
+    expect(press(one)).toBe(false);
+    await plays("/embed/aqz-KE-bpKQ");
+    press(two);
+    await plays("/embed/ScMzIvxBSi4");
+    delete window.fetch;
   });
 
   // Bug it catches: a formatter wraps the lines of the file, and each line ends there on the slide too, with the spaces
@@ -634,6 +692,7 @@ describe("a reader of the page", () => {
     jest.resetModules();
     const { slides } = await import("../../../src/slides/slides-view.js");
     slides.present();
+    await isShown();
     const shown = [];
     for (let n = 0; n < 4; n++) {
       shown.push(...seen());
@@ -646,6 +705,7 @@ describe("a reader of the page", () => {
   test("has the speaker's window where the deck says that readers see the notes", async () => {
     const slides = await open(' data-notes="shown"');
     slides.present();
+    await isShown();
     expect(inShow('[data-show="speaker"]')).not.toBe(null);
     key("Escape");
   });

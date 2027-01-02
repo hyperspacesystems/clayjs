@@ -156,7 +156,7 @@ export function buildFormulaBar({ doc, win, theme, tone, activeElement, onGoTo, 
   // A phone-width sheet docks its edit bar only for a finger: a mouse user in a narrow
   // window keeps the formula bar and the name box (Go to) where they always are.
   let touchMode = Boolean(win.matchMedia?.("(pointer: coarse)")?.matches);
-  const docked = () => layout === "phone" && touchMode;
+  const docked = () => layout === "narrow" && touchMode;
   // View ▸ Show ▸ Formula bar. The phone's edit bar still shows while a cell is edited.
   let formulaWanted = true;
   function paintFormulaBar() {

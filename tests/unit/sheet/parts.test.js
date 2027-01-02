@@ -91,7 +91,7 @@ test("the phone's edit bar takes the page's border color", async () => {
   window.clayTheme = { tokens: { border: "#3a4452" } };
   const { chrome } = await start(NAMES);
   delete window.clayTheme;
-  chrome.setLayout("phone");
+  chrome.setLayout("narrow");
   chrome.setTouch(true);
   chrome.setEditing(true);
   const bar = chrome.nameBox.parentElement;
@@ -149,11 +149,11 @@ test("with no toolbar and no menus, a panel hangs from the active cell", async (
 // Bug: a phone's sheet with no toolbar lost its menus, because only More opens them there.
 test("on a phone the menu bar gives way to the toolbar's More, and stays when there is no toolbar", async () => {
   const both = await start(["menus", "toolbar"]);
-  both.chrome.setLayout("phone");
+  both.chrome.setLayout("narrow");
   expect(shown(both.chrome.menubar.parentElement)).toBe(false);
 
   const alone = await start(["menus"]);
-  alone.chrome.setLayout("phone");
+  alone.chrome.setLayout("narrow");
   expect(shown(alone.chrome.menubar.parentElement)).toBe(true);
 });
 
@@ -161,7 +161,7 @@ test("on a phone the menu bar gives way to the toolbar's More, and stays when th
 test("on a phone More lists the menus only when the page has them", async () => {
   for (const [parts, expected] of [[["toolbar", "menus"], true], [["toolbar"], false]]) {
     const { chrome } = await start(parts);
-    chrome.setLayout("phone");
+    chrome.setLayout("narrow");
     chrome.topShadow.querySelector('[data-command="more"]').click();
     await settle();
     expect(chrome.topShadow.querySelector('[data-menu-item="menu-file"]') !== null).toBe(expected);
@@ -172,13 +172,13 @@ test("on a phone More lists the menus only when the page has them", async () => 
 // the page and nothing the person typed was visible.
 test("a touch edit on a phone goes into the cell when there is no formula bar", async () => {
   const { chrome } = await start(["toolbar"]);
-  chrome.setLayout("phone");
+  chrome.setLayout("narrow");
   chrome.setTouch(true);
   expect(chrome.docked()).toBe(false);
   expect(chrome.formulaInput.isConnected).toBe(false);
 
   const full = await start(["toolbar", "formulaBar"]);
-  full.chrome.setLayout("phone");
+  full.chrome.setLayout("narrow");
   full.chrome.setTouch(true);
   expect(full.chrome.docked()).toBe(true);
 });

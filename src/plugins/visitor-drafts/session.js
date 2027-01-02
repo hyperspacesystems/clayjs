@@ -367,6 +367,11 @@ export async function openSession({ store, storage, doc = document, now = () => 
     } finally { restoringCopy = false; }
   }
 
+  async function hasRecovery() {
+    await first.catch(() => {});
+    return (await drafts.readNames(key, "recovery")).length > 0;
+  }
+
   async function listRecovery() {
     await first.catch(() => {});
     const prefix = key + ":recovery:";
@@ -397,5 +402,5 @@ export async function openSession({ store, storage, doc = document, now = () => 
 
   const first = run({ timeout: FIRST_TRANSACTION_TIMEOUT_MS });
   first.catch(() => {});
-  return { first, sync, hide, startOver, listRecovery, restoreRecovery, recoveryRecord: (copy) => recoveryRecord(copy, store.seed()), removeRecovery: (mark) => changeRecovery({ type: "remove", mark }) };
+  return { first, sync, hide, startOver, hasRecovery, listRecovery, restoreRecovery, recoveryRecord: (copy) => recoveryRecord(copy, store.seed()), removeRecovery: (mark) => changeRecovery({ type: "remove", mark }) };
 }

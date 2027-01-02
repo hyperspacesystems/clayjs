@@ -1,7 +1,7 @@
 import { createList } from "../../appkit/list.js";
 import { pageCss } from "../../ui/page-css.js";
 import { bevelBox, bevelButton, bevelText } from "../../ui/bevel-controls.js";
-import { FONT_MONO, TOKENS } from "../../ui/bevel.js";
+import { FONT_MONO, FONT_SANS, TOKENS } from "../../ui/bevel.js";
 import { mountEditorUI } from "../../ui/editor-ui.js";
 import { set } from "../../lib/hostile-css.js";
 import { dress, makePicture, pictureCss, still } from "../copies.js";
@@ -20,8 +20,9 @@ const css = (width) => `@media screen {
 const LABEL = "Slide list";
 const SKIPPED = "skipped";
 const COMMENTS = (count) => count + (count === 1 ? " comment" : " comments");
+const HERE = (names) => "on this slide: " + names;
 
-export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, deck, view, commands, moveSlide, onMenu, badge = () => ({}) }) {
+export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, deck, view, commands, moveSlides, onMenu, picked, badge = () => ({}) }) {
   const styles = pageCss(doc);
   const border = `1px solid ${tone("border", TOKENS["line-2"])}`;
   const scroller = bevelBox("nav", ["grid-area:list", "box-sizing:border-box", "min-height:0", "min-width:0", "overscroll-behavior:contain", `color-scheme:${theme.scheme}`, `background:${tone("background", TOKENS.ground)}`], { theme });
@@ -29,6 +30,7 @@ export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, 
   const holder = bevelBox("div", ["position:relative", "display:flex", "gap:6px"], { theme });
   holder.setAttribute("role", "listbox");
   holder.setAttribute("aria-label", LABEL);
+  holder.setAttribute("aria-multiselectable", "true");
   scroller.append(holder);
   const ui = mountEditorUI({ name: "slides-list", content: scroller, parent, before, attributes: { "sap-ignore": "" } });
 
@@ -40,15 +42,28 @@ export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, 
     holder, win, theme, tone, scroller,
     attr: "data-slide",
     down: () => !phone,
-    onMenu: (id, button, x, y) => (stage.show(id), onMenu({ anchor: x || y ? null : button, x, y })),
-    onMove: moveSlide,
+    onMenu(id, button, x, y) {
+      if (!picked.ids().includes(id)) picked.only(id);
+      onMenu({ anchor: x || y ? null : button, x, y });
+    },
+    // One of several takes the others along.
+    onMove(id, by, gap) {
+      const moved = picked.ids().includes(id) ? picked.ids() : [id];
+      moveSlides(moved, stage.slides().slice(0, gap).filter((one) => !moved.includes(one)).length);
+    },
   });
 
   function row(id) {
     const button = bevelButton("", {
       theme,
       variant: "quiet",
-      onClick: () => (stage.leaveText(), stage.show(id), button.focus({ preventScroll: true })),
+      onClick(event) {
+        stage.leaveText();
+        if (event.shiftKey) picked.reach(id);
+        else if (event.metaKey || event.ctrlKey || picked.adding) picked.toggle(id);
+        else picked.only(id);
+        focus();
+      },
       extra: ["position:relative", "display:flex", "align-items:flex-start", "gap:6px", "flex:none", "width:auto", "height:auto", "padding:4px", "border:1px solid transparent", "box-shadow:none"],
       labelExtra: ["display:flex", "align-items:flex-start", "gap:6px"],
     });
@@ -71,7 +86,7 @@ export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, 
     people.setAttribute("aria-hidden", "true");
     frame.append(slot, mark, notes, people);
     button.firstChild.append(number, frame);
-    return { button, number, frame, mark, notes, people, picture, drawn: null, look: null, near: !Watcher };
+    return { button, number, frame, mark, notes, people, picture, drawn: null, look: null, here: "[]", near: !Watcher };
   }
 
   // Only what is in sight is drawn, and only when its slide changed.
@@ -107,9 +122,11 @@ export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, 
   }
 
   const holdsKeys = () => holder.contains(ui.shadow.activeElement);
+  const focus = () => rows.get(stage.now)?.button.focus({ preventScroll: true });
   function sync() {
     const { slides } = deck.view();
     const ids = stage.slides();
+    const chosen = new Set(picked.ids());
     const had = holdsKeys();
     for (const [id, one] of rows) if (!ids.includes(id)) {
       watch?.unobserve(one.button);
@@ -131,18 +148,24 @@ export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, 
       const number = String(at + 1);
       if (one.number.textContent !== number) one.number.textContent = number;
       const { comments = 0, people = [] } = badge(id);
-      if (one.people.getAttribute("data-colors") !== people.join()) {
-        one.people.setAttribute("data-colors", people.join());
-        one.people.replaceChildren(...people.map((color) => bevelBox("span", ["width:8px", "height:8px", "border-radius:50%", `border:1px solid ${TOKENS.ground}`, `background:${color}`], { theme })));
+      const here = JSON.stringify(people);
+      if (one.here !== here) {
+        one.here = here;
+        one.people.replaceChildren(...people.map(({ name, color, initials }) => {
+          const face = bevelText("span", ["width:18px", "height:18px", "box-sizing:border-box", "border-radius:50%", `border:1px solid ${TOKENS.ground}`, `background:${color}`, "color:#F6F7F9", `font:600 9px/16px ${FONT_SANS}`, "text-align:center"], initials, { theme, role: null });
+          face.title = name;
+          return face;
+        }));
         set(one.people, "display", people.length ? "flex" : "none");
       }
       const count = comments ? String(comments) : "";
       if (one.notes.textContent !== count) one.notes.textContent = count;
       set(one.notes, "display", comments ? "block" : "none");
-      one.button.setAttribute("aria-label", [LABEL_OF(at + 1), words, skipped ? SKIPPED : "", comments ? COMMENTS(comments) : ""].filter(Boolean).join(", "));
-      one.button.setAttribute("aria-selected", String(now));
+      one.button.setAttribute("aria-label", [LABEL_OF(at + 1), words, skipped ? SKIPPED : "", comments ? COMMENTS(comments) : "", people.length ? HERE(people.map(({ name }) => name).join(", ")) : ""].filter(Boolean).join(", "));
+      one.button.setAttribute("aria-selected", String(chosen.has(id)));
       one.button.tabIndex = now ? 0 : -1;
-      one.button.pin({ background: now ? tone("surface", TOKENS.surface) : "transparent", "border-color": now ? tone("accent", TOKENS.brass) : "transparent" });
+      const accent = tone("accent", TOKENS.brass);
+      one.button.pin({ background: chosen.has(id) ? tone("surface", TOKENS.surface) : "transparent", "border-color": now ? accent : chosen.has(id) ? `color-mix(in srgb, ${accent} 45%, transparent)` : "transparent" });
       set(one.mark, "display", skipped ? "block" : "none");
       set(one.number, "display", phone ? "none" : "block");
       set(one.frame, "width", width + 2 + "px");
@@ -159,14 +182,30 @@ export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, 
 
   const KEYS = { ArrowUp: "previous-slide", ArrowLeft: "previous-slide", ArrowDown: "next-slide", ArrowRight: "next-slide", Home: "first-slide", End: "last-slide", Delete: "delete-slide", Backspace: "delete-slide", Enter: "new-slide" };
   const MOVES = { ArrowUp: "slide-up", ArrowDown: "slide-down" };
+  const REACH = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1, Home: -Infinity, End: Infinity };
+  // A Russian keyboard types another letter where A is.
+  const isA = ({ key, code }) => /^a$/i.test(key) || (code === "KeyA" && !/^[ -~]$/.test(key));
+  // What a key does here, or nothing.
+  function keyDoes(event) {
+    const mod = event.metaKey || event.ctrlKey;
+    const all = stage.slides();
+    if (event.altKey || !all.length) return null;
+    if (event.shiftKey) {
+      const by = mod ? undefined : REACH[event.key];
+      return by && (() => picked.reach(all[Math.min(all.length - 1, Math.max(0, all.indexOf(stage.now) + by))]));
+    }
+    if (mod && isA(event)) return () => picked.choose(all);
+    if (event.key === "Escape" && picked.ids().length > 1) return () => picked.only();
+    const id = mod ? MOVES[event.key] : KEYS[event.key];
+    return id && (() => commands.run(id));
+  }
   holder.addEventListener("keydown", (event) => {
-    if (event.altKey || event.shiftKey) return;
-    const id = event.metaKey || event.ctrlKey ? MOVES[event.key] : KEYS[event.key];
-    if (!id) return;
+    const act = keyDoes(event);
+    if (!act) return;
     event.preventDefault();
     event.stopPropagation();
-    if (commands.can(id)) commands.run(id);
-    rows.get(stage.now)?.button.focus({ preventScroll: true });
+    act();
+    focus();
   });
 
   return {
@@ -175,9 +214,9 @@ export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, 
     get hasFocus() {
       return holdsKeys();
     },
-    focus: () => rows.get(stage.now)?.button.focus({ preventScroll: true }),
+    focus,
     setLayout(layout) {
-      phone = layout === "phone";
+      phone = layout === "narrow";
       width = phone ? ROW : WIDE;
       styles.set(css(width));
       set(scroller, "overflow", phone ? "auto hidden" : "hidden auto");

@@ -36,11 +36,10 @@ if (deck) {
   });
   document.addEventListener("clay:snapshot-ready", ({ detail }) => detail?.forSave && deck.captured(detail.captureId));
   document.addEventListener("clay:save-saved", ({ detail }) => deck.saved(detail?.captureId));
-  // Another tab with the same visitor's draft wrote the deck.
+  // Another tab with the same visitor's draft wrote the deck, or the menu brought another presentation.
   document.addEventListener("clay:drafts-region-external", ({ detail }) => {
     if (!detail?.selector || !root.matches(detail.selector)) return;
-    if (app) app.reread();
-    else deck.reread();
+    (app ?? deck).reread({ another: detail.another });
   });
   Promise.resolve(window.clay.ready)
     .then(() => {
@@ -48,7 +47,7 @@ if (deck) {
       const { clay } = window;
       // A visitor's own draft is theirs alone.
       const host = clay.isDraftMode ? null : askHost();
-      app = createSlidesApp({ deck, extensions: host ? host.meta.then((meta) => meta.extensions ?? []) : [] });
+      app = createSlidesApp({ deck, alone: clay.isDraftMode, extensions: host ? host.meta.then((meta) => meta.extensions ?? []) : [] });
       // At once, because an edit that is made before the tab asks for the room is not in the room's deck.
       if (host && typeof clay.liveRoom === "function") return startTogether({ deck, app, clay, host });
       host?.stop();

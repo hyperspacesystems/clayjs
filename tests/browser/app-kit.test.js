@@ -45,7 +45,7 @@ async function start({ width = 1100, height = 700, books = 40, css = '', change 
   const form = document.createElement('div');
   form.innerHTML = '<label>Title <input name="title" required></label><label>Shelf <select name="shelf"><option>Kitchen<option>Hall</select></label>';
   app = await appKit.mount({
-    name: 'reading',
+    id: 'reading',
     workArea: '#books',
     commands: {
       'add-book': { label: 'Add a book', icon: '<path d="M12 5v14M5 12h14"/>', keys: 'Mod+J', run: async () => {
@@ -59,7 +59,7 @@ async function start({ width = 1100, height = 700, books = 40, css = '', change 
       ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => ['more-' + i, { label: 'Tool number ' + i, run: () => {} }])),
     },
     menus: [{ label: 'List', items: ['add-book', 'about'] }, { label: 'View', items: ['sort', 'look'] }],
-    toolbar: { label: 'Reading tools', groups: [['add-book', 'sort'], ['about', 'look'], Array.from({ length: 9 }, (_, i) => 'more-' + i)], phonePlace: 'bottom' },
+    toolbar: { label: 'Reading tools', groups: [['add-book', 'sort'], ['about', 'look'], Array.from({ length: 9 }, (_, i) => 'more-' + i)], narrowPlace: 'bottom' },
     list: {
       place: 'side', label: 'Lists', entries: () => state.lists, current: () => state.list, onSelect: (id) => (state.list = id), onAdd: () => state.lists.push({ id: 9, label: 'New' }),
       onMove: (id, index) => state.lists.splice(index, 0, ...state.lists.splice(state.lists.findIndex((entry) => entry.id === id), 1)),
@@ -79,7 +79,7 @@ const look = () => {
 
 afterEach(async () => {
   await resetMouse();
-  app?.dispose();
+  app?.unmount();
   app = null;
   page?.remove();
   scrollTo(0, 0);
@@ -238,7 +238,7 @@ it('a press on a button of the page closes the panel, saves what was typed in it
   expect(reaches(button(0, 'lend'))).to.equal(true);
   await click(button(0, 'lend'));
   await until(() => lent[0] === 1, 'the press on the other button');
-  expect([notes, lent, app.panel()]).to.deep.equal([['', 'for Ann'], [1, 0], null]);
+  expect([notes, lent, app.panelCommand()]).to.deep.equal([['', 'for Ann'], [1, 0], null]);
 });
 
 it('a press beside a panel closes the panel alone, and the dialog under it keeps what somebody wrote', async () => {
@@ -310,7 +310,7 @@ it('a page of the list is dragged to another place, and opens with a press', asy
 it('on a phone the list and the tools are at the bottom, large enough for a finger, and nothing is cut off', async () => {
   await start({ width: 390, height: 780 });
   const bar = at(one('[role="toolbar"]'));
-  expect(app.layout()).to.equal('phone');
+  expect(app.layout()).to.equal('narrow');
   expect(bar.bottom).to.be.closeTo(innerHeight, 12);
   const nav = at(one('[data-reading-list]'));
   expect(nav.bottom).to.be.at.most(bar.top + 1);

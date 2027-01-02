@@ -2,7 +2,7 @@ import { createCommands } from "../appkit/commands.js";
 import { createAppFrame } from "../appkit/frame.js";
 import { sheetParts } from "./parts/kit.js";
 
-export { COMPACT_MAX, PHONE_MAX, layoutFor } from "../appkit/frame.js";
+export { COMPACT_MAX, NARROW_MAX, layoutFor } from "../appkit/frame.js";
 
 // The frame around the grid, on the app kit (appkit/frame.js). The menus, toolbar, formula bar,
 // tabs and status line are plugins of their own (parts/), and any of them can be missing. This
@@ -35,7 +35,7 @@ export function createChrome({
     workArea: scrollBox,
     commands: list,
     parts: sheetParts,
-    rows: { top: ["menus", "toolbar", "formulaBar"], slots: ["find"], bottomStart: "tabs", bottomEnd: ["status"] },
+    rows: { top: ["menus", "toolbar", "formulaBar"], strips: ["find"], bottomStart: "tabs", bottomEnd: ["status"] },
     options: {
       formulaBar: { onGoTo, onCancelGoTo, onCommit, onCancel, onQuickKey },
       tabs: { onSelectTab, onTabMenu, onMoveTab, onHiddenTabs, onRenameTab, onRenameTabStart },
@@ -62,7 +62,7 @@ export function createChrome({
     // never on the page.
     formulaInput: formulaBar?.input ?? frame.doc.createElement("textarea"),
     nameBox: formulaBar?.nameBox ?? null,
-    findSlot: frame.slot("find"),
+    findSlot: frame.strip("find"),
     noticeBar: frame.notice.el,
     tabStrip: tabs?.el ?? null,
     statusText: status?.el ?? null,

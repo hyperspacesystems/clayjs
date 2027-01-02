@@ -11,7 +11,8 @@ import { set } from "../lib/hostile-css.js";
 //   scroller  what scrolls when a page is dragged to its edge
 //   onOpen(id)                 a double click
 //   onMenu(id, button, x, y)   its menu: at a place on the screen, or 0, 0 when it was asked for by key
-//   onMove(id, by)             it was dragged that many places on, or back when by is less than 0
+//   onMove(id, by, gap)        it was dragged that many places on, or back when by is less than 0. gap is how many
+//                              pages stood before the place where it was let go
 const LONG_PRESS_MS = 420;
 const SLOP = 6; // a press that moves less is a click
 const EDGE = 28; // how near the edge a drag begins to scroll, and how far each time
@@ -112,7 +113,7 @@ export function createList({ holder, attr, win, theme, tone, down = () => false,
     if (!was?.moved || event.pointerId !== was.pointer) return;
     const from = buttons().findIndex((button) => idOf(button) === was.id);
     const to = was.slot > from ? was.slot - 1 : was.slot;
-    if (from !== -1 && to !== from) onMove?.(was.id, to - from);
+    if (from !== -1 && to !== from) onMove?.(was.id, to - from, was.slot);
   }
 
   function onLost() {

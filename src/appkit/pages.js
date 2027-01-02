@@ -163,7 +163,7 @@ export function buildPages({ win, theme, tone, name, spec, workArea, onSelect, o
     },
     sync,
     setLayout(layout) {
-      phone = layout === "phone";
+      phone = layout === "narrow";
       down = atSide && !phone;
       (down ? side : place).append(strip);
       if (ui) setShown(side, down, "flex");

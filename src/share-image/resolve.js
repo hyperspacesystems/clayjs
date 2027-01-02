@@ -88,8 +88,11 @@ function metaContent(doc, attr, name) {
   return '';
 }
 
+// What a reader is never shown: what is hidden, and a slide that is skipped.
+const seen = (el) => !el.closest('[hidden], [deck] [data-skip="yes"]');
+
 function firstText(doc, selector) {
-  for (const el of outsideTemplates(Array.from(doc.querySelectorAll(selector))).filter((e) => !e.closest('[hidden]'))) {
+  for (const el of outsideTemplates(Array.from(doc.querySelectorAll(selector))).filter(seen)) {
     const t = textOf(el);
     if (t) return t;
   }
@@ -115,7 +118,7 @@ export function handSetImage(doc) {
 }
 
 export function pageImage(doc, imageAllowed = defaultImageAllowed) {
-  for (const img of outsideTemplates(Array.from(doc.querySelectorAll('body img[src]'))).filter((e) => !e.closest('[hidden]'))) {
+  for (const img of outsideTemplates(Array.from(doc.querySelectorAll('body img[src]'))).filter(seen)) {
     const src = String(img.getAttribute('src') || '').trim();
     if (src && !MANAGED_IMAGE.test(src) && imageAllowed(src)) return src;
   }

@@ -356,6 +356,21 @@ test("two tabs changing the same region: the later save wins and the replaced co
   expect(Object.values(displaced.copy.regionParts.sheets).join("")).toContain("from b");
 });
 
+test("the sheet a visit found can be restored after that visit changed its cells", async () => {
+  const w = world();
+  const t = await openTab(w);
+  t.cell(0, "from monday");
+  await t.save();
+  w.clock += 24 * 60 * 60 * 1000;
+  t.cell(0, "from tuesday");
+  await t.save();
+  const [version] = await t.session.listRecovery();
+  expect(version.mark).toMatch(/^version:/);
+  t.use();
+  await t.session.restoreRecovery(version.mark);
+  expect(await joinedParts(w, await storedRecord(w))).toContain("from monday");
+});
+
 test("Start over removes every part row of the draft", async () => {
   const w = world();
   const t = await openTab(w);

@@ -107,14 +107,25 @@ export function createDeck(root, { codec = deckCodec, changed = () => {} } = {})
     onWay.add(id);
     // What takes back a piece is not what takes back the edit.
     const [handle] = handles;
-    if (handles.length === 1) handle.admitted.then(() => onWay.has(id) && handle.inverse && history.replace(id, handle.inverse));
+    const met = () => handles.length === 1 && onWay.has(id) && handle.inverse && giveBack(history.replace(id, handle.inverse), handle.inverse);
+    handle.admitted.then(met);
     Promise.all(handles.map(({ durable }) => durable)).then((states) => {
       const lost = states.find((state) => LOST.has(state));
+      // A host that saves by file tells what an edit met when it is saved.
+      if (!lost) met();
       if (!onWay.delete(id) || !lost) return;
       history.forget(id);
       if (!quiet) onLost(lost);
     });
     return true;
+  }
+
+  // Somebody deleted a thing and took that back before the room had told what was in it: a coworker's last words too.
+  // What came back gives way to what was there, unless somebody has changed it since.
+  function giveBack(early, inverse) {
+    const [gone, there] = [early?.again, inverse].map((one) => (one?.t === "batch" ? one.actions : [one]));
+    if (!early || !there.every((one) => one.t === "add")) return;
+    if (send({ t: "batch", actions: [...gone, ...there] }, null, { quiet: true, sure: true })) changed({ mine: false });
   }
 
   // An edit that is taken back before the room is there never gets to it, and a redo puts it among the others
@@ -247,7 +258,7 @@ export function createDeck(root, { codec = deckCodec, changed = () => {} } = {})
     serialize({ purpose = "save" } = {}) {
       const isSave = purpose === "save" || purpose === "sync";
       if (!isSave && other !== null) return other;
-      if (isSave && room) return room.committed() ?? codec.write(view(), record);
+      if (isSave && room) return room.inPage?.() ?? room.committed() ?? codec.write(view(), record);
       if (isSave) writing = waiting?.revision ?? revision;
       return codec.write(isSave && waiting ? waiting.doc : view(), record);
     },
@@ -291,11 +302,12 @@ export function createDeck(root, { codec = deckCodec, changed = () => {} } = {})
       };
     },
 
-    // Something else wrote the deck into the page: another tab with the same visitor's draft. It is saved
-    // already, so this tab has nothing new to save.
-    reread() {
+    // Something else wrote the deck into the page: another tab with the same visitor's draft, or the menu, with another
+    // presentation. It is saved already, so this tab has nothing new to save.
+    reread({ another = false } = {}) {
       ({ doc, record } = codec.read(root.innerHTML));
-      history.pause();
+      if (another) history.clear();
+      else history.pause();
       changed({ mine: false });
     },
 

@@ -206,6 +206,7 @@ test("the room's save carries results and the page's drawing only while quiet", 
 });
 
 // Bug: a page save in a room wrote the live tabs, so it raced the room's own save.
+// Bug: a workbook gets a new name, and the page's save goes on top of a coworker's with the rows from before it.
 test("a page save while bound hands back the committed region byte for byte", async () => {
   const { book, grid, room, binding } = await start();
   await binding.start(room);
@@ -215,6 +216,10 @@ test("a page save while bound hands back the committed region byte for byte", as
 
   expect(book.serialize({ purpose: "save" })).toBe(committed);
   expect(book.serialize({ purpose: "recovery" })).not.toBe(committed);
+
+  const named = committed + "<!-- as the version has it that this save builds on -->";
+  room.inPage = () => named;
+  expect(book.serialize({ purpose: "save" })).toBe(named);
 });
 
 // Bug: the quiet check always passed, so a write around the room stayed in the page and the next

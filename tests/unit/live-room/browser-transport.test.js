@@ -8,7 +8,7 @@
 import { JSDOM } from "jsdom";
 import { createReferenceHost } from "../../live-room/host/reference-host.mjs";
 import { liveRoom, browserTransport } from "../../../src/live-room/browser.js";
-import { streamOpened, streamClosed, streamEvent, streamMessage, hostFlush } from "../../../src/live/stream-bridge.js";
+import { streamOpened, streamClosed, streamEvent, streamMessage, hostFlush, onRoomSaved } from "../../../src/live/stream-bridge.js";
 import { serialize, parse } from "../../../src/live-room/core/record.js";
 import { useCodec } from "../../../src/live-room/core/codec.js";
 import { labLimits } from "../../../src/live-room/core/limits.js";
@@ -80,7 +80,7 @@ function hosted({ room = true } = {}) {
     return parse(host.file("doc").bytes).state.wb.rows[row]?.cells[col];
   };
   const join = (options = {}) => {
-    const one = liveRoom("sheet", { codec: tiny, documentUrl: URL_OF_PAGE, fetch, onSaved: () => {}, discover: async () => ({ spec: 1, extensions: [room ? "ordered-room" : "ordered-file"] }), limits: labLimits(), idleMs: 5, maxMs: 20, waitMs: 20, firstId: 10_000, ...options });
+    const one = liveRoom("sheet", { codec: tiny, documentUrl: URL_OF_PAGE, fetch, onSaved: () => {}, loadPageEtag: async () => () => null, discover: async () => ({ spec: 1, extensions: [room ? "ordered-room" : "ordered-file"] }), limits: labLimits(), idleMs: 5, maxMs: 20, waitMs: 20, firstId: 10_000, ...options });
     open.push(one);
     return one;
   };
@@ -107,6 +107,37 @@ test("an edit saves the whole page with the new region and without served-only m
   const save = w.seen.find((one) => one.path === "/_/save");
   expect(save.headers).toEqual(expect.objectContaining({ "Document-URL": URL_OF_PAGE, "If-Match": expect.stringMatching(/^"e\d+"$/), "Save-Trigger": "user" }));
   expect(w.seen.filter((one) => one.path === "/_/sync/room").every((one) => one.headers["Document-URL"] === URL_OF_PAGE)).toBe(true);
+});
+
+// Bug it catches: the page itself is saved (a new name) right after the room saved, with the rows from before that, and the
+// host refuses it. Or the page never hears that the file has a newer version than its own.
+test("a save of the page carries the rows of the version it builds on, and the page is told of each version", async () => {
+  const w = hosted();
+  w.stream("ana");
+  const named = [];
+  const stop = onRoomSaved((etag) => named.push(etag));
+  const saves = [];
+  const before = w.host.file("doc").etag;
+  let version = before;
+  const inPage = () => ana.inPage() && parse(ana.inPage()).state.wb.rows.r1.cells.c1;
+  const ana = w.join({ onSaved: (etag, base) => saves.push({ etag, base }), loadPageEtag: async () => () => version });
+  await ana.ready;
+  ana.submit(set("r1", "c1", "ana"));
+  await ana.flush();
+  const { etag } = w.host.file("doc");
+  await until(() => saves.at(-1).etag === etag);
+  expect(saves[0].base).toBe(before);
+  expect(saves.at(-1)).toEqual({ etag, base: saves.at(-2).etag });
+  const cells = [before, etag, '"never heard of"'].map((one) => ((version = one), inPage()));
+  expect(cells).toEqual(["a", "ana", null]);
+  await until(() => named.includes(etag));
+  stop();
+  // A coworker's save comes as the room's receipt, and as nothing else.
+  const heard = [];
+  const off = browserTransport({ documentUrl: URL_OF_PAGE, fetch: w.fetch, onVersion: (version) => heard.push(version) }).subscribe("doc", "ana", () => {});
+  streamEvent("room", { gen: "1.0", at: 9, frame: { k: "receipt", gen: "1.0", commit: "c00000000009", etag: '"e9"', through: 1 } });
+  off();
+  expect(heard).toEqual(['"e9"']);
 });
 
 // Bug it catches: a tab that takes the served bytes' HTTP ETag (which the stamp changes) instead of

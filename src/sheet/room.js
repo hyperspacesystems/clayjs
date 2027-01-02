@@ -88,7 +88,8 @@ export function createRoomBinding(
 
   const binding = {
     isReady: () => ready,
-    committedInner,
+    // What a save of the page carries.
+    committedInner: () => room?.inPage?.() ?? newestInner(),
     heard,
     page,
     dispatchFor,
@@ -118,7 +119,7 @@ export function createRoomBinding(
     onLanding((cell) => codec.landing(doc, action, cell));
   }
 
-  function committedInner() {
+  function newestInner() {
     const fromRoom = room?.committed?.();
     if (typeof fromRoom === "string" && fromRoom && newer(fromRoom, committed)) {
       committed = fromRoom;
@@ -741,7 +742,7 @@ export function createRoomBinding(
           ? reconcile(doc, { dry: true }) === 0
           : quietCheck()
         : false;
-    const kept = Sap.grid.drawingsIn(committedInner());
+    const kept = Sap.grid.drawingsIn(newestInner());
     const extras = { drawing: (sheet, id) => (quiet ? figureOf(sheet, id) : null) ?? kept(sheet, id) };
     if (quiet) extras.result = Object.assign((sheet, row, col) => resultOf(sheet, row, col), { filled: filledOf });
     const out = codec.write(doc, record, extras);
@@ -788,7 +789,7 @@ export function createRoomBinding(
     if (ready || !room) return;
     ready = true;
     onLive();
-    committedInner();
+    newestInner();
     unqueued.length = 0;
     for (const { tab, sent } of queue.splice(0)) {
       const collected = [];
@@ -823,7 +824,7 @@ export function createRoomBinding(
         return;
       }
       if (ready && event.type === "change") {
-        committedInner();
+        newestInner();
         const diff = reconcile(room.view(), { announce: true });
         if (diff > 0) scheduleQuietCheck();
       }

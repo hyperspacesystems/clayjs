@@ -1,9 +1,11 @@
 import { mountDialog } from "../appkit/surfaces.js";
-import { bevelBox, bevelButton, bevelInput, bevelText } from "../ui/bevel-controls.js";
+import { bevelBox, bevelButton, bevelInput, bevelText, setShown } from "../ui/bevel-controls.js";
 import { bevelDialog } from "../ui/bevel-dialog.js";
 import { FONT_SANS, TOKENS } from "../ui/bevel.js";
-import { isMedia } from "./media.js";
+import { isMedia } from "./files.js";
+import { canFit, fitOf, fits, fitting } from "./fit.js";
 import { THEMES, themeProps } from "./themes.js";
+import { isYouTube } from "./youtube.js";
 
 // What stands in the docked panel at the right (a theme, and the place of a thing in numbers), and the
 // dialog for a link.
@@ -53,7 +55,7 @@ export function themePanel({ theme, deck, onRefused }) {
 
 // ---- the place of a thing, in numbers ----
 
-export const MEDIA_TEXT = {
+const MEDIA_TEXT = {
   play: "Play or pause",
   auto: "Start automatically",
   loop: "Repeat",
@@ -62,6 +64,8 @@ export const MEDIA_TEXT = {
 };
 // What a film or a sound can do, as the values to set for it: [name, attribute, its value]
 const PLAYS = [["auto", "@data-play", "auto"], ["loop", "@loop", ""], ["muted", "@muted", ""]];
+// How small it made them goes behind it.
+const FIT_TEXT = (percent) => "Shrink text to fit" + (percent < 100 ? " · " + percent + "%" : "");
 const PICTURE_TEXT = "Image description for screen readers";
 const PLACES = [["x", "Left"], ["y", "Top"], ["w", "Width"], ["h", "Height"], ["r", "Rotation"], ["opacity", "Opacity"]];
 
@@ -83,10 +87,13 @@ export function formatPanel({ theme, stage, look, onRefused, deck }) {
     plays.append(button);
     return button;
   };
-  const media = () => stage.chosen().filter(([, node]) => isMedia(node));
+  const media = () => stage.chosen().filter(([, node]) => isMedia(node) || isYouTube(node));
   toggle("play", () => stage.play(media()[0][0]));
   const choices = PLAYS.map(([name, prop, value]) => [prop, toggle(name, () => look.setProp({ [prop]: media()[0][1].props[prop] === undefined ? value : null }))]);
-  el.append(empty, grid, plays, alt.wrap);
+  const boxes = () => stage.chosen().filter(([, node]) => node.props["@data-kind"] === "box" && canFit(node));
+  const shrink = bevelButton(FIT_TEXT(100), { theme, onClick: () => look.setProp(fitting(!boxes().every(([, node]) => fits(node)))), extra: ["min-height:30px"] });
+  shrink.setAttribute("data-shrink", "");
+  el.append(empty, grid, shrink, plays, alt.wrap);
   const pictures = () => stage.chosen().filter(([, node]) => node.props["@data-kind"] === "image" || isMedia(node));
   const aboutOf = (node) => (isMedia(node) ? "@aria-label" : "@alt");
 
@@ -140,9 +147,16 @@ export function formatPanel({ theme, stage, look, onRefused, deck }) {
     alt.wrap.style.setProperty("display", first && !others.length ? "flex" : "none", "important");
     if (first) show(alt.input, first[1].props[aboutOf(first[1])] ?? "");
     alt.wrap.firstChild.textContent = first && isMedia(first[1]) ? MEDIA_TEXT.about : PICTURE_TEXT;
+    const words = boxes();
+    setShown(shrink, some && words.length === stage.chosen().length, "inline-flex");
+    const isOn = words.every(([, node]) => fits(node));
+    shrink.setLabel(FIT_TEXT(Math.min(...words.map(([, node]) => Math.round(fitOf(node) * 100)))));
+    shrink.setAttribute("aria-pressed", String(isOn));
+    shrink.setOn(isOn);
     const [film, ...more] = media();
     plays.style.setProperty("display", film && !more.length ? "flex" : "none", "important");
     if (film) for (const [prop, button] of choices) {
+      setShown(button, isMedia(film[1]) || prop === "@data-play", "inline-flex");
       button.setAttribute("aria-pressed", String(film[1].props[prop] !== undefined));
       button.setOn(film[1].props[prop] !== undefined);
     }

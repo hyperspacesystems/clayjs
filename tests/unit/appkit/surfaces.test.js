@@ -246,15 +246,17 @@ test("a panel closes on Escape or a press outside, keeps Tab inside, and stops l
   expect(closed.length).toBe(2);
 });
 
-// Bug: Safari's Tab passes over buttons, so the colors in Sheet's chart panel could not be reached.
-test("with everyStop, Tab goes to each control in turn", () => {
+// Bugs: Safari's Tab passes over buttons, so the colors in Sheet's chart panel could not be reached. From a library's element
+// that takes the keys itself, Tab goes back to the first field, and it goes into one that is hidden.
+test("with everyStop, Tab goes to each control in turn, also where a library drew them", () => {
   const panel = document.body.appendChild(document.createElement("div"));
-  panel.innerHTML = "<input><button>One</button><button disabled>Off</button><button>Two</button>";
-  const [field, one, , two] = panel.children;
+  panel.innerHTML = '<input><button>One</button><button disabled>Off</button><input type="hidden"><my-stars tabindex="0"></my-stars><div hidden><my-field></my-field></div><button>Two</button>';
+  const [field, one, , , stars, , two] = panel.children;
+  for (const [el, inner] of [[stars, "<span>*</span>"], [panel.querySelector("my-field"), "<input>"]]) el.attachShadow({ mode: "open" }).innerHTML = inner;
   const release = guardPanel(panel, { onClose: () => {}, everyStop: true });
   field.focus();
-  const seen = [one, two, field].map((next) => (press(document.activeElement, "Tab"), document.activeElement === next));
+  const seen = [one, stars, two, field].map((next) => (press(document.activeElement, "Tab"), document.activeElement === next));
   press(field, "Tab", { shiftKey: true });
-  expect([...seen, document.activeElement === two]).toEqual([true, true, true, true]);
+  expect([...seen, document.activeElement === two]).toEqual([true, true, true, true, true]);
   release();
 });

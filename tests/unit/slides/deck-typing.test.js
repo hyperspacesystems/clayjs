@@ -273,6 +273,54 @@ test("an input method that starts over words in two lines writes in one", () => 
   expect(onScreen(host)).toEqual(["The quick brown foxに", ""]);
 });
 
+// What Safari does with the words of the only line in a box: the line goes with them.
+function emptyAsSafari(host) {
+  host.replaceChildren(document.createElement("br"));
+  getSelection().collapse(host, 0);
+}
+const HEADING = '<h2 data-id="p1" data-pos="a">One two</h2>';
+const linesIn = (deck) => inOrder(deck.view().slides.s1.objs.box.paras).map(([id, { text, props }]) => [id, props.tag, text]);
+
+// Bug it catches: somebody chooses a whole title in Safari, deletes it and types the new one. The new words are in an
+// ordinary line, and an empty heading stands under them.
+test("the only line of a box stays what it is when the browser takes it out with its words", () => {
+  const { deck, host, me } = open(page(HEADING));
+  emptyAsSafari(host);
+  me.tell("deleteContentBackward");
+  me.type("New");
+  expect(linesIn(deck)).toEqual([["p1", "h2", "New"]]);
+  expect(onScreen(host)).toEqual(["New"]);
+  // Once more on the empty line, where nothing in the deck changes.
+  for (const each of "New") me.erase(-1);
+  emptyAsSafari(host);
+  me.tell("deleteContentBackward");
+  me.type("!");
+  expect(linesIn(deck)).toEqual([["p1", "h2", "!"]]);
+});
+
+// Bug it catches: Safari takes a Japanese word out before it puts the accepted one in. In a box with no other words the
+// accepted word was in a line of its own, in front of an empty heading.
+test("a word of an input method that is accepted in an empty title is in the title", () => {
+  const { deck, host, me } = open(page('<h2 data-id="p1" data-pos="a"></h2>'));
+  const fire = (type) => host.dispatchEvent(new CompositionEvent(type, { bubbles: true }));
+  fire("compositionstart");
+  fire("compositionupdate");
+  me.put("ね");
+  me.tell("insertCompositionText", "ね");
+  me.ask("deleteCompositionText");
+  emptyAsSafari(host);
+  host.dispatchEvent(new InputEvent("input", { inputType: "deleteCompositionText", bubbles: true })); // the browser says later where the caret is
+  me.put("猫");
+  me.tell("insertFromComposition", "猫");
+  fire("compositionend");
+  expect(linesIn(deck)).toEqual([["p1", "h2", "猫"]]);
+  expect(onScreen(host)).toEqual(["猫"]);
+  // Bug it catches: the word that was out for a moment is an undo step of its own, and comes back with the second undo.
+  deck.undo();
+  expect(linesIn(deck)).toEqual([["p1", "h2", ""]]);
+  expect(deck.undo().ok).toBe(false);
+});
+
 // Bug it catches: a phone puts in a saved snippet or a dictated "new line" with a line feed, and the break is a space
 // after the next visit.
 test("a line feed a browser puts among the words is a line break", () => {
@@ -328,6 +376,40 @@ test("typing in a place the deck does not have yet makes the thing with its firs
   host.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "N", bubbles: true }));
   expect(missing).toHaveBeenCalledTimes(1);
   expect(Object.values(deck.view().slides.s1.objs["s1-notes"].paras).map((line) => line.text)).toEqual(["N"]);
+});
+
+// Bug it catches: the first letter puts the line in the deck, the line is drawn anew, and the input method starts over
+// behind that letter. Somebody who writes "inu" in empty notes in Safari gets い犬.
+test("an input method that starts in a place with no line yet goes on in the line it started in", () => {
+  const field = { slide: "s1", obj: "s1-notes" };
+  const missing = (place, words, id) => [{ t: "add", ...place, value: { props: { tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" }, paras: { [id]: { props: { tag: "p", pos: "a" }, ...words } } } }];
+  for (const where of ["box", "notes"]) {
+    const { deck, typing, view, host: box } = open(page(""), { missing });
+    const host = where === "box" ? box : document.body.appendChild(document.createElement("div"));
+    if (where === "notes") {
+      host.tabIndex = 0;
+      view.mirror(host, field, deck.view());
+      typing.open(host, field, "end");
+    }
+    const fire = (type, Kind = CompositionEvent, more = {}) => host.dispatchEvent(new Kind(type, { bubbles: true, ...more }));
+    const words = document.createTextNode("");
+    fire("compositionstart");
+    for (const text of ["i", "い", "いn", "いぬ"]) {
+      fire("compositionupdate");
+      if (!words.isConnected) host.querySelector("p").replaceChildren(words);
+      words.data = text;
+      getSelection().collapse(words, text.length);
+      const moved = jest.spyOn(getSelection(), "setBaseAndExtent");
+      fire("input", InputEvent, { inputType: "insertCompositionText", data: text });
+      // Setting the selection ends the input method's word as well, also when it is the same one.
+      expect([where, text, moved.mock.calls.length, words.isConnected, getSelection().focusNode === words]).toEqual([where, text, 0, true, true]);
+      moved.mockRestore();
+    }
+    fire("compositionend");
+    const thing = deck.view().slides.s1.objs[where === "box" ? "box" : field.obj];
+    expect([where, inOrder(thing.paras).map(([, line]) => line.text), onScreen(host)]).toEqual([where, ["いぬ"], ["いぬ"]]);
+    close();
+  }
 });
 
 // A phone's keyboard, a spelling helper or an extension can change a box without asking first.
@@ -463,7 +545,8 @@ test("a selection that reaches into a list written by hand takes only what is se
 
 // Bugs they catch: somebody empties a point of a list that is one piece and writes it anew, and the words are in the point
 // above. Or a point that was empty in the file gets them beside the list. A coworker writes in the point above, and the
-// next letters land in the middle of a word.
+// next letters land in the middle of a word. Or a coworker adds a point above, and they land in that one. In a list with
+// each point on a line of its own in the file, they land between two points.
 test("a point of a list written by hand that is emptied and written anew is still that point, whoever writes above it", () => {
   const points = (...words) => words.map((one) => "<li>" + one + "</li>").join("");
   const { deck, host, me, texts } = open(page('<ol class="steps" data-id="p2" data-pos="b">' + points("Mix", "Wait", "Bake") + "</ol>"));
@@ -484,12 +567,24 @@ test("a point of a list written by hand that is emptied and written anew is stil
   me.type(" well");
   expect(texts()).toEqual([points("Mix flour and water", "Knead well", "Bake")]);
   const [list] = host.children;
-  for (const html of [points("", "Mix"), points("Mix", "", ""), points("Mix", "", "Bake"), points("Mix", "<br>", "", "Bake"), "<li>Mix<ul><li><br></li><li>Salt</li></ul></li><li>Bake</li>"]) {
+  for (const html of [points("", "Mix"), points("Mix", "", ""), points("Mix", "", "Bake"), points("Mix", "<br>", "", "Bake"), "<li>Mix<ul><li><br></li><li>Salt</li></ul></li><li>Bake</li>", "\n  <li>Mix</li>\n  <li></li>\n  <li>Bake</li>\n"]) {
     list.innerHTML = html;
     const places = [...list.querySelectorAll("li")].flatMap((li) => (li.firstChild?.nodeType === 3 ? [[li.firstChild, 0], [li.firstChild, li.firstChild.data.length]] : [[li, 0]]));
     expect(places.map(([node, at]) => pointAt(list, offsetIn(list, node, at)))).toEqual(places);
   }
+  expect([list.firstChild, list.lastChild].map((feed) => pointAt(list, offsetIn(list, feed, 1)))).toEqual([[list.querySelector("li").firstChild, 0], [list.querySelector("li:last-child").firstChild, 4]]);
   expect(deck.undo().ok).toBe(true);
+  for (const [was, at, now, typed, then] of [
+    [["Mix", ""], 4, ["Mix", "Salt", ""], "Eggs", ["Mix", "Salt", "Eggs"]],
+    [["Mix", "Bake"], 4, ["Mix", "Basil", "Bake"], "Then ", ["Mix", "Basil", "Then Bake"]],
+    [["Mix", "Bake"], 0, ["Mix", "Bake well"], "Now ", ["Now Mix", "Bake well"]],
+  ]) {
+    const both = open(page('<ol class="steps" data-id="p2" data-pos="b">' + points(...was) + "</ol>"));
+    both.me.select({ para: "p2", at });
+    both.deck.edit({ t: "set", ...BOX, para: "p2", props: { html: points(...now) } });
+    both.me.type(typed);
+    expect(both.texts()).toEqual([points(...then)]);
+  }
   const late = open(page('<ol class="steps" data-id="p2" data-pos="b">' + points("Mix", "") + "</ol>"));
   late.me.type("Bake");
   expect(late.texts()).toEqual([points("Mix", "Bake")]);
@@ -624,6 +719,28 @@ test.each([
   deck.undo();
   deck.undo();
   expect(texts()).toEqual(was);
+});
+
+// Bug it catches: of three lines from a mail, the first and the last become points and the one between them does not.
+test("lines from another app pasted into a list are all points of it, and lines with a look of their own keep it", () => {
+  const looks = (line, items) => {
+    const { me, lines } = open(page(line));
+    me.select({ para: "p1", at: lines()[0].text.length }).clipboard("paste", items);
+    const out = lines().map(({ text, props }) => [text, props["@data-list"] ?? "", props["@data-level"] ?? ""].join(" ").trim());
+    close();
+    return out;
+  };
+  const point = (words) => '<p data-id="p1" data-pos="a" data-list="bullet" data-level="2">' + words + "</p>";
+  for (const items of [{ "text/plain": "one\ntwo\nthree" }, { "text/html": "<div>one</div><div>two</div><div>three</div>", "text/plain": "one\ntwo\nthree" }]) {
+    expect(looks(point(""), items)).toEqual(["one bullet 2", "two bullet 2", "three bullet 2"]);
+    expect(looks(point("Milk "), items)).toEqual(["Milk one bullet 2", "two bullet 2", "three bullet 2"]);
+  }
+  const copied = (...lists) => {
+    const { html, text } = asClipboard(lists.map((list, n) => ({ props: { tag: "p", pos: "abc"[n], ...(list ? { "@data-list": list } : {}) }, text: ["one", "two", "three"][n], marks: [] })));
+    return { "text/html": html, "text/plain": text };
+  };
+  expect(looks(point(""), copied("", "number", ""))).toEqual(["one", "two number", "three"]);
+  expect(looks('<p data-id="p1" data-pos="a"></p>', copied("bullet", "", ""))).toEqual(["one bullet", "two", "three"]);
 });
 
 // Bug it catches: a list in a list, or a table in a box, comes back from the clipboard as one word.

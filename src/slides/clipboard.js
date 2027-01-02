@@ -1,11 +1,12 @@
-import { chartFor } from "./charts.js";
+import { isChart } from "./chart-kinds.js";
 import { codec } from "./deck-codec.js";
 import { LAST, inOrder, slideHtml } from "./deck-doc.js";
 import { copyThings, newId, notesOf, placeAfter } from "./make.js";
-import { isMedia } from "./media.js";
+import { isMedia } from "./files.js";
 import { asClipboard, carriedIn, carry, joinedUp, linesIn, readCarried } from "./paste.js";
 import { cellOf, colsOf, isTable, rowIds } from "./tables.js";
-import { TAGS, safeMarks, safeProps, safeSlide } from "./trust.js";
+import { TAGS, safeMarks, safeProps, safeSlide, sourceHere } from "./trust.js";
+import { filmHtml, filmOf } from "./youtube-html.js";
 
 // Whole things and whole slides on their way through the clipboard: { kind, from, html }, where html is what they are
 // saved as. How that travels is in paste.js.
@@ -55,6 +56,8 @@ function safeParas(paras) {
 }
 
 function safeThing(node, from) {
+  const film = filmOf(node);
+  if (film) return { props: safeProps(node.props, from), html: filmHtml({ ...film, still: film.still && sourceHere(film.still, from) }) };
   const plays = isMedia(node);
   if ((node.html !== undefined && !plays) || !TAGS.test(node.props.tag)) return null;
   if (node.text !== undefined) return safeWords(node);
@@ -65,8 +68,10 @@ function safeThing(node, from) {
   if (!node.grid) return { props };
   const plain = (one) => ({ props: safeProps(one.props) });
   const grid = { props: {}, cols: each(node.grid.cols, plain), rows: each(node.grid.rows, (row) => ({ ...plain(row), cells: each(row.cells, safeCell) })) };
-  // A drawing is markup, so this tab makes its own from the numbers.
-  return node.art === undefined ? { props, grid } : chartFor({ props, grid: { ...grid, props: { "@hidden": "" } }, art: "" });
+  if (node.art === undefined) return { props, grid };
+  // A drawing is markup, so this tab makes its own from the numbers: see charts.js.
+  const chart = { props, grid: { ...grid, props: { "@hidden": "" } }, art: "" };
+  return isChart(chart) ? chart : null;
 }
 
 // { kind, slides: [[id, slide]], lost, left, own } for what this app put in a clipboard as { text, html }, or null

@@ -15,7 +15,7 @@ function keyMatches(chord, event) {
 }
 
 // Shift is only how some keyboards type a sign: + is Shift and = on one, and a key of its own on another.
-const isSign = (key) => key.length === 1 && !/[\p{L}\p{N}]/u.test(key);
+const isSign = (key) => key.length === 1 && !/[\s\p{L}\p{N}]/u.test(key);
 
 function chordMatches(chord, event, mac) {
   if (chord.unknown || isComposing(event) || !keyMatches(chord, event)) return false;
@@ -104,6 +104,8 @@ export function createCommands({ platform = globalThis.navigator?.platform } = {
     run,
     runTool: (id, event) => (event?.detail === 2 && doubles.has(id) ? doubles.get(id)() : run(id)),
     isChecked,
+    // Whether the command can be on at all: it says so itself, or the app has told its state.
+    isSwitch: (id) => specs.get(id)?.checked !== undefined || pressed.has(id),
     setChecked(id, on) {
       if (pressed.get(id) === Boolean(on)) return;
       pressed.set(id, Boolean(on));

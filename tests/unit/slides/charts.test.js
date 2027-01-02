@@ -72,6 +72,31 @@ test("a new chart is drawn in the colors of the theme, and shows its words and n
   expect(modelOf(newChart("pie")).series).toHaveLength(1);
 });
 
+// Bug it catches: a new chart lies on the words "Add text", or it takes their place and keeps the drawing of another size.
+test("a new chart and a new table take the place of an empty box, in one step to undo", async () => {
+  const words = '<div class="obj" data-id="empty" data-pos="m" data-kind="box" data-role="body" style="left:10%;top:20%;width:80%;min-height:60%"><p data-id="emptyp" data-pos="a"></p></div>';
+  start(slide("s1", "a", words + '<div class="obj" data-id="sum" data-pos="n" data-kind="box" data-role="caption" style="left:10%;top:85%;width:80%;min-height:30%"></div>'));
+  const now = () => inOrder(deck.view().slides.s1.objs);
+  app.commands.run("chart");
+  await settle(5);
+  app.frame.topRoot.querySelector('[data-menu-item="chart-bar"]').click();
+  const [[, made], ...others] = now();
+  expect(made.props).toMatchObject({ "@data-chart": "bar", x: 10, y: 20, w: 80, h: 60 });
+  expect([isDrawn(made), others.map(([id]) => id)]).toEqual([true, ["sum"]]);
+  app.commands.run("undo");
+  expect(now().map(([id]) => id)).toEqual(["empty", "sum"]);
+  app.commands.run("table");
+  await settle(5);
+  app.frame.topRoot.querySelector('[data-size="3x2"]').click();
+  expect(now()[0][1].props).toMatchObject({ "@data-kind": "table", x: 10, y: 20, w: 80, "css:min-height": "16%" });
+  expect(now()).toHaveLength(2);
+  app.commands.run("undo");
+  app.stage.focus();
+  clipboard("paste", { "text/plain": Array.from({ length: 14 }, (_, at) => "Row " + at + "\t" + at).join("\n") });
+  const { props } = now()[0][1];
+  expect([props.y, parseFloat(props["css:min-height"]) <= 60, parseFloat(props["css:font-size"]) < 1.8]).toEqual([20, true, true]);
+});
+
 test("a number changes the drawing in the same step, and undo takes both back", () => {
   start();
   const before = chart();
@@ -244,16 +269,20 @@ test("the panel never takes the names or the last numbers away", () => {
   expect(button("delete-row").isDisabled()).toBe(true);
 });
 
-// The drawing is markup, and any page can put markup in a clipboard.
-test("a chart from another page brings its numbers, and its drawing is made here", () => {
+// The drawing is markup, and any page can put markup in a clipboard. A chart that is drawn after it was added is no
+// longer what was added, so Undo says that somebody changed it and leaves it there.
+test("a chart from another page brings its numbers, and its drawing is made here, in one step to undo", async () => {
   const clip = thingsOut([["c", { ...chartFrom(SALES), art: '<svg onload="steal()"></svg>' }]]);
-  start(slide("s1", "a", ""));
+  ({ app, deck } = startEditor(slide("s1", "a", ""), "", { ready: { charts: null } }));
   app.stage.focus();
   clipboard("paste", { "text/plain": clip.text, "text/html": clip.html });
+  await settle(2);
   const [[, node]] = inOrder(deck.view().slides.s1.objs);
   expect(node.art).not.toContain("steal");
   expect(node.art).toBe(drawingOf(node).art);
   expect(modelOf(node).series[1].values).toEqual([31, 42]);
+  app.commands.run("undo");
+  expect(inOrder(deck.view().slides.s1.objs)).toEqual([]);
 });
 
 test("a table with no number in it makes a chart that says so", () => {

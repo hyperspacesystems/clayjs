@@ -216,7 +216,9 @@ export function sample(random) {
     ])();
   const del = () => {
     const where = pick([slideAt, objAt, objAt, paraAt, paraAt, () => (({ col, ...rest }) => rest)(cellAt()), () => (({ row: gone, ...rest }) => rest)(cellAt())])();
-    return { t: "del", ...where, ...(chance(0.15) ? { was: "#0000000000000000" } : {}) };
+    // As an undo says it: how the thing is, or how it was before a coworker changed it.
+    const was = chance(0.5) ? codec.seen(doc, { t: "del", ...where }) : null;
+    return { t: "del", ...where, ...(chance(0.25) ? { was: was ?? "#0000000000000000" } : {}) };
   };
   const one = () => pick([settings, settings, settings, type, type, type, mark, mark, split, split, join, add, add, del, del])();
   // Parts that cannot follow one another make no batch, so another one is drawn.

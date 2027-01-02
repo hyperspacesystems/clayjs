@@ -4,20 +4,7 @@
 import { afterEach, describe, expect, jest, test } from "@jest/globals";
 import { createMenu, SWATCHES } from "../../../src/sheet/menu.js";
 import { standOver } from "../../../src/ui/standing.js";
-
-// What was last set on each element, as the code said it: jsdom leaves out a value it does not know, such as
-// inherit for a color, light-dark() and clamp().
-function watchStyles() {
-  const proto = CSSStyleDeclaration.prototype;
-  const original = proto.setProperty;
-  const said = new WeakMap();
-  proto.setProperty = function (prop, value, priority) {
-    if (prop === "all") said.set(this, new Map());
-    else if (said.has(this)) said.get(this).set(prop, String(value).trim());
-    return original.call(this, prop, value, priority);
-  };
-  return { of: (el, prop) => said.get(el.style)?.get(prop) ?? "initial", stop: () => (proto.setProperty = original) };
-}
+import { watchStyles } from "../../helpers/watch-styles.js";
 
 function setupHost(theme) {
   document.body.innerHTML = "";
@@ -93,6 +80,9 @@ describe("sheet Bevel menu", () => {
         { id: "off", label: "Paste", disabled: true },
         { id: "gone", label: "Delete", danger: true },
         { id: "gone-off", label: "Delete all", danger: true, disabled: true },
+        { id: "more", label: "More", items: [{ label: "Sort" }] },
+        { id: "picked", label: "Sorted", checked: true },
+        { type: "separator" },
         // An app takes the color from a style, where a browser writes it like this.
         { type: "swatches", colors: ["#123456", "#654321"], current: "rgb(101, 67, 33)" },
       ],
@@ -107,7 +97,10 @@ describe("sheet Bevel menu", () => {
     expect(new Set([on, off, gone]).size).toBe(3);
     expect(goneOff).toBe(off);
     expect([on, off, gone]).not.toContain("initial");
-    if (theme) expect([on, off, gone]).toEqual(["text", "mutedText", "danger"].map((token) => theme.tokens[token]));
+    const line = styles.of(shadow.querySelector('[role="separator"]'), "background");
+    // The arrow of a submenu and the check mark are drawn in the color around them.
+    const [arrow, check] = ["more", "picked"].map((id) => ink(shadow.querySelector(`[data-menu-item="${id}"] svg`).parentElement));
+    if (theme) expect([on, off, gone, line, arrow, check]).toEqual(["text", "mutedText", "danger", "border", "mutedText", "text"].map((token) => theme.tokens[token]));
     const squares = [...shadow.querySelectorAll("[data-swatch]")];
     for (const name of ["pointerenter", "pointerleave"]) {
       squares[0].dispatchEvent(new Event(name));

@@ -1,4 +1,4 @@
-import { PHONE_MAX } from "../../appkit/frame.js";
+import { NARROW_MAX } from "../../appkit/frame.js";
 import { pageCss } from "../../ui/page-css.js";
 import { bevelBox, bevelButton, setShown } from "../../ui/bevel-controls.js";
 import { FONT_SANS, TOKENS } from "../../ui/bevel.js";
@@ -27,14 +27,15 @@ export function buildNotes({ doc, win, theme, tone, parent, before, stage, deck,
   try {
     kept = win.localStorage.getItem(KEY);
   } catch {}
-  let open = kept ? kept !== "closed" : win.innerWidth >= PHONE_MAX;
+  let open = kept ? kept !== "closed" : win.innerWidth >= NARROW_MAX;
   const fold = bevelButton("", {
     small: true, variant: "quiet", theme,
     onClick: () => api.toggle(),
     extra: ["display:flex", "width:100%", "justify-content:flex-start", "height:28px", "padding:0 14px", "border:0", "box-shadow:none", "background:transparent", `font:500 12px/1 ${FONT_SANS}`, `color:${TOKENS.muted}`],
   });
-  const holder = bevelBox("div", ["display:block"], { theme });
-  holder.append(doc.createElement("slot"));
+  const holder = bevelBox("div", ["display:block", "position:relative"], { theme });
+  const over = bevelBox("div", ["position:absolute", "inset:0", "overflow:hidden", "pointer-events:none"], { theme });
+  holder.append(doc.createElement("slot"), over);
   box.append(fold, holder);
   const ui = mountEditorUI({ name: "slides-notes", content: box, parent, before, attributes: { "sap-ignore": "" } });
   const field = doc.createElement("div");
@@ -61,6 +62,7 @@ export function buildNotes({ doc, win, theme, tone, parent, before, stage, deck,
   const api = {
     host: ui.host,
     field,
+    over, // lies over the field
     label: LABEL,
     get place() {
       return shown;

@@ -45,6 +45,9 @@ const placesOfIds = (list) => new Map(list.map(({ id }, at) => [id, at]));
 const nearest = (one, list) => list.map((other, at) => [likeness(one, other), at]).sort((a, b) => b[0] - a[0]);
 // The one in from that says much the same as the one at j of to, and says it of no other one.
 function surest(j, from, to) {
+  // Slides that build up a list are all much alike, but each says it in its own words.
+  const says = (list) => list.flatMap(({ text, tag }, at) => (text && text === to[j].text && tag === to[j].tag ? [at] : []));
+  if (says(from).length === 1 && says(to).length === 1) return says(from)[0];
   const [[alike, i] = [0], [next] = [0]] = nearest(to[j], from);
   if (alike < SURE.alike || alike - next < SURE.more) return null;
   const [[, back], [second] = [0]] = nearest(from[i], to);

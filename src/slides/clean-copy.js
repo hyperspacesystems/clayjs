@@ -2,6 +2,7 @@ import { withoutEnding } from "../lib/page-name.js";
 import { forOthers } from "./copies.js";
 import { LAST } from "./deck-doc.js";
 import { showsNotes } from "./make.js";
+import { titleAsName } from "./names.js";
 
 // The presentation for somebody else: no comments, no speaker notes unless readers see them, and no names of
 // people who wrote comments. Everything else is as it was.
@@ -19,10 +20,9 @@ export function cleanHtml(deck) {
 
 export async function downloadClean({ deck, clay, say }) {
   const html = deck.instead(cleanHtml(deck), () => clay.getHTML({ purpose: "export" }));
-  const { appFileName, documentName, downloadHtml } = await import("../core/download.js");
-  const named = (name) => name.replace(/(\.[^.]+)?$/, (ending) => "-clean" + (ending ?? ""));
-  // A visitor's copy is the same file that the page's own download gives them.
-  if (clay.isDraftMode) return downloadHtml({ html, name: named(appFileName()) });
+  const { documentName, downloadHtml } = await import("../core/download.js");
+  const name = (titleAsName(clay) || withoutEnding(documentName())) + "-clean.html";
+  if (clay.isDraftMode) return downloadHtml({ html, name });
   const { downloadCopy } = await import("../pack/index.js");
-  return downloadCopy({ html, name: withoutEnding(documentName()) + "-clean.html", say });
+  return downloadCopy({ html, name, say });
 }

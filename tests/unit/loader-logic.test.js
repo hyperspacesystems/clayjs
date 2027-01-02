@@ -801,10 +801,11 @@ describe("resolveModules on a page opened from disk", () => {
 });
 
 describe("the slides editor", () => {
-  test("comes with what it needs to save, name people and store files", () => {
+  test("comes with what it needs to save, and not with what it fetches on first use", () => {
     const { plugins } = resolveModules(params({ plugins: "slides" }), true);
     expect(plugins.filter((path) => path.startsWith("slides/"))).toEqual(["slides/slides.js"]);
-    expect(plugins).toEqual(expect.arrayContaining(["plugins/upload.js", "plugins/people.js", "live-room/client.js"]));
+    expect(plugins).toEqual(expect.arrayContaining(["sync/live-sync.js", "live-room/client.js"]));
+    expect(plugins.filter((path) => /(?:upload|people)/.test(path))).toEqual([]);
   });
 
   test("a reader of the page gets the half that shows the deck, and nothing that edits", () => {

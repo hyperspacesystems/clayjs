@@ -26,13 +26,15 @@ import { unwrap } from "./unwrap.js";
 
 // What a chart's drawing was made from stands in this attribute.
 export const DRAWN_FOR = "@data-for";
+// How much smaller the words of a box are, so that they fit it: fit.js.
+export const FIT = "css:--fit";
 export const own = (map, key) => (map && key !== undefined && Object.hasOwn(map, key) ? map[key] : undefined);
 const ID = /^(?!__proto__$)[A-Za-z0-9_-]{1,64}$/;
 export const isId = (value) => typeof value === "string" && ID.test(value);
 // A slide has one place for speaker notes.
 export const areNotes = (node) => Boolean(node?.paras) && node.props["@data-kind"] === "notes";
-// What the notes of a slide are called when they are new. An id has at most 64 characters, and something that shows can
-// have that name already.
+// What the notes of a slide are called when they are new: the same for everybody, so two people who write the first note
+// at once make one set of notes. An id has at most 64 characters, and something that shows can have that name already.
 export function notesId(slide, objs = {}) {
   const name = slide.slice(0, 56) + "-notes";
   let free = name;

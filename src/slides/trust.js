@@ -4,7 +4,7 @@ import { tidy } from "./deck-words.js";
 // this tab is taken apart, and only what a slide can hold gets in: no script, no handler, no address of
 // something else than a picture or a film, and nothing that covers the rest of the page.
 export const TAGS = /^(?:div|aside|p|h[1-6]|img|table|figure|video|audio|section|t[dh])$/;
-const NAMES = /^@(?:data-(?:kind|role|shape|middle|end|group|morph|lock|list|level|align|step|step-by|effect|chart|title|stacked|labels|legend|play|layout|transition|skip|on|theme|ratio)|alt|controls|preload|loop|muted|playsinline|aria-label|hidden)$/;
+const NAMES = /^@(?:data-(?:kind|role|shape|middle|end|group|morph|lock|list|level|align|step|step-by|chart|title|stacked|labels|legend|play|layout|transition|skip|on|theme|ratio|fit)|alt|controls|preload|loop|muted|playsinline|aria-label|hidden)$/;
 const DATA = /^data:(?:image\/(?:png|jpeg|webp|gif|avif|svg\+xml)|video\/|audio\/)/i;
 const STYLE = /(?:url|image|src)\(|image-set|expression|@import|[<>\\]/i;
 const LETTERS = /^css:(?:color|background(?:-color)?|font(?:-.*)?|letter-spacing|word-spacing|line-height|text-.*|vertical-align)$/;

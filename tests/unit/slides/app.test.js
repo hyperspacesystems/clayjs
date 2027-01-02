@@ -9,7 +9,8 @@ import { inOrder } from "../../../src/slides/deck-doc.js";
 import { readThings, thingsOut } from "../../../src/slides/clipboard.js";
 import "../../helpers/simple-fetch.js";
 import { closeRooms, roomOf } from "../../helpers/deck-room.js";
-import { box, clipboard, fillBrowser, press, settle, slide, startEditor, type } from "../../helpers/slides-app.js";
+import { LATER } from "../../../src/slides/app.js";
+import { PARTS, box, clipboard, fillBrowser, press, settle, slide, startEditor, type } from "../../helpers/slides-app.js";
 
 const TWO = slide("s1", "a", box("one", "a", "left:10%;top:10%;width:30%;height:20%", "First <b>words</b>") + box("two", "b", "left:50%;top:50%;width:20%;height:10%", "Second")) + slide("s2", "b", box("three", "a", "left:10%;top:10%;width:30%;height:20%", "On the next one"));
 
@@ -32,6 +33,24 @@ test("starts on the first slide, with every part of the screen", () => {
   expect(app.frame.part("status").el.textContent).toContain("1 of 2");
 });
 
+// Bug it catches: New, Duplicate and Download copy are only under the gear, and people look in File.
+test("File begins with what the page's menu has for the whole file", async () => {
+  const before = window.clay;
+  const made = jest.fn();
+  window.clay = { ...before, menu: { fileItems: () => [{ id: "clay.new", label: "New talk", run: made }, { type: "separator" }, { id: "clay.download", label: "Download copy", run() {} }] } };
+  try {
+    start();
+    app.frame.topRoot.querySelector('[data-top-menu="file"]').click();
+    await settle(3);
+    const rows = [...app.frame.topRoot.querySelectorAll('[role="menu"] [data-menu-item]')].map((el) => el.getAttribute("data-menu-item"));
+    expect(rows).toEqual(["clay.new", "clay.download", "pdf", "clean-copy", "print", "print-notes"]);
+    app.frame.topRoot.querySelector('[data-menu-item="clay.new"]').click();
+    expect(made).toHaveBeenCalledTimes(1);
+  } finally {
+    window.clay = before;
+  }
+});
+
 test("a new text box takes words, and one that is left empty goes away", async () => {
   start();
   app.commands.run("text-box");
@@ -44,6 +63,46 @@ test("a new text box takes words, and one that is left empty goes away", async (
   app.commands.run("text-box");
   press("Escape");
   expect(things()).toHaveLength(3);
+});
+
+// Bug it catches: a list nobody wrote in, or the empty point at its end, is a lonely dot on paper.
+test("on paper a point with no words has no dot, and a point with a line break keeps its own", () => {
+  const point = (id, pos, words) => '<p data-id="' + id + '" data-pos="' + pos + '" data-list="bullet">' + words + "</p>";
+  start(slide("s1", "a", '<div class="obj" data-id="one" data-pos="a" data-kind="box" style="left:5%">' + point("p1", "a", "Our oven<br>is new") + point("p2", "b", "") + "</div>"));
+  window.dispatchEvent(new Event("beforeprint"));
+  const points = [...app.stage.elementOf("one").children];
+  expect(points.map((el) => [el.textContent, el.hasAttribute("slides-blank")])).toEqual([["Our ovenis new", false], ["", true]]);
+  expect([...document.querySelectorAll("style")].map((el) => el.textContent).join("")).toMatch(/@media print \{ \[slides-blank\]::before \{ content: none/);
+});
+
+// Bug it catches: the window gets smaller, the slide with it, and the status line goes on saying the size from before.
+test("the status line says how large the slide is after the window changed", async () => {
+  const told = [];
+  window.ResizeObserver = class {
+    constructor(tell) {
+      told.push(tell);
+    }
+    observe() {}
+    disconnect() {}
+  };
+  const room = (width) => ["clientWidth", "clientHeight"].map((name) => jest.spyOn(Element.prototype, name, "get").mockReturnValue(width));
+  const size = async () => {
+    for (const tell of told) tell([]);
+    await Promise.resolve();
+    return Number(/(\d+)%/.exec(app.frame.part("status").el.textContent)[1]);
+  };
+  try {
+    room(2000);
+    start();
+    const before = await size();
+    room(1400);
+    const after = await size();
+    expect([before, after]).toEqual([before, Math.round(app.stage.scale * 100)]);
+    expect(after).toBeLessThan(before);
+  } finally {
+    delete window.ResizeObserver;
+    jest.restoreAllMocks();
+  }
 });
 
 test("keys belong to the words while somebody types, and to the chosen things after that", () => {
@@ -201,6 +260,128 @@ test("the list of slides: keys go to a slide, move it, make one and take one awa
   press("Delete");
   expect(app.stage.slides()).toEqual(["s2", "s1"]);
   expect(rows().map((row) => row.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+});
+
+describe("several slides at once", () => {
+  const NAMES = ["s1", "s2", "s3", "s4", "s5"];
+  const open = () => start(NAMES.map((id, at) => slide(id, "abcde"[at], box(id + "b", "a", "left:10%;top:10%;width:30%;height:20%", id))).join(""));
+  const rows = () => [...app.list.host.shadowRoot.querySelectorAll("[role=option]")];
+  const row = (id) => rows().find((one) => one.getAttribute("data-slide") === id);
+  const click = (id, more = {}) => row(id).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true, ...more }));
+  const chosen = () => rows().filter((one) => one.getAttribute("aria-selected") === "true").map((one) => one.getAttribute("data-slide"));
+  const order = () => app.stage.slides();
+  const words = (id) => things(id).map(([, { paras }]) => Object.values(paras)[0].text).join();
+  const skipped = () => order().filter((id) => deck.view().slides[id].props["@data-skip"] === "yes");
+
+  // Bug it catches: the slides that look chosen are not the ones that a command takes.
+  test("Shift and Ctrl choose them, the open one is always one of them, and another way to a slide chooses that one alone", () => {
+    open();
+    click("s2");
+    click("s4", { shiftKey: true });
+    expect([chosen(), app.stage.now]).toEqual([["s2", "s3", "s4"], "s4"]);
+    press("ArrowUp", { shiftKey: true });
+    expect([chosen(), app.stage.now]).toEqual([["s2", "s3"], "s3"]);
+    click("s5", { ctrlKey: true });
+    expect([chosen(), app.stage.now]).toEqual([["s2", "s3", "s5"], "s5"]);
+    click("s5", { metaKey: true });
+    expect([chosen(), app.stage.now]).toEqual([["s2", "s3"], "s3"]);
+    click("s2", { ctrlKey: true });
+    click("s3", { ctrlKey: true });
+    expect([chosen(), app.stage.now]).toEqual([["s3"], "s3"]);
+    press("a", { ctrlKey: true });
+    expect([chosen(), app.stage.now]).toEqual([NAMES, "s3"]);
+    expect(app.commands.can("delete-slide")).toBe(false);
+    press("Escape");
+    expect(chosen()).toEqual(["s3"]);
+    press("End", { shiftKey: true });
+    expect(chosen()).toEqual(["s3", "s4", "s5"]);
+    press("ArrowUp");
+    expect(chosen()).toEqual(["s4"]);
+    click("s1", { shiftKey: true });
+    app.stage.selection.set(["s1b"]);
+    expect(chosen()).toEqual(["s1"]);
+  });
+
+  test("each command is for all of them in one undo step, and its menu says how many", () => {
+    open();
+    const undo = () => app.commands.run("undo");
+    const pick = (...ids) => ids.forEach((id, at) => click(id, { ctrlKey: at > 0 }));
+    pick("s2", "s4");
+    jest.spyOn(app.frame, "openMenu");
+    row("s4").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    const said = app.commands.rows(app.frame.openMenu.mock.calls[0][0].items).map(({ label }) => label);
+    expect(said).toEqual(expect.arrayContaining(["New slide", "Delete 2 slides", "Skip 2 slides", "Move 2 slides up"]));
+    app.commands.run("skip-slide");
+    expect(skipped()).toEqual(["s2", "s4"]);
+    undo();
+    expect(skipped()).toEqual([]);
+
+    pick("s2", "s4");
+    press("ArrowDown", { ctrlKey: true });
+    expect(order()).toEqual(["s1", "s3", "s5", "s2", "s4"]);
+    expect(chosen()).toEqual(["s2", "s4"]);
+    press("ArrowUp", { ctrlKey: true });
+    press("ArrowUp", { ctrlKey: true });
+    expect(order()).toEqual(["s1", "s2", "s4", "s3", "s5"]);
+    for (const _ of "123") undo();
+    expect(order()).toEqual(NAMES);
+
+    pick("s2", "s4");
+    app.commands.run("animate");
+    const into = (name) => app.dock.host.shadowRoot.querySelector('[data-animate="in-' + name + '"]');
+    into("fade").click();
+    expect(order().map((id) => deck.view().slides[id].props["@data-transition"] ?? null)).toEqual([null, "fade", null, "fade", null]);
+    undo();
+    expect(order().some((id) => deck.view().slides[id].props["@data-transition"])).toBe(false);
+
+    pick("s1", "s3");
+    app.commands.run("duplicate-slide");
+    expect(order().map(words)).toEqual(["s1", "s2", "s3", "s1", "s3", "s4", "s5"]);
+    expect(chosen()).toEqual(order().slice(3, 5));
+    undo();
+    expect(order()).toEqual(NAMES);
+
+    pick("s4", "s2");
+    app.list.focus();
+    const { data } = clipboard("cut");
+    expect(order()).toEqual(["s1", "s3", "s5"]);
+    press("End");
+    clipboard("paste", data);
+    expect(order().map(words)).toEqual(["s1", "s3", "s5", "s2", "s4"]);
+    undo();
+    undo();
+    expect(order()).toEqual(NAMES);
+  });
+
+  // Bug it catches: a coworker takes one of them away, and the next command does nothing, or is for another slide.
+  test("one that goes away is no longer chosen", () => {
+    open();
+    click("s2");
+    click("s4", { shiftKey: true });
+    deck.edit({ t: "del", slide: "s3" });
+    expect(chosen()).toEqual(["s2", "s4"]);
+    press("Delete");
+    expect(order()).toEqual(["s1", "s5"]);
+  });
+
+  test("a drag takes the others along, and one that is not chosen goes alone", () => {
+    open();
+    const drag = (id, to) => {
+      rows().forEach((one, at) => (one.getBoundingClientRect = () => ({ left: 0, top: at * 40, width: 100, height: 40, right: 100, bottom: at * 40 + 40 })));
+      const at = order().indexOf(id) * 40 + 20;
+      for (const [type, y] of [["pointerdown", at], ["pointermove", to * 40], ["pointerup", to * 40]]) {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: 50, clientY: y, button: 0 });
+        row(id).dispatchEvent(Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "mouse" } }));
+      }
+    };
+    click("s1");
+    click("s3", { ctrlKey: true });
+    drag("s3", 4);
+    expect(order()).toEqual(["s2", "s4", "s1", "s3", "s5"]);
+    expect(chosen()).toEqual(["s1", "s3"]);
+    drag("s2", 5);
+    expect(order()).toEqual(["s4", "s1", "s3", "s5", "s2"]);
+  });
 });
 
 test("nothing the editor puts on the page gets into the file", async () => {
@@ -555,6 +736,55 @@ test("numbers in the panel move and size what is chosen, and not what is locked"
   expect(things()[0][1].props.x).toBe(10);
 });
 
+// Bugs it catches: somebody wants to add a word to a title that is there. Their second click does nothing, End goes to the
+// last slide, and what they type next is nowhere. Or every drag of a chosen box ends with a caret in its words.
+test("a second click goes into the words of a box, and Home and End go to their start and their end", () => {
+  start();
+  const at = (x, y) => ({ clientX: x * app.stage.scale, clientY: y * app.stage.scale, bubbles: true, composed: true, cancelable: true });
+  const click = (from, to = from) => {
+    const words = app.stage.elementOf("one").firstElementChild;
+    words.dispatchEvent(new MouseEvent("pointerdown", at(...from)));
+    window.dispatchEvent(new MouseEvent("pointerup", at(...to)));
+    words.dispatchEvent(new MouseEvent("click", at(...to)));
+  };
+  const words = () => app.stage.elementOf("one").textContent;
+  click([200, 100]);
+  expect([app.stage.selection.ids(), app.typing.place]).toEqual([["one"], null]);
+  click([200, 100], [260, 130]);
+  expect(app.typing.place).toBeNull();
+  click([200, 100]);
+  expect(app.typing.place?.obj).toBe("one");
+  type("!");
+  expect(words()).toBe("First words!");
+
+  press("Escape");
+  press("Home");
+  type("My ");
+  press("Escape");
+  press("End");
+  type("?");
+  expect([words(), app.stage.now]).toEqual(["My First words!?", "s1"]);
+  press("Escape");
+  press("Enter");
+  type(".");
+  expect(words()).toBe("My First words!?.");
+  press("Escape");
+  press("N");
+  expect(getSelection().toString()).toBe("My First words!?.");
+});
+
+// Bug it catches: somebody gives the file a name, clicks on a slide and picks an emoji, and it is in the name of the file.
+test("when the slide gets the keys, no caret stays in a field beside it", () => {
+  start();
+  const name = document.body.appendChild(document.createElement("span"));
+  name.contentEditable = "true";
+  name.textContent = "Plan";
+  getSelection().collapse(name.firstChild, 4);
+  app.stage.focus();
+  expect(getSelection().rangeCount).toBe(0);
+  name.remove();
+});
+
 test("what somebody types in the panel is for the thing they typed it for, also when a press on another one ends it", async () => {
   const image = (id, pos, x) => '<img class="obj" data-id="' + id + '" data-pos="' + pos + '" data-kind="image" src="https://a.example/' + id + '.png" alt="old ' + id + '" style="left:' + x + '%;top:10%;width:20%;height:20%">';
   start(slide("s1", "a", image("pa", "a", 10) + image("pb", "b", 50)));
@@ -617,6 +847,10 @@ test("what another tab wrote in the page is what the editor goes on with", () =>
   type("!");
   expect(saved()).toContain("Theirs!");
   expect(root.querySelectorAll("[slides-own]")).toHaveLength(1);
+  // Bug it catches: after another presentation was opened, Undo said that somebody had changed this one.
+  expect(app.commands.can("undo")).toBe(true);
+  app.reread({ another: true });
+  expect(["undo", "redo"].map((id) => app.commands.can(id))).toEqual([false, false]);
 });
 
 describe("pictures", () => {
@@ -644,6 +878,28 @@ describe("pictures", () => {
     expect(props["@src"]).toMatch(/^data:image\/png/);
     app.commands.run("undo");
     expect(things()[0][0]).toBe("pic");
+  });
+
+  // Bug it catches: a photo lies on the words "Add text", and everybody has to move it or to delete the box by hand.
+  test("photos take the place of an empty box, side by side, unless somebody has typed in it by then", async () => {
+    const empty = (id, role, place, words = "") => '<div class="obj" data-id="' + id + '" data-pos="' + id + '" data-kind="box" data-role="' + role + '" style="' + place + '"><p data-id="' + id + '1" data-pos="a">' + words + "</p></div>";
+    const PAGE = slide("s1", "a", empty("a", "title", "left:6%;top:6%;width:88%;min-height:30%") + empty("b", "left", "left:6%;top:40%;width:42%;min-height:50%", "Beans") + empty("c", "right", "left:52%;top:40%;width:42%;min-height:50%"));
+    start(PAGE);
+    await app.transfer.addPictures([file(), file()]);
+    const [one, two] = things().slice(2).map(([, { props }]) => props);
+    expect(things().map(([id]) => id).slice(0, 2)).toEqual(["a", "b"]);
+    expect([one.x, one.w, two.x, two.w, one.y === two.y, one["@data-role"]]).toEqual([52, 20, 74, 20, true, "picture"]);
+    app.commands.run("undo");
+    expect(things().map(([id]) => id)).toEqual(["a", "b", "c"]);
+    const done = app.transfer.addPictures([file()]);
+    app.stage.openText("c", "end");
+    app.typing.insert([{ text: "Lentils", marks: [], props: {} }]);
+    await done;
+    expect(things().map(([, { props, paras }]) => props["@data-role"] + ":" + Object.values(paras ?? {}).map(({ text }) => text))).toEqual(["title:", "left:Beans", "right:Lentils", "undefined:"]);
+    // What is dropped stays where it was dropped.
+    start(PAGE);
+    await app.transfer.addPictures([file()], { at: { x: 640, y: 360 } });
+    expect(things().map(([id]) => id).slice(0, 3)).toEqual(["a", "b", "c"]);
   });
 
   // Bug it catches: the name of the file as words on the slide.
@@ -685,16 +941,22 @@ describe("pictures", () => {
     canvas.getContext = () => ({ drawImage() {} });
     canvas.toDataURL = () => "data:image/webp;base64,AAAA";
     const upload = jest.fn(async (one) => ({ ok: true, uploads: [{ url: "/_/uploads/" + one.name }] }));
-    window.clay = { upload };
     try {
-      start(TWO);
+      ({ app, deck } = startEditor(TWO, "", { ready: { upload: { upload } } }));
       await app.transfer.addPictures([new File(["x"], "beach.heic", { type: "image/heic" }), file()]);
     } finally {
-      delete window.clay;
       [canvas.getContext, canvas.toDataURL] = [context, data];
     }
     expect(upload.mock.calls.map(([one]) => [one.name, one.type])).toEqual([["beach.webp", "image/webp"], ["a.png", "image/png"]]);
     expect(things().slice(2).map(([, { props }]) => props["@src"])).toEqual(["/_/uploads/beach.webp", "/_/uploads/a.png"]);
+  });
+
+  // Bug it catches: what a visitor tries out alone is sent to the host.
+  test("a photo in a visitor's own draft stays in the page", async () => {
+    const upload = jest.fn(async () => ({ ok: true, uploads: [{ url: "/_/uploads/a.png" }] }));
+    ({ app, deck } = startEditor(TWO, "", { alone: true, ready: { upload: { upload } } }));
+    await app.transfer.addPictures([file()]);
+    expect([upload.mock.calls.length, things().at(-1)[1].props["@src"].slice(0, 15)]).toEqual([0, "data:image/png;"]);
   });
 
   test("one that took a while goes on the slide it was made for", async () => {
@@ -705,5 +967,88 @@ describe("pictures", () => {
     expect(things("s1")).toHaveLength(4);
     expect(things("s2")).toHaveLength(1);
     expect(app.stage.now).toBe("s2");
+  });
+});
+
+describe("a part that is fetched on first use", () => {
+  const all = { ...LATER };
+  afterEach(() => Object.assign(LATER, all));
+  // Each is an answer to one try: false is a network that is gone.
+  function comes(name, ...answers) {
+    LATER[name] = jest.fn(async () => {
+      if (answers.shift() === false) throw new Error("offline");
+      return PARTS[name];
+    });
+    return LATER[name];
+  }
+  const begin = (slides, ...names) => (({ app, deck } = startEditor(slides, "", { ready: Object.fromEntries(names.map((name) => [name, null])) })), app);
+
+  // Bugs they catch: a panel that never opens again after the wifi was gone for a moment, and one that a second press closes
+  // the moment it is there.
+  test("one that did not come says so and comes with the next press, and a double press opens it once", async () => {
+    const fetched = comes("animate", false);
+    begin(TWO, "animate");
+    const notice = jest.spyOn(app.frame.notice, "show");
+    app.commands.run("animate");
+    await settle();
+    expect([app.dock.current, notice.mock.calls]).toEqual([null, [[expect.stringMatching(/could not load/)]]]);
+    const opened = jest.spyOn(app.dock, "open");
+    app.commands.run("animate");
+    app.commands.run("animate");
+    await settle();
+    expect([app.dock.current, opened.mock.calls.length, fetched.mock.calls.length, notice.mock.calls.length]).toEqual(["animate", 1, 2, 1]);
+  });
+
+  // Bug it catches: the first panel arrives late and takes the place of the one somebody works in.
+  test("a panel that comes late does not take the place of the one that was asked for after it", async () => {
+    comes("animate");
+    begin(TWO, "animate");
+    app.commands.run("animate");
+    app.commands.run("theme");
+    await settle();
+    expect(app.dock.current).toBe("theme");
+  });
+
+  // Bug it catches: on a slow connection somebody closes the panel, and another one opens over their slide.
+  test("a panel that is on its way stays away when somebody closes the one that is open", async () => {
+    comes("animate");
+    begin(TWO, "animate");
+    app.commands.run("theme");
+    app.commands.run("animate");
+    app.dock.close(true);
+    await settle();
+    expect(app.dock.current).toBeNull();
+  });
+
+  // Bug it catches: a comment that nobody sees until they open the panel.
+  test("a deck without charts and comments fetches neither, and a comment of a coworker is marked on the slide", async () => {
+    const [charts, comments] = [comes("charts"), comes("comments")];
+    begin(TWO, "charts", "comments");
+    app.stage.openText("one", "end");
+    type("!");
+    await settle();
+    expect([charts.mock.calls.length, comments.mock.calls.length]).toEqual([0, 0]);
+    app.dispose();
+    begin(AWAY, "charts", "comments");
+    await settle(2);
+    expect([charts.mock.calls.length, comments.mock.calls.length]).toEqual([0, 1]);
+    const marks = [...document.querySelectorAll("*")].flatMap((el) => [...(el.shadowRoot?.querySelectorAll(".pin") ?? [])]);
+    expect(marks).toHaveLength(1);
+  });
+
+  // Bug it catches: a talk that was open at the desk does not start in a room with no network.
+  test("the show comes by itself once the page is at rest, and then it starts inside of the press", async () => {
+    jest.useFakeTimers();
+    try {
+      const fetched = comes("show", true, false);
+      begin(TWO, "show");
+      expect(fetched).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(fetched).toHaveBeenCalledTimes(1);
+      app.commands.run("present");
+      expect(app.show?.at).toBe("s1");
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

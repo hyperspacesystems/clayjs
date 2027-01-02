@@ -2901,8 +2901,7 @@ test("the link chip stays inside the scroll box for a link cell near its right e
 
 // Bug: one failed lazy import() left the cached promise rejected for the life of the page, so the tool stayed dead forever.
 test("lazyModule resets its cache on a failed load, reports the failure once, and succeeds on the next try", async () => {
-  await import("../../helpers/sheet-parts.js");
-  const { lazyModule } = await import("../../../src/sheet/interface.js");
+  const { lazyModule } = await import("../../../src/appkit/lazy.js");
   const failures = [];
   let attempt = 0;
   const tool = lazyModule(
@@ -2962,7 +2961,8 @@ test("clicking File twice before the CSV module arrives leaves the menu open onc
 });
 
 // Bug: with a cell open, the File menu held only Print, so an import or a download looked missing.
-test("File holds the imports and downloads while a cell is open, and a download saves that cell first", async () => {
+// Print once went to window.print() alone, which Safari puts off for ever on a page with a live connection.
+test("File holds the imports and downloads while a cell is open, a download saves that cell first, and Print prints", async () => {
   const { Sap, ui, inst } = await start();
   const textarea = inst.editor.textarea;
   const item = (id) => inst.chrome.topShadow.querySelector(`[data-menu-item="${id}"]`);
@@ -2985,7 +2985,26 @@ test("File holds the imports and downloads while a cell is open, and a download 
     expect(inst.editor.editing).toBe(false);
     expect(Sap.grid(tableOf("s1")).get("A1")).toBe("typed just now");
     expect((await readBlobText(blob)).startsWith("typed just now")).toBe(true);
+    const print = (document.execCommand = jest.fn(() => true));
+    // Bug it catches: New, Duplicate and Download copy are only under the gear, and people look in File.
+    const made = jest.fn();
+    const { menu } = window.clay;
+    window.clay.menu = { ...menu, fileItems: () => [{ id: "clay.new", label: "New workbook", run: made }] };
+    inst.chrome.topShadow.querySelector('[data-top-menu="File"]').click();
+    await turn();
+    await turn();
+    const rows = [...item("clay.new").parentElement.children].map((el) => el.getAttribute("data-menu-item") ?? el.getAttribute("role"));
+    expect(rows.slice(0, 3)).toEqual(["clay.new", "separator", "import-delimited"]);
+    item("clay.new").click();
+    expect(made).toHaveBeenCalledTimes(1);
+    window.clay.menu = menu;
+    inst.chrome.topShadow.querySelector('[data-top-menu="File"]').click();
+    await turn();
+    await turn();
+    item("print").click();
+    expect(print.mock.calls).toEqual([["print"]]);
   } finally {
+    delete document.execCommand;
     click.mockRestore();
     window.URL.createObjectURL = create;
   }
@@ -3853,7 +3872,7 @@ test("a phone-width sheet shows Undo, Bold, $%, Filter, Row + and More in one ro
       .sort((a, b) => Number(a.style.order || 0) - Number(b.style.order || 0))
       .map((btn) => btn.getAttribute("data-command"));
 
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
   expect(shown()).toEqual(["undo", "bold", "number-format", "filter", "insert-row", "more"]);
   expect(toolbar().querySelector('[data-command="number-format"]').textContent).toBe("$%");
 
@@ -3874,7 +3893,7 @@ test("a phone-width sheet's status shows only the sum, with the full text as its
   press(inst.editor.textarea, "ArrowDown", { shiftKey: true });
   expect(status.textContent).toBe(text);
 
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
   expect(status.textContent).toBe("Sum 7");
   expect(status.getAttribute("title")).toBe(text);
 
@@ -3950,7 +3969,7 @@ test("the menu bar's Format, Text, Bold bolds the selection, and View, Show, Gri
 // Bug: the phone and compact layouts hid tools with no way to reach them.
 test("tools that do not fit are reachable from More, and a phone's More opens the menus", async () => {
   const { ui, inst } = await start();
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
 
   const moreBtn = inst.chrome.topShadow.querySelector('[data-command="more"]');
   expect(moreBtn.hidden).toBe(false);
@@ -3978,7 +3997,7 @@ test("tools that do not fit are reachable from More, and a phone's More opens th
   expect(inst.chrome.getButton("find")).toBe(inst.chrome.topShadow.querySelector('[data-command="find"]'));
 
   // While editing nothing in More can run, so More is disabled instead of stealing the focus.
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
   press(inst.editor.textarea, "Enter");
   expect(inst.editor.editing).toBe(true);
   expect(moreBtn.getAttribute("aria-disabled")).toBe("true");
@@ -3992,7 +4011,7 @@ test("tools that do not fit are reachable from More, and a phone's More opens th
 test("Row + inserts a row below the selection", async () => {
   const { Sap, ui, inst } = await start();
   const textarea = inst.editor.textarea;
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
 
   press(textarea, "ArrowRight");
   press(textarea, "ArrowDown");
@@ -4024,7 +4043,7 @@ test("on a phone the formula bar hides while reading and docks with quick keys w
   const bar = inst.chrome.formulaInput.parentElement;
   const quickKeys = inst.chrome.topShadow.querySelector("[data-sheet-quick-keys]");
 
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
   inst.chrome.setTouch(true);
   expect(bar.hidden).toBe(true);
   expect(quickKeys.hidden).toBe(true);
@@ -4062,7 +4081,7 @@ test("quick keys type into the edit at the caret", async () => {
   const plus = [...inst.chrome.topShadow.querySelectorAll("[aria-label]")].find(
     (btn) => btn.getAttribute("aria-label") === "Type +",
   );
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
   inst.chrome.setTouch(true);
 
   press(textarea, "ArrowRight");
@@ -4102,7 +4121,7 @@ test("quick keys type into the edit at the caret", async () => {
 test("a tap selects without editing; a second tap on the same cell edits", async () => {
   const { ui, inst } = await start();
   const cells = () => [...tableOf("s1").querySelectorAll("tbody tr")];
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
 
   inst.chrome.setTouch(true);
 
@@ -6270,7 +6289,7 @@ test("Row + with a cell selected inserts the new row below it and selects the ne
   const { Sap, ui, inst } = await start();
   const textarea = inst.editor.textarea;
   const rows = () => tableOf("s1").querySelectorAll("tbody tr").length;
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
   press(textarea, "ArrowDown");
   expect(inst.chrome.nameBox.value).toBe("A2");
 

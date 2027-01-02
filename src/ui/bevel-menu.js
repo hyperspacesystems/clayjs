@@ -10,7 +10,7 @@ import {
 import { FONT_MONO, FONT_SANS, TOKENS } from "./bevel.js";
 import { standOver, wasCovered } from "./standing.js";
 import { resolveTheme } from "./theme.js";
-import { themed } from "./theme-parts.js";
+import { toneOf } from "./theme-parts.js";
 import { set } from "../lib/hostile-css.js";
 
 const CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
@@ -66,7 +66,7 @@ function appendCheck(parent, shown, theme) {
     "width:14px",
     "height:14px",
     "flex:none",
-    `color:${shown ? TOKENS.ink : "transparent"}`,
+    `color:${shown ? "inherit" : "transparent"}`,
   ], { theme });
   if (shown) {
     box.innerHTML = CHECK_SVG;
@@ -79,8 +79,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
   const doc = container.ownerDocument ?? document;
   const win = doc.defaultView ?? window;
   let active = null;
-  // The page's own color for something when its theme has one, else Bevel's.
-  const tone = (token, fallback) => (themed(theme) && theme.tokens[token]) || fallback;
+  const tone = toneOf(theme);
   // A square of a grid is as wide as its menu can be on a phone, where a finger has to hit one of ten.
   const squareWidth = (cols) => (media("(max-width: 760px)") ? `clamp(20px, calc((100vw - 64px) / ${cols}), 34px)` : media("(pointer: coarse)") ? "28px" : "20px");
   // A button of the page itself is in the file, and so is what is written on it.
@@ -205,7 +204,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
       leftPart.append(mainText);
       span.append(leftPart);
       if (hasSub) {
-        const arrowBox = bevelBox("span", ["display:inline-grid", "place-items:center", "width:12px", "height:12px", `color:${TOKENS.muted}`], { theme });
+        const arrowBox = bevelBox("span", ["display:inline-grid", "place-items:center", "width:12px", "height:12px", `color:${tone("mutedText", TOKENS.muted)}`], { theme });
         arrowBox.innerHTML = SUBMENU_SVG;
         protectIcon(arrowBox.firstElementChild, 11);
         span.append(arrowBox);
@@ -267,7 +266,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
         if (!given) continue;
         const subItem = Array.isArray(given.items) ? inPlace(given) : given;
         if (subItem.type === "separator") {
-          const sep = bevelBox("div", ["height:1px", "margin:3px 2px", `background:${TOKENS["line-2"]}`], { theme });
+          const sep = bevelBox("div", ["height:1px", "margin:3px 2px", `background:${tone("border", TOKENS["line-2"])}`], { theme });
           sep.setAttribute("role", "separator");
           subSurface.append(sep);
           continue;
@@ -353,7 +352,7 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
         const sep = bevelBox("div", [
           "height:1px",
           "margin:3px 2px",
-          `background:${TOKENS["line-2"]}`,
+          `background:${tone("border", TOKENS["line-2"])}`,
         ], { theme });
         sep.setAttribute("role", "separator");
         surface.append(sep);
@@ -393,6 +392,8 @@ export function createMenu({ container, theme = resolveTheme(), getReturnFocus =
           grid.append(sw);
         });
         surface.append(grid);
+        // A line about these colors. The menu stays as wide as its colors are.
+        if (item.note) surface.append(bevelText("p", ["margin:0", "padding:2px 6px 4px", "width:0", "min-width:100%", "box-sizing:border-box", `font:400 12px/1.35 ${FONT_SANS}`, `color:${TOKENS.muted}`], item.note, { theme, role: "mutedText" }));
         continue;
       }
 

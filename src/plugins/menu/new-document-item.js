@@ -5,6 +5,8 @@ import "../../lib/region-policy.js";
 
 const STARTING = 'script[type="application/json"][clay-new-document]';
 const MAX_PREVIOUS_DRAFTS = 15;
+// What a page's rules call its name.
+const NAMES = ["name", "boardName", "title"];
 let pending = null;
 
 export function newDocumentLabels(doc = document) {
@@ -102,6 +104,8 @@ export function addNewDocumentItem({ addItem, note }) {
       if (result?.ok && typeof result.href === "string") {
         openMade(result.href);
       } else if (!result?.ok) note(result?.message || "Couldn't make a new document. Try again.");
+      // A host that keeps no files for this person: the browser has it, and nothing on the page changed.
+      else if (result.downloaded) note(`The new ${labels.noun} was downloaded as a file.`);
     },
   });
 }
@@ -110,7 +114,7 @@ export function addNewDocumentItem({ addItem, note }) {
 // resets the live page to its starting values, and reveals the indented "Previous [items] (N)"
 // row underneath. Never shown on the platform (hyperclay.com owner), Hyperclay Desktop, or Hyperclay Local,
 // and never shown before the visitor has clicked "New [item name]" at least once.
-export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
+export function addVisitorNewDocumentItem({ addItem, removeItem, note }) {
   const labels = newDocumentLabels();
   if (!labels) return;
 
@@ -162,9 +166,7 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
       ? { rev: article.getAttribute("data-rev") || "", html: article.innerHTML, liveStores }
       : null;
     const rawTitle =
-      data.name ||
-      data.boardName ||
-      data.title ||
+      data[NAMES.find((key) => data[key])] ||
       document.querySelector("article[data-blockeditor] h1, #docName, #docTitle, #board-name, h1")?.textContent ||
       "";
     const title = String(rawTitle).trim() || (kind === "starter" ? `Starter ${labels.noun}` : `Untitled ${labels.noun}`);
@@ -221,9 +223,9 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
   }
 
   // A region was written over from outside its owner, as another draft tab's write is: the owner reads the new
-  // markup, so what is shown, saved and undone next is that.
+  // markup, so what is shown, saved and undone next is that. `another` says that it is another document.
   function regionReplaced(selector) {
-    document.dispatchEvent(new CustomEvent("clay:drafts-region-external", { detail: { selector } }));
+    document.dispatchEvent(new CustomEvent("clay:drafts-region-external", { detail: { selector, another: true } }));
   }
 
   // Keep the untouched starter example in memory on load so a reload with no edits leaves
@@ -253,7 +255,7 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
       id: "clay.previous",
       nested: true,
       label: labels.previousLabel(drafts.length),
-      run: () => openPreviousModal().catch(() => note?.("Couldn't open previous drafts. Try again.")),
+      run: ({ anchor } = {}) => openPreviousModal(anchor).catch(() => note?.("Couldn't open previous drafts. Try again.")),
     });
   }
 
@@ -315,7 +317,7 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
     try { window.clay?.visitorDrafts?.saveNow?.(); } catch {}
   }
 
-  async function openPreviousModal() {
+  async function openPreviousModal(anchor) {
     const [{ bevelBox, bevelButton, bevelText }, { FONT_MONO }, { resolveTheme }, { default: modal, SURFACE_THEME }] =
       await Promise.all([
         import("../../ui/bevel-controls.js"),
@@ -370,7 +372,7 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
           bevelText("strong", ["display:block"], row.title || `Untitled ${labels.noun}`, { theme }),
           bevelText("time", ["display:block", `font-family:${FONT_MONO}`, "font-size:12px"], when, { theme, role: "mutedText" }),
         );
-        const actions = bevelBox("div", ["display:flex", "align-items:center", "gap:8px"], { theme });
+        const actions = bevelBox("div", ["display:flex", "flex-wrap:wrap", "align-items:center", "justify-content:flex-end", "gap:8px"], { theme });
         const switchBtn = bevelButton("Switch", {
           small: true,
           theme,
@@ -383,10 +385,28 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
           small: true,
           theme,
           onClick: () => {
-            const remaining = readPreviousDrafts().filter((entry) => entry.id !== row.id);
-            writeJson(listKey(), remaining);
+            actions.replaceChildren(question, sure, cancel);
+            cancel.focus();
+          },
+        });
+        // Nothing brings it back, so it asks. Cancel stands where Remove was, for a second press that comes too fast.
+        const question = bevelText("span", ["font-size:13px"], `Remove this ${labels.noun}?`, { theme });
+        const sure = bevelButton("Remove", {
+          small: true,
+          variant: "danger",
+          theme,
+          onClick: () => {
+            writeJson(listKey(), readPreviousDrafts().filter((entry) => entry.id !== row.id));
             syncPreviousItem();
             draw();
+          },
+        });
+        const cancel = bevelButton("Cancel", {
+          small: true,
+          theme,
+          onClick: () => {
+            actions.replaceChildren(switchBtn, removeBtn);
+            removeBtn.focus();
           },
         });
         actions.append(switchBtn, removeBtn);
@@ -395,7 +415,8 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
       }
 
       const starter = readJson(starterKey(), null) || bootStarter;
-      if (starter) {
+      // It can be one of those above, as somebody left it untouched.
+      if (starter && !drafts.some(isStarter)) {
         const starterItem = bevelBox(
           "li",
           ["display:flex", "align-items:center", "justify-content:space-between", "gap:12px", "padding:10px 12px", `border:1px dashed ${theme.border}`, `border-radius:${theme.radius}`],
@@ -426,15 +447,25 @@ export function addVisitorNewDocumentItem({ addItem, removeItem, note, goo }) {
     modal[SURFACE_THEME] = theme;
     modal.closeHtml = "x";
     modal.no = "Close";
-    modal.onNo(() => goo?.focus());
+    modal.onNo(() => anchor?.focus?.());
     modal.open();
     return box;
+  }
+
+  // Two with one name could not be told apart in the list.
+  function asCopy(snapshot) {
+    const base = snapshot.title.replace(/ copy(?: \d+)?$/, "");
+    const taken = new Set([snapshot.title, ...readPreviousDrafts().map(({ title }) => title)]);
+    let title = `${base} copy`;
+    for (let number = 2; taken.has(title); number += 1) title = `${base} copy ${number}`;
+    const named = NAMES.filter((key) => String(snapshot.data[key] ?? "").trim() === snapshot.title);
+    return { ...snapshot, title, data: { ...snapshot.data, ...Object.fromEntries(named.map((key) => [key, title])) } };
   }
 
   function duplicateVisitorDraft() {
     ensureStarterSaved();
     try { window.clay?.visitorDrafts?.saveNow?.(); } catch {}
-    if (keepDraft(captureSnapshot("draft"))) note?.(`A copy is in Previous ${labels.plural}.`);
+    if (keepDraft(asCopy(captureSnapshot("draft")))) note?.(`A copy is in Previous ${labels.plural}.`);
   }
 
   addItem({

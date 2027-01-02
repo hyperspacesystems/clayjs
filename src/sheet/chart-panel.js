@@ -1,6 +1,6 @@
 import { anchorRect, guardPanel, placePanel } from "../appkit/surfaces.js";
 import { a1, colName, tabTable } from "./commit.js";
-import { colorMenuItems, createMenu, isKey, keyBetween, normalHex, openCustomColorDialog, recentColors, rememberColor } from "./format-commands.js";
+import { colorMenuItems, createMenu, mintRuleId, placeAfter, normalHex, openCustomColorDialog, recentColors, rememberColor } from "./format-commands.js";
 import { CHART_COLOURS } from "./charts.js";
 import { axisSpan, selectionArea, selectionBox } from "./selection.js";
 import { set } from "../lib/hostile-css.js";
@@ -52,23 +52,6 @@ const cleanText = (raw) =>
     .trim()
     .slice(0, MAX_TITLE_LENGTH)
     .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
-
-function mintRuleId(rules, newId) {
-  const taken = new Set(rules.map((r) => r.id));
-  for (let tries = 0; tries < 100; tries++) {
-    const id = typeof newId === "function" ? newId("k") : `k${Date.now().toString(36)}${tries}`;
-    if (id && !taken.has(id)) return id;
-  }
-  return `k${Date.now().toString(36)}`;
-}
-
-function nextRulePos(rules) {
-  let lastPos = null;
-  for (const r of rules) {
-    if (isKey(r.pos) && (lastPos === null || lastPos < r.pos)) lastPos = r.pos;
-  }
-  return keyBetween(lastPos, null);
-}
 
 function rectOf(ctx, table, ruleId, anchor) {
   const chart = ctx.chartRect?.(table, ruleId);
@@ -156,7 +139,7 @@ export function insertChart(ctx, anchor = null) {
   const rules = grid.rules();
   const rule = {
     id: mintRuleId(rules, ctx.win.Sap?.grid?.newId),
-    pos: nextRulePos(rules),
+    pos: placeAfter(rules),
     kind: "chart",
     range,
     source,

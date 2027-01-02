@@ -10,16 +10,17 @@
 //   split    { t, ...place, next, own?, at, pre, post, into, props, back? }    Enter: what follows the spot
 //            goes on to the new paragraph into. back: a join undone, so it takes its old place.
 //   join     { t, ...place, from }    the paragraph from goes on the end of this one.
-//   add      { t, ...place, value }    a slide, a thing, a paragraph, a row or a column.
-//   del      { t, ...place, was? }    was: how an add left the thing, so undoing the add can tell that
-//            a coworker put something in it since.
+//   add      { t, ...place, value, before? }    a slide, a thing, a paragraph, a row or a column. before: the paragraph
+//            that a pasted one stands right above, whatever a coworker put around it.
+//   del      { t, ...place, was? }    was: how an add left the thing. With it, a thing goes only while it is still that,
+//            so undoing the add never takes what a coworker put in it since.
 //   batch    { t, actions }    several as one step.
 // A place is {} for the deck, { people: true } for the names, { slide }, { slide, obj },
 // { slide, obj, para }, { slide, obj, row }, { slide, obj, col } or { slide, obj, row, col }.
 // The words a person reads are in WORDS, so nothing else here is on a screen.
 import { declarationOk, nodes, whole } from "./deck-html.js";
 import { named } from "./twins.js";
-import { BOX, LOOSE, PARAGRAPH, afterAll, areNotes, attributeOk, boxNumber, boxValue, contentHtml, contentOf, emptyCell, fitsInside, inOrder, insideOf, isId, isPlainList, objectHtml, own, paragraphHtml, read, readObject, readSlide, rowsOf, slideHtml, twin, wordsOf, write } from "./deck-doc.js";
+import { BOX, FIT, LOOSE, PARAGRAPH, afterAll, areNotes, attributeOk, boxNumber, boxValue, contentHtml, contentOf, emptyCell, fitsInside, inOrder, insideOf, isId, isPlainList, objectHtml, own, paragraphHtml, read, readObject, readSlide, rowsOf, slideHtml, twin, wordsOf, write } from "./deck-doc.js";
 import { CONTEXT, SURE, around, changeOk, cutRuns, edgesOf, isText, isWords, locate, restyle, runsOf, splice, stable, tidy, typing, wordsOk } from "./deck-words.js";
 import { keyBetween } from "./order-keys.js";
 
@@ -154,13 +155,20 @@ function replace(doc, action, node) {
   }
 }
 
-// What a removal takes: the node, with a column's cells, which sit in the rows. Of notes that several people wrote, one
-// with `lines` takes only those.
+// What a removal takes: the node, with a column's cells, which sit in the rows.
 function takenBy(doc, action) {
   const node = nodeOf(doc, action);
-  if (action.lines && node?.paras) return { ...node, paras: Object.fromEntries(Object.entries(node.paras).filter(([id]) => action.lines.includes(id))) };
   if (!node || kindOf(action) !== "col") return node;
   return { ...node, cells: Object.fromEntries(Object.entries(nodeOf(doc, { slide: action.slide, obj: action.obj }).grid.rows).map(([id, row]) => [id, row.cells[action.col]])) };
+}
+// How that is now, to tell later whether it still is. Where a line stands does not count: one that joins the lines of a
+// coworker gets another place. Nor does how small the words of a box are, which a page works out by itself.
+const unfitted = (node) => (own(node.props, FIT) === undefined ? node : { ...node, props: put(node.props, FIT) });
+function stateOf(doc, action) {
+  const node = takenBy(doc, action);
+  if (!node) return node;
+  if (kindOf(action) === "para") return print({ ...node, props: { ...node.props, pos: null } });
+  return print(node.objs ? { ...node, objs: Object.fromEntries(Object.entries(node.objs).map(([id, obj]) => [id, unfitted(obj)])) } : unfitted(node));
 }
 
 // ---- what an action needs, makes and takes away ----
@@ -168,6 +176,7 @@ function takenBy(doc, action) {
 // Beside the ids of places: "slide/*" says a slide takes things, "slide/obj/*" that a thing takes
 // paragraphs, "slide/obj/+" that it has rows and columns, and "key/=" that a place holds words.
 const words = (action) => keyOf(action) + "/=";
+const isGuarded = (action) => action.t === "del" && action.was !== undefined;
 function needs(action) {
   const all = chain(action);
   const kind = kindOf(action);
@@ -175,28 +184,31 @@ function needs(action) {
   if (kind === "deck" || kind === "people") return [];
   if (action.t === "type" || action.t === "mark" || action.t === "split") return [...all, words(action)];
   if (action.t === "join") return [...all, words(action), keyOf({ ...action, para: action.from }), words({ ...action, para: action.from })];
+  // An undo that takes a thing back is also made when the thing is gone.
+  if (isGuarded(action)) return all.slice(0, -1);
   if (action.t !== "add") return all;
   if (kind === "slide") return [];
   return [...all.slice(0, -1), all.at(-2) + (kind === "row" || kind === "col" ? "/+" : "/*")];
 }
 // Notes that come to a slide with notes add their lines after those, so when two people start them at once, both keep what
-// they wrote. An undo says which lines they were, and takes the others with it only when there are none.
+// they wrote.
 const addsNotes = (action) => action.t === "add" && kindOf(action) === "obj" && areNotes(action.value);
-const linesOf = (action) => (addsNotes(action) ? Object.keys(action.value.paras) : (action.lines ?? [])).map((para) => keyOf(action) + "/" + para);
+const linesOf = (action) => (addsNotes(action) ? Object.keys(action.value.paras).map((para) => keyOf(action) + "/" + para) : []);
 function creates(action) {
   if (action.t === "batch") return net(action.actions).creates;
   if (action.t === "add") return [keyOf(action), ...linesOf(action)];
   return action.t === "split" ? [keyOf({ ...action, para: action.into })] : [];
 }
+const takes = (action) => (action.t === "del" ? [keyOf(action)] : action.t === "join" ? [keyOf({ ...action, para: action.from })] : []);
+// What is gone afterwards, whatever a coworker did.
 function removes(action) {
   if (action.t === "batch") return net(action.actions).removes;
-  if (action.t === "del") return action.lines ? linesOf(action) : [keyOf(action)];
-  return action.t === "join" ? [keyOf({ ...action, para: action.from })] : [];
+  return isGuarded(action) ? [] : takes(action);
 }
 function targets(action) {
   if (action.t === "batch") return net(action.actions).targets;
   if (action.t === "set") return Object.keys(action.props).sort().map((prop) => keyOf(action) + "#" + prop);
-  return action.t === "add" || action.t === "del" ? [] : [keyOf(action)];
+  return action.t === "add" || (action.t === "del" && !isGuarded(action)) ? [] : [keyOf(action)];
 }
 
 // Every id an action brings with it, for the actions after it in a batch.
@@ -221,7 +233,7 @@ function brings(action) {
 // What a batch needs, makes and takes away as one step. ok is false when its parts cannot follow
 // one another: one uses what an earlier one took away, or takes away what an earlier one made.
 function net(actions) {
-  const [need, fresh, made, gone, aims] = [new Set(), new Set(), new Set(), new Set(), new Set()];
+  const [need, fresh, again, made, gone, sure, aims] = Array.from({ length: 7 }, () => new Set());
   const lost = (id) => id.split("/").some((_, at, parts) => gone.has(parts.slice(0, at + 1).join("/")));
   let ok = true;
   for (const action of actions) {
@@ -231,20 +243,21 @@ function net(actions) {
       need.add(id);
     }
     for (const id of targets(action)) aims.add(id);
-    for (const id of removes(action)) {
+    for (const id of removes(action)) sure.add(id);
+    for (const id of takes(action)) {
       const inside = (one) => one === id || one.startsWith(id + "/");
-      if ([...fresh].some(inside)) ok = false;
+      if ([...fresh, ...again].some(inside)) ok = false;
       for (const one of made) if (inside(one)) made.delete(one);
       gone.add(id);
     }
     for (const id of creates(action)) {
       if (made.has(id)) ok = false;
-      if (lost(id)) aims.add(id);
+      if (lost(id)) (aims.add(id), again.add(id));
       else fresh.add(id);
     }
     for (const id of brings(action)) made.add(id);
   }
-  return { ok, needs: [...need], creates: [...fresh], removes: [...gone].filter((id) => !made.has(id)), targets: [...aims] };
+  return { ok, needs: [...need], creates: [...fresh], removes: [...sure].filter((id) => !made.has(id)), targets: [...aims] };
 }
 
 function has(doc, id) {
@@ -306,6 +319,10 @@ function set(doc, action) {
   if (node !== before) replace(doc, action, node);
   return { t: "set", ...place(action), props, was };
 }
+
+// Takes an empty thing or line away as somebody sees it now. A coworker can be writing in it at this moment, and then
+// it stays.
+export const removing = (doc, where) => ({ t: "del", ...where, was: stateOf(doc, { t: "del", ...where }) });
 
 // A place, with the paragraph that comes after it (next, null after the last one). An edit made there
 // says it, so the paragraphs of a coworker's Enter can be told from the ones that were always there.
@@ -377,19 +394,22 @@ function mark(doc, action) {
   return { t: "mark", ...spotOf(doc, where), at, words: node.text.slice(at, at + length), ...around(node.text, at, length), to: length ? back : [], was: length ? left : [] };
 }
 
+// The place of a line that comes right after another one, or right before it: the one its author's tab gave it, unless a
+// coworker's edit put something else there.
+function beside(doc, { slide, obj, para }, wanted, { before = false } = {}) {
+  const list = inOrder(nodeOf(doc, { slide, obj }).paras);
+  const at = list.findIndex(([id]) => id === para) + (before ? 0 : 1);
+  const [from, to] = [list[at - 1], list[at]].map((one) => one?.[1].props.pos ?? null);
+  return (from === null || from < wanted) && (to === null || wanted < to) ? wanted : (keyBetween(from, to) ?? wanted);
+}
+
 function split(doc, action) {
   const { where, node, at: found } = landing(doc, action);
   // Enter at the end of a paragraph starts an empty one, whatever a coworker is typing there.
   const at = action.post === "" && action.at > 0 ? node.text.length : found;
-  const { paras } = nodeOf(doc, { slide: action.slide, obj: action.obj });
   const runs = runsOf(node);
-  const list = inOrder(paras);
-  const next = list[list.findIndex(([id]) => id === where.para) + 1];
-  // Its place is the one its author's tab gave it, unless a coworker's edit put something else there.
   // A paragraph that comes back goes where it was, unless a coworker's Enter moved what it follows.
-  const { pos: wanted } = action.props;
-  const fitting = node.props.pos < wanted && (!next || wanted < next[1].props.pos);
-  const pos = (action.back && where.para === action.para) || fitting ? wanted : (keyBetween(node.props.pos, next?.[1].props.pos ?? null) ?? wanted);
+  const pos = action.back && where.para === action.para ? action.props.pos : beside(doc, where, action.props.pos);
   replace(doc, where, { ...node, text: node.text.slice(0, at), marks: tidy(cutRuns(runs, 0, at)) });
   replace(doc, { ...where, para: action.into }, { props: { ...action.props, pos }, text: node.text.slice(at), marks: tidy(cutRuns(runs, at, node.text.length)) });
   return { t: "join", ...where, from: action.into };
@@ -411,31 +431,27 @@ function add(doc, action) {
     const { cols } = nodeOf(doc, { slide: action.slide, obj: action.obj }).grid;
     value = { ...value, cells: Object.fromEntries(Object.keys(cols).map((col) => [col, own(value.cells, col) ?? emptyCell()])) };
   }
-  const notes = addsNotes(action) ? nodeOf(doc, action) : undefined;
-  if (notes) {
-    const lines = action.back ? value.paras : afterAll(notes.paras, value.paras);
-    replace(doc, action, { ...notes, paras: { ...notes.paras, ...lines } });
-    const back = Object.entries(lines).map(([para, node]) => ({ t: "del", ...place(action), para, was: print(node) }));
-    return back.length > 1 ? { t: "batch", actions: back } : (back[0] ?? { t: "set", ...place(action), props: {} });
+  if (addsNotes(action)) {
+    const notes = nodeOf(doc, action);
+    const lines = notes ? afterAll(notes.paras, value.paras) : value.paras;
+    replace(doc, action, { ...(notes ?? value), paras: { ...notes?.paras, ...lines } });
+    // Each line goes back by itself, and then the notes, when nothing is left in them.
+    const back = Object.keys(lines).map((para) => ({ t: "del", ...place(action), para, was: stateOf(doc, { ...place(action), para }) }));
+    if (!notes) back.push({ t: "del", ...place(action), was: print({ ...value, paras: {} }) });
+    return back.length > 1 ? { t: "batch", actions: back } : (back[0] ?? NOTHING);
   }
-  // A pasted line stays under the one it was pasted after, which can have moved since.
-  const before = action.after && nodeOf(doc, { ...action, para: action.after });
-  if (before && value.props.pos <= before.props.pos) {
-    const list = inOrder(nodeOf(doc, { slide: action.slide, obj: action.obj }).paras);
-    const next = list[list.findIndex(([id]) => id === action.after) + 1]?.[1].props.pos ?? null;
-    value = { ...value, props: { ...value.props, pos: keyBetween(before.props.pos, next) ?? value.props.pos } };
-  }
+  const next = { ...place(action), para: action.before };
+  if (action.before && nodeOf(doc, next)) value = { ...value, props: { ...value.props, pos: beside(doc, next, value.props.pos, { before: true }) } };
   replace(doc, action, value);
-  const undo = { t: "del", ...place(action), ...(addsNotes(action) ? { lines: Object.keys(action.value.paras) } : {}) };
-  return { ...undo, was: print(takenBy(doc, undo)) };
+  return { t: "del", ...place(action), was: stateOf(doc, action) };
 }
 
+const NOTHING = { t: "set", props: {} };
 function del(doc, action) {
-  const node = nodeOf(doc, action);
   const value = takenBy(doc, action);
-  const left = action.lines ? Object.entries(node.paras ?? {}).filter(([id]) => !Object.hasOwn(value.paras, id)) : [];
-  replace(doc, action, left.length ? { ...node, paras: Object.fromEntries(left) } : undefined);
-  return { t: "add", ...place(action), value, ...(action.lines ? { back: true } : {}) };
+  if (isGuarded(action) && stateOf(doc, action) !== action.was) return NOTHING;
+  replace(doc, action, undefined);
+  return { t: "add", ...place(action), value };
 }
 
 // A thing the step added goes away whole, so what the step did inside it needs no undo of its own. A
@@ -444,12 +460,25 @@ function del(doc, action) {
 function batch(doc, action) {
   const back = [];
   for (const one of action.actions) {
+    // What a guarded removal left in its place stays there.
+    if (!fits(doc, one)) continue;
     const undo = act(doc, one);
-    const touched = [keyOf(one), ...creates(one), ...removes(one)];
-    const goes = (id) => back.some((made) => made.t === "del" && (made.lines ? linesOf(made) : [keyOf(made)]).some((one) => (id + "/").startsWith(one + "/")));
-    if (!touched.every(goes)) back.unshift(...(undo.t === "batch" ? undo.actions : [undo]));
+    const undos = undo.t === "batch" ? undo.actions : [undo];
+    // Words can land in another paragraph than the one they were typed in.
+    const touched = [keyOf(one), ...undos.map(keyOf), ...creates(one), ...removes(one)];
+    // Words that a line took from another one go back there with what was done to them since.
+    // Notes go only when their lines are gone, so each line in them has its own undo.
+    const whole = (made) => made.t === "del" && !areNotes(nodeOf(doc, made));
+    const goes = (id) => !back.some((one) => one.t === "split" && keyOf(one) === id) && back.some((made) => whole(made) && (id + "/").startsWith(keyOf(made) + "/"));
+    if (!touched.every(goes)) back.unshift(...undos);
   }
-  return { t: "batch", actions: overParts(doc, { actions: back }, (now, one) => (one.t === "del" ? { ...one, was: print(takenBy(now, one)) } : one)) };
+  const now = { ...doc };
+  const actions = back.map((one) => {
+    const next = one.t === "del" ? { ...one, was: stateOf(now, one) ?? one.was } : one;
+    if (fits(now, next)) act(now, next);
+    return next;
+  });
+  return { t: "batch", actions };
 }
 
 const ACTS = { set, type, mark, split, join, add, del, batch };
@@ -473,7 +502,7 @@ function seen(doc, action) {
   if (action.t === "batch") return overParts(doc, action, seen);
   const node = nodeOf(doc, action);
   if (action.t === "set") return Object.keys(action.props).sort().map((prop) => (node ? brief(valueOf(node, prop, kindOf(action))) : null));
-  if (action.t === "del") return node ? print(takenBy(doc, action)) : null;
+  if (action.t === "del") return isGuarded(action) ? null : (stateOf(doc, action) ?? null);
   if (node?.text === undefined || (action.t !== "type" && action.t !== "mark")) return null;
   const { at, cut, exact, node: found } = landing(doc, action);
   if (action.t === "type") return exact ? "=" : print(found.text);
@@ -512,7 +541,7 @@ function unseen(doc, action, saw) {
   if (action.t === "batch") return overParts(doc, action, (now, one, at) => unseen(now, one, saw?.[at] ?? null)).flat().slice(0, MANY);
   if (action.t !== "del") return [];
   const node = takenBy(doc, action);
-  if (!node || print(node) === (action.was ?? saw)) return [];
+  if (!node || stateOf(doc, action) === (action.was ?? saw)) return [];
   const found = wordsIn(keyOf(action), node).slice(0, MANY);
   return found.length ? found : [[keyOf(action), null]];
 }
@@ -521,6 +550,7 @@ function holds(doc, action) {
   if (action.t === "batch") return action.actions.every((one) => holds(doc, one));
   if (action.t === "add" || action.t === "split") return creates(action).every((id) => has(doc, id));
   const node = nodeOf(doc, action);
+  if (isGuarded(action)) return stateOf(doc, action) !== action.was;
   if (action.t === "set") return Boolean(node) && Object.keys(action.props).length > 0 && Object.entries(action.props).every(([prop, value]) => valueOf(node, prop, kindOf(action)) === value);
   if (action.t !== "mark" || node?.text === undefined || !action.words) return false;
   const { node: found, at, length, to, was } = marked(doc, action);
@@ -577,7 +607,7 @@ function valueOk(action) {
 }
 
 const PLACES = { set: ["deck", "people", "slide", "obj", "para", "row", "col", "cell"], type: ["obj", "para", "cell"], mark: ["obj", "para", "cell"], split: ["para"], join: ["para"], add: ["slide", "obj", "para", "row", "col"], del: ["slide", "obj", "para", "row", "col"], batch: ["deck"] };
-const FIELDS = { set: ["props", "was"], type: ["next", "own", "at", "del", "ins", "pre", "post", "marks", "guard"], mark: ["next", "at", "words", "pre", "post", "to", "was"], split: ["next", "own", "at", "pre", "post", "into", "props", "back"], join: ["from"], add: ["value", "back", "after"], del: ["was", "lines"], batch: ["actions"] };
+const FIELDS = { set: ["props", "was"], type: ["next", "own", "at", "del", "ins", "pre", "post", "marks", "guard"], mark: ["next", "at", "words", "pre", "post", "to", "was"], split: ["next", "own", "at", "pre", "post", "into", "props", "back"], join: ["from"], add: ["value", "before"], del: ["was"], batch: ["actions"] };
 const flag = (value) => value === undefined || value === true;
 const sideOk = (text) => isText(text) && text.length <= CONTEXT;
 const spotOk = (action) => Number.isInteger(action.at) && action.at >= 0 && sideOk(action.pre) && sideOk(action.post) && (action.own === undefined || (Number.isInteger(action.own) && action.own > 0)) && (action.next === undefined || (kindOf(action) === "para" && (action.next === null || isId(action.next))));
@@ -587,8 +617,8 @@ const RULES = {
   mark: (action) => spotOk(action) && isText(action.words) && changeOk(action.to, action.words) && (action.was === undefined || changeOk(action.was, action.words)),
   split: (action) => spotOk(action) && isId(action.into) && action.into !== action.para && flag(action.back) && propsOk("para", action.props) && isPlace(action.props.pos) && isText(action.props.tag) && action.props.html === undefined && !Object.values(action.props).includes(null),
   join: (action) => isId(action.from) && action.from !== action.para,
-  add: (action) => flag(action.back) && (action.after === undefined || (kindOf(action) === "para" && isId(action.after))) && valueOk(action),
-  del: (action) => (action.was === undefined || isText(action.was)) && (action.lines === undefined || (kindOf(action) === "obj" && Array.isArray(action.lines) && action.lines.every(isId))),
+  add: (action) => (action.before === undefined || (kindOf(action) === "para" && isId(action.before))) && valueOk(action),
+  del: (action) => action.was === undefined || isText(action.was),
   batch: ({ actions }) => Array.isArray(actions) && actions.length > 0 && actions.every((one) => one?.t !== "batch" && validate(one) && !(one.t === "set" && one.props.html !== undefined)) && net(actions).ok,
 };
 function validate(action) {

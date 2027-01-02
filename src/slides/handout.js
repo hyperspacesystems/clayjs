@@ -1,3 +1,4 @@
+import { printPage } from "../dom/print-page.js";
 import { FONT_SANS } from "../ui/bevel.js";
 import { RUNTIME_ONLY } from "../ui/bevel-controls.js";
 import { dress, makePicture, pictureCss, still } from "./copies.js";
@@ -32,8 +33,8 @@ export async function printWithNotes(root, { label = (number) => String(number) 
   const style = doc.createElement("style");
   style.textContent = css;
   holder.append(style);
-  [...main.children].filter((el) => el.localName === "section").forEach((section, at) => {
-    if (section.getAttribute("data-skip") === "yes") return;
+  // With the numbers of the show.
+  [...main.children].filter((el) => el.localName === "section" && el.getAttribute("data-skip") !== "yes").forEach((section, at) => {
     const sheet = doc.createElement("article");
     const picture = makePicture(doc, "print");
     dress(picture, main);
@@ -52,5 +53,5 @@ export async function printWithNotes(root, { label = (number) => String(number) 
   await Promise.race([Promise.all(pictures), new Promise((done) => (timer = win.setTimeout(done, PICTURES)))]);
   win.clearTimeout(timer);
   win.addEventListener("afterprint", () => holder.remove(), { once: true });
-  win.print();
+  printPage(win);
 }

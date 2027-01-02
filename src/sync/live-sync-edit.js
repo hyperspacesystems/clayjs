@@ -9,6 +9,9 @@
  */
 import { loadEdit as loadConflictsEdit } from "./conflicts.js";
 import { presence } from "./presence-store.js";
+import { lastSeenEtag } from "../core/etag.js";
+import { isSaveConflicted, setNewestFile } from "../core/save.js";
+import { onRoomSaved } from "../live/stream-bridge.js";
 
 export { savePageThrottled, setLastSavedBaselines, setUnsavedChanges, getLastSavedBytes, conflictResolvedBySync, isSaveConflicted, baselineSettled, schedulePaintHeal, recalculateNow, holdForOwnedMerge, ownedMergeRecovered } from "../core/save.js";
 export { enableContentEditable } from "../core/admin-contenteditable.js";
@@ -16,6 +19,92 @@ export { enableOnClick } from "../core/admin-onclick.js";
 export { enableAdminInputs } from "../core/admin-inputs.js";
 export { enableAdminResources } from "../core/admin-resources.js";
 export { EditingSender } from "./editing-sender.js";
+
+const TAKE_MS = 10_000;
+const TAKE_TRIES = 3;
+const TAKE_PAUSE_MS = 500;
+const TAKE_PAUSE_MAX_MS = 30_000;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A live room writes the file for everyone in it, and its tabs hear what was edited, not what the file
+// holds now. A save of the page (its name, its settings) has to build on that version, or the host
+// refuses it. So before such a save, and after a refusal, this tab reads the file and merges it. A tab
+// that only edits in the room never asks.
+//   sync      the page's LiveSync
+//   stampOf   the version that a served page names. A strong ETag header is the fallback, as in browser.js.
+export function followRoom(sync, stampOf) {
+  let version = null;
+  let inRoom = false;
+  let taking = null;
+
+  const isIdle = () => sync._pendingHtml == null && sync._pendingExternal == null && !sync._morphInFlight;
+  const idle = async () => {
+    while (!sync.isDestroyed && !isIdle()) await pause(16);
+  };
+  const moment = () => [sync._saveEpoch, sync.lastSeenSeq, sync._lastExternalSeq, sync._applyGen, lastSeenEtag()].join();
+
+  async function read(named) {
+    for (let tries = 0; tries < TAKE_TRIES; tries++) {
+      await idle();
+      const before = moment();
+      const response = await fetch(new URL(window.location.href), { cache: "no-store" });
+      const html = response.ok ? await response.text() : null;
+      const header = response.headers?.get("etag")?.trim();
+      const stamp = html && (stampOf(html) || (header && !/^W\//i.test(header) ? header : null));
+      if (!stamp || sync.isDestroyed) return;
+      // The page took something else meanwhile, and that may be newer than this answer.
+      if (before !== moment() || !isIdle()) continue;
+      if (stamp !== lastSeenEtag()) {
+        sync._enqueueExternal(html, undefined, stamp);
+        await idle();
+      }
+      if (stamp !== lastSeenEtag()) continue;
+      sync._taken.add(named);
+      return;
+    }
+  }
+
+  // Null when there is nothing to take. Each version is asked for once: a save goes out without it then, and is refused.
+  function newest() {
+    if (taking) return taking;
+    const named = version;
+    version = null;
+    if (!named || sync._holdsVersion(named)) return null;
+    let timer;
+    const limit = new Promise((resolve) => (timer = setTimeout(resolve, TAKE_MS)));
+    taking = Promise.race([read(named), limit])
+      .catch((error) => console.error("[LiveSync] reading what the room saved failed:", error))
+      .finally(() => {
+        clearTimeout(timer);
+        taking = null;
+      });
+    return taking;
+  }
+
+  const off = onRoomSaved((etag) => {
+    inRoom = true;
+    version = etag;
+  });
+  setNewestFile(newest);
+
+  return {
+    wrote: () => inRoom,
+    // No save goes out while the version that refused one is not here, and nobody else asks for it: the file that cannot be
+    // read now may be there in a while.
+    async take(etag) {
+      for (let wait = TAKE_PAUSE_MS; !sync.isDestroyed && isSaveConflicted(); wait = Math.min(2 * wait, TAKE_PAUSE_MAX_MS)) {
+        version = etag;
+        await newest();
+        if (sync._holdsVersion(etag)) return;
+        await pause(wait);
+      }
+    },
+    stop() {
+      off();
+      setNewestFile(null);
+    },
+  };
+}
 
 // The lifecycle participant a live switch prepares for generic sync. `sync` is the
 // one LiveSync instance the page owns: the saved lane it follows as a reader is what

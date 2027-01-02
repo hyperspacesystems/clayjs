@@ -237,6 +237,7 @@ describe("a deck target", () => {
     expect(accepted(DECK)).toEqual(DECK);
     expect(accepted({ ...DECK, ids: [] })).toEqual({ ...DECK, ids: [] });
     expect(accepted({ ...DECK, edit: true })).toEqual({ ...DECK, edit: true });
+    expect([0, 3].map((show) => accepted({ ...DECK, show }).show)).toEqual([0, 3]);
   });
 
   test("ids, the version and the edit mark are checked, and nothing else rides along", () => {
@@ -246,6 +247,7 @@ describe("a deck target", () => {
     refused({ ...DECK, ids: ["t7qa", 5] }, "ids");
     refused({ ...DECK, ids: Array.from({ length: MAX_SELECTION_IDS + 1 }, (_, at) => "o" + at) }, "ids");
     refused({ ...DECK, edit: false }, "edit");
+    for (const show of [true, -1, 1.5, "2"]) refused({ ...DECK, show }, "show");
     refused({ ...DECK, text: "what I am typing" }, "key");
   });
 

@@ -102,7 +102,7 @@ test("the slide comes closer to the box somebody types in, and goes back", () =>
   stage.leaveText();
   expect(stage.scale).toBe(fit);
   notes.field.focus();
-  stage.setLayout("phone");
+  stage.setLayout("narrow");
   expect(stage.scale).toBe(fit);
 });
 
@@ -144,6 +144,36 @@ test("the notes start folded on a phone, until somebody opens them", () => {
   expect(open(390)[0]).toBe(true);
   localStorage.clear();
   window.innerWidth = wide;
+});
+
+// Bug it catches: on a phone there is no way to take several slides, or a tap still adds one after Done.
+test("Select more in a slide's menu lets a tap add a slide, until Done or a command that opens another one", async () => {
+  const { stage, commands, frame, list } = start();
+  const line = () => (frame.notice.el.hidden ? null : frame.notice.el.textContent);
+  const rows = () => [...list.host.shadowRoot.querySelectorAll("[role=option]")];
+  const chosen = () => rows().filter((one) => one.getAttribute("aria-selected") === "true").length;
+  const done = () => frame.notice.el.querySelector("[data-slides-notice-action]").click();
+  commands.run("select-slides");
+  await settle();
+  expect(line()).toContain("1 slide selected");
+  rows()[1].click();
+  await settle();
+  expect([chosen(), line()]).toEqual([2, expect.stringContaining("2 slides selected")]);
+  commands.run("skip-slide");
+  await settle();
+  expect(line()).toContain("2 slides selected");
+  done();
+  await settle();
+  expect([chosen(), line()]).toEqual([2, null]);
+  rows()[0].click();
+  expect(chosen()).toBe(1);
+  commands.run("select-slides");
+  commands.run("next-slide");
+  await settle();
+  expect([chosen(), line(), stage.now]).toEqual([1, null, "s2"]);
+  rows()[0].click();
+  rows()[1].click();
+  expect(chosen()).toBe(1);
 });
 
 test("Select more says how many things are chosen, and Done ends it", async () => {

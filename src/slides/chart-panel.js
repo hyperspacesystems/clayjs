@@ -1,7 +1,8 @@
 import { isComposing } from "../appkit/keys.js";
 import { bevelBox, bevelButton, bevelInput, bevelText, setShown } from "../ui/bevel-controls.js";
 import { FONT_SANS, TOKENS } from "../ui/bevel.js";
-import { CHARTS, LEGENDS, editChart, isChart } from "./charts.js";
+import { CHARTS, CHART_NAMES, LEGENDS, isChart } from "./chart-kinds.js";
+import { editChart } from "./charts.js";
 import { column, field, quiet } from "./panels.js";
 import { readCells } from "./paste.js";
 import { CUT, MOST, addColumn, addRow, cellOf, colsOf, deleteColumns, deleteRows, fillCells, rowIds, wordsInto } from "./tables.js";
@@ -24,7 +25,6 @@ export const TEXT = {
   cell: (row, col) => "Row " + row + ", column " + col,
   legends: { auto: "Automatic", right: "Right", bottom: "Bottom", top: "Top", none: "None" },
 };
-export const CHART_NAMES = { column: "Column", bar: "Bar", line: "Line", area: "Area", pie: "Pie" };
 const STACKS = new Set(["column", "bar", "area"]);
 
 //   onCut()   some pasted cells did not fit

@@ -4,9 +4,10 @@ import { initialsOf, personColor } from "../lib/person-face.js";
 import { bevelBox, bevelButton, bevelIconButton, bevelInput, bevelText, setShown } from "../ui/bevel-controls.js";
 import { FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { set } from "../lib/hostile-css.js";
-import { nameOf } from "./animate.js";
 import { nameFor, openThreads, replyTo, reword, settle, startThread, threadsOf, unsay } from "./comments.js";
 import { own } from "./deck-doc.js";
+import { nameOf } from "./names.js";
+import { pins } from "./pins.js";
 import { SLIDE } from "./place.js";
 
 // Comments as a person sees them: the marks on the slide and the panel at the side. What somebody has half
@@ -31,8 +32,8 @@ const TEXT = {
   slide: (number, count) => "Slide " + number + ", " + count + (count === 1 ? " comment" : " comments"),
   by: (name) => "Comment by " + name,
   someone: "Someone",
-  private: "Readers don't see comments, but comments stay in the file. To share the file without them, download a clean copy.",
-  clean: "Download a clean copy",
+  private: "Readers don't see comments, but comments stay in the file. To share the file without them, download a copy without notes and comments.",
+  clean: "Download without notes and comments",
   failed: "The comment wasn't added. Try again.",
 };
 // A comment for the whole slide is at its top right corner.
@@ -58,28 +59,28 @@ function timeOf(at, now = new Date()) {
   return time.toLocaleString(undefined, same ? clock : { ...day, ...(time.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }), ...clock });
 }
 
-//   identify()       who writes: { id, name }, null when they gave no name, or undefined where a page has no names
+//   who              who is here: plugins/people.js, or null where nobody else is, and then a comment has no name
 //   show()           opens the panel, and menu(anchor, label, items) a dropdown
 //   notice(text), refused(), cleanCopy()
-export function createComments({ deck, stage, win, identify, show, menu, notice, refused, cleanCopy }) {
+export function createComments({ deck, stage, who, show, menu, notice, refused, cleanCopy }) {
   let open = null; // the thread in use
   let draft = null; // a new one: { slide, on, x, y }
   let writing = null; // one that somebody changes: { slide, obj, para }
   let old = false; // resolved ones are shown too
   let sending = false;
   let panel = null;
-  let myName = win.clay?.me?.name ?? null;
+  let myName = who?.currentMe()?.name ?? null;
   const words = new Map(); // what is half written, by the field it is in
 
   const number = (slide) => stage.slides().indexOf(slide) + 1;
   function personOf(by) {
-    const names = win.clay?.people;
+    const names = who?.people;
     // What names answers for somebody it does not know: the deck may have the name.
     const found = by === null || names?.get(by)?.name === names?.get("")?.name ? undefined : names.get(by).name;
     const name = by === null ? "" : (found ?? own(deck.view().people, by) ?? "");
     return { name: name || TEXT.someone, initials: name ? initialsOf(name) : "", color: by === null ? "#5E6472" : personColor(by) };
   }
-  const isMine = (by) => (win.clay?.people ? by !== null && win.clay.me?.id === by : by === null);
+  const isMine = (by) => (who ? by !== null && who.currentMe()?.id === by : by === null);
 
   function changed() {
     stage.drawMarks();
@@ -88,7 +89,7 @@ export function createComments({ deck, stage, win, identify, show, menu, notice,
   // The host gave other names, or this person took another one. The deck has the names of those who wrote, and only
   // somebody's own change goes in it: another tab of theirs can know an older name.
   function renamed() {
-    const me = win.clay?.me ?? null;
+    const me = who?.currentMe() ?? null;
     const mine = myName !== null && me && me.name !== myName && own(deck.view().people, me.id) !== undefined;
     myName = me?.name ?? myName;
     const name = mine && nameFor(deck.view(), me);
@@ -103,7 +104,7 @@ export function createComments({ deck, stage, win, identify, show, menu, notice,
     if (sending || !words.get(key)?.trim()) return;
     sending = true;
     try {
-      const me = await identify();
+      const me = await who?.identify();
       // They gave no name, or took the words away while they were asked.
       if (me === null || !words.get(key)?.trim()) return;
       const action = make(me ?? null, words.get(key));
@@ -121,11 +122,13 @@ export function createComments({ deck, stage, win, identify, show, menu, notice,
     }
   }
 
+  const isWritten = () => Boolean(draft && words.get("new")?.trim());
   function start() {
     const [chosen] = stage.chosen();
     const box = chosen && stage.box(chosen[0]);
     const corner = box && { x: ((box.x + box.w) * 100) / SLIDE.w, y: (box.y * 100) / SLIDE.h };
-    draft = { slide: stage.now, on: chosen?.[0] ?? null, ...(corner ?? ON_SLIDE) };
+    // One that is half written for another slide is shown again, and stays for that slide.
+    if (!isWritten() || draft.slide === stage.now) draft = { slide: stage.now, on: chosen?.[0] ?? null, ...(corner ?? ON_SLIDE) };
     open = null;
     show();
     changed();
@@ -165,8 +168,9 @@ export function createComments({ deck, stage, win, identify, show, menu, notice,
       return el;
     };
 
-    // A field for words, with its buttons. They show once there is something to send. begun() is what it started with.
-    function writer({ key, label, send, run, cancel = null, always = false, begun = () => "" }) {
+    // A field for words, with its buttons. They show once there is something to send. begun() is what it
+    // started with, and emptied() hears that somebody took the words away again.
+    function writer({ key, label, send, run, cancel = null, always = false, begun = () => "", emptied = () => {} }) {
       const el = row("flex-direction:column", "gap:6px");
       const field = bevelInput("textarea", { theme, rules: ["display:block", "width:100%", "box-sizing:border-box", "margin:0", "min-height:34px", "padding:7px 9px", `font:400 13px/1.45 ${FONT_SANS}`, "resize:none", "overflow:hidden", "overflow-wrap:anywhere"] });
       field.rows = 1;
@@ -192,6 +196,7 @@ export function createComments({ deck, stage, win, identify, show, menu, notice,
       field.addEventListener("input", () => {
         words.set(key, field.value);
         sync();
+        if (!field.value.trim()) emptied();
       });
       field.addEventListener("keydown", (event) => {
         if (isComposing(event)) return;
@@ -216,7 +221,7 @@ export function createComments({ deck, stage, win, identify, show, menu, notice,
     const begin = button("start", TEXT.start, start, { small: false, extra: ["align-self:flex-start"] });
     const about = quiet("");
     const fresh = writer({
-      key: "new", label: TEXT.field, send: TEXT.send, run: sendNew, always: true,
+      key: "new", label: TEXT.field, send: TEXT.send, run: sendNew, always: true, emptied: () => sync(),
       cancel() {
         draft = null;
         words.delete("new");
@@ -384,7 +389,9 @@ export function createComments({ deck, stage, win, identify, show, menu, notice,
         slide = stage.now;
         for (const [id, one] of threads) threads.delete(id), one.el.remove();
       }
-      if (draft && !own(deck.view().slides, draft.slide)) draft = { slide: stage.now, on: null, ...ON_SLIDE };
+      // Nothing is written yet, so it is for the slide that somebody looks at.
+      const isFree = draft && draft.slide !== stage.now && !isWritten();
+      if (isFree || (draft && !own(deck.view().slides, draft.slide))) draft = { slide: stage.now, on: null, ...ON_SLIDE };
       setShown(begin, !draft);
       begin.setDisabled(stage.now === null);
       setShown(composer, Boolean(draft), "flex");
@@ -427,12 +434,11 @@ export function createComments({ deck, stage, win, identify, show, menu, notice,
     start,
     sync: changed,
     renamed,
-    // For the marks on the slide.
-    pins: () => openThreads(stage.slide()).map((thread) => {
+    // What stage.mark draws on the slide.
+    mark: pins({ pins: () => openThreads(stage.slide()).map((thread) => {
       const { name, initials, color } = personOf(thread.said[0].by);
       return { ...thread, initials, color, label: TEXT.by(name), now: thread.id === open };
-    }),
-    pick,
+    }), onPress: pick }),
     panel(how) {
       panel = build(how);
       panel.sync();

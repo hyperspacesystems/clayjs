@@ -1,6 +1,7 @@
 import { FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { bevelBox, bevelIconButton, bevelText, setShown } from "../ui/bevel-controls.js";
 import { mountEditorUI } from "../ui/editor-ui.js";
+import { letGo } from "../dom/active-element.js";
 import { set } from "../lib/hostile-css.js";
 import { line } from "./icons.js";
 import { isComposing } from "./keys.js";
@@ -53,6 +54,8 @@ export function createDock({ name, parent, before = null, theme, tone, area = "d
   });
 
   function close(back = false) {
+    // What somebody typed counts when they leave the field, and the app can close the panel when it hears of that.
+    if (current) letGo(body);
     if (!current) return;
     const was = current;
     current = null;
@@ -66,7 +69,7 @@ export function createDock({ name, parent, before = null, theme, tone, area = "d
     const over = { position: "absolute", top: "0", right: "0", bottom: "0", left: "auto", "z-index": "5" };
     const low = { position: "fixed", top: "auto", right: "0", bottom: "var(--clay-keyboard, 0px)", left: "0", "z-index": "2147482000" };
     const beside = { position: stick ? "sticky" : "relative", top: stick ? "var(--clay-app-top, 0px)" : "auto", right: "auto", bottom: "auto", left: "auto", "z-index": "auto" };
-    const phone = layout === "phone";
+    const phone = layout === "narrow";
     const style = {
       ...(phone ? low : layout === "compact" ? over : beside),
       width: phone ? "auto" : `min(${wide}px, 60vw)`,
@@ -87,7 +90,8 @@ export function createDock({ name, parent, before = null, theme, tone, area = "d
     },
     // content is an element, and onClose hears of the end of it, also when another panel takes its place.
     open(id, { title: words, content, width = WIDTH, onClose = null }) {
-      if (current) current.onClose?.();
+      if (current) letGo(body);
+      current?.onClose?.();
       current = { id, onClose };
       wide = width;
       if (layout) place();

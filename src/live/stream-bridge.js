@@ -1,7 +1,7 @@
 // Live sync owns the document's stream. clay.live's fast lane and clay.liveRoom need to
 // know when that stream opens (and as which client), when it drops, and some of its named
-// events; clay.liveRoom also hears its unnamed frames (file pushes) and a host's flush. This
-// module carries them across, so neither side imports the other and a page without either
+// events; clay.liveRoom also hears its unnamed frames (file pushes), a host's flush and which version
+// of the file the page took in, and live sync hears what a room wrote. This module carries them across, so neither side imports the other and a page without either
 // plugin pays for one small module.
 
 export const LIVE_EVENTS = Object.freeze(["data", "data-state", "data-writer", "room", "pointers"]);
@@ -77,6 +77,32 @@ export function onHostFlush(flush) {
  */
 export function hostFlush(data) {
   return Promise.allSettled([...flushers].map((flush) => flush(data)));
+}
+
+const savers = new Set();
+
+/** Live sync: hear that a live room wrote the file. Returns an unsubscribe function. */
+export function onRoomSaved(listener) {
+  savers.add(listener);
+  return () => savers.delete(listener);
+}
+
+/** A live room: this is the file's version now, whoever in the room wrote it. */
+export function roomSaved(etag) {
+  for (const listener of savers) listener(etag);
+}
+
+const takers = new Set();
+
+/** A live room: hear which version of the file the page now builds on, with its bytes. Returns an unsubscribe function. */
+export function onPageVersion(listener) {
+  takers.add(listener);
+  return () => takers.delete(listener);
+}
+
+/** Live sync: the page took in this version of the file. */
+export function pageVersion(etag, html) {
+  for (const listener of takers) listener(etag, html);
 }
 
 /** The open stream's { clientId, lane }, or null. */

@@ -65,19 +65,19 @@ export function unchanged(next, now) {
 }
 
 // A step of several parts takes back those that still can be: a box a coworker deleted since does not
-// keep the other four where they are.
+// keep the other four where they are. Words depend on the paragraph that comes back with them, so such a step is all or
+// nothing. Edits of the words in one place need only that place, and stay or go together.
 const ALONE = new Set(["set", "add", "del"]);
-const WORDS = new Set(["type", "mark"]);
-// Words in one place depend on each other, and on the paragraph that comes back with them.
+const WORDS = new Set(["type", "mark", "set"]);
 function inParts({ t, actions }) {
   if (t !== "batch") return false;
-  const words = actions.filter((one) => WORDS.has(one.t));
-  const others = actions.filter((one) => !WORDS.has(one.t));
-  if (!words.length) return others.every((one) => ALONE.has(one.t));
-  return others.every((one) => one.t === "set") && words.every((one, at) => !words.some((two, other) => other > at && samePlace(one, two)));
+  const kinds = actions.some((one) => one.t === "type" || one.t === "mark") ? WORDS : ALONE;
+  return actions.every((one) => kinds.has(one.t));
 }
 function standing(codec, doc, step) {
-  const stands = (one) => codec.fits(doc, one) && !codec.unseen(doc, one, null).length;
+  // A removal is done when somebody else removed the thing.
+  const isDone = (one) => (one.t === "batch" ? one.actions.every(isDone) : one.t === "del" && codec.holds(doc, one));
+  const stands = (one) => codec.fits(doc, one) && !isDone(one) && !codec.unseen(doc, one, null).length;
   if (stands(step)) return step;
   if (!inParts(step)) return null;
   const actions = step.actions.filter(stands);
@@ -85,8 +85,18 @@ function standing(codec, doc, step) {
   return left && codec.validate(left) && stands(left) ? left : null;
 }
 
-// A step of several edits as one again, after the room changed what takes one of them back, or null.
-const asOne = (parts) => parts.slice(1).reduce((all, { step }) => all && joined(all, step, { loose: true }), parts[0].step);
+// The edits of one step again, after the room changed what takes one of them back: as few steps as they can be. A
+// coworker's edit that came between two of them leaves them apart.
+function regroup(parts) {
+  const groups = [];
+  for (const part of parts) {
+    const last = groups.at(-1);
+    const both = last ? joined(last.step, part.step, { loose: true }) : null;
+    if (both) Object.assign(last, { step: both, parts: [...last.parts, part] });
+    else groups.push({ step: part.step, parts: [part] });
+  }
+  return groups;
+}
 
 const sizeOf = (step) => JSON.stringify(step).length * 2;
 const partOf = (id, step) => ({ id, step, bytes: sizeOf(step) });
@@ -99,8 +109,15 @@ const partOf = (id, step) => ({ id, step, bytes: sizeOf(step) });
 // undo and redo answer { ok, action } or { ok: false, why }: "empty", "changed" (somebody else changed
 // it since) or "too-large". Such a step is gone.
 export function createHistory({ codec, view, send, open = () => false, bytes = BYTES }) {
-  // A step: { step, parts }, the action that takes it back, and the same for each edit in it that is still open.
+  // A step: { step, parts }, the action that takes it back, and the same for each edit in it that is still open. While
+  // its edits cannot be one action, step is null: the room may still have a word on the others.
   const lists = { done: [], undone: [] };
+  // What took an edit back before the room had told what the edit met: by the edit's id, { by, step, again }, where by is
+  // the id of the undo.
+  const early = new Map();
+  // An edit that was taken back that early and then made again: by its id, { id, step }, the edit that made it again and
+  // what takes that one back as far as this tab knows.
+  const heirs = new Map();
 
   function setStep(list, entry, step) {
     entry.step = step;
@@ -120,15 +137,29 @@ export function createHistory({ codec, view, send, open = () => false, bytes = B
     return codec.apply(next, step).out === "applied" && unchanged(next, now);
   };
 
+  // The last step of a list. One that was left in pieces is now as many steps as it has pieces.
+  function takeLast(list) {
+    const entry = list.pop();
+    if (!entry || entry.step) return entry;
+    for (const { parts, step } of regroup(entry.parts)) put(list, { parts, open: false }, step);
+    return list.pop();
+  }
+
   function move(from, to) {
-    const entry = lists[from].pop();
+    const entry = takeLast(lists[from]);
     if (!entry) return { ok: false, why: "empty" };
+    // What is made again is gone again, whatever it turns out to have met. The edit that makes it again hears of that.
+    const first = [...early].filter(([, { by }]) => entry.parts.some((one) => one.id === by));
+    for (const [id] of first) early.delete(id);
     const step = standing(codec, view(), entry.step);
     if (!step || doesNothing(step)) return { ok: false, why: "changed" };
     const sent = send(step, step === entry.step ? entry : null);
     if (!sent) return { ok: false, why: "too-large" };
     const next = sent.was ?? { parts: [partOf(sent.id, sent.inverse)], held: sent.held };
     put(lists[to], Object.assign(next, { open: false }), next.step ?? sent.inverse);
+    const [{ id }] = entry.parts;
+    if (entry.parts.length === 1 && open(id)) early.set(id, { by: sent.id, step, again: sent.inverse });
+    for (const [one, { step: back }] of first) if (stable(back) === stable(sent.inverse)) heirs.set(one, { id: sent.id, step: back });
     return { ok: true, action: step };
   }
 
@@ -153,7 +184,7 @@ export function createHistory({ codec, view, send, open = () => false, bytes = B
     push({ id, inverse }, { typing = false } = {}) {
       lists.undone.length = 0;
       const last = lists.done.at(-1);
-      const both = typing && last?.open ? joined(last.step, inverse) : null;
+      const both = typing && last?.open && last.step ? joined(last.step, inverse) : null;
       if (!both) {
         if (last) last.open = false;
         put(lists.done, { parts: [partOf(id, inverse)], open: typing }, inverse);
@@ -164,30 +195,47 @@ export function createHistory({ codec, view, send, open = () => false, bytes = B
         setStep(lists.done, last, both);
       }
     },
-    // The room put a coworker's edit before this one, so what takes it back is another value.
-    replace(id, inverse) {
+    // The room put a coworker's edit before this one, so what takes it back is another value. Answers { step, again }
+    // when the edit was taken back already, with what is not right any more: again is what makes it again.
+    // instead is what the room will say of it later, and is not news then.
+    replace(id, inverse, instead = null) {
+      const made = early.get(id);
+      if (early.delete(id)) return stable(made.step) === stable(inverse) ? null : made;
+      const heir = heirs.get(id);
+      if (heirs.delete(id)) return stable(heir.step) === stable(inverse) ? null : this.replace(heir.id, inverse, heir.step);
       const has = ({ parts }) => parts.some((one) => one.id === id);
-      const entry = [lists.done.at(-1)].filter(Boolean).find(has) ?? lists.done.find(has);
+      // An undo is an edit too, and what takes that back is a redo.
+      const list = lists.done.some(has) ? lists.done : lists.undone;
+      const entry = list.findLast(has);
       const part = entry?.parts.find((one) => one.id === id);
-      if (!part || stable(part.step) === stable(inverse)) return;
-      Object.assign(part, partOf(id, inverse));
-      const step = asOne(entry.parts);
-      if (step) setStep(lists.done, entry, step);
+      if (!part || [part.step, part.instead].some((one) => one && stable(one) === stable(inverse))) return null;
+      Object.assign(part, partOf(id, inverse), { instead });
+      const [one, ...more] = regroup(entry.parts);
+      setStep(list, entry, more.length ? null : one.step);
+      return null;
     },
     // An edit the room refused never happened. The others of its step stay.
     forget(id) {
+      early.delete(id);
+      heirs.delete(id);
       for (const [name, list] of Object.entries(lists)) {
         lists[name] = [];
         for (const entry of list) {
           const parts = entry.parts.filter((one) => one.id !== id);
-          const step = parts.length === entry.parts.length ? entry.step : parts.length ? asOne(parts) : null;
-          if (step) put(lists[name], Object.assign(entry, { parts }), step);
-          else for (const one of parts) put(lists[name], { parts: [one], open: false }, one.step);
+          const groups = parts.length === entry.parts.length ? [entry] : regroup(parts);
+          if (groups.length === 1) put(lists[name], Object.assign(entry, { parts }), groups[0].step);
+          else for (const one of groups) put(lists[name], { parts: one.parts, open: false }, one.step);
         }
       }
     },
     // The next letter starts a step of its own.
     pause,
+    // Another presentation took the place of this one.
+    clear() {
+      lists.done.length = lists.undone.length = 0;
+      early.clear();
+      heirs.clear();
+    },
     // An edit that nothing takes back. What was undone before it is not made again after it.
     skip() {
       lists.undone.length = 0;

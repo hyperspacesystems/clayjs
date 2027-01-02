@@ -5,7 +5,7 @@
 // person can lose here: what they said, who said it, and a private remark that goes out with a file they share.
 import { expect, jest, test } from "@jest/globals";
 import { codec } from "../../../src/slides/deck-codec.js";
-import { cleanHtml } from "../../../src/slides/clean-copy.js";
+import { cleanHtml, downloadClean } from "../../../src/slides/clean-copy.js";
 import { forOthers } from "../../../src/slides/copies.js";
 import { threadsOf } from "../../../src/slides/comments.js";
 import { box, fillBrowser, press, settle, slide, startEditor } from "../../helpers/slides-app.js";
@@ -22,17 +22,17 @@ const TALKED = slide("s1", "a", box("one", "a", "left:10%;top:10%;width:20%;heig
 beforeAll(fillBrowser);
 let app = null;
 let deck = null;
-let me = ADA;
+let me = ADA; // what somebody answers when they are asked
+let who = null;
 beforeEach(() => {
   me = ADA;
-  window.clay = { me: ADA, people: { get: () => null } };
+  who = { currentMe: () => ADA, people: { get: () => null }, identify: async () => me };
 });
 afterEach(() => {
   app?.dispose();
   app = null;
-  delete window.clay;
 });
-const start = (slides = DECK, { attributes = "", after = "" } = {}) => ({ app, deck } = startEditor(slides, attributes, { after, identify: async () => me }));
+const start = (slides = DECK, { attributes = "", after = "" } = {}) => ({ app, deck } = startEditor(slides, attributes, { after, ready: { people: who } }));
 const talked = () => start(TALKED, { after: NAMES });
 const saved = () => deck.serialize({ purpose: "save" });
 const threads = (id = app.stage.now) => threadsOf(deck.view().slides[id]);
@@ -112,6 +112,15 @@ test("with nothing chosen it is for the slide, and nobody with no name leaves on
   expect([threads().length, everywhere("[data-slides-notice]").every((el) => el.hidden)]).toEqual([1, true]);
 });
 
+// Bug it catches: somebody who tries the page alone is asked what name everybody should see.
+test("a visitor's own draft asks for no name, and what they said is still theirs to change", async () => {
+  who.identify = jest.fn(who.identify);
+  ({ app, deck } = startEditor(DECK, "", { alone: true, ready: { people: who } }));
+  await comment("Shorter?");
+  expect([who.identify.mock.calls.length, threads()[0].said[0].by, deck.view().people]).toEqual([0, null, {}]);
+  expect((await menuOf(threads()[0].id)).map((el) => el.textContent)).toContain("Edit");
+});
+
 // Bug it catches: the name goes in with the comment, so taking back a first comment leaves a later one by nobody.
 test("taking a comment back leaves the name for the others", async () => {
   start();
@@ -130,11 +139,11 @@ test("taking a comment back leaves the name for the others", async () => {
 // names change it back and forth. Or a name that only the deck has is shown as nobody's.
 test("a name that somebody changes goes in the deck with what they wrote, and the deck's names are shown", async () => {
   const unknown = (id) => ({ id, name: "Unknown person" });
-  window.clay.people.get = unknown;
+  who.people.get = unknown;
   start(DECK, { after: NAMES });
   await comment("Shorter?");
   const named = (name) => {
-    window.clay.me = { ...ADA, name };
+    who.currentMe = () => ({ ...ADA, name });
     document.dispatchEvent(new CustomEvent("clay:people"));
   };
   coworker({ t: "set", people: true, props: { [ADA.id]: "Ada C." } });
@@ -214,6 +223,27 @@ test("what is half written stays when a coworker's comment comes, and when the p
   app.stage.show("s1");
   app.commands.run("comments");
   expect(field("reply c1").value).toBe("I was going to");
+});
+
+// Bugs it catches: a visitor opened the panel on one slide, looked at another, and their remark would have been for the
+// first. Or they press "Add comment" on another slide, and the remark they had half written is about that one. Or they
+// take those words away there and write new ones, about the slide they look at, and these go to the first.
+test("an empty field for a new comment goes along to the next slide, and a written one stays", async () => {
+  start();
+  app.commands.run("comment");
+  expect(panel().textContent).toContain("On slide 1");
+  app.stage.show("s2");
+  expect(panel().textContent).toContain("On slide 2");
+  write("new", "Shorter?");
+  app.stage.show("s1");
+  expect(panel().textContent).toContain("On slide 2");
+  app.commands.run("comment");
+  expect([panel().textContent.includes("On slide 2"), field("new").value]).toEqual([true, "Shorter?"]);
+  write("new", "");
+  expect(panel().textContent).toContain("On slide 1");
+  send(write("new", "Longer?"));
+  await settle(3);
+  expect([threads("s1"), threads("s2")].map((list) => list.length)).toEqual([1, 0]);
 });
 
 // Bug it catches: a coworker resolves or deletes the thread, the field that somebody types in goes with it, and the
@@ -339,6 +369,7 @@ test("the clean copy takes out what no reader sees, also where the editor does n
   expect(html).toContain("Odd");
   expect(html).not.toContain("Secret");
   // A copied slide for another presentation goes the same way.
+  expect(forOthers("<div>Odd<template><p>Part</p><!-- Secret --><template><aside hidden>Secret</aside></template></template></div>")).toBe("<div>Odd<template><p>Part</p><template></template></template></div>");
   expect(forOthers('<p>Odd<span data-kind="notes">Secret</span></p>')).toBe("<p>Odd</p>");
   expect(forOthers('<p>Odd<span data-kind="notes">Said</span><span data-kind="comment">Secret</span></p>', { notes: true })).toBe('<p>Odd<span data-kind="notes">Said</span></p>');
 });
@@ -350,6 +381,20 @@ test("the clean copy has no names and comments that are in the file in another w
   const more = '<div clay-people hidden><data value="' + ADA.id + '">Ada Chen</data></div>';
   start(DECK, { after: NAMES + again + more + thread("c9", said("c9a", "a", SAM.id, "Outside")) });
   for (const secret of ["Sam Ortiz", "Ada Chen", "Outside"]) expect([secret, saved().includes(secret), cleanHtml(deck).includes(secret)]).toEqual([secret, true, false]);
+});
+
+// Bug it catches: a visitor got "index-clean.hyperclay", which opened as text on their computer.
+test("a visitor's clean copy is a web page with the name of the presentation", async () => {
+  talked();
+  const names = [];
+  const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () { names.push(this.download); });
+  Object.assign(URL, { createObjectURL: () => "blob:one", revokeObjectURL: () => {} });
+  document.title = "Sundays: yes/no? 日曜";
+  await downloadClean({ deck, clay: { isDraftMode: true, getHTML: () => "<p>deck</p>" } });
+  document.title = "";
+  await downloadClean({ deck, clay: { isDraftMode: true, getHTML: () => "<p>deck</p>" } });
+  click.mockRestore();
+  expect(names).toEqual(["Sundays yes no 日曜-clean.html", "index-clean.html"]);
 });
 
 test("a download takes the clean deck, and a save at the same moment the whole one", () => {

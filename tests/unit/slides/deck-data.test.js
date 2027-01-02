@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { codec } from "../../../src/slides/deck-codec.js";
 import { deckData, deckPatch } from "../../../src/slides/deck-data.js";
 import { LAYOUTS } from "../../../src/slides/layouts.js";
+import { unwrap } from "../../../src/slides/unwrap.js";
 import { findRegion } from "../../../src/live-room/region.js";
 
 const PAGE = readFileSync(new URL("./example-deck.html", import.meta.url), "utf8");
@@ -190,6 +191,22 @@ test("words that are wrapped in the file read as one line, and a changed word br
   const boxHtml = slideHtml([{ slide: "s1", object: "b", text: "One short sentence" }], "s1", doc);
   expect(boxHtml.match(/<p/g)).toHaveLength(1);
   expect(boxHtml).toContain(">One short sentence</p>");
+});
+
+// Bug it catches: a formatter puts a link or a bold word on lines of its own, and after a save there are two spaces on each
+// side of it, with a line under the ones in the link.
+test("a tag on lines of its own in the file is one space on each side, as in a page", () => {
+  const read = (inside) => {
+    const { doc } = codec.read(`<main><section data-id="s1"><div data-id="b"><p data-id="p">${inside}</p></div></section></main>`);
+    return codec.write(doc, null).match(/<p[^>]*>(.*?)<\/p>/s)[1];
+  };
+  expect(read('\n  Visit\n  <a href="https://example.com/?a>b">\n    our <b>\n      bakery\n    </b>\n  </a>\n  on Sunday.\n')).toMatch(/^Visit <a [^]*>our <b>bakery<\/b><\/a> on Sunday\.$/);
+  expect(read("\n  <b>\n    Open\n  </b>\n  <br>\n  <i>\n  daily</i>\n")).toBe("<b>Open</b><br><i>daily</i>");
+  // What somebody typed stays: two spaces, and the space between a dot and its words.
+  expect(read('<span class="dot"></span>\nTwo  spaces')).toMatch(/<\/span> Two  spaces$/);
+  // A server reads decks too, and is not held up by a long line.
+  const many = 60000;
+  expect(unwrap("\n<b>".repeat(many) + "x" + "\n</b>".repeat(many) + " ".repeat(200000) + "x")).toBe("<b>".repeat(many) + "x" + "</b>".repeat(many) + " ".repeat(200000) + "x");
 });
 
 // Bug it catches: a bullet put in between takes the bold and the reveal step of the one after it.

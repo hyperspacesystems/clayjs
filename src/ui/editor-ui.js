@@ -55,6 +55,17 @@ function sheetFor(doc, text) {
   return sheet;
 }
 
+export function addCss(shadow, text) {
+  const doc = shadow.ownerDocument;
+  if (adopts(doc, shadow)) {
+    shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, sheetFor(doc, text)];
+    return;
+  }
+  const style = doc.createElement("style");
+  style.textContent = text;
+  shadow.append(style);
+}
+
 // The region policy walks parentElement, which stops at a shadow root, so the inner
 // content needs its own editor-ui marker; the host's keeps it out of every capture.
 export function mountEditorUI({ name, content, css = [], parent = document.body, before = null, attributes = {} }) {
@@ -66,16 +77,7 @@ export function mountEditorUI({ name, content, css = [], parent = document.body,
   addRegionToken(content, "editor-ui");
 
   const shadow = host.attachShadow({ mode: "open" });
-  const texts = [HOST_CSS, ...css];
-  if (adopts(doc, shadow)) {
-    shadow.adoptedStyleSheets = texts.map((text) => sheetFor(doc, text));
-  } else {
-    for (const text of texts) {
-      const style = doc.createElement("style");
-      style.textContent = text;
-      shadow.append(style);
-    }
-  }
+  for (const text of [HOST_CSS, ...css]) addCss(shadow, text);
   shadow.append(content);
   guardTyping(doc.defaultView);
   parent.insertBefore(host, before);

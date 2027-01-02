@@ -60,6 +60,9 @@ export const MODULE_SUPPORT = {
   "plugins/menu.js": "neutral",
   "plugins/upgrade.js": "neutral",
   "plugins/derive.js": "neutral",
+  // Both hear clay:modechange and draw their menus and tools again for the new mode.
+  "plugins/menubar.js": "neutral",
+  "plugins/app-kit.js": "neutral",
   // A binding has no import-time work, and its disposal belongs to the application's own
   // participant.
   "plugins/bind-text.js": "neutral",

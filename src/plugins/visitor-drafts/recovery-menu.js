@@ -4,30 +4,12 @@ import { FONT_MONO } from "../../ui/bevel.js";
 import { resolveTheme } from "../../ui/theme.js";
 import modal, { SURFACE_THEME } from "../../ui/modal.js";
 
-export function attachRecoveryMenu(shell, load) {
-  let request = 0;
-  const refresh = async () => {
-    const id = ++request;
-    try {
-      const recovery = await load();
-      const rows = recovery ? await recovery.list() : [];
-      if (id !== request) return;
-      if (!rows.length) return shell.removeItem("clay.earlier-drafts");
-      shell.addItem({ id: "clay.earlier-drafts", label: COPY.label, run: () => openRecovery(recovery, { refresh, anchor: shell.goo }).catch(() => shell.note("The drafts could not be opened. Try again.")) });
-    } catch {
-      if (id === request) shell.removeItem("clay.earlier-drafts");
-    }
-  };
-  shell.beforeOpen.push(refresh);
-  refresh();
-  return refresh;
-}
-
-export async function openRecovery(recovery, { refresh = () => {}, anchor = document.activeElement } = {}) {
+export async function openRecovery(recovery, { anchor = document.activeElement } = {}) {
   const theme = resolveTheme();
   const box = bevelBox("div", ["display:flex", "flex-direction:column", "gap:16px"], { theme, parts: ["dialog.content"] });
   box.dataset.draftCopies = "";
-  box.append(bevelText("p", ["display:block", "margin:0"], COPY.intro, { theme }));
+  const intro = bevelText("p", ["display:block", "margin:0"], "", { theme });
+  box.append(intro);
   const status = bevelText("p", ["display:block", "margin:0"], "", { theme });
   status.setAttribute("role", "status");
   const list = bevelBox("ol", ["display:flex", "flex-direction:column", "gap:16px", "padding:0", "margin:0", "list-style:none"], { theme });
@@ -35,17 +17,21 @@ export async function openRecovery(recovery, { refresh = () => {}, anchor = docu
   let busy = false;
 
   async function draw() {
-    const rows = await recovery.list();
+    // null: this browser gives the page no place to keep anything.
+    const rows = (await recovery?.list()) ?? [];
     list.replaceChildren();
-    if (!rows.length) status.textContent = "No earlier drafts are kept.";
+    intro.textContent = !recovery ? COPY.blocked : rows.length ? COPY.intro : COPY.none;
     for (const row of rows) {
       const item = bevelBox("li", ["display:flex", "flex-direction:column", "gap:8px"], { theme });
       item.dataset.draftMark = row.mark;
       const date = new Date(row.savedAt);
       const when = Number.isNaN(date.getTime()) ? "Time unavailable" : date.toLocaleString();
-      const time = bevelText("time", ["display:block", `font-family:${FONT_MONO}`], when, { theme });
+      const time = bevelText("time", ["display:block", `font-family:${FONT_MONO}`, "font-size:12px"], when, { theme, role: "mutedText" });
       if (row.savedAt) time.dateTime = row.savedAt;
-      item.append(time, bevelText("p", ["display:block", "margin:0"], `${row.fields} saved ${row.fields === 1 ? "field" : "fields"}`, { theme, role: "mutedText" }));
+      const head = bevelBox("div", ["display:flex", "flex-direction:column", "gap:2px"], { theme });
+      if (row.title) head.append(bevelText("strong", ["display:block"], row.title, { theme }));
+      head.append(time);
+      item.append(head);
       const actions = bevelBox("div", ["display:flex", "flex-wrap:wrap", "gap:8px"], { theme });
       const preview = bevelBox("div", ["display:block"], { theme });
       setShown(preview, false);
@@ -80,7 +66,7 @@ export async function openRecovery(recovery, { refresh = () => {}, anchor = docu
         policy.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'";
         doc.head.prepend(policy);
         const frame = bevelBox("iframe", ["display:block", "width:100%", "height:45vh", "border:0"], { theme });
-        frame.title = `Draft preview: ${when}`;
+        frame.title = `Preview: ${when}`;
         frame.setAttribute("sandbox", "");
         frame.srcdoc = "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
         preview.replaceChildren(frame);
@@ -88,15 +74,14 @@ export async function openRecovery(recovery, { refresh = () => {}, anchor = docu
         open.setAttribute("aria-expanded", "true");
       });
       open.setAttribute("aria-expanded", "false");
-      const restore = action("Restore", async () => { await recovery.restore(row.mark); status.textContent = "Draft restored. Reloading the page."; await refresh(); });
+      const restore = action("Restore", async () => { await recovery.restore(row.mark); status.textContent = COPY.restored; });
       const download = action("Download", () => recovery.download(row.copy));
       for (const button of [open, restore, download]) button.setDisabled(!row.available);
       const remove = action("Remove", () => { setShown(confirm, true, "flex"); cancel.focus(); });
-      const cancel = bevelButton("Keep draft", { small: true, theme, onClick: () => { setShown(confirm, false); remove.focus(); } });
-      confirm.append(bevelText("p", ["margin:0"], "Remove this saved draft?", { theme }), cancel, action("Remove draft", async () => {
+      const cancel = bevelButton("Cancel", { small: true, theme, onClick: () => { setShown(confirm, false); remove.focus(); } });
+      confirm.append(bevelText("p", ["margin:0"], COPY.remove, { theme }), cancel, action("Remove", async () => {
         await recovery.remove(row.mark);
         await draw();
-        await refresh();
         list.querySelector("button")?.focus();
       }, { variant: "danger" }));
       actions.append(open, restore, download, remove);

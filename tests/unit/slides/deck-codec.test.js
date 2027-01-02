@@ -60,12 +60,32 @@ test("new speaker notes add their lines after those of the slide, and only those
   expect([deck.validate(takenBack), again.out, deck.write(doc, null)]).toEqual([true, "applied", first]);
   deck.apply(doc, again.inverse);
   expect([deck.validate(again.inverse), texts()]).toEqual([true, ["Thank the cook", "Ask for help", "Stop at ten"]]);
-  // A line that was pasted under one of them stays there.
-  const pasted = { t: "add", slide: "s1", obj: "n", para: "b3", after: "b1", value: line("aV", "And for chairs") };
+  // A line that was pasted above one of them stays there.
+  const pasted = { t: "add", slide: "s1", obj: "n", para: "b3", before: "b2", value: line("aV", "And for chairs") };
   const under = deck.apply(doc, pasted);
   expect([deck.validate(pasted), texts()]).toEqual([true, ["Thank the cook", "Ask for help", "And for chairs", "Stop at ten"]]);
   deck.apply(doc, under.inverse);
+  // Also when somebody else has put a line there since.
+  deck.apply(doc, { t: "add", slide: "s1", obj: "n", para: "b4", value: line(doc.slides.s1.objs.n.paras.b2.props.pos + "0V", "For Ben") });
+  deck.apply(doc, { ...pasted, before: "b4", value: line(doc.slides.s1.objs.n.paras.b2.props.pos + "V", "And at eleven") });
+  expect(texts()).toEqual(["Thank the cook", "Ask for help", "Stop at ten", "And at eleven", "For Ben"]);
+  for (const para of ["b3", "b4"]) deck.apply(doc, { t: "del", slide: "s1", obj: "n", para });
   deck.apply(doc, takenBack);
+  // An undo that comes after a coworker wrote in one of the lines leaves that line.
+  deck.apply(doc, again.inverse);
+  deck.apply(doc, typing("Ask for help", 12, 0, " on Friday", spotOf(doc, { slide: "s1", obj: "n", para: "b1" })));
+  const late = deck.apply(doc, takenBack);
+  expect([late.out, deck.validate(late.inverse), texts()]).toEqual(["applied", true, ["Thank the cook", "Ask for help on Friday"]]);
+  deck.apply(doc, { t: "del", slide: "s1", obj: "n", para: "b1" });
+  // So does one that would put another line in its place.
+  const a1 = { slide: "s1", obj: "n", para: "a1" };
+  const other = deck.apply(doc, { t: "batch", actions: [{ t: "del", ...a1 }, { t: "add", ...a1, value: line("b", "Thank them all") }] }).inverse;
+  const wrote = deck.apply(doc, typing("Thank them all", 14, 0, " twice", spotOf(doc, a1))).inverse;
+  deck.apply(doc, other);
+  expect(texts()).toEqual(["Thank them all twice"]);
+  deck.apply(doc, wrote);
+  deck.apply(doc, other);
+  expect(deck.write(doc, null)).toBe(first);
   // Notes without a line change nothing.
   expect(deck.validate(deck.apply(doc, notes({})).inverse)).toBe(true);
   for (const theirs of [notes({ b1: line("c", "Ask for help") }), notes({ b1: line("c", "Ask"), b2: line("d", "Stop at ten") }), { t: "batch", actions: [notes({ b1: line("c", "Ask") }), { t: "add", slide: "s1", obj: "n", para: "b2", value: line("d", "Stop") }] }]) {

@@ -6,7 +6,7 @@ import { mode as startMode } from "../core/is-edit-mode.js";
 import { readItems } from "../appkit/menu-items.js";
 import { createMenubar } from "../ui/bevel-menubar.js";
 import { resolveTheme } from "../ui/theme.js";
-import { themed } from "../ui/theme-parts.js";
+import { toneOf } from "../ui/theme-parts.js";
 
 const currentMode = () =>
   window.clay && typeof window.clay.mode === "string" ? window.clay.mode : startMode;
@@ -152,7 +152,7 @@ function createMenubarController(doc = document) {
       stale.remove();
     }
     const theme = resolveTheme({ live: true });
-    const tone = (name, fallback) => (themed(theme) && theme.tokens[name]) || fallback;
+    const tone = toneOf(theme);
     bar = createMenubar({
       doc,
       menus: [],
@@ -177,7 +177,7 @@ function createMenubarController(doc = document) {
 
   function refresh() {
     close();
-    const shown = visibleMenus().map((entry) => ({ id: idOf(entry), label: String(entry.label), disabled: typeof entry.disabled === "function" && !kit ? Boolean(entry.disabled()) : entry.disabled, items: entry.items }));
+    const shown = visibleMenus().map((entry) => ({ id: idOf(entry), label: String(entry.label), disabled: typeof entry.disabled !== "function" ? entry.disabled : kit ? () => entry.disabled() : Boolean(entry.disabled()), items: entry.items }));
     if (kit) return void kit.draw(shown);
     if (!definitions.length) return removeBar();
     ensureMounted();

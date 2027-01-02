@@ -234,7 +234,7 @@ test("an old tab's save beside a new tab's save: both are kept, it is taken in o
   expect(last.record.data.note).toBe("changed again in the new tab");
   expect(last.meta.rev).toBe(settledRev);
   expect(w.parsed().w.rev).toBe(settledRev);
-  expect([...last.all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([]);
+  expect([...last.all.keys()].filter((name) => /:recovery:(?!version:)/.test(name))).toEqual([]);
 });
 
 test("an old tab's save found after the record moved on merges from the cache copy it replaced", async () => {
@@ -263,7 +263,7 @@ test("an old tab's save found after the record moved on merges from the cache co
   await t.sync();
   const { record: merged, all } = await stored(w);
   expect([merged.data.title, merged.data.note]).toEqual(["second title", "old tab note"]);
-  expect([...all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([]);
+  expect([...all.keys()].filter((name) => /:recovery:(?!version:)/.test(name))).toEqual([]);
   expect(notices()).toEqual([]);
 });
 
@@ -323,7 +323,7 @@ test("an old tab that began from the served page cannot change the draft: its pa
     await settle();
     const last = await stored(w);
     expect(last.record).toEqual(before.record);
-    expect([...last.all.keys()].filter((name) => name.includes(":recovery:")).sort()).toEqual([recoveryKey(w.key, first.next.id), recoveryKey(w.key, second.next.id)].sort());
+    expect([...last.all.keys()].filter((name) => /:recovery:(?!version:)/.test(name)).sort()).toEqual([recoveryKey(w.key, first.next.id), recoveryKey(w.key, second.next.id)].sort());
     expect(notices().length).toBe(1);
     expect(warn.mock.calls.filter(([text]) => String(text).includes("could not be merged exactly")).length).toBe(2);
   } finally {
@@ -343,7 +343,7 @@ test("an old tab's record that names the record this side stores never becomes a
   const { record: merged, all, v1base } = await stored(w);
   expect([merged.data.title, merged.data.note]).toEqual(["first title", "two"]);
   expect(v1base.data.note).toBe("two");
-  expect([...all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([]);
+  expect([...all.keys()].filter((name) => /:recovery:(?!version:)/.test(name))).toEqual([]);
   expect(t.shows().note).toBe("two");
   expect(notices()).toEqual([]);
 });
@@ -359,7 +359,7 @@ test("after Start over, a dirty old tab's page comes back as the new draft, as i
   const next = await openTab(w);
   const { record: taken, all } = await stored(w);
   expect(taken).toEqual(page.next);
-  expect([...all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([]);
+  expect([...all.keys()].filter((name) => /:recovery:(?!version:)/.test(name))).toEqual([]);
   expect(next.shows().note).toBe("typed in the old tab");
   expect(oldTabWrite).toBeDefined();
 });
@@ -392,7 +392,7 @@ test("with no storage event, the tab whose transaction read the cache merges an 
   await settle();
   const { record: merged, all } = await stored(w);
   expect(merged.data).toMatchObject({ title: "old tab title", note: "u note" });
-  expect([...all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([]);
+  expect([...all.keys()].filter((name) => /:recovery:(?!version:)/.test(name))).toEqual([]);
   expect(t.session).not.toBe(null);
 });
 
@@ -410,7 +410,7 @@ test("with no storage event, the tab that wrote the cache merges an old tab's sa
   const { record: merged, meta: after, all } = await stored(w);
   expect(after.foreign).toMatch(/^old/);
   expect(merged.data).toMatchObject({ title: "old tab title", note: "u note" });
-  expect([...all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([]);
+  expect([...all.keys()].filter((name) => /:recovery:(?!version:)/.test(name))).toEqual([]);
   await settle();
 });
 
@@ -424,7 +424,7 @@ test("a save from a tab on ClayJS 1.22.0 (no id) merges from the copy a storage 
   await settle();
   const first = await stored(w);
   expect(first.record.data).toMatchObject({ title: "first title", note: "from 1.22, announced" });
-  expect([...first.all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([]);
+  expect([...first.all.keys()].filter((name) => /:recovery:(?!version:)/.test(name))).toEqual([]);
   expect(t.shows().note).toBe("from 1.22, announced");
 
   const silent = oldTabWrite(w, idless({ note: "from 1.22, silent" }, "2026-11-12T13:05:00.000Z"), { announce: false });
@@ -442,9 +442,9 @@ test("in the database, a later copy of a kept line takes the place of the copy i
   const F1 = record("page1", ["root:"], { note: "one" });
   const F2 = record("page2", ["page1", "root:"], { note: "two" });
   await transactOnce(w, { local: F1 });
-  expect([...(await stored(w)).all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([recoveryKey(w.key, "page1")]);
+  expect([...(await stored(w)).all.keys()].filter((name) => /:recovery:(?!version:)/.test(name))).toEqual([recoveryKey(w.key, "page1")]);
   await transactOnce(w, { local: F2 });
   const { all, record: kept } = await stored(w);
-  expect([...all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([recoveryKey(w.key, "page2")]);
+  expect([...all.keys()].filter((name) => /:recovery:(?!version:)/.test(name))).toEqual([recoveryKey(w.key, "page2")]);
   expect(kept.data.title).toBe("draft");
 });

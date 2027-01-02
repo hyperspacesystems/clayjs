@@ -1,62 +1,23 @@
 import { afterEach, beforeEach, expect, jest, test } from "@jest/globals";
-import { attachRecoveryMenu, openRecovery } from "../../src/plugins/visitor-drafts/recovery-menu.js";
+import { openRecovery } from "../../src/plugins/visitor-drafts/recovery-menu.js";
 import { COPY } from "../../src/plugins/visitor-drafts/recovery.js";
 import modal from "../../src/ui/modal.js";
 
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-const entry = (mark = "one") => ({ mark, copy: { data: { note: "<script>not executed</script>" } }, savedAt: "2026-11-12T12:00:00Z", fields: 1, available: true });
+const entry = (mark = "one") => ({ mark, copy: { data: { note: "<script>not executed</script>" } }, savedAt: "2026-11-12T12:00:00Z", title: "Spring talk", available: true });
 const button = (root, label) => [...root.querySelectorAll("button")].find((el) => el.textContent === label);
-const shell = () => {
-  const items = new Map();
-  return { items, beforeOpen: [], goo: document.createElement("button"), note: jest.fn(), addItem: (item) => items.set(item.id, item), removeItem: (id) => items.delete(id) };
-};
 const service = (rows = [entry()]) => ({ list: jest.fn(async () => rows), restore: jest.fn(async () => {}), remove: jest.fn(async () => {}), download: jest.fn(async () => true), html: jest.fn(() => "<!DOCTYPE html><html><head><title>Earlier</title></head><body><p>Earlier text</p><script>throw new Error('do not run')</script></body></html>") });
 
 beforeEach(() => { document.body.innerHTML = ""; window.scrollTo = () => {}; });
 afterEach(() => { modal.close(); });
 
-test("hidden with no copies, appears once a copy exists, and disappears after the last removal", async () => {
-  const menu = shell();
-  const recovery = service([]);
-  const refresh = attachRecoveryMenu(menu, async () => recovery);
-  await refresh();
-  expect(menu.items.has("clay.earlier-drafts")).toBe(false);
-  recovery.list.mockResolvedValue([entry()]);
-  await refresh();
-  expect(menu.items.get("clay.earlier-drafts").label).toBe(COPY.label);
-  recovery.list.mockResolvedValue([]);
-  await menu.beforeOpen[0]();
-  expect(menu.items.has("clay.earlier-drafts")).toBe(false);
-});
-
-test("a missing database or failed read leaves no item", async () => {
-  const menu = shell();
-  await attachRecoveryMenu(menu, async () => null)();
-  expect(menu.items.size).toBe(0);
-  await attachRecoveryMenu(menu, async () => { throw new Error("unavailable"); })();
-  expect(menu.items.size).toBe(0);
-});
-
-test("the newest completed refresh wins over an older slow list read", async () => {
-  const menu = shell();
-  let resolveOld;
-  const recovery = service();
-  recovery.list.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; })).mockResolvedValue([]);
-  const refresh = attachRecoveryMenu(menu, async () => recovery);
-  await tick();
-  await refresh();
-  resolveOld([entry()]);
-  await tick();
-  expect(menu.items.size).toBe(0);
-});
-
-test("renders the shared name, time, summary and sandboxed preview without restoring or downloading", async () => {
+test("renders the name, time and sandboxed preview without restoring or downloading", async () => {
   const recovery = service();
   const root = await openRecovery(recovery);
   expect(document.querySelector('[role="dialog"]').getAttribute("aria-label")).toBe(COPY.label);
   expect(root.textContent).toContain(COPY.intro);
   expect(root.querySelector("time").dateTime).toBe("2026-11-12T12:00:00Z");
-  expect(root.textContent).toContain("1 saved field");
+  expect(root.querySelector("li").textContent).toContain("Spring talk");
   button(root, "Preview").click();
   await tick();
   const frame = root.querySelector("iframe");
@@ -72,25 +33,29 @@ test("renders the shared name, time, summary and sandboxed preview without resto
   expect(frame.parentElement.hidden).toBe(true);
 });
 
-test("removal requires one confirmation, cancellation keeps the copy, and confirm refreshes visibility", async () => {
+// Bug it catches: where a browser keeps nothing for the page, the panel does not open, and the note says to try again.
+test("a browser that keeps nothing for this page is told so", async () => {
+  expect((await openRecovery(null)).textContent).toBe(COPY.blocked);
+});
+
+test("removal requires one confirmation, cancellation keeps the copy, and an empty list says when the first one comes", async () => {
   const recovery = service();
-  const refresh = jest.fn();
-  const root = await openRecovery(recovery, { refresh });
+  const root = await openRecovery(recovery);
   button(root, "Remove").click();
   await tick();
   expect(recovery.remove).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(button(root, "Keep draft"));
-  button(root, "Keep draft").click();
+  expect(document.activeElement).toBe(button(root, "Cancel"));
+  button(root, "Cancel").click();
   expect(recovery.remove).not.toHaveBeenCalled();
   button(root, "Remove").click();
   await tick();
   recovery.list.mockResolvedValue([]);
-  button(root, "Remove draft").click();
+  [...root.querySelectorAll("button")].filter((el) => el.textContent === "Remove").at(-1).click();
   await tick();
   expect(recovery.remove).toHaveBeenCalledTimes(1);
   expect(recovery.remove).toHaveBeenCalledWith("one");
   expect(root.querySelectorAll("li")).toHaveLength(0);
-  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(root.textContent).toBe(COPY.none);
 });
 
 test("restore and download use the selected row and a failure stays visible for retry", async () => {
@@ -107,20 +72,6 @@ test("restore and download use the selected row and a failure stays visible for 
   button(root, "Restore").click();
   await tick();
   expect(recovery.restore).toHaveBeenCalledTimes(2);
-});
-
-test("saves and storage events do not reread copies after Settings has opened", async () => {
-  const menu = shell();
-  const recovery = service();
-  attachRecoveryMenu(menu, async () => recovery);
-  await tick();
-  expect(recovery.list).toHaveBeenCalledTimes(1);
-  document.dispatchEvent(new CustomEvent("clay:drafts-saved"));
-  window.dispatchEvent(new StorageEvent("storage", { key: "unrelated-page" }));
-  await tick();
-  expect(recovery.list).toHaveBeenCalledTimes(1);
-  await menu.beforeOpen[0]();
-  expect(recovery.list).toHaveBeenCalledTimes(2);
 });
 
 test("preview removes HTML, image map and both SVG hyperlink targets", async () => {

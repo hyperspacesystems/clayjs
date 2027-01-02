@@ -1,5 +1,6 @@
 import { isText, runsOf, cutRuns, stable } from "./deck-words.js";
 import { inOrder, own } from "./deck-doc.js";
+import { fitOf } from "./fit.js";
 import { pointAt } from "./paragraph.js";
 import { SLIDE, isLine } from "./place.js";
 import { cellOf, cellsOf, isTable } from "./tables.js";
@@ -16,7 +17,7 @@ const CUT_OUT = new Set(["triangle", "diamond", "arrow"]);
 const FULL = new Set(["image", "video", "audio"]); // nothing shows behind these
 const PER_PIXEL = 100 / SLIDE.w;
 // Sizes are in pixels of a slide that is 1280 wide, and in the file in hundredths of the slide's width.
-export const toCqw = (px) => Math.round(px * PER_PIXEL * 1000) / 1000 + "cqw";
+const toCqw = (px) => Math.round(px * PER_PIXEL * 1000) / 1000 + "cqw";
 const toPx = (value) => {
   const cqw = /^([\d.]+)cqw$/.exec(value ?? "")?.[1];
   return cqw ? Number(cqw) / PER_PIXEL : null;
@@ -89,6 +90,15 @@ export function createLook({ deck, view, stage, typing, onRefused = () => {} }) 
     return win.getComputedStyle(node.nodeType === 1 ? node : node.parentElement);
   }
 
+  // Before the box made it smaller.
+  const drawnSize = ([first], style) => parseFloat(style?.fontSize) / fitOf(own(stage.slide()?.objs, first?.place.obj));
+  // Words that are all of a box, and not in a cell or in the notes.
+  function isWhole(list) {
+    const [[id, node] = [], ...others] = stage.chosen();
+    const { place: at } = typing;
+    return !others.length && at?.obj === id && at.row === undefined && Object.keys(node.paras ?? { one: 1 }).length === list.length && list.every(({ node: one, from, to }) => from === 0 && to === one.text.length) && some(list).length > 0;
+  }
+
   const lines = () => {
     if (typing.place) return typing.ranges();
     return ranges();
@@ -109,7 +119,7 @@ export function createLook({ deck, view, stage, typing, onRefused = () => {} }) 
       return {
         ...on,
         words: list.length > 0,
-        size: Math.round(toPx(same(sizes)) ?? (sizes.every((one) => one === null) ? parseFloat(style?.fontSize) : NaN)) || null,
+        size: Math.round(toPx(same(sizes)) ?? (sizes.every((one) => one === null) ? drawnSize(list, style) : NaN)) || null,
         font: same(said(list, "css:font-family")),
         color: list.length ? same(said(list, "css:color")) : prop("css:color"),
         link: same(looks.map((look) => look.a)),
@@ -138,7 +148,8 @@ export function createLook({ deck, view, stage, typing, onRefused = () => {} }) 
       const css = ON_BOX[name];
       const to = value !== null && name === "size" ? toCqw(value) : value;
       if (to !== null && !isText(to)) return;
-      if (typing.place && !typing.cells) {
+      // A size for all the words is the box's, so that it can make them smaller.
+      if (typing.place && !typing.cells && !(name === "size" && isWhole(ranges()))) {
         const list = some(ranges());
         return list.length ? edit(list.map((one) => typing.marks(one, { [css]: to }))) : typing.setLook({ [css]: to });
       }

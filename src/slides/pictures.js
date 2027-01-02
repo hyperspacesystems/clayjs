@@ -5,11 +5,6 @@ const LARGEST = 1920;
 const LARGEST_FILE = 4096;
 const SHOWN = /^image\/(?:png|jpeg|webp|gif|avif|svg\+xml)$/;
 
-export const isPicture = (file) => Boolean(file) && /^image\//.test(file.type);
-export const picturesIn = (data) => [...(data?.files ?? [])].filter(isPicture);
-// A file copied in a folder brings its name along as text, and a picture copied from a document its HTML.
-export const isPictureFile = (data) => picturesIn(data).length > 0 && !data.getData("text/html");
-
 const asText = (blob) => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(reader.result);

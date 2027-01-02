@@ -1,5 +1,5 @@
 import { TABLE_PARTS, attributeList, colHtml, contentHtml, inOrder, objectHtml, own, paragraphHtml, peopleHtml, rowHtml, rowsOf, slideHtml, write } from "./deck-doc.js";
-import { difference } from "./deck-words.js";
+import { BREAK, difference } from "./deck-words.js";
 import { lengthOf, lettersOf, offsetIn, pointAt, showWords } from "./paragraph.js";
 import { isTable } from "./tables.js";
 
@@ -306,6 +306,16 @@ export function createView(root, { composing = () => null } = {}) {
   function after(place) {
     const change = rewritten.get(elementOf(place));
     if (!change) return place;
+    // A line, or a point of a list, that is there as it was takes the caret along.
+    const [was, now] = change.map((text) => text.split(BREAK));
+    const line = change[0].slice(0, place.at).split(BREAK).length - 1;
+    const most = Math.min(was.length, now.length);
+    let head = 0;
+    while (head < most && was[head] === now[head]) head++;
+    if (line < head) return place;
+    let tail = 0;
+    while (tail < most - head && was.at(-1 - tail) === now.at(-1 - tail)) tail++;
+    if (line >= was.length - tail) return { ...place, at: place.at + change[1].length - change[0].length };
     const { at, length, ins } = difference(...change);
     if (place.at <= at) return place;
     return { ...place, at: place.at >= at + length ? place.at + ins.length - length : at };
@@ -361,7 +371,9 @@ export function createView(root, { composing = () => null } = {}) {
       if (!held) return;
       const [anchor, focus] = [after(held.anchor), after(held.focus)];
       const now = caret();
-      if (!now || !samePoint(now.anchor, anchor) || !samePoint(now.focus, focus)) select({ anchor, focus });
+      // Before the first point of a list is the same number as its start, but what is typed there is in no point.
+      const isNew = [anchor, focus].some((one) => rewritten.has(elementOf(one)));
+      if (!now || isNew || !samePoint(now.anchor, anchor) || !samePoint(now.focus, focus)) select({ anchor, focus });
     },
 
     // The browser changed what is in this element, and the deck did not: the next draw looks at it again.

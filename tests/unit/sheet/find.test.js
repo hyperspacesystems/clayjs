@@ -299,8 +299,8 @@ describe("sheet find and go-to", () => {
     });
     s1.on("change", () => bar.refresh());
     bar.open({ replace: true });
-    bar.tabCheck.checked = true;
-    bar.tabCheck.dispatchEvent(new Event("change", { bubbles: true }));
+    bar.checks.thisTab.checked = true;
+    bar.checks.thisTab.dispatchEvent(new Event("change", { bubbles: true }));
     bar.input.value = "rent";
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(bar.replaceAllBtn.textContent).toBe("Replace all (3)");
@@ -383,8 +383,8 @@ describe("sheet find and go-to", () => {
     // Replace all on s1 for "rent" -> "lease" replaces C1 and A2 on s1 in ONE undo step and leaves s2!B1 ("Parent") untouched.
     activeTab = "s1";
     activePos = { tab: "s1", r: 0, c: 0 };
-    bar.tabCheck.checked = true;
-    bar.tabCheck.dispatchEvent(new Event("change", { bubbles: true }));
+    bar.checks.thisTab.checked = true;
+    bar.checks.thisTab.dispatchEvent(new Event("change", { bubbles: true }));
     bar.input.value = "rent";
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(bar.replaceAllBtn.textContent).toBe("Replace all (2)");
@@ -404,8 +404,8 @@ describe("sheet find and go-to", () => {
 
     // The person clicks back to s1 while the current match is on s2: Replace shows s2 before
     // writing, so Ctrl+Z (the shown tab's undo) undoes this replace.
-    bar.tabCheck.checked = false;
-    bar.tabCheck.dispatchEvent(new Event("change", { bubbles: true }));
+    bar.checks.thisTab.checked = false;
+    bar.checks.thisTab.dispatchEvent(new Event("change", { bubbles: true }));
     bar.input.value = "parent";
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
     activeTab = "s1";
@@ -444,8 +444,8 @@ describe("sheet find and go-to", () => {
 
     // With Search formulas unchecked, "80" matches C2's shown text ("80"), NOT A1's formula, and Replace all skips formula cell C2.
     bar.open({ replace: true });
-    bar.tabCheck.checked = true;
-    bar.tabCheck.dispatchEvent(new Event("change", { bubbles: true }));
+    bar.checks.thisTab.checked = true;
+    bar.checks.thisTab.dispatchEvent(new Event("change", { bubbles: true }));
 
     bar.input.value = "80";
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -462,8 +462,8 @@ describe("sheet find and go-to", () => {
     // Turn Search formulas ON: replacing "B1" with "(" breaks "=B1+80" -> "=(+80" (unclosed paren), while replacing "+80" in A1 or valid ref works.
     // Put a plain text cell C1="B1 note" alongside formulas A1="=B1+80" and C2="=B1*2".
     s1.set("C1", "B1 note");
-    bar.formulaCheck.checked = true;
-    bar.formulaCheck.dispatchEvent(new Event("change", { bubbles: true }));
+    bar.checks.searchFormulas.checked = true;
+    bar.checks.searchFormulas.dispatchEvent(new Event("change", { bubbles: true }));
 
     // Replace "B1" with "B1+" -> C1 becomes "B1+ note" (valid text), while A1 ("=B1++80" -> unary + is valid? Wait: use "B1*" so "=B1**2" and "=B1*+80": wait, "B1)" makes "=B1)+80" and "=B1)*2", both invalid unmatched ')'!).
     bar.input.value = "B1";
@@ -536,14 +536,14 @@ describe("sheet find and go-to", () => {
     bar.input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(bar.matches.map((m) => `${m.tab}:${m.ref}`)).toEqual(["s1:A1", "s1:C1", "s1:A2", "s2:B1"]);
 
-    tick(bar.caseCheck, true);
+    tick(bar.checks.matchCase, true);
     expect(bar.matches.map((m) => `${m.tab}:${m.ref}`)).toEqual(["s1:A1", "s2:B1"]);
-    tick(bar.caseCheck, false);
-    tick(bar.wholeCheck, true);
+    tick(bar.checks.matchCase, false);
+    tick(bar.checks.wholeCell, true);
     expect(bar.matches.map((m) => `${m.tab}:${m.ref}`)).toEqual(["s1:A1", "s2:B1"]);
-    tick(bar.tabCheck, true);
+    tick(bar.checks.thisTab, true);
     expect(bar.matches.map((m) => `${m.tab}:${m.ref}`)).toEqual(["s1:A1"]);
-    tick(bar.tabCheck, false);
+    tick(bar.checks.thisTab, false);
 
     bar.replaceInput.value = "Lease";
     bar.replaceAllBtn.click();

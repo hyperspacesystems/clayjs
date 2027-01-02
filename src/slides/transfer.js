@@ -1,9 +1,9 @@
-import { readThings, slidesOut, thingsIn } from "./clipboard.js";
+import { hasChart } from "./chart-kinds.js";
+import { readThings, thingsIn } from "./clipboard.js";
 import { LAST, own } from "./deck-doc.js";
-import { isEmpty, newId, newSlide, picture, textBox } from "./make.js";
-import { isFiles, mediaIn } from "./media.js";
+import { isFiles, isPicture, mediaIn, picturesIn } from "./files.js";
+import { hasRoom, isEmpty, newId, newSlide, picture, shareRoom, textBox } from "./make.js";
 import { leavesOut, readCells, readParagraphs } from "./paste.js";
-import { isPicture, picturesIn, takePicture } from "./pictures.js";
 import { SLIDE } from "./place.js";
 import { canType } from "./stage.js";
 import { CUT_NEW, pastedTable } from "./tables.js";
@@ -11,13 +11,14 @@ import { CUT_NEW, pastedTable } from "./tables.js";
 // What comes in and goes out other than by typing: whole things and slides through the clipboard, cells from a
 // spreadsheet, and pictures, films and sounds that somebody pastes, drops or picks.
 //   hasKeys()     the stage or the list of slides has the keys, and nobody types
-//   onList()      it is the list: a copy takes the slide
-//   upload(file)  clay.upload, or null where the page has none
-//   addMedia(files, at)   films and sounds: see media.js
+//   onList()      it is the list: a copy takes the slides that are chosen there
+//   charts(run)   run gets charts.js
+//   pictures(run) run gets takePicture of pictures.js
+//   addMedia(files, where)   films and sounds: see media.js
 //   tell(text)    something to know, and warn(text) something that did not work
 //   busy(on)      a picture is on its way
 //   holder()      where the field for choosing a file is while it is open
-export const DROPS = "Only images, videos, and audio files can be dropped here.";
+const DROPS = "Only images, videos, and audio files can be dropped here.";
 export const TOO_LARGE = "Items over 3 MB are too large to send to others, so nothing changed. Try a smaller image.";
 export const FOR_GOOD = "Undo cannot bring this back because it is over 3 MB.";
 export const LEFT_OUT = "Some of what you copied was left out because this presentation can't use it.";
@@ -25,7 +26,7 @@ const LEFT = {
   notes: "Speaker notes weren't pasted with the slide. Copy them from the original slide.",
   cut: "Speaker notes or comments weren't pasted. Use Undo in the original presentation to get them back.",
 };
-export function createTransfer({ deck, stage, typing, tools, commands, hasKeys, onList, upload, addMedia, tell, warn, busy = () => {}, holder = () => deck.root.ownerDocument.body }) {
+export function createTransfer({ deck, stage, typing, tools, commands, hasKeys, onList, charts, pictures, addMedia, tell, warn, busy = () => {}, holder = () => deck.root.ownerDocument.body }) {
   const doc = deck.root.ownerDocument;
   const win = doc.defaultView;
   let mine = null; // what this tab put in the clipboard last, whether it was cut, and the slides it became (moved)
@@ -42,7 +43,7 @@ export function createTransfer({ deck, stage, typing, tools, commands, hasKeys, 
     if (event.defaultPrevented || !holds() || !event.clipboardData) return;
     const whole = !given && onList();
     const cut = event.type === "cut";
-    const clip = given ?? (whole ? slidesOut([[stage.now, stage.slide()]], { cut }) : tools.clipped({ cut }));
+    const clip = given ?? (whole ? tools.pickedOut({ cut }) : tools.clipped({ cut }));
     event.preventDefault();
     if (!clip) return;
     // Neither a paste nor an undo could bring it back.
@@ -59,8 +60,8 @@ export function createTransfer({ deck, stage, typing, tools, commands, hasKeys, 
   const taken = ({ x, y }) => x !== undefined && Object.values(stage.slide()?.objs ?? {}).some(({ props }) => props.pos !== LAST && props.x === x && props.y === y);
 
   function pasteCells(rows) {
-    const { value, cut } = pastedTable(rows);
-    stage.add([[newId(), value]]);
+    const { value, room, cut } = pastedTable(rows, stage.room());
+    stage.add([[newId(), value]], { room });
     if (cut) warn(CUT_NEW);
   }
   function pasteWords(paragraphs) {
@@ -73,31 +74,38 @@ export function createTransfer({ deck, stage, typing, tools, commands, hasKeys, 
     stage.add([[newId(), textBox(paragraphs)]]);
   }
 
-  // Answers whether there was something to take.
-  function take(data) {
-    const found = readThings({ text: data.getData("text/plain"), html: data.getData("text/html") }, { mine });
-    if (found?.lost) warn(LEFT_OUT);
-    else if (Object.hasOwn(LEFT, found?.left ?? "")) warn(LEFT[found.left]);
-    if (found?.kind === "slides") {
+  function pasteFound({ kind, slides, lost, left, own: isOwn }) {
+    if (lost) warn(LEFT_OUT);
+    else if (Object.hasOwn(LEFT, left ?? "")) warn(LEFT[left]);
+    if (kind === "slides") {
       // A slide that was cut is the same slide at another place, so its comments go with it, as long as no other one
       // has them: the slide itself after an undo, or the place it was pasted at before.
       const there = (id) => own(deck.view().slides, id) !== undefined;
-      const moved = Boolean(found.own && mine.cut) && ![...found.slides.map(([id]) => id), ...(mine.moved ?? [])].some(there);
-      const made = tools.pasteSlides(found.slides, { moved });
+      const moved = Boolean(isOwn && mine.cut) && ![...slides.map(([id]) => id), ...(mine.moved ?? [])].some(there);
+      const made = tools.pasteSlides(slides, { moved });
       if (moved) mine.moved = [...(mine.moved ?? []), ...made];
+      return;
+    }
+    if (stage.now === null) tools.addSlide(newSlide("blank"));
+    const entries = thingsIn(slides, taken);
+    if (entries.length) stage.add(entries);
+  }
+  // Answers whether there was something to take.
+  function take(data) {
+    const found = readThings({ text: data.getData("text/plain"), html: data.getData("text/html") }, { mine });
+    if (found) {
+      // The charts of another presentation are drawn here before they are added, so an undo takes them away again.
+      if (found.own || !found.slides.some(([, slide]) => hasChart(slide))) pasteFound(found);
+      else charts(({ withDrawings }) => pasteFound({ ...found, slides: withDrawings(found.slides) }));
       return true;
     }
-    const cells = found || isFiles(data) ? null : readCells(data);
-    const words = found || cells || isFiles(data) ? null : readParagraphs(data);
-    const files = found || cells || words ? [] : picturesIn(data);
-    const films = found || cells || words || files.length ? [] : mediaIn(data);
-    if (!found && !cells && !words && !files.length && !films.length) return false;
+    const cells = isFiles(data) ? null : readCells(data);
+    const words = cells || isFiles(data) ? null : readParagraphs(data);
+    const files = cells || words ? [] : picturesIn(data);
+    const films = cells || words || files.length ? [] : mediaIn(data);
+    if (!cells && !words && !files.length && !films.length) return false;
     if (stage.now === null) tools.addSlide(newSlide("blank"));
-    if (found) {
-      const entries = thingsIn(found.slides, taken);
-      if (entries.length) stage.add(entries);
-    }
-    else if (cells) pasteCells(cells);
+    if (cells) pasteCells(cells);
     else if (words) {
       pasteWords(words);
       if (leavesOut(data)) warn(LEFT_OUT);
@@ -140,49 +148,37 @@ export function createTransfer({ deck, stage, typing, tools, commands, hasKeys, 
 
   // ---- pictures ----
 
-  const waits = (id) => {
-    const { props } = stage.slide()?.objs?.[id] ?? {};
-    return props?.["@data-role"] === "picture" && props["@data-kind"] !== "image";
-  };
-  // The one empty picture box that is chosen, for a picture to go in.
-  function waiting() {
-    const [id, ...others] = stage.selection.ids();
-    return id !== undefined && !others.length && waits(id) ? id : null;
-  }
-
-  // into is a box that waits for a picture, and at is a point of the slide for the middle of the first one.
-  async function addPictures(files, { into = waiting(), at = null } = {}) {
+  // into is the box that they are for, and at a point of the slide for the middle of the first one. Without either, they
+  // go where there is room.
+  async function addPictures(files, { into = null, at = null } = {}) {
     const slide = stage.now;
-    const box = into && stage.box(into);
-    const room = box && { x: (box.x / SLIDE.w) * 100, y: (box.y / SLIDE.h) * 100, w: (box.w / SLIDE.w) * 100, h: (box.h / SLIDE.h) * 100, fill: true };
-    const entries = [];
-    let [failed, smaller] = [0, false];
+    const room = at ? null : stage.room(into);
+    const taken = [];
     busy(true);
     try {
-      for (const file of files) {
-        const one = await takePicture(file, { upload }).catch(() => null);
-        if (!one) {
-          failed += 1;
-          continue;
-        }
-        smaller ||= one.smaller;
-        const first = !entries.length;
-        const { props } = picture(one, first && room ? room : undefined);
-        const by = entries.length * 2;
-        const place = first && at ? { x: (at.x / SLIDE.w) * 100 - props.w / 2, y: (at.y / SLIDE.h) * 100 - props.h / 2 } : { x: props.x + by, y: props.y + by };
-        entries.push([newId(), { props: { ...props, ...(first && room ? { "@data-role": "picture" } : place) } }]);
-      }
+      await pictures(async (takePicture) => {
+        for (const file of files) taken.push(await takePicture(file).catch(() => null));
+      });
     } finally {
       busy(false);
     }
-    // The slide or the box can be gone by now.
+    const shown = taken.filter(Boolean);
+    // By now the slide can be gone, and the box too, or there are words in it.
     const objs = deck.view().slides[slide]?.objs;
-    if (entries.length && objs) stage.add(entries, { slide, gone: into && objs[into] ? [into] : [] });
-    if (failed) warn("This browser can't show that image. Try a JPEG or PNG.");
-    else if (smaller) tell("The image is saved inside this file, so its file size was reduced.");
+    if (shown.length && objs) {
+      const places = room && hasRoom(objs[room.id]) ? shareRoom(room, shown.length) : null;
+      const entries = shown.map((one, turn) => {
+        const { props } = picture(one, places?.[turn]);
+        const from = at ? { x: (at.x / SLIDE.w) * 100 - props.w / 2, y: (at.y / SLIDE.h) * 100 - props.h / 2 } : props;
+        return [newId(), { props: { ...props, ...(places ? { "@data-role": "picture" } : { x: from.x + turn * 2, y: from.y + turn * 2 }) } }];
+      });
+      stage.add(entries, { slide, room: places && room });
+    }
+    if (shown.length < taken.length) warn("This browser can't show that image. Try a JPEG or PNG.");
+    else if (shown.some(({ smaller }) => smaller)) tell("The image is saved inside this file, so its file size was reduced.");
   }
 
-  function pickPicture(into = waiting()) {
+  function pickPicture(into = null) {
     if (stage.now === null) return;
     // Safari on a phone tells only a field that is in the page.
     picker?.remove();
@@ -216,8 +212,9 @@ export function createTransfer({ deck, stage, typing, tools, commands, hasKeys, 
     const id = event.target.closest?.("[slides-now] > *")?.getAttribute("data-id");
     const inside = deck.root.contains(event.target);
     const at = inside ? stage.toStage(event.clientX, event.clientY) : null;
-    if (files.length) addPictures(files, waits(id) ? { into: id } : { into: null, at });
-    if (films.length) addMedia(films, at);
+    const where = id && stage.room(id) ? { into: id } : { at };
+    if (files.length) addPictures(files, where);
+    if (films.length) addMedia(films, where);
   }
 
   const listeners = { beforecopy: onAsk, beforecut: onAsk, beforepaste: onAskPaste, copy: onTake, cut: onTake, paste: onPaste, dragover: onOver, drop: onDrop };

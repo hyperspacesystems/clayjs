@@ -10,6 +10,7 @@ import { buildMenus } from "../../../src/appkit/menus.js";
 import { buildStatus } from "../../../src/appkit/status.js";
 import { buildToolbar } from "../../../src/appkit/toolbar.js";
 import { resolveTheme, theme } from "../../../src/ui/theme.js";
+import { watchStyles } from "../../helpers/watch-styles.js";
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 const settle = async () => {
@@ -28,7 +29,7 @@ const TOOLBAR = {
     { name: "view", tools: ["zoom", "present"] },
   ],
   foldOrder: ["zoom", "shape", "text-box"],
-  phoneOrder: ["new-slide", "text-box", "bold"],
+  narrowOrder: ["new-slide", "text-box", "bold"],
 };
 const PAGE = '<rect x="4" y="6" width="16" height="12"/>';
 
@@ -153,6 +154,19 @@ test("a command that cannot run is off on its button, in its menu and on its key
 });
 
 // Bug: Bold's button showed pressed while Format ▸ Bold showed no check mark.
+// Bugs it catches: with each letter somebody types, the whole toolbar is drawn again, and on a slow computer the letters
+// lag. Or a screen reader calls New slide a switch that is off.
+test("when the app says its tools may have changed, and none did, the toolbar is left alone", async () => {
+  const { frame, commands } = startDeck();
+  await settle();
+  const watch = new MutationObserver(() => {});
+  watch.observe(frame.topRoot, { subtree: true, childList: true, attributes: true, characterData: true });
+  commands.refresh();
+  expect(watch.takeRecords().map(({ target, attributeName }) => target.outerHTML.slice(0, 60) + " " + attributeName)).toEqual([]);
+  commands.set("new-slide", null);
+  expect(watch.takeRecords().some(({ attributeName }) => attributeName === "aria-disabled")).toBe(true);
+});
+
 test("a tool that is on is pressed on its button and checked in its menu", async () => {
   const { tool, openMenu, row, commands } = startDeck();
   expect(tool("bold").getAttribute("aria-pressed")).toBe("false");
@@ -220,12 +234,24 @@ test("a menu whose list comes late gives way to the menu opened after it", async
   expect(["help", "format"].map((id) => name(id).getAttribute("aria-expanded"))).toEqual(["false", "true"]);
 });
 
+// Bug it catches: a list that a menu item opens stood in the far corner of the page, and people looked for it.
+test("what a menu item opens hangs where the menu was, and at its own button when the toolbar has one", async () => {
+  const { frame, commands, name, openMenu, row, tool } = startDeck();
+  const at = [];
+  commands.define("text-box", { label: "Text box", run: () => at.push(frame.anchorFor("layout"), frame.anchorFor("shape")) });
+  await openMenu("format");
+  row("text-box").click();
+  expect([at[0] === name("format"), at[1] === tool("shape"), at.length]).toEqual([true, true, 2]);
+  await settle();
+  expect(frame.anchorFor("layout") === name("format")).toBe(false);
+});
+
 // Bug: a page that left a part out still got its empty row, or the frame called into the missing part and threw.
 test("a part the app leaves out is not drawn, and the others still work", async () => {
   const noBar = startDeck({ leaveOut: ["toolbar"] });
   expect(noBar.top.querySelector('[role="toolbar"]')).toBeNull();
   expect(noBar.frame.part("toolbar")).toBeNull();
-  noBar.frame.setLayout("phone");
+  noBar.frame.setLayout("narrow");
   expect(shown(noBar.top.querySelector("[data-deck-menubar]").parentElement)).toBe(true);
   await noBar.openMenu("file");
   noBar.row("print").click();
@@ -244,7 +270,7 @@ test("a part the app leaves out is not drawn, and the others still work", async 
 // Bug: on a phone the menu bar and the toolbar fought for one row, or the menus were lost.
 test("on a phone the bar keeps its phone tools, and More lists the rest and the menus", async () => {
   const { frame, top, tool, row, ran } = startDeck();
-  frame.setLayout("phone");
+  frame.setLayout("narrow");
   expect(shown(top.querySelector("[data-deck-menubar]").parentElement)).toBe(false);
   expect(["new-slide", "text-box", "bold", "shape", "zoom"].map((id) => shown(tool(id)))).toEqual([true, true, true, false, false]);
   expect(tool("new-slide").style.minWidth).toBe("44px");
@@ -262,14 +288,14 @@ test("on a phone the bar keeps its phone tools, and More lists the rest and the 
 // Bug: More said nothing about Bold being on, while Format ▸ Bold had its check mark.
 // Bug: the tools of a phone stayed at the bottom after the screen turned to a wide one, or stood there twice.
 test("an app can have its tools at the bottom edge of a phone, and they go back up on a wider screen", () => {
-  const { frame, top, commands, ran } = startDeck({ toolbar: { ...TOOLBAR, phonePlace: "bottom" } });
+  const { frame, top, commands, ran } = startDeck({ toolbar: { ...TOOLBAR, narrowPlace: "bottom" } });
   const low = document.querySelector('[data-clay-ui="deck-tools"]').shadowRoot;
   const row = (root) => root.querySelector('[role="toolbar"]');
   const order = () => [...frame.topRoot.children].map((el) => el.getAttribute("role") ?? "other");
   const wide = order();
   expect(shown(row(top))).toBe(true);
   expect(row(low)).toBeNull();
-  frame.setLayout("phone");
+  frame.setLayout("narrow");
   expect(row(top)).toBeNull();
   row(low).querySelector('[data-command="text-box"]').click();
   expect(ran).toEqual(["text-box"]);
@@ -313,7 +339,7 @@ test("a docked panel shows one thing at a time and says when it ends", () => {
 test("a tool in More has the state and the keys its menu row has", async () => {
   const { frame, commands, tool, row } = startDeck();
   commands.define("zoom", { checked: true, keys: "Mod+0" });
-  frame.setLayout("phone");
+  frame.setLayout("narrow");
   tool("more").click();
   await settle();
   expect(row("zoom").getAttribute("aria-checked")).toBe("true");
@@ -338,13 +364,37 @@ test("a tool with no drawing shows its name", () => {
   expect(tool("new-slide").textContent).toBe("");
 });
 
+// Bug: a visitor finds no word about where their work is, and closes the page thinking it is lost, or reads that it is
+// kept when the browser refused it.
+test("in a visitor's own draft the status line says where the work is, once the browser has kept some", () => {
+  let kept = false;
+  window.clay = { ...window.clay, visitorDrafts: { active: true, hasDraft: () => kept } };
+  const tell = (what) => document.dispatchEvent(new CustomEvent("clay:drafts-" + what));
+  try {
+    const { frame } = startDeck();
+    const words = () => frame.bottomShadow.querySelector("[data-deck-status]").textContent;
+    frame.part("status").set("Slide 1 of 3");
+    expect(words()).toBe("Slide 1 of 3");
+    kept = true;
+    tell("saved");
+    expect(words()).toBe("Saved in this browser  ·  Slide 1 of 3");
+    tell("store-failed");
+    expect(words()).toBe("Slide 1 of 3");
+    tell("saved");
+    frame.part("status").set("Slide 2 of 3");
+    expect(words()).toBe("Saved in this browser  ·  Slide 2 of 3");
+  } finally {
+    delete window.clay.visitorDrafts;
+  }
+});
+
 // Bug: a long status line pushed the tabs off a phone's bottom row.
 test("on a phone the status shows its short form and keeps the whole one in its title", () => {
   const { frame } = startDeck();
   const status = frame.bottomShadow.querySelector("[data-deck-status]");
   frame.part("status").set("Slide 1 of 3, 2 things selected", "1 / 3");
   expect(status.textContent).toBe("Slide 1 of 3, 2 things selected");
-  frame.setLayout("phone");
+  frame.setLayout("narrow");
   expect([status.textContent, status.title]).toEqual(["1 / 3", "Slide 1 of 3, 2 things selected"]);
   frame.setLayout("wide");
   expect([status.textContent, status.hasAttribute("title")]).toEqual(["Slide 1 of 3, 2 things selected", false]);
@@ -381,4 +431,25 @@ test("the frame's own ground and ink are the page's", () => {
   for (const row of [topRoot, bottomRoot]) {
     expect([row.style.background, row.style.color]).toEqual(["rgb(16, 20, 24)", "rgb(240, 242, 245)"]);
   }
+});
+
+// Bug it catches: on a dark page whose browser colors are light, a notice is a light bar, and the words and "Dismiss" on
+// it are the page's light ink.
+test("a notice has the page's own colors, and its buttons keep theirs", () => {
+  const tokens = { background: "#101418", surface: "#181c22", text: "#f0f2f5", border: "#303840", danger: "#ff8a80" };
+  theme({ tokens });
+  const styles = watchStyles();
+  const { frame, top } = startDeck();
+  const bar = top.querySelector("[data-deck-notice]");
+  const words = bar.firstElementChild;
+  const look = () => [styles.of(bar, "background"), styles.of(bar, "border-color"), styles.of(words, "color")];
+  frame.notice.show("Not saved.", { label: "Try again", run() {} });
+  const warning = look();
+  frame.notice.show("Uploading.", { calm: true });
+  const calm = look();
+  styles.stop();
+  theme(null);
+  for (const [ground, line, ink] of [warning, calm]) expect([ground.includes(tokens.background), [tokens.danger, tokens.border].includes(line), ink]).toEqual([true, true, tokens.text]);
+  expect(warning).not.toEqual(calm);
+  expect(bar.querySelector("[data-deck-notice-action] > span").textContent).toBe("Try again");
 });

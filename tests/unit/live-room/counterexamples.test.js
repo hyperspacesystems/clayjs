@@ -363,7 +363,7 @@ test("closing a room closes even when the stream never connects", async () => {
     documentUrl: "https://ana.example/sheet.html",
     fetch: async () => new Response("", { status: 503 }),
     discover: async () => ({ spec: 1, extensions: ["ordered-room"] }),
-    onSaved: () => {},
+    onSaved: () => {}, loadPageEtag: async () => () => null,
   });
   let hung = false;
   await Promise.race([room.close(), pause(200).then(() => (hung = true))]);
@@ -403,7 +403,7 @@ test("a save answered by a login page is not reported saved", async () => {
     codec: tiny,
     documentUrl: URL_OF_PAGE,
     fetch: fetchPage,
-    onSaved: () => {},
+    onSaved: () => {}, loadPageEtag: async () => () => null,
     discover: async () => ({ spec: 1, extensions: ["ordered-file", "recovery-copies"] }),
     limits: labLimits(),
     idleMs: 5,
@@ -1013,7 +1013,7 @@ test("a 200 HTML login page with a weak ETag header is not reported saved", asyn
   };
   streamClosed();
   streamOpened({ clientId: "ana", lane: "live" });
-  const ana = liveRoom("sheet", { codec: tiny, documentUrl: URL_OF_PAGE, fetch: fetchPage, onSaved: () => {}, discover: async () => ({ spec: 1, extensions: ["ordered-file", "recovery-copies"] }), limits: labLimits(), idleMs: 5, maxMs: 20 });
+  const ana = liveRoom("sheet", { codec: tiny, documentUrl: URL_OF_PAGE, fetch: fetchPage, onSaved: () => {}, loadPageEtag: async () => () => null, discover: async () => ({ spec: 1, extensions: ["ordered-file", "recovery-copies"] }), limits: labLimits(), idleMs: 5, maxMs: 20 });
   open.push(ana);
   await ana.ready;
   const typed = ana.submit(set("r1", "c1", "important-figure"));

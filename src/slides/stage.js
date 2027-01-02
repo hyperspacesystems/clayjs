@@ -2,19 +2,21 @@ import { pageCss } from "../ui/page-css.js";
 import { LAYER_CSS, createObjectLayer } from "../appkit/objects/layer.js";
 import { changeOf } from "../appkit/objects/geometry.js";
 import { TOKENS } from "../ui/bevel.js";
-import { mountEditorUI } from "../ui/editor-ui.js";
+import { addCss, mountEditorUI } from "../ui/editor-ui.js";
+import { removing } from "./deck-codec.js";
 import { BOX, LAST, inOrder, own } from "./deck-doc.js";
-import { isEmpty, newId, placeAfter } from "./make.js";
-import { isMedia } from "./media.js";
-import { drawingOf, isChart } from "./charts.js";
+import { hasRoom, isEmpty, newId, placeAfter } from "./make.js";
+import { isChart } from "./chart-kinds.js";
+import { isMedia } from "./files.js";
 import { SLIDE, boxOf, isLine, placing } from "./place.js";
 import { RAILS_CSS, createRails } from "./rails.js";
 import { MOST as FULL, addRow, beside, cellOf, cellsOf, colsOf, draft, isTable, rowIds } from "./tables.js";
+import { isYouTube } from "./youtube.js";
 
 // The slide somebody works on: which one it is, how large it is shown, and choosing, moving and typing in
 // its things. The slides stay in the page where the file has them. This one is shown at 1280 pixels wide,
 // scaled to fit, and the others are hidden. All of that is in a style sheet of the editor's own.
-export const PROMPTS = {
+const PROMPTS = {
   title: "Add a title",
   subtitle: "Add a subtitle",
   "left-heading": "Add a heading",
@@ -26,10 +28,10 @@ export const PROMPTS = {
 };
 const LABEL = "Current slide";
 
-const PAD = { wide: 40, compact: 32, phone: 14 };
+const PAD = { wide: 40, compact: 32, narrow: 14 };
 const AREAS = {
   wide: '"list stage dock" minmax(0, 1fr) "list notes dock" auto / auto minmax(0, 1fr) auto',
-  phone: '"stage" minmax(0, 1fr) "notes" auto "list" auto / minmax(0, 1fr)',
+  narrow: '"stage" minmax(0, 1fr) "notes" auto "list" auto / minmax(0, 1fr)',
 };
 AREAS.compact = AREAS.wide;
 const LEAST = 0.1;
@@ -44,15 +46,19 @@ const css = ({ layout, scale, ground }) => `@media screen {
   [slides-now] > * { cursor: default; }
   [slides-now] > [data-kind="line"]::before { content: ""; position: absolute; inset: -10px 0; }
   [slides-now] :is(p, h1, h2, h3, h4, h5, h6)::after { content: none; }
-  [slides-now] > :is(video, audio) { pointer-events: none; }
+  [slides-now] > :is(video, audio), [slides-now] > figure[data-kind="video"] > a { pointer-events: none; }
   [slides-now] > [slides-empty] { outline: 1px dashed color-mix(in srgb, currentColor 35%, transparent); }
   [slides-now] [slides-prompt]::before { content: attr(slides-prompt); display: block; position: static; height: 0; margin: 0; opacity: .55; pointer-events: none; }
   [slides-now] > [slides-prompt]::before { position: absolute; inset: 0; display: grid; place-items: center; height: auto; text-align: center; }
   [slides-now] [slides-chosen] { box-shadow: inset 0 0 0 999px color-mix(in srgb, ${TOKENS.teal} 22%, transparent); }
   [slides-now] table:has([slides-chosen]) ::selection { background: transparent; }
   [slides-now] [contenteditable="true"], [slides-now] > [contenteditable="true"] { cursor: text; outline: none; touch-action: auto; user-select: text; -webkit-user-select: text; }
-}`;
+}
+@media print { [slides-blank]::before { content: none !important; } }`;
 const OVER_CSS = `.over { grid-area: 1 / 1; position: relative; z-index: 1; pointer-events: none; }${LAYER_CSS}${RAILS_CSS}`;
+
+// A box that is smaller than this many percent of the slide is no place for a picture, unless it waits for one.
+const ROOM = 20;
 
 export const canType = (node) => Boolean(node?.paras || node?.text !== undefined) && node.props["@data-role"] !== "picture";
 // Words with nothing around them: with no words, there is nothing to see.
@@ -64,12 +70,10 @@ const isBare = ({ props }) => props["@data-kind"] === "box" && !props["@data-rol
 //   onOpen(id, node)   a double click or Enter on something with no words in it
 //   onRefused()        an edit was not taken
 //   onSilent()         a film or a sound does not play
+//   onFilm(el)         somebody wants to see this video on YouTube
 //   ground()           the color around the slide
-//   marks              what else lies over the slide, each as { css, create({ over, rectOf, pointOf }) }, where create
-//                      answers { draw, dispose }. rectOf(id) is where a thing is and pointOf(x, y) a place on the
-//                      slide in percent, both in pixels of the element over it. boxOf(id) is where it would be
-//                      if it were not turned, with its turn in r
-export function createStage({ deck, view, typing, commands, marks = [], ground = () => undefined, onSlide = () => {}, onChoose = () => {}, onOpen = () => {}, onRefused = () => {}, onSilent = () => {} }) {
+//   drawing(node)      the drawing of a chart as the values to set on it, or null: then the app draws it later
+export function createStage({ deck, view, typing, commands, drawing = () => null, ground = () => undefined, onSlide = () => {}, onChoose = () => {}, onOpen = () => {}, onFilm = () => {}, onRefused = () => {}, onSilent = () => {} }) {
   const { root } = deck;
   const doc = root.ownerDocument;
   const win = doc.defaultView;
@@ -82,6 +86,8 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
   let layer = null;
   let over = null;
   let rails = null;
+  let geometry = null;
+  const marks = [];
   let marked = [];
   let press = null; // the last press on the stage
 
@@ -147,12 +153,14 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
   // On a phone a slide is too small to type in, so it comes closer: the box in use is as wide as the screen.
   function closer() {
     const { slide: page, obj } = typing.place ?? {};
-    const node = layout === "phone" && page === now ? nodeOf(obj) : null;
-    return node && node.props.pos !== LAST ? Math.min(1, (root.clientWidth - PAD.phone * 2) / box(obj).w) : 0;
+    const node = layout === "narrow" && page === now ? nodeOf(obj) : null;
+    return node && node.props.pos !== LAST ? Math.min(1, (root.clientWidth - PAD.narrow * 2) / box(obj).w) : 0;
   }
   function fit() {
     if (zoom !== "fit") return;
+    const was = scale;
     resize();
+    if (scale !== was) onChoose();
     const el = closer() && view.elementOf(typing.place);
     if (!el) return;
     const [around, one] = [root.getBoundingClientRect(), el.getBoundingClientRect()];
@@ -259,7 +267,8 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
       }
       if (Object.keys(props).length) put(id, props);
       // A chart of another size is another drawing.
-      if (isChart(objs[id]) && (props.w ?? props.h) !== undefined) actions.push({ t: "set", slide: now, obj: id, props: drawingOf(objs[id]) });
+      const drawn = isChart(objs[id]) && (props.w ?? props.h) !== undefined ? drawing(objs[id]) : null;
+      if (drawn) actions.push({ t: "set", slide: now, obj: id, props: drawn });
     }
     // An arrow key that is held down is one step to undo.
     const nudge = how === "nudge";
@@ -274,9 +283,19 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
   const playing = () => [...(view.main()?.querySelectorAll("video, audio") ?? [])].filter((el) => !el.paused);
   function hush(except = null) {
     for (const el of playing()) if (el !== except) el.pause();
+    closeFilms();
+  }
+  // YouTube's player takes every press on it, so it goes away when something else is chosen.
+  function closeFilms(but = []) {
+    for (const el of view.main()?.querySelectorAll("[slides-player]") ?? []) if (!but.includes(el.parentElement.getAttribute("data-id"))) el.remove();
   }
   function play(id) {
     const el = elementOf(id);
+    if (isYouTube(nodeOf(id))) {
+      const plays = el.querySelector("[slides-player]");
+      hush();
+      return plays ? undefined : onFilm(el);
+    }
     if (!el.paused) return el.pause();
     hush();
     el.muted = nodeOf(id).props["@muted"] !== undefined;
@@ -292,7 +311,7 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
     return node ? view.where(node, at?.offset ?? range.startOffset) : null;
   }
 
-  // to is "all", "end", a caret, or the place of a press. null leaves the caret to the browser.
+  // to is "all", "start", "end", a caret, or the place of a press. null leaves the caret to the browser.
   function begin(place, to) {
     if (typing.place && typing.place.obj !== place.obj) leaveText();
     if (!layer.selection.has(place.obj)) layer.selection.set([place.obj]);
@@ -301,7 +320,7 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
     const spot = pressed && pointIn(to);
     if (spot && ["obj", "row", "col"].every((key) => spot[key] === place[key])) view.select({ anchor: spot });
     track();
-    if (layout === "phone") fit();
+    if (layout === "narrow") fit();
     refresh();
     onChoose();
   }
@@ -403,21 +422,35 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
     return true;
   }
 
+  // The keys are for the slide. A caret that stays in the name of the file or in the notes would take what dictation or
+  // a list of emoji puts in.
+  function onFocus() {
+    leaveText();
+    const chosen = doc.getSelection();
+    if (chosen.rangeCount && !view.main().contains(chosen.anchorNode)) chosen.removeAllRanges();
+  }
   // Typing ends. A box of words that somebody left empty goes away, because nobody could find it again.
   function leaveText() {
     const { place } = typing;
     if (!place) return;
     typing.close();
     const node = own(own(deck.view().slides, place.slide)?.objs, place.obj);
-    if (node && node.props.pos !== LAST && isBare(node) && isEmpty(node)) deck.edit({ t: "del", ...place });
-    if (layout === "phone") fit();
+    if (node && node.props.pos !== LAST && isBare(node) && isEmpty(node)) deck.edit(removing(deck.view(), place));
+    if (layout === "narrow") fit();
     refresh();
     onChoose();
   }
 
+  // What is chosen, when it is one thing.
+  function alone() {
+    const [id, ...others] = layer.selection.ids();
+    return id === undefined || others.length ? null : id;
+  }
+
   function onPress(event) {
     const { place } = typing;
-    press = { x: event.clientX, y: event.clientY, open: place?.obj ?? null };
+    const other = event.button || event.shiftKey || event.metaKey || event.ctrlKey || layer.adding;
+    press = { x: event.clientX, y: event.clientY, open: place?.obj ?? null, had: other ? null : alone() };
     taken = false;
     if (!place || over?.host.contains(event.target)) return;
     const cell = place.row === undefined ? null : view.cellOn(event.target);
@@ -429,17 +462,26 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
     else if (same) pressCell(event, cell);
     else if (!same && !view.elementOf(place)?.contains(event.target)) leaveText();
   }
-  // One click is enough to type in a box that asks for words.
+  // One click is enough to type in a box that asks for words. In a box with words the first click chooses the box, and
+  // the next one puts the caret where it is.
   function onClick(event) {
-    const [id] = layer.selection.ids();
-    if (!press || typing.place || layer.selection.ids().length !== 1 || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
-    if (nodeOf(id).props["@data-role"] && isEmpty(nodeOf(id)) && elementOf(id).contains(event.target)) openText(id, "end");
+    const id = alone();
+    if (!press || id === null || typing.place || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4 || !elementOf(id).contains(event.target)) return;
+    const node = nodeOf(id);
+    if (isEmpty(node)) return void (node.props["@data-role"] && openText(id, "end"));
+    if (press.had === id && (canType(node) || isTable(node))) openText(id, press);
   }
-  // A letter takes the place of the words in the chosen box, as in other apps for slides.
+  // With one box of words chosen, a letter takes the place of its words, as in other apps for slides, and Home and End
+  // go to their start and their end.
   function onKey(event) {
-    if (event.key.length !== 1 || event.key === " " || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || typing.place || event.defaultPrevented) return;
-    const ids = layer.selection.ids();
-    if (ids.length === 1 && canType(nodeOf(ids[0]))) openText(ids[0], "all");
+    if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || typing.place || event.defaultPrevented) return;
+    const id = alone();
+    if (id === null || !canType(nodeOf(id)) || nodeOf(id).props["@data-lock"] === "yes") return;
+    if (event.key.length === 1 && event.key !== " ") return openText(id, "all");
+    const end = { Home: "start", End: "end" }[event.key];
+    if (!end || event.shiftKey || isEmpty(nodeOf(id))) return;
+    event.preventDefault();
+    openText(id, end);
   }
 
   // ---- the page ----
@@ -479,7 +521,7 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
     main.setAttribute("aria-label", LABEL);
     const content = doc.createElement("div");
     content.className = "over";
-    over = mountEditorUI({ name: "slides-handles", content, css: [OVER_CSS + marks.map(({ css: one }) => one).join("")], parent: root, attributes: { "slides-own": "", "sap-ignore": "" } });
+    over = mountEditorUI({ name: "slides-handles", content, css: [OVER_CSS], parent: root, attributes: { "slides-own": "", "sap-ignore": "" } });
     layer = createObjectLayer({
       stage: main,
       overlay: content,
@@ -491,10 +533,12 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
       commit,
       commands,
       newGroup: newId,
-      open: (id) => openText(id, press?.twice ? press : "all"),
+      open: (id) => openText(id, press?.twice ? press : "end"),
       onChange() {
         rails?.draw();
-        if (layer) onChoose();
+        if (!layer) return;
+        closeFilms(layer.selection.ids());
+        onChoose();
       },
     });
     rails = createRails({
@@ -510,7 +554,7 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
       const zero = content.getBoundingClientRect();
       return { left: left - zero.left, top: top - zero.top, width, height };
     };
-    const geometry = {
+    geometry = {
       over: content,
       rectOf: (id) => (nodeOf(id) && elementOf(id) ? inside(elementOf(id).getBoundingClientRect()) : null),
       pointOf(x, y) {
@@ -524,10 +568,14 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
         return { left: left + x * scale, top: top + y * scale, width: w * scale, height: h * scale, r };
       },
     };
-    marked = marks.map(({ create }) => create(geometry));
+    marked = marks.map(layOver);
     main.addEventListener("click", onClick);
     main.addEventListener("keydown", onKey);
-    main.addEventListener("focus", leaveText);
+    main.addEventListener("focus", onFocus);
+  }
+  function layOver({ css, create }) {
+    addCss(over.shadow, css);
+    return create(geometry);
   }
   function takeDown() {
     const main = view.main();
@@ -537,7 +585,7 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
     layer?.dispose();
     main?.removeEventListener("click", onClick);
     main?.removeEventListener("keydown", onKey);
-    main?.removeEventListener("focus", leaveText);
+    main?.removeEventListener("focus", onFocus);
     layer = rails = null;
     over?.remove();
   }
@@ -546,7 +594,12 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
     press = { x: event.clientX, y: event.clientY, twice: true };
     win.setTimeout(() => (press = null));
   };
+  // In the editor a line with no words holds a <br>, for the caret. On paper such a line of a list has no dot and no number.
+  function onPaper() {
+    for (const el of root.querySelectorAll("[data-list]")) el.toggleAttribute("slides-blank", el.innerHTML === "<br>");
+  }
   const listeners = [
+    [win, "beforeprint", onPaper],
     [root, "pointerdown", onFinger, true],
     [root, "pointerdown", onPress, true],
     [root, "mousedown", onMouse, true],
@@ -578,6 +631,13 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
     box,
     toStage,
     elementOf,
+    // Something else that lies over the slide, as { css, create({ over, rectOf, pointOf, boxOf }) }, where create answers
+    // { draw, dispose }. rectOf(id) is where a thing is and pointOf(x, y) a place on the slide in percent, both in pixels
+    // of the element over it. boxOf(id) is where a thing would be if it were not turned, with its turn in r.
+    mark(one) {
+      marks.push(one);
+      marked.push(layOver(one));
+    },
     // What lies over the slide looks again.
     drawMarks,
     openText,
@@ -602,13 +662,13 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
     },
     // Changes as the layer makes them: [{ id, box, group, locked, after }].
     commit,
-    // Puts new things on top of the slide as one step, and chooses them: [[id, value]]. gone are things that
-    // go away with it, and the first new one stands where the first of those stood.
-    add(entries, { gone = [], slide: page = now } = {}) {
+    // Puts new things on top of the slide as one step, and chooses them: [[id, value]]. With a room they stand where its
+    // box stood, and the box goes away.
+    add(entries, { room = null, slide: page = now } = {}) {
       const objs = { ...own(deck.view().slides, page)?.objs };
       const ids = shownOn({ objs }).map(([id]) => id);
       const actions = [];
-      let after = (gone.length ? ids[ids.indexOf(gone[0]) - 1] : ids.at(-1)) ?? null;
+      let after = (room ? ids[ids.indexOf(room.id) - 1] : ids.at(-1)) ?? null;
       for (const [id, value] of entries) {
         const { pos, moves } = placeAfter(objs, after);
         for (const [one, to] of moves) {
@@ -619,9 +679,21 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
         actions.push({ t: "add", slide: page, obj: id, value: objs[id] });
         after = id;
       }
-      for (const id of gone) if (own(objs, id)) actions.push({ t: "del", slide: page, obj: id });
+      if (room) actions.push(removing({ slides: { [page]: { objs } } }, { slide: page, obj: room.id }));
       if (!deck.edit(actions)) return onRefused();
       if (page === now) layer.selection.set(entries.map(([id]) => id));
+    },
+    // Where the next picture, film, chart or table goes: { id, x, y, w, h } in percent, of the empty box that is chosen or
+    // else of the first one on the slide, or null. With an id, of that box alone.
+    room(id = null) {
+      const shown = things();
+      for (const [one, node] of id === null ? [...api.chosen(), ...shown] : shown.filter(([one]) => one === id)) {
+        if (!hasRoom(node)) continue;
+        const { x, y, w, h } = box(one);
+        const room = { id: one, x: (x / SLIDE.w) * 100, y: (y / SLIDE.h) * 100, w: (w / SLIDE.w) * 100, h: (h / SLIDE.h) * 100 };
+        if (node.props["@data-role"] === "picture" || Math.min(room.w, room.h) >= ROOM) return room;
+      }
+      return null;
     },
     // The slide after or before this one, or the first or last.
     step(by) {
@@ -641,7 +713,7 @@ export function createStage({ deck, view, typing, commands, marks = [], ground =
       order = all;
       refresh();
       if (lost) lostCell(mine);
-      if (lost && layout === "phone") fit();
+      if (lost && layout === "narrow") fit();
       track();
       if (now !== was) onSlide();
     },

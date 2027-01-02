@@ -1,10 +1,10 @@
 import { inOrder, own, rowsOf, wordsOf } from "./deck-doc.js";
-import { spotOf } from "./deck-codec.js";
+import { removing, spotOf } from "./deck-codec.js";
 import { BREAK, cutRuns, difference, marking, runsOf, splice, splitting, stable, tidy, typing, wordsHtml } from "./deck-words.js";
 import { newId, placeAfter } from "./make.js";
 import { lengthOf, offsetIn, pointAt, wordsOn } from "./paragraph.js";
 import { asCells, asClipboard, clean, joinedUp, leavesOut, readCells, readParagraphs } from "./paste.js";
-import { isFiles } from "./media.js";
+import { isFiles } from "./files.js";
 import { cellOf, cellsOf, draft, fillCells } from "./tables.js";
 
 // Typing in a box. The browser puts the letters in, because it knows accents, input methods, spelling
@@ -32,6 +32,7 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
   let open = null; // { host, place }
   let composing = null; // the paragraph an input method is at work in
   let shows = null; // the words in it, which are not the deck's when a coworker typed there meanwhile
+  let lines = null; // what is in the box while Safari takes a composed word out, to put the accepted one in
   let look = null; // chosen with no words selected: for the next letters
   let last = null; // where the last letter went, and how many went there one after another
   let known = null; // where the caret was when this file last looked
@@ -66,9 +67,9 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
     last = null;
     make(actions, { to }, how);
   };
-  function redraw() {
+  function redraw(to = null) {
     view.forget(open.host);
-    view.draw(deck.view());
+    view.draw(deck.view(), { to });
     line();
   }
   // A box with no line gets one to type in, which is in the deck from the first letter on.
@@ -141,7 +142,7 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
       const fresh = id !== null && !own(paras, id) && !seen.has(id) ? id : newId();
       seen.add(fresh);
       const selection = host.ownerDocument.getSelection();
-      if (el.contains(selection.focusNode)) to = { focus: { ...target(fresh), at: el.nodeType === 3 ? selection.focusOffset : offsetIn(el, selection.focusNode, selection.focusOffset) } };
+      if (el !== composing && el.contains(selection.focusNode)) to = { anchor: { ...target(fresh), at: el.nodeType === 3 ? selection.focusOffset : offsetIn(el, selection.focusNode, selection.focusOffset) } };
       if (look) words.marks = tidy(runsOf(words).map(([n, one]) => [n, looking(one, look)]));
       if (el.nodeType === 1) el.setAttribute("data-id", fresh);
       if (!node) {
@@ -157,24 +158,24 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
       before = fresh;
     }
     const gone = Object.keys(paras).filter((id) => !seen.has(id));
-    // The browser emptied the box. It keeps one line to type in.
+    // The browser emptied the box, as Safari does with the line too. It keeps one line to type in, with the caret in it.
     if (gone.length && gone.length === Object.keys(paras).length && !others.length) {
       const [first, node0] = list()[0];
       gone.splice(gone.indexOf(first), 1);
       if (node0.text) types.push(typing(node0.text, 0, node0.text.length, "", spot(first)));
-      to = { focus: { ...target(first), at: 0 } };
+      to = { anchor: { ...target(first), at: 0 } };
     }
-    if (types.length === 1 && !others.length && !gone.length) return typed(types[0].para, types[0], caret);
+    if (types.length === 1 && !others.length && !gone.length) return typed(types[0].para, types[0], to?.anchor ?? caret, to);
     const actions = [...types, ...others, ...gone.map((id) => ({ t: "del", ...target(id) }))];
-    if (!actions.length) return typed(undefined, null, caret);
+    if (!actions.length) return typed(undefined, null, caret, to);
     view.forget(host);
-    edit(actions, to && { anchor: to.focus });
+    edit(actions, to);
   }
 
   // Letters in one paragraph: the ordinary case.
-  function typed(para, change, caret) {
+  function typed(para, change, caret, to = null) {
     if (!change) {
-      if (!composing) redraw();
+      if (to || !composing) redraw(to);
       return;
     }
     const goesOn = last && last.para === para && last.at === change.at && !change.del;
@@ -182,7 +183,7 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
     last = change.ins ? { para, at: change.at + change.ins.length, count } : null;
     look = null;
     known = caret ?? known;
-    make(change, { typing: true });
+    make(change, { typing: true, to });
   }
 
   // ---- edits over more than one paragraph ----
@@ -254,19 +255,24 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
   }
 
   // Paragraphs for a box that has none yet, or for one that is not in the deck.
+  const placeBefore = (paras, id) => {
+    const order = inOrder(paras).map(([one]) => one);
+    return placeAfter(paras, id === null ? (order.at(-1) ?? null) : (order[order.indexOf(id) - 1] ?? null)).pos;
+  };
   function begin(paragraphs) {
-    const [first, ...rest] = paragraphs.map(({ text, marks, props }) => [newId(), { text, marks: marks ?? [], props: props ?? {} }]);
+    // From the last one up, each right above the one before, so that they stay together when a coworker starts here too.
+    const [last, ...rest] = paragraphs.map(({ text, marks, props }) => [newId(), { text, marks: marks ?? [], props: props ?? {} }]).reverse();
     const actions = [];
     const doc = { ...deck.view() };
     const put = (...more) => more.forEach((action) => (actions.push(action), deck.codec.apply(doc, action)));
-    if (!thing()) put(...(missing(open.place, first[1], first[0]) ?? []));
+    if (!thing()) put(...(missing(open.place, last[1], last[0]) ?? []));
     if (!thing(doc)) return;
-    let after = thing(doc).paras[first[0]] ? first[0] : null;
-    for (const [id, { text, marks, props }] of after ? rest : [first, ...rest]) {
-      put({ t: "add", ...target(id), value: { props: { tag: "p", ...props, pos: placeAfter(thing(doc).paras, after).pos }, text, marks }, ...(after === null ? {} : { after }) });
-      after = id;
+    let before = thing(doc).paras[last[0]] ? last[0] : null;
+    for (const [id, { text, marks, props }] of before ? rest : [last, ...rest]) {
+      put({ t: "add", ...target(id), value: { props: { tag: "p", ...props, pos: placeBefore(thing(doc).paras, before) }, text, marks }, ...(before === null ? {} : { before }) });
+      before = id;
     }
-    edit(actions, { anchor: { ...target(after), at: paragraphs.at(-1).text.length } });
+    edit(actions, { anchor: { ...target(last[0]), at: last[1].text.length } });
   }
 
   // Puts paragraphs in the place of the selection: the first goes on in the line the caret is in, and
@@ -291,22 +297,22 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
       add(at.para, at.at, words);
       return edit(actions, { anchor: { ...at, at: at.at + words.text.length } });
     }
-    // An empty line takes the look of the first pasted one.
     const [first, ...rest] = paragraphs;
+    const last = rest.at(-1);
+    // Lines that say nothing about their look all look like the line they land in. When one of them does, each
+    // keeps its own, and an empty line takes the look of the first.
+    const like = propsLike(node);
+    const isPlain = paragraphs.every(({ props }) => !props);
     const end = newId();
     const place = placeAfter(thing(doc).paras, at.para);
     for (const [id, pos] of place.moves) put({ t: "set", ...target(id), props: { pos } });
-    if (!node.text && first.props) put({ t: "set", ...target(at.para), props: first.props });
-    put(splitting(paraOf(at, doc).text, at.at, end, { ...propsLike(paraOf(at, doc)), ...(rest.at(-1).props ?? {}), pos: placeAfter(thing(doc).paras, at.para).pos }, spotOf(doc, target(at.para))));
+    if (!node.text && !isPlain) put({ t: "set", ...target(at.para), props: { "@data-list": null, "@data-level": null, ...first.props } });
+    const goesOn = isPlain || at.at < node.text.length;
+    put(splitting(node.text, at.at, end, { ...(goesOn ? like : { tag: "p" }), ...last.props, pos: placeAfter(thing(doc).paras, at.para).pos }, spotOf(doc, target(at.para))));
     add(at.para, at.at, first);
-    let after = at.para;
-    for (const { text, marks, props } of rest.slice(0, -1)) {
-      const id = newId();
-      put({ t: "add", ...target(id), value: { props: { tag: "p", ...props, pos: placeAfter(thing(doc).paras, after).pos }, text, marks: marks ?? [] }, after });
-      after = id;
-    }
-    add(end, 0, rest.at(-1));
-    edit(actions, { anchor: { ...target(end), at: rest.at(-1).text.length } });
+    for (const { text, marks, props } of rest.slice(0, -1)) put({ t: "add", ...target(newId()), value: { props: { ...(isPlain ? like : { tag: "p" }), ...props, pos: placeBefore(thing(doc).paras, end) }, text, marks: marks ?? [] }, before: end });
+    add(end, 0, last);
+    edit(actions, { anchor: { ...target(end), at: last.text.length } });
   }
   const lineBreak = () => insert([{ text: BREAK, marks: null }]);
 
@@ -384,6 +390,7 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
 
   // Backspace at the start of a line (by -1), or Delete at the end of one (by 1).
   function joining(at, by) {
+    const drop = (para, caret) => edit(removing(deck.view(), target(para)), { anchor: caret });
     const all = list();
     const n = all.findIndex(([id]) => id === at.para);
     const [here, other] = [all[n], all[n + by]];
@@ -393,13 +400,13 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
     if ([here, other].some(([, node]) => node.html)) {
       const empty = [other, here].find(([, node]) => node.text === "");
       const next = empty === here ? { ...target(other[0]), at: by < 0 ? lengthOf(view.elementOf(target(other[0]))) : 0 } : at;
-      return empty && edit({ t: "del", ...target(empty[0]) }, { anchor: next });
+      return empty && drop(empty[0], next);
     }
     const [[firstId, first], [secondId, second]] = by < 0 ? [other, here] : [here, other];
-    if (other[1].text === undefined) return edit({ t: "del", ...target(other[0]) }, { anchor: at });
+    if (other[1].text === undefined) return drop(other[0], at);
     // An empty line goes, and the other keeps its look.
-    if (!first.text) return edit({ t: "del", ...target(firstId) }, { anchor: { ...target(secondId), at: 0 } });
-    if (!second.text) return edit({ t: "del", ...target(secondId) }, { anchor: { ...target(firstId), at: first.text.length } });
+    if (!first.text) return drop(firstId, { ...target(secondId), at: 0 });
+    if (!second.text) return drop(secondId, { ...target(firstId), at: first.text.length });
     edit({ t: "join", ...target(firstId), from: secondId }, { anchor: { ...target(firstId), at: first.text.length } });
   }
 
@@ -408,6 +415,7 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
   function onBefore(event) {
     if (!open?.host.contains(event.target)) return;
     const { inputType: type } = event;
+    if (type === "deleteCompositionText") lines = [...open.host.childNodes];
     if (type === "insertCompositionText" || event.isComposing) return;
     const range = selected();
     const node = range && paraOf(range.from);
@@ -436,7 +444,18 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
   }
 
   function onInput(event) {
-    if (open?.host.contains(event.target)) read();
+    if (!open?.host.contains(event.target)) return;
+    if (event.inputType === "deleteCompositionText" && composing) return keepLine();
+    read();
+  }
+
+  // The word comes back in a moment, so this is no edit. A line with no other words went with it, and the word would
+  // be in a line of its own.
+  function keepLine() {
+    if (composing.isConnected || !lines?.includes(composing)) return;
+    composing.replaceChildren(page.createElement("br"));
+    open.host.replaceChildren(...lines);
+    page.getSelection().collapse(composing, 0);
   }
 
   function onCompose(event) {
@@ -454,10 +473,11 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
       return;
     }
     const at = view.caret()?.focus;
-    const el = at ? view.elementOf(at) : composing;
+    // A line that is not in the deck before its first letter, such as the first one in the notes, has no place there.
+    const el = at ? view.elementOf(at) : [...open.host.children].find((one) => one.contains(page.getSelection().focusNode)) ?? composing;
     if (el === composing) return;
     composing = el;
-    shows = paraOf(at, deck.view());
+    shows = at ? paraOf(at, deck.view()) : null;
     if (shows?.text === undefined) shows = null;
   }
 
@@ -553,7 +573,7 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
     get place() {
       return open?.place ?? null;
     },
-    // Starts typing in the element that shows a thing. to is the caret, or "all"; without it, it is where
+    // Starts typing in the element that shows a thing. to is the caret, "all", "start" or "end"; without it, it is where
     // the browser puts it.
     open(host, place, to = null) {
       close();
@@ -565,7 +585,7 @@ export function createTyping({ deck, view, run = () => {}, onSelect = () => {}, 
       const [first, last] = all.length ? [all[0], all.at(-1)] : [[, thing()], [, thing()]];
       const ends = [{ ...target(first[0]), at: 0 }, { ...target(last[0]), at: last[1]?.html ? lengthOf(view.elementOf(target(last[0]))) : (last[1]?.text?.length ?? 0) }];
       if (to === "all") view.select({ anchor: ends[0], focus: ends[1] });
-      else if (to === "end") view.select({ anchor: ends[1] });
+      else if (to === "start" || to === "end") view.select({ anchor: ends[to === "end" ? 1 : 0] });
       else if (to) view.select(to);
       known = view.caret()?.focus ?? null;
     },

@@ -17,7 +17,8 @@ import { until } from "../../helpers/until.js";
 const FILM = (id, pos, more = "") => '<video class="obj" data-id="' + id + '" data-pos="' + pos + '" data-kind="video" src="/_/uploads/' + id + '.mp4" controls="" preload="none"' + more + ' style="left:20%;top:20%;width:60%;height:60%"></video>';
 const film = (name = "walk.mp4", type = "video/mp4") => new File(["film"], name, { type });
 
-// jsdom opens no film. Here one opens when its address is not in broken, and plays when it is told to. One in
+// jsdom opens no film. Here one opens when its address is not in broken, once somebody looks at the tab, and plays when it
+// is told to. One in
 // unseen has a sound and no picture, and one in waiting gives its picture only after somebody presses Play.
 let broken = new Set();
 let unseen = new Set();
@@ -28,7 +29,14 @@ let show = null;
 beforeAll(() => {
   fillBrowser();
   const proto = HTMLMediaElement.prototype;
-  Object.defineProperty(proto, "src", { configurable: true, get() { return this.getAttribute("src"); }, set(src) { this.setAttribute("src", src); setTimeout(() => this.dispatchEvent(new Event(broken.has(src) ? "error" : "loadedmetadata"))); if (!broken.has(src) && !waiting.has(src)) setTimeout(() => this.dispatchEvent(new Event("loadeddata"))); } });
+  Object.defineProperty(proto, "src", { configurable: true, get() { return this.getAttribute("src"); }, set(src) {
+    this.setAttribute("src", src);
+    const load = () => {
+      setTimeout(() => this.dispatchEvent(new Event(broken.has(src) ? "error" : "loadedmetadata")));
+      if (!broken.has(src) && !waiting.has(src)) setTimeout(() => this.dispatchEvent(new Event("loadeddata")));
+    };
+    document.hidden ? document.addEventListener("visibilitychange", load, { once: true }) : load();
+  } });
   Object.defineProperty(proto, "currentTime", { configurable: true, get: () => 0, set() { setTimeout(() => this.dispatchEvent(new Event("seeked"))); } });
   Object.defineProperty(proto, "paused", { configurable: true, get() { return !this.plays; } });
   proto.load = () => {};
@@ -89,6 +97,18 @@ test("a film goes to the host, and the deck keeps its address, its shape and one
   expect(deck.serialize({ purpose: "save" })).not.toContain("blob:");
 });
 
+// Bug it catches: a film lies on the words "Add text", or a sound takes half a slide.
+test("a film takes the place of an empty box, and a sound leaves it there", async () => {
+  const some = media(uploads(STORED, STORED));
+  deck.edit({ t: "add", slide: "s1", obj: "empty", value: { props: { tag: "div", "@class": "obj", "@data-kind": "box", "@data-role": "body", x: 10, y: 20, w: 80, "css:min-height": "60%", pos: "m" }, paras: {} } });
+  unseen = new Set(["blob:talk.mp3"]);
+  await some.addFiles([film("talk.mp3", "audio/mpeg")]);
+  expect(things().map(([id, { props }]) => [id === "empty", props.tag])).toEqual([[false, "div"], [true, "div"], [false, "audio"]]);
+  await some.addFiles([film()]);
+  const { tag, x, y, w, h } = things()[1][1].props;
+  expect([things().length, tag, x + w / 2, y + h / 2, h]).toEqual([3, "video", 50, 50, 60]);
+});
+
 // Bug it catches: a minute of uploading, and then a black box on the slide.
 test("a file this browser can't play is not sent at all", async () => {
   broken.add("blob:walk.mov");
@@ -123,6 +143,30 @@ test("a film that gives no picture yet is added without one", async () => {
   }
   const [, [, { props }]] = things();
   expect([props.tag, props["@poster"], props["@preload"]]).toEqual(["video", undefined, "metadata"]);
+});
+
+// Bug it catches: somebody chooses a film and reads their email while it is opened, and back in the tab they read that this
+// browser can't play it. A browser opens no film in a tab that nobody looks at.
+test("a film waits for somebody to look at the tab", async () => {
+  const look = (hidden) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const some = media(uploads(STORED));
+  jest.useFakeTimers();
+  try {
+    look(true);
+    const done = some.addFiles([film()]);
+    await jest.advanceTimersByTimeAsync(300000);
+    expect(notice()).toContain(TEXT.opening("walk.mp4"));
+    look(false);
+    await jest.advanceTimersByTimeAsync(1000);
+    await done;
+  } finally {
+    jest.useRealTimers();
+    delete document.hidden;
+  }
+  expect([things().length, notice()]).toEqual([2, null]);
 });
 
 // Bug it catches: the next file's progress takes the place of what went wrong with the one before it.
@@ -179,6 +223,8 @@ test("every refusal of a host has words of its own, and only a lost connection o
 test("while a film is on its way a line says how far it is, and Cancel ends it without a word", async () => {
   const hosts = uploads();
   const done = media(hosts).addFiles([film()]);
+  // Bug it catches: the box closed, and nothing said that the file was being looked at.
+  expect(notice()).toContain("Checking ");
   const [task] = await until(() => hosts.tasks.length && hosts.tasks);
   task.say(40);
   expect(notice()).toContain("40%");
@@ -223,17 +269,12 @@ test("a page where films are watched gets other words than an address that is no
 
 // A copied file brings its name along as text.
 test("a film that is pasted from a folder is added, and its name is no text on the slide", async () => {
-  window.clay = { upload: Object.assign(async () => ({ ok: false }), uploads(STORED)) };
-  try {
-    ({ app, deck } = startEditor(slide("s1", "a", "")));
-    app.stage.focus();
-    const { event } = clipboard("paste", { "text/plain": "walk.mp4" }, [film()]);
-    expect(event.defaultPrevented).toBe(true);
-    await until(() => things().length);
-    expect(things().map(([, { props }]) => props["@data-kind"])).toEqual(["video"]);
-  } finally {
-    delete window.clay;
-  }
+  ({ app, deck } = startEditor(slide("s1", "a", ""), "", { ready: { upload: { upload: uploads(STORED) } } }));
+  app.stage.focus();
+  const { event } = clipboard("paste", { "text/plain": "walk.mp4" }, [film()]);
+  expect(event.defaultPrevented).toBe(true);
+  await until(() => things().length);
+  expect(things().map(([, { props }]) => props["@data-kind"])).toEqual(["video"]);
 });
 
 test("a press on a film chooses it, also where a box is under it, and a double click plays it", () => {

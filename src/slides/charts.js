@@ -1,4 +1,5 @@
 import { CHART_COLOURS, chartSvg } from "../lib/chart-svg.js";
+import { LEGENDS, isChart } from "./chart-kinds.js";
 import { print } from "./deck-codec.js";
 import { DRAWN_FOR } from "./deck-doc.js";
 import { nodes } from "./deck-html.js";
@@ -12,10 +13,6 @@ import { cellOf, colsOf, draft, hasHeader, numberIn, numbersIn, rowIds } from ".
 // and the first column what each number is for. Both are saved, so a page shows a chart without this file. The
 // drawing says what it was made from, in data-for, so one whose numbers somebody changed in the file is drawn
 // again when the editor sees it.
-export const CHARTS = ["column", "bar", "line", "area", "pie"];
-export const LEGENDS = ["right", "bottom", "top", "none"];
-export const isChart = (node) => Boolean(node?.grid) && node.art !== undefined && CHARTS.includes(node.props["@data-chart"]);
-
 const SCALE = 1.6; // a slide is read from farther away than a sheet, so its charts have larger letters
 // The colors of the theme first, so a chart changes along with it.
 const PALETTE = ["var(--slide-accent)", "var(--slide-second)", ...CHART_COLOURS.slice(2)];
@@ -67,20 +64,20 @@ export const isDrawn = (node) => node.props[DRAWN_FOR] === printOf(node) && node
 // ---- new ones ----
 
 const SAMPLE = [["", "2025", "2026"], ["Spring", "24", "31"], ["Summer", "38", "42"], ["Autumn", "29", "47"]];
-function chart(type, rows) {
+function chart(type, rows, { x, y, w, h } = { x: 20, y: 18, w: 60, h: 64 }) {
   const grid = { ...gridValue(rows, newId, { header: true }), props: { "@hidden": "" } };
-  return drawn({ props: { ...thing("chart", { "@data-chart": type, x: 20, y: 18, w: 60, h: 64 }), tag: "figure" }, grid, art: "" });
+  return drawn({ props: { ...thing("chart", { "@data-chart": type, x, y, w, h }), tag: "figure" }, grid, art: "" });
 }
 // A pie shows one series.
-export const newChart = (type) => chart(type, type === "pie" ? SAMPLE.map((row) => row.slice(0, 2)) : SAMPLE);
+export const newChart = (type, room) => chart(type, type === "pie" ? SAMPLE.map((row) => row.slice(0, 2)) : SAMPLE, room);
 // The numbers of a table as a chart, as they are now. One with no names gets an empty row for them, so its first numbers
 // stay numbers when somebody empties a cell.
-export function chartFrom(table) {
+export function chartFrom(table, room) {
   const lines = linesOf(table);
-  return chart("column", isNamed(table, lines) ? lines : [lines[0].map(() => ""), ...lines]);
+  return chart("column", isNamed(table, lines) ? lines : [lines[0].map(() => ""), ...lines], room);
 }
-// One from a clipboard, with no drawing yet.
-export const chartFor = (node) => (isChart(node) ? drawn(node) : null);
+// Slides from a clipboard, whose charts have no drawing yet: [[id, slide]].
+export const withDrawings = (slides) => slides.map(([id, slide]) => [id, { ...slide, objs: Object.fromEntries(Object.entries(slide.objs).map(([obj, node]) => [obj, isChart(node) ? drawn(node) : node])) }]);
 
 // ---- edits ----
 

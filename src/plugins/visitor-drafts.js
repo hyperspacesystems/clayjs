@@ -306,10 +306,16 @@ export const visitorDrafts = store ? {
 } : inertVisitorDrafts();
 
 // Internal to the visitor menu; owner saving and the public visitorDrafts API stay separate.
-export async function recoveryDrafts() {
+async function hasDatabase() {
   await restoring;
   await opening;
-  if (!store || !session || refused) return null;
+  return Boolean(store && session && !refused);
+}
+
+export const hasRecoveryDrafts = async () => (await hasDatabase()) && session.hasRecovery();
+
+export async function recoveryDrafts() {
+  if (!(await hasDatabase())) return null;
   const { createRecovery } = await import("./visitor-drafts/recovery.js");
   return createRecovery({ store, session });
 }

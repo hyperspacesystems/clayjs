@@ -695,13 +695,23 @@ export function nextCopyName(baseName, tabs) {
   }
 }
 
-export function mintTabId(tabs, newId) {
-  const taken = new Set(tabs.map((t) => t.id));
+// An id that no other tab or rule has.
+const mintId = (prefix) => (items, newId) => {
+  const taken = new Set(items.map(({ id }) => id));
   for (let tries = 0; tries < 100; tries++) {
-    const id = typeof newId === "function" ? newId("s") : `s${Date.now().toString(36)}${tries}`;
+    const id = typeof newId === "function" ? newId(prefix) : `${prefix}${Date.now().toString(36)}${tries}`;
     if (id && !taken.has(id)) return id;
   }
-  return `s${Date.now().toString(36)}`;
+  return `${prefix}${Date.now().toString(36)}`;
+};
+export const mintTabId = mintId("s");
+export const mintRuleId = mintId("k");
+
+// The place after all of them.
+export function placeAfter(items) {
+  let last = null;
+  for (const { pos } of items) if (isKey(pos) && (last === null || last < pos)) last = pos;
+  return keyBetween(last, null);
 }
 
 const cleanText = (text) => String(text ?? "").replace(/\r\n?/g, "\n").replace(/\0/g, "");
@@ -835,11 +845,7 @@ export function appendTab({ tabs, sapGrid, gridOf, runTabStep, customName = null
   const list = tabs.list();
   const grid = gridOf(list[0]?.table);
   if (!grid || typeof sapGrid?.createSheetWriter !== "function") return null;
-  let maxPos = null;
-  for (const t of list) {
-    if (isKey(t.pos) && (maxPos === null || maxPos < t.pos)) maxPos = t.pos;
-  }
-  const pos = keyBetween(maxPos, null);
+  const pos = placeAfter(list);
   const id = mintTabId(list, sapGrid.newId);
   const name = customName ?? nextSheetName(list);
   if (!runTabStep(() => grid.dispatch({ v: 1, t: "insertSheet", sheet: { id, name, pos, html: htmlFor(id) } }))) return null;

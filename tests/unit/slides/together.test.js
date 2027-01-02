@@ -6,7 +6,9 @@
 import "../../helpers/simple-fetch.js";
 import { expect, jest, test } from "@jest/globals";
 import { createDeck } from "../../../src/slides/deck.js";
-import { spotOf, typing } from "../../../src/slides/deck-codec.js";
+import { splitting, spotOf, typing } from "../../../src/slides/deck-codec.js";
+import { inOrder } from "../../../src/slides/deck-doc.js";
+import { relayout } from "../../../src/slides/make.js";
 import { startThread } from "../../../src/slides/comments.js";
 import { askHost, startTogether } from "../../../src/slides/together.js";
 import { PresenceStore, presence } from "../../../src/sync/presence-store.js";
@@ -89,6 +91,70 @@ test.each([["types", "Ask for help"], ["pastes", ""]])("when two people start th
   for (const line of both.join("|").split("|")) expect(app.notes.field.textContent).toContain(line);
 });
 
+// Bugs it catches: somebody pastes a few lines while the connection is gone, a coworker puts a line above or under that
+// spot, and the pasted lines are in the file in another order, or on both sides of the line they were pasted under.
+const PASTED = "Bring cups|Bring plates|Bring ice";
+test.each([["above", 0, "twop", "Bring tea|Second|" + PASTED], ["under", 6, "q1", "Second|" + PASTED + "|Bring tea"]])("lines pasted without a connection stay together when a coworker adds a line %s", async (_, at, para, all) => {
+  const room = roomOf(INNER);
+  const live = room.client();
+  await start(room, { clay: { ...clayOf(room), liveRoom: () => live } });
+  const sam = await coworker(room);
+  const back = room.offline(live);
+  const where = { slide: "s1", obj: "two", para: "twop" };
+  const lines = (doc) => inOrder(doc.slides.s1.objs.two.paras).map(([, { text }]) => text).join("|");
+  sam.deck.edit(splitting("Second", at, "q1", { tag: "p", pos: "zz" }, spotOf(sam.deck.view(), where)));
+  sam.deck.edit(typing("", 0, 0, "Bring tea", spotOf(sam.deck.view(), { ...where, para })));
+  app.stage.openText("two", "end");
+  document.activeElement.dispatchEvent(Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { types: ["text/plain"], getData: (kind) => (kind === "text/plain" ? "\n" + PASTED.replaceAll("|", "\n") : "") } }));
+  app.stage.leaveText();
+  expect(lines(deck.view())).toBe("Second|" + PASTED);
+  await until(() => lines(room.file()).includes("tea"));
+  back();
+  await until(() => lines(room.file()).includes("ice") && lines(deck.view()) === lines(room.file()));
+  expect(lines(room.file())).toBe(all);
+});
+
+// Bug it catches: a line or a box looks empty to one person, who takes it away in passing, and what a coworker wrote in
+// it a moment ago is gone with it. Nobody is told.
+const EMPTY = { props: { tag: "p", pos: "a" }, text: "", marks: [] };
+const bare = (props) => ({ props: { tag: "div", "@class": "obj", "@data-kind": "box", x: 10, y: 60, w: 30, pos: "c", ...props }, paras: { ep: EMPTY } });
+const back = () => document.activeElement.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+const caretIn = (words) => {
+  const line = [...document.activeElement.children].find((one) => one.textContent === words);
+  getSelection().collapse(line.firstChild ?? line, 0);
+};
+const split = (words) => splitting(words, 0, "ep2", { tag: "p", pos: "zz" }, { slide: "s1", obj: "two", para: "twop", next: null });
+test.each([
+  ["a text box somebody leaves", { t: "add", slide: "s1", obj: "e", value: bare() }, ["e", "ep"], () => (app.stage.openText("e", "end"), () => app.stage.leaveText())],
+  ["the place of a layout", { t: "add", slide: "s1", obj: "e", value: bare({ "@data-role": "body" }) }, ["e", "ep"], () => () => deck.edit(relayout({ slide: "s1" }, deck.view().slides.s1, "blank"))],
+  ["the place for a picture", { t: "add", slide: "s1", obj: "e", value: bare({ "@data-role": "body" }) }, ["e", "ep"], () => () => app.stage.add([["new", { ...bare({ pos: "" }), paras: { np: { ...EMPTY, text: "New" } } }]], { room: { id: "e" } })],
+  ["the line above the caret", split("Second"), ["two", "twop"], () => (app.stage.openText("two", "end"), () => (caretIn("Second"), back()))],
+])("%s goes when it is empty, and stays when a coworker is writing in it", async (_, made, [obj, para], begin) => {
+  for (const words of ["", "Bring tea"]) {
+    const room = roomOf(INNER);
+    const live = room.client();
+    await start(room, { clay: { ...clayOf(room), liveRoom: () => live } });
+    const sam = await coworker(room);
+    deck.edit(made);
+    const textIn = (doc) => doc.slides.s1.objs[obj]?.paras[para]?.text;
+    await until(() => textIn(sam.deck.view()) === "");
+    await settle(3);
+    const go = begin();
+    const online = room.offline(live);
+    if (words) sam.deck.edit(typing("", 0, 0, words, spotOf(sam.deck.view(), { slide: "s1", obj, para })));
+    await until(() => textIn(room.file()) === words);
+    go();
+    expect(textIn(deck.view())).toBe(undefined);
+    online();
+    await until(() => !deck.pending && !sam.deck.pending);
+    await settle(3);
+    expect([deck.view(), sam.deck.view(), room.file()].map(textIn)).toEqual(Array(3).fill(words || undefined));
+    together.stop();
+    app.dispose();
+    app = together = null;
+  }
+});
+
 // Bugs it catches: in a room, words go away by an undo on a slide that nobody sees, and a letter takes half a second in
 // a deck of forty slides, because the deck is made again for each look at it.
 test("in a room, an undo shows the slide it changed, and a letter makes that slide again and no other", async () => {
@@ -142,7 +208,8 @@ test("what this person drags goes where they let go, also when a coworker moves 
 
 test("an edit that came too late is told, and closing the tab is stopped only while something is not saved", async () => {
   const room = roomOf(INNER);
-  const clay = await start(room);
+  const live = room.client();
+  const clay = await start(room, { clay: { ...clayOf(room), liveRoom: () => live } });
   const [{ isPending }] = clay.registerUnsavedState.mock.calls[0];
   const leaves = () => {
     const event = new Event("beforeunload", { cancelable: true });
@@ -152,13 +219,32 @@ test("an edit that came too late is told, and closing the tab is stopped only wh
   await until(() => !isPending());
   expect(leaves()).toBe(true);
   const sam = await coworker(room);
+  const back = room.offline(live);
   sam.deck.edit({ t: "del", slide: "s1", obj: "two" });
+  await until(() => !room.file().slides.s1.objs.two);
   deck.edit({ t: "set", slide: "s1", obj: "two", props: { x: 30 } });
   expect([isPending(), leaves()]).toEqual([true, false]);
+  back();
   await until(() => !notice().hidden);
   expect(notice().textContent).toMatch(/wasn't saved/);
   expect(app.commands.can("undo")).toBe(false);
   await until(() => leaves());
+});
+
+// Bug it catches: a slide goes away under somebody's hands with no word about it, and they think they did it.
+test("when a coworker deletes the slide somebody is on, a line says so until it is back", async () => {
+  const room = roomOf(INNER);
+  await start(room);
+  const sam = await coworker(room);
+  sam.deck.edit({ t: "del", slide: "s1" });
+  await until(() => app.stage.now === "s2");
+  expect(notice().hidden).toBe(false);
+  sam.deck.undo();
+  await until(() => app.stage.slides().length === 2);
+  expect(notice().hidden).toBe(true);
+  sam.deck.edit({ t: "del", slide: "s1" });
+  await until(() => app.stage.slides().length === 1);
+  expect(notice().hidden).toBe(true);
 });
 
 test("a host without rooms shows no chip, and its page saves the edits", async () => {
@@ -234,7 +320,7 @@ test("when the host was updated, the page asks for a reload and keeps what is no
 const person = (id, name, target, more = {}) => ({ id, name, ...more, sessions: [{ id: id + "s", n: 1, editing: target }] });
 const at = (slideId, ids, more = {}) => ({ kind: "deck", v: 1, slide: slideId, ids, ...more });
 
-test("a ring is around what a coworker chose, a dot on the slide they are on, and neither is in the file", async () => {
+test("a ring is around what a coworker chose, their initials on the slide they are on, and neither is in the file", async () => {
   ({ app, deck } = startEditor(SLIDES, "", { extensions: ["deck-awareness-v1"] }));
   await settle(2);
   presence.receive({ people: [person(SAM.id, SAM.name, at("s1", ["two"], { edit: true })), person("C".repeat(22), "Ada Chen", at("s2", []))] });
@@ -243,7 +329,9 @@ test("a ring is around what a coworker chose, a dot on the slide they are on, an
   expect([more.length, ring.textContent, ring.hasAttribute("data-edit"), ring.hasAttribute("data-named")]).toEqual([0, "Sam Ortiz", true, true]);
   // 50% of the slide, less the 3 pixels that the ring is around it.
   expect(parseFloat(ring.style.left)).toBeCloseTo(0.5 * 1280 * app.stage.scale - 3, 1);
-  expect(everywhere("[data-presence-dots]").map((el) => el.children.length)).toEqual([1, 1]);
+  // Bug it catches: a dot without a name, and nobody knew who it was.
+  expect(everywhere("[data-presence-dots]").map((el) => [...el.children].map((face) => [face.textContent, face.title]))).toEqual([[["SO", "Sam Ortiz"]], [["AC", "Ada Chen"]]]);
+  expect(everywhere('[data-slide="s2"]')[0].getAttribute("aria-label")).toContain("on this slide: Ada Chen");
   expect(document.querySelector("[deck]").outerHTML).not.toContain("Sam Ortiz");
   presence.receive({ people: [person(SAM.id, SAM.name, at("s1", ["gone"]))] });
   await settle(2);
@@ -272,4 +360,128 @@ test("this tab says where it is, and on a host that would refuse that it says no
   await settle(2);
   expect(sent).not.toHaveBeenCalled();
   sent.mockRestore();
+});
+
+describe("a slideshow for coworkers", () => {
+  const STEPS = slide("s1", "a", box("one", "a", "left:10%;top:10%;width:20%;height:20%", "First") + box("two", "b", "left:50%;top:10%;width:20%;height:20%", "Second", ' data-step="1"') + box("four", "c", "left:50%;top:50%;width:20%;height:20%", "Fourth", ' data-step="2"')) + slide("s2", "b", box("three", "a", "left:10%;top:10%;width:30%;height:20%", "Third"));
+  const open = async () => {
+    ({ app, deck } = startEditor(STEPS, "", { extensions: ["deck-awareness-v1"] }));
+    await settle(3);
+  };
+  const sam = (target, id = SAM.id + "s") => presence.receive({ people: [...(target ? [{ ...person(SAM.id, SAM.name, target), sessions: [{ id, n: 1, editing: target }] }] : []), person("me", "Me", at("s1", []), { you: true })] });
+  const place = () => app.show && [app.show.at, app.show.click];
+  const along = () => everywhere('[data-show="follow"]')[0];
+  const line = () => (notice()?.hidden === false ? notice().textContent : "");
+  async function follow() {
+    sam(at("s1", [], { show: 1 }));
+    await settle(3);
+    expect(line()).toContain("Sam Ortiz is presenting");
+    [...notice().querySelectorAll("button")].find((el) => !el.hidden).click();
+    await settle(3);
+  }
+
+  // Bug it catches: coworkers see another step than the room, or a tab that only watches counts as a show of its own.
+  test("whoever presents says the slide and the click, and whoever follows only the slide", async () => {
+    const sent = jest.spyOn(PresenceStore.prototype, "setTarget");
+    await open();
+    sent.mockClear();
+    app.present();
+    for (const _ of [1, 2, 3, 4]) app.show.next();
+    app.show.stop();
+    await settle(2);
+    expect(sent.mock.calls.map(([target]) => target)).toEqual([at("s1", [], { show: 0 }), at("s1", [], { show: 1 }), at("s1", [], { show: 2 }), at("s2", [], { show: 0 }), at("s2", [])]);
+    sent.mockClear();
+    await follow();
+    expect(place()).toEqual(["s1", 1]);
+    expect(sent.mock.calls.map(([target]) => target)).toEqual([at("s1", [])]);
+    sent.mockRestore();
+  });
+
+  // Bug it catches: a coworker who looks something up on an earlier slide is pulled away from it, or never gets back.
+  test("a screen goes where the presenter goes, until somebody goes on by themselves, and the button brings them back", async () => {
+    await open();
+    await follow();
+    expect([place(), along().textContent, along().getAttribute("aria-pressed")]).toEqual([["s1", 1], "Following Sam Ortiz", "true"]);
+    sam(at("s1", [], { show: 2 }));
+    expect(place()).toEqual(["s1", 2]);
+    sam(at("s2", [], { show: 0 }));
+    expect(place()).toEqual(["s2", 0]);
+    press("ArrowLeft");
+    expect([place(), along().textContent]).toEqual([["s1", 2], "Follow Sam Ortiz"]);
+    sam(at("s2", [], { show: 1 }));
+    expect(place()).toEqual(["s1", 2]);
+    along().click();
+    expect([place()[0], along().getAttribute("aria-pressed")]).toEqual(["s2", "true"]);
+    press("Escape");
+    expect(app.show).toBeNull();
+    await settle(2);
+    // The line came once. The View menu has the way back.
+    expect([line(), app.commands.can("follow")]).toEqual(["", true]);
+    app.commands.run("follow");
+    expect(place()[0]).toBe("s2");
+    sam(at("s2", []));
+    expect([app.show, app.commands.can("follow")]).toEqual([null, false]);
+    expect(line()).toContain("stopped presenting");
+    // A show of one's own has nobody to follow in it.
+    app.present();
+    expect(getComputedStyle(along()).display).toBe("none");
+    app.show.stop();
+    // Whoever went on by themselves reads on when the presenter stops.
+    sam(at("s2", [], { show: 0 }));
+    app.commands.run("follow");
+    press("ArrowLeft");
+    sam(at("s2", []));
+    expect([place(), getComputedStyle(along()).display]).toEqual([["s1", 2], "none"]);
+    sam(at("s2", [], { show: 0 }));
+    expect(place()).toEqual(["s1", 2]);
+  });
+
+  // Bugs it catches: the wifi is gone for a moment, and everybody who follows is back in the editor. A host gives whoever
+  // comes back another id. Or the wait for somebody who came back ends the next show that is followed.
+  test("a connection that is gone for a moment ends nothing", async () => {
+    await open();
+    await follow();
+    jest.useFakeTimers();
+    try {
+      sam(null);
+      jest.advanceTimersByTime(15_000);
+      expect(place()).toEqual(["s1", 1]);
+      sam(at("s1", [], { show: 2 }));
+      jest.advanceTimersByTime(60_000);
+      expect(place()).toEqual(["s1", 2]);
+      sam(null);
+      jest.advanceTimersByTime(15_000);
+      sam(at("s2", [], { show: 0 }), "again");
+      jest.advanceTimersByTime(60_000);
+      expect([place(), along().getAttribute("aria-pressed")]).toEqual([["s2", 0], "true"]);
+      sam(null);
+      jest.advanceTimersByTime(15_000);
+      sam(at("s1", []), "again");
+      expect(app.show).toBeNull();
+      jest.advanceTimersByTime(15_000);
+      sam(at("s1", [], { show: 1 }), "again");
+      app.commands.run("follow");
+      jest.advanceTimersByTime(15_000);
+      expect(place()).toEqual(["s1", 1]);
+      sam(null);
+      jest.advanceTimersByTime(25_000);
+      expect(app.show).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("the line about a show goes when the show ends, and a slide that is not here yet is shown when it comes", async () => {
+    await open();
+    sam(at("s1", [], { show: 0 }));
+    await settle(3);
+    expect(line()).toContain("is presenting");
+    sam(at("s1", []));
+    expect(line()).toBe("");
+    await follow();
+    sam(at("s9", [], { show: 0 }));
+    expect(place()).toEqual(["s1", 1]);
+    deck.edit({ t: "add", slide: "s9", value: { props: { "@class": "slide", pos: "c" }, objs: {}, rest: "" } });
+    await until(() => place()[0] === "s9");
+  });
 });

@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, expect, jest, test } from "@jest/globals";
 import { IDBKeyRange } from "fake-indexeddb";
 import { openDrafts } from "../../src/plugins/visitor-drafts/idb.js";
-import { recoveryKey, recoveryRecord, transact } from "../../src/plugins/visitor-drafts/commit.js";
+import { VERSION_KEEP, VERSION_ROOM, VISIT_GAP_MS, recoveryKey, recoveryRecord, transact } from "../../src/plugins/visitor-drafts/commit.js";
 import { merge3, same, unitMark } from "../../src/plugins/visitor-drafts/store.js";
 import { createRecovery } from "../../src/plugins/visitor-drafts/recovery.js";
 import { world, openTab, stored, SERVED, failing } from "./helpers/visitor-drafts-session.js";
@@ -36,7 +36,7 @@ test("lists only this page's copies, newest first, and reads record and journal 
   await db.change(w.key + "-other", () => ({ puts: [[w.key + "-other:recovery:secret", JSON.stringify(copy("secret"))]], deletes: [] }));
   db.close();
   const rows = await api(t).list();
-  expect(rows.map(({ mark, fields }) => ({ mark, fields }))).toEqual([{ mark: "op:closed:1", fields: 1 }, { mark: "earlier", fields: 3 }]);
+  expect(rows.map(({ mark, title }) => ({ mark, title }))).toEqual([{ mark: "op:closed:1", title: SERVED.title }, { mark: "earlier", title: "earlier title" }]);
   expect(recoveryRecord(chain, SERVED).data).toEqual({ ...SERVED, note: "after" });
   expect(chain.ops[0].keys.note.b).toBe("before");
 });
@@ -370,4 +370,117 @@ test("duplicate detection compares data independent of key order and includes th
   after = await stored(w);
   expect(keptRecords(after.all, w.key)).toHaveLength(2);
   expect(keptRecords(after.all, w.key).some((record) => record.blockeditor?.html === differentPage.blockeditor.html)).toBe(true);
+});
+
+// ---- versions: the draft as each visit found it ----
+
+const versions = async (t) => (await api(t).list()).filter(({ mark }) => mark.startsWith("version:"));
+
+test("the draft a visit found stays once that visit changes it, and another page load or tab is no new visit", async () => {
+  const w = world();
+  const first = await openTab(w);
+  first.title("Monday");
+  await first.save();
+  w.clock += VISIT_GAP_MS - 1000;
+  const reloaded = await openTab(w);
+  reloaded.title("Monday, later");
+  await reloaded.save();
+  expect(await versions(reloaded)).toEqual([]);
+
+  w.clock += VISIT_GAP_MS;
+  const second = await openTab(w);
+  const other = await openTab(w);
+  expect(await versions(second)).toEqual([]);
+  second.title("Tuesday");
+  await second.save();
+  other.note("in the other tab");
+  await other.save();
+  second.title("Tuesday again");
+  await second.save();
+  expect((await versions(second)).map(({ title }) => title)).toEqual(["Monday, later"]);
+
+  await api(second).restore((await versions(second))[0].mark);
+  const after = await openTab(w);
+  expect(after.shows().title).toBe("Monday, later");
+  const both = (await api(after).list());
+  expect(both.map(({ title }) => title)).toEqual(["Tuesday again", "Monday, later"]);
+  await api(after).restore(both[0].mark);
+  expect((await api(await openTab(w)).list()).map(({ title }) => title)).toEqual(["Tuesday again", "Monday, later"]);
+});
+
+test("the last eight versions stay, and somebody can remove one", async () => {
+  const w = world();
+  const t = await openTab(w);
+  for (let visit = 0; visit <= VERSION_KEEP + 1; visit++) {
+    t.title("visit " + visit);
+    await t.save();
+    w.clock += VISIT_GAP_MS;
+  }
+  const titles = async () => (await versions(t)).map(({ title }) => title);
+  expect(await titles()).toEqual([8, 7, 6, 5, 4, 3, 2, 1].map((visit) => "visit " + visit));
+  await api(t).remove((await versions(t))[3].mark);
+  expect(await titles()).toEqual([8, 7, 6, 4, 3, 2, 1].map((visit) => "visit " + visit));
+  const { meta, all } = await stored(w);
+  expect(meta.versions).toHaveLength(7);
+  expect([...all.keys()].filter((name) => name.includes(":recovery:"))).toHaveLength(7);
+});
+
+test("large versions make room for the newest one", async () => {
+  const w = world();
+  const t = await openTab(w);
+  t.title("first");
+  await t.save();
+  w.clock += VISIT_GAP_MS;
+  t.title("second");
+  await t.save();
+  const db = await openDrafts({ factory: w.factory, keyRange: IDBKeyRange });
+  await db.change(w.key, (raw) => {
+    const meta = JSON.parse(raw.meta);
+    meta.versions[0].size = VERSION_ROOM;
+    return { puts: [[w.key + ":meta", JSON.stringify(meta)]], deletes: [], result: null };
+  });
+  db.close();
+  w.clock += VISIT_GAP_MS;
+  t.title("third");
+  await t.save();
+  expect((await versions(t)).map(({ title }) => title)).toEqual(["second"]);
+});
+
+test("Start over takes the versions with it", async () => {
+  const w = world();
+  const t = await openTab(w);
+  t.title("private");
+  await t.save();
+  w.clock += VISIT_GAP_MS;
+  t.title("private too");
+  await t.save();
+  expect(await versions(t)).toHaveLength(1);
+  await t.session.startOver();
+  const { meta, all } = await stored(w);
+  expect(meta.versions).toBeUndefined();
+  expect([...all.values()].join()).not.toContain("private");
+});
+
+test("with no room left in the browser the change is saved and the versions go", async () => {
+  const w = world();
+  const t = await openTab(w);
+  t.title("before");
+  await t.save();
+  w.clock += VISIT_GAP_MS;
+  t.title("kept");
+  await t.save();
+  const db = await openDrafts({ factory: w.factory, keyRange: IDBKeyRange });
+  const tight = { ...db, change: (key, build, options) => db.change(key, (raw) => {
+    const planned = build(raw);
+    if (planned.puts.some(([name]) => name.includes(":recovery:version:"))) throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
+    return planned;
+  }, options) };
+  const chain = { tab: "late", reset: "", acked: 0, ops: [{ seq: 1, savedAt: new Date(w.clock + VISIT_GAP_MS).toISOString(), keys: { title: { b: "kept", m: "after" } } }] };
+  const given = () => ({ merge3, unitMark, same, seed: SERVED, now: w.clock, newId: () => "late1", marker: null, chains: [chain] });
+  await transact(tight, w.key, given);
+  db.close();
+  const { record, meta, all } = await stored(w);
+  expect(record.data.title).toBe("after");
+  expect(meta.versions).toBeUndefined();
+  expect([...all.keys()].filter((name) => name.includes(":recovery:"))).toEqual([]);
 });

@@ -315,6 +315,13 @@ test("New blank document is the first item when the page has an api rules tag, o
   buttonOf("clay.new").click();
   await flush();
   expect($(".clay-menu-note", "menu").textContent).toBe("Free plan limit reached.");
+
+  // Bug: a host that keeps no files for this person gives the new one to the browser, and the page said nothing.
+  window.clay.newDocument.create = async () => ({ ok: true, downloaded: true });
+  gooOf().click();
+  buttonOf("clay.new").click();
+  await flush();
+  expect($(".clay-menu-note", "menu").textContent).toContain("document was downloaded");
   opened.mockRestore();
 
   // Rules alone do not say what a blank copy keeps, so the page also needs the starting values tag.

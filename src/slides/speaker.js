@@ -3,6 +3,7 @@ import { pageCss } from "../ui/page-css.js";
 import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { bevelBox, bevelButton, bevelText } from "../ui/bevel-controls.js";
 import { mountEditorUI } from "../ui/editor-ui.js";
+import { toneOf } from "../ui/theme-parts.js";
 import { clicksOf } from "./clicks.js";
 import { dress, makePicture, pictureCss, still } from "./copies.js";
 import { SLIDE } from "./place.js";
@@ -58,15 +59,17 @@ export function openSpeaker({ doc, theme, main, view, onKey, back, next, stop, o
   for (const el of doc.querySelectorAll('style, link[rel~="stylesheet"]')) page.head.append(page.importNode(el, true));
 
   const styles = pageCss(page);
-  const edge = `1px solid ${TOKENS["line-2"]}`;
-  const content = bevelBox("main", ["display:grid", "position:fixed", "inset:0", "grid-template:minmax(0, 1fr) auto / minmax(0, 5fr) minmax(0, 6fr)", `color-scheme:${theme.scheme}`, `background:${TOKENS.ground}`, `color:${TOKENS.ink}`, `font:400 14px/1.45 ${FONT_SANS}`], { theme });
+  const tone = toneOf(theme);
+  const ink = tone("text", TOKENS.ink);
+  const edge = `1px solid ${tone("border", TOKENS["line-2"])}`;
+  const content = bevelBox("main", ["display:grid", "position:fixed", "inset:0", "grid-template:minmax(0, 1fr) auto / minmax(0, 5fr) minmax(0, 6fr)", `color-scheme:${theme.scheme}`, `background:${tone("background", TOKENS.ground)}`, `color:${ink}`, `font:400 14px/1.45 ${FONT_SANS}`], { theme });
   content.setAttribute("aria-label", TEXT.title);
   const label = (text) => bevelText("h2", ["display:block", "margin:0 0 6px", `font:600 13px/1.3 ${FONT_SANS}`], text, { theme });
   function frame(name, width) {
-    const box = bevelBox("div", ["position:relative", "display:block", `width:${width}`, "aspect-ratio:16 / 9", `border:${edge}`, `background:${TOKENS.sunk}`, "overflow:hidden"], { theme });
+    const box = bevelBox("div", ["position:relative", "display:block", `width:${width}`, "aspect-ratio:16 / 9", `border:${edge}`, `background:${tone("surface", TOKENS.sunk)}`, "overflow:hidden"], { theme });
     const slot = doc.createElement("slot");
     slot.name = name;
-    const after = bevelText("span", ["display:none", "position:absolute", "inset:0", "place-items:center", "padding:12px", "text-align:center", `background:${TOKENS.sunk}`, `font:400 14px/1.4 ${FONT_SANS}`], TEXT.end, { theme, role: "mutedText" });
+    const after = bevelText("span", ["display:none", "position:absolute", "inset:0", "place-items:center", "padding:12px", "text-align:center", `background:${tone("surface", TOKENS.sunk)}`, `font:400 14px/1.4 ${FONT_SANS}`], TEXT.end, { theme, role: "mutedText" });
     box.append(slot, after);
     return { name, box, after, drawn: null, picture: null };
   }
@@ -124,7 +127,7 @@ export function openSpeaker({ doc, theme, main, view, onKey, back, next, stop, o
   ${pictureCss("next", scale("next", 0.66))}
   [slides-picture] { pointer-events: none; }
   [slides-picture] [slides-hidden], [slides-picture] [slides-hidden] * { visibility: hidden !important; }
-  [slides-said] { max-width: 65ch; color: ${TOKENS.ink}; font: 400 ${SIZES[size]}px/1.5 ${FONT_SANS}; overflow-wrap: anywhere; }
+  [slides-said] { max-width: 65ch; color: ${ink}; font: 400 ${SIZES[size]}px/1.5 ${FONT_SANS}; overflow-wrap: anywhere; }
   [slides-said] :is(p, h1, h2, h3, h4, h5, h6) { margin: 0 0 .6em; font: inherit; color: inherit; white-space: pre-wrap; }`);
   }
 

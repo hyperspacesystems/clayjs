@@ -12,7 +12,7 @@ afterEach(noDatabase);
 
 const title = () => document.getElementById("title").textContent;
 const note = () => document.getElementById("note").value;
-const recoveryRows = (all) => [...all.keys()].filter((name) => name.includes(":recovery:"));
+const recoveryRows = (all) => [...all.keys()].filter((name) => /:recovery:(?!version:)/.test(name));
 const notices = () => [...(document.querySelector('clay-editor-ui[data-clay-ui="toasts"]')?.shadowRoot?.querySelectorAll("[data-clay-toast]") ?? [])].map((el) => el.textContent).filter((text) => text.includes("kept aside"));
 const promptRoot = () => document.querySelector('clay-editor-ui[data-clay-ui="download-prompt"]')?.shadowRoot?.getElementById("hcp") ?? null;
 

@@ -1,3 +1,4 @@
+import { LAZY_FAIL_MESSAGE, lazyModule } from "../appkit/lazy.js";
 import { a1, claimRegion, colIndex, colName, formatLabelOf, nowText, REGION_ITEM_ID, regionItem, rowIndex, steppedRegion, tabTable } from "./commit.js";
 import { createChrome } from "./chrome.js";
 import { copyParts, fillBlock, fillFormula, googleFormula, joinedParts, pasteBlock, tileBlock, transposeMatrix } from "./clipboard.js";
@@ -41,6 +42,7 @@ import {
   writeSelection,
 } from "./selection.js";
 import { createTabs, shownTabs } from "./tabs.js";
+import { printPage } from "../dom/print-page.js";
 
 const WORKBOOK = "[sheet-workbook]";
 // A link whose address and text are both typed out, as Insert link writes it.
@@ -76,42 +78,7 @@ const LAZY_TOOLBAR_IDS = [
   "add-tab",
 ];
 
-let importChain = Promise.resolve();
-const queueImport = (loader) => {
-  const next = importChain.then(loader);
-  importChain = next.catch(() => {});
-  return next;
-};
-
-const LAZY_FAIL_MESSAGE = "That tool could not load. Check your connection and try again.";
 const LAST_VISIBLE_MESSAGE = "Show another tab first. One tab must stay visible.";
-
-export function lazyModule(loader, onFail) {
-  let promise = null;
-  let value = null;
-  return {
-    peek: () => value,
-    put: (mod) => {
-      value = mod;
-      return mod;
-    },
-    load: () => {
-      if (promise) return promise;
-      promise = queueImport(loader).then(
-        (mod) => {
-          value = mod;
-          return mod;
-        },
-        () => {
-          promise = null;
-          onFail?.();
-          return null;
-        },
-      );
-      return promise;
-    },
-  };
-}
 
 const samePoint = (a, b) => a?.row === b?.row && a?.col === b?.col;
 
@@ -325,7 +292,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
   // and multi-step commands grouped for one undo travel as one room batch. Until then (up to 10 s
   // while a host with no live room is asked for one) edits go on the sheet's own list, so a page
   // that never joins can still undo them. The room takes over the edits it queued meanwhile, so
-  // the sheet's own list starts over when the room goes live (`wentLive`).
+  // the sheet's own list starts over when the room goes live (`forgetSteps`).
   const room = () => {
     const bound = sheetHooks.bookOf?.(workbook)?.room ?? null;
     return bound && bound.isReady?.() !== false ? bound : null;
@@ -1246,9 +1213,12 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
           view: { ...viewPrefs, hasFormulaBar: chrome.has("formulaBar") },
           onToggleView: toggleView,
           onLink: () => openLinkForm(),
-          onPrint: () => win.print?.(),
+          onPrint: () => printPage(win),
         });
-      return name === "File" ? fromLazy(csvTool, (c) => list(c.importExportItems(sharedCtx()))) : list();
+      // What the page's own menu has for the whole file goes first, as in every app.
+      const ofTheFile = (win.clay?.menu?.fileItems?.() ?? []).map(({ run, ...row }) => ({ ...row, onSelect: run }));
+      if (ofTheFile.length) ofTheFile.push({ type: "separator" });
+      return name === "File" ? fromLazy(csvTool, (c) => list([...ofTheFile, ...c.importExportItems(sharedCtx())])) : list();
     });
   }
 
@@ -3662,7 +3632,7 @@ function createWorkbookInterface(workbook, { shell, storage, tabOptions, command
     hideNotice: () => chrome.hideNotice(),
     reveal,
     setConflicts,
-    wentLive: () => rawHistory.clear(),
+    forgetSteps: () => rawHistory.clear(),
     follow,
     cellsSpan,
     cellsBox,
@@ -3733,7 +3703,7 @@ export function startInterface({
       first?.setConflicts(targets);
     },
     // The room of this workbook went live and holds the edits that waited for it.
-    wentLive: (workbook) => instances.get(workbook)?.wentLive(),
+    forgetSteps: (workbook) => instances.get(workbook)?.forgetSteps(),
     follow(land) {
       for (const inst of instances.values()) inst.follow(land);
     },

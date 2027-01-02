@@ -7,7 +7,7 @@ export const isLine = ({ props }) => props["@data-kind"] === "line";
 const round = (value) => Math.round(value * 1000) / 1000 + 0;
 const pixels = (percent, of) => (percent / 100) * of;
 const LEAST = "css:min-height";
-const least = ({ props }) => pixels(parseFloat(/^[\d.]+(?=%$)/.exec(props[LEAST] ?? "")?.[0] ?? 0), SLIDE.h);
+export const leastHeight = ({ props }) => pixels(parseFloat(/^[\d.]+(?=%$)/.exec(props[LEAST] ?? "")?.[0] ?? 0), SLIDE.h);
 // A box of words says how high it is at least, so no word is ever cut off.
 const heightOf = (node) => (node.props.h === undefined && (node.paras || node.grid) ? LEAST : "h");
 
@@ -22,7 +22,7 @@ export function boxOf(node, el) {
     x: x === undefined ? el.offsetLeft : pixels(x, SLIDE.w),
     y: y === undefined ? el.offsetTop : pixels(y, SLIDE.h),
     w: w === undefined ? el.offsetWidth : pixels(w, SLIDE.w),
-    h: h !== undefined ? pixels(h, SLIDE.h) : Math.abs(high - least(node)) < 1 ? least(node) : high,
+    h: h !== undefined ? pixels(h, SLIDE.h) : Math.abs(high - leastHeight(node)) < 1 ? leastHeight(node) : high,
     r,
   };
   if (!isLine(node)) return box;
@@ -45,7 +45,7 @@ export function placing(node, now, change) {
     const turn = key === "r";
     const value = turn ? round(((((next.r + 180) % 360) + 360) % 360) - 180) : round((next[key] / (key === "x" || key === "w" ? SLIDE.w : SLIDE.h)) * 100);
     if (key === "h" && heightOf(node) === LEAST) {
-      if (value !== round((least(node) / SLIDE.h) * 100)) props[LEAST] = value + "%";
+      if (value !== round((leastHeight(node) / SLIDE.h) * 100)) props[LEAST] = value + "%";
     } else if (round(node.props[key] ?? (turn ? 0 : NaN)) !== value) props[key] = turn && !value ? null : value;
   }
   return props;

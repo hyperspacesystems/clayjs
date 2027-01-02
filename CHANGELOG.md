@@ -5,10 +5,17 @@
 ### Added
 - `@panphora/clayjs/server/rooms` now exports `deckCodec`, so a host can run a live room for a presentation and announce `ordered-room:deck` in its extensions. Hosts that announce only `ordered-room` still accept workbooks only.
 - `@panphora/clayjs/server/rooms` now exports `findRegion`, `spliceRegion`, `commitRegion` and `replaceRecord` to find a workbook or presentation in an HTML file and write a new one in its place.
+- Pages that load `clay.menubar` and set `clay-mode-switch="live"` on `<html>` now switch between view mode and edit mode without reloading. Before, loading `clay.menubar` forced a reload when switching modes.
+- `clay.menu.fileItems()` returns the page menu's current file actions (New, Duplicate, Previous, Earlier versions, and Download copy, where offered by the page and host) as `{ id, label, disabled, run }` items with a separator so an app such as Sheet can include them in its own File menu.
+- The File menu in Sheet now includes New workbook, Duplicate workbook, earlier workbooks, and download options. Before, these stood only in the Settings menu behind the gear icon, where they remain available too.
 
 ### Changed
+- `clay.menubar` now shows `Mod+S` shortcuts as `⌘S` on a Mac and `Ctrl+S` elsewhere, instead of showing `Mod+S` as written. Shortcuts written as `⌘S` still appear unchanged.
 - `submit` on `clay.liveRoom` now throws right away when the codec rejects an edit. Before, the host rejected that edit permanently, and every later edit waited behind it unsaved with no error message.
 - A page on a host that cannot save changes (with no live room and no file contract) now reports that right away instead of saying it is connecting for 10 seconds.
+- Free HTML file apps tried on their websites now keep a visitor's work from the start of each of the last eight visits in the browser, under Earlier versions in Settings and in Sheet's File menu. Before, this list was called Earlier drafts and held a draft only when the changes of two open tabs could not be merged.
+- In the list of a visitor's files, Remove now asks for confirmation, and Duplicate names the new file "{name} copy". Before, Remove deleted the file right away and copies had the same name as the original.
+- Sheet on its website now says "Saved in this browser" in its status line. Before, the status line did not say where the work is saved.
 
 ### Fixed
 - ClayJS now finds the workbook in pages whose HTML was written by hand with an unclosed tag, two attributes with no space between them or an SVG with an empty `<title/>`. Before, people could not edit those pages together.
@@ -22,6 +29,19 @@
 - Color swatches in ClayJS menus now show their color on pages with custom colors. Before, every square was drawn as an empty button.
 - Color swatches in ClayJS menus now mark the square of the color in use even when the page gives it as `rgb(194, 65, 12)`, the format browsers return from an element's style. Before, only a hex color was marked.
 - On phones, squares for choosing a color or the size of a new table in ClayJS menus now stretch to fit the screen width, from 20 to 34 pixels wide. Before, they were 20 pixels wide.
+- File > Print in Sheet now opens the print dialog in Safari when the page has a live connection to its host. Before, that open connection kept the page loading, so Safari never ran `window.print()`.
+- Dividers, checkmarks, and submenu arrows in ClayJS menus now use the theme's colors on themed pages. Before, they kept ClayJS's default colors and could not be seen on some dark pages.
+- Status and error banners above a Sheet (such as "Not saved") now use the theme's background, border, and text colors on themed pages. Before, the banner stayed light on dark pages and its "Dismiss" button could not be read.
+- Pressing Cmd+Z or Ctrl+Z while `clay.confirm()`, `clay.ask()`, or `clay.modal` is open now applies only to text typed in the dialog. Before, it undid the last change on the page behind the dialog.
+- Uploads now reset their timeout as data transfers, so large files finish on slow connections. Before, an upload stopped with an error after a fixed time limit even while data was still sending.
+- Opening a ClayJS menu from one of the page's own buttons no longer sets `aria-expanded` on that button. Before, saving while the menu was open kept `aria-expanded` in the HTML file.
+- In a shared HTML file such as a Sheet workbook, changing part of the page outside the workbook (like the page title) now syncs the latest file version before saving and keeps other people's changes. Before, coworkers' saves moved the file ahead without the page knowing, so the change did not save and the notice that the page had changed elsewhere stayed on screen.
+- Pages with live sync now save again on their own after a save is refused and live sync brings in two or more newer versions from another tab or person at once. Before, the notice that the page had changed elsewhere stayed on screen and nothing saved until the page was reloaded.
+- When two people edit the same cell in a shared workbook at nearly the same time and the second person presses Undo, the cell now returns to the first person's value. Before, it went back to the value from before both edits, so the first person's value was lost.
+- Each workbook opened from the ClayJS menu's saved HTML files in the browser while trying Sheet on its website now starts with nothing to undo. Before, Undo kept the steps from the previous workbook and put its content into the new one.
+- In the ClayJS menu's list of HTML files saved in the browser while trying an app on its website, the starting example now appears once when opened without changes. Before, opening it and changing nothing listed it twice.
+- Pressing Enter in Sheet's find line to finish a word in Japanese or Chinese input now only finishes the word. Before, it also jumped to the next match.
+- When a menu in Sheet fails to load, such as when the connection drops, Sheet now shows a message and opens it on the next press. Before, nothing happened.
 
 ## [1.38.0] - 2026-12-31
 

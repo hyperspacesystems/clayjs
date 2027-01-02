@@ -15,8 +15,9 @@
  *   {kind:"record", id, field?}  a Kanban/Journal record (fieldless journals too)
  *   {kind:"blockeditor", v:1, epoch, generation, selection}  a Document's page target
  *   {kind:"grid", v:1, tab, anchor:[row, col], head:[row, col], edit?:true}  a Sheet cursor
- *   {kind:"deck", v:1, slide, ids:[...], edit?:true}  the slide somebody is on, and what they have
- *                             selected there; with edit, they are typing in it
+ *   {kind:"deck", v:1, slide, ids:[...], edit?:true, show?:click}  the slide somebody is on, and what
+ *                             they have selected there; with edit, they are typing in it, and with show,
+ *                             they present the deck and the slide has had that many clicks
  *
  * Anything else is refused rather than repaired: a frame this module cannot read
  * draws nothing, and a target it cannot read is never published.
@@ -55,7 +56,7 @@ const BLOCKS_KEYS = new Set(['kind', 'ids']);
 const CELL_KEYS = new Set(['kind', 'block', 'row', 'col']);
 const POSITION_KEYS = new Set(['block', 'rel']);
 const GRID_KEYS = new Set(['kind', 'v', 'tab', 'anchor', 'head', 'edit']);
-const DECK_KEYS = new Set(['kind', 'v', 'slide', 'ids', 'edit']);
+const DECK_KEYS = new Set(['kind', 'v', 'slide', 'ids', 'edit', 'show']);
 
 // Kanban's ids are ASCII and at most 128 characters. Nothing else is an id.
 const RECORD_ID = /^[\x20-\x7e]+$/;
@@ -180,8 +181,10 @@ function deckTarget(value) {
   if (!pageId(value.slide)) return refuse('slide');
   if (!Array.isArray(value.ids) || value.ids.length > MAX_SELECTION_IDS || !value.ids.every(pageId)) return refuse('ids');
   if (value.edit !== undefined && value.edit !== true) return refuse('edit');
+  if (value.show !== undefined && !(Number.isSafeInteger(value.show) && value.show >= 0)) return refuse('show');
   const target = { kind: 'deck', v: PRESENCE_VERSION, slide: value.slide, ids: [...value.ids] };
   if (value.edit) target.edit = true;
+  if (value.show !== undefined) target.show = value.show;
   return withinSize(target) ? accept(target) : refuse('size');
 }
 

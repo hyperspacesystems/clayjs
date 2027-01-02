@@ -35,19 +35,23 @@ export function beside(node, { row, col }, by) {
 
 const LETTER = 1.8; // in hundredths of the slide's width, as the page has it for a table
 const LINE = 2.05; // how high a row of one line is, in its letters
+const SMALLEST = 0.8; // letters that can still be read
+const highOf = (count, size) => count * LINE * size * (SLIDE.w / SLIDE.h);
 const round = (value) => Math.round(value * 1000) / 1000;
 
-// rows is rows of cells, as grid.js takes them. A long table gets smaller letters, so that it fits the slide.
-export function newTable(rows, { high = null } = {}) {
+// rows is rows of cells, as grid.js takes them. A long table gets smaller letters, so that it fits the slide, or the room
+// { x, y, w, h } that it gets there.
+function newTable(rows, { high = null, room = null } = {}) {
   const wide = Math.max(1, ...rows.map((row) => row.length));
-  const line = (size) => rows.length * LINE * size * (SLIDE.w / SLIDE.h);
-  const size = Math.max(0.8, Math.min(LETTER, (LETTER * 88) / line(LETTER)));
+  const most = room?.h ?? 88;
+  const size = Math.max(SMALLEST, Math.min(LETTER, (LETTER * most) / highOf(rows.length, LETTER)));
   const w = Math.min(88, Math.max(30, wide * 16));
-  const h = Math.min(88, high ?? line(size));
-  const props = { x: (100 - w) / 2, y: round((100 - h) / 2), w, "css:min-height": round(h) + "%", ...(size < LETTER ? { "css:font-size": round(size) + "cqw" } : {}) };
+  const h = Math.min(most, high ?? highOf(rows.length, size));
+  const place = room ? { x: round(room.x), y: round(room.y), w: round(room.w) } : { x: (100 - w) / 2, y: round((100 - h) / 2), w };
+  const props = { ...place, "css:min-height": round(h) + "%", ...(size < LETTER ? { "css:font-size": round(size) + "cqw" } : {}) };
   return { props: { ...thing("table", props), tag: "table" }, grid: gridValue(rows, newId) };
 }
-export const emptyTable = (cols, rows) => newTable(Array.from({ length: rows }, () => Array(cols).fill("")), { high: rows * 8 });
+export const emptyTable = (cols, rows, room) => newTable(Array.from({ length: rows }, () => Array(cols).fill("")), { high: rows * 8, room });
 
 // ---- numbers in cells ----
 
@@ -88,14 +92,16 @@ export function numbersIn(texts) {
 }
 export const numberIn = (text) => numbersIn([text])[0];
 
-// A table from cells that somebody pasted: as many as a slide has room for, and numbers at the right.
-export function pastedTable(rows) {
+// A table from cells that somebody pasted: as many as a slide has room for, and numbers at the right. One that is too long
+// for the room it could have gets the whole slide, and room in the answer is null.
+export function pastedTable(rows, given = null) {
   const taken = rows.slice(0, FITS).map((row) => row.slice(0, MOST.cols));
+  const room = given && highOf(taken.length, SMALLEST) <= given.h ? given : null;
   const wide = Math.max(...taken.map((row) => row.length));
   const body = taken.slice(1).map((row) => row.map(({ text }) => text.trim()));
   const counts = Array.from({ length: wide }, (_, at) => body.some((row) => row[at]) && body.every((row) => !row[at] || numberIn(row[at]) !== null));
   const cells = taken.map((row) => row.map((cell, at) => ({ ...cell, props: { ...(counts[at] ? { "@data-align": "end" } : {}), ...cell.props } })));
-  return { value: newTable(cells), cut: rows.length > FITS || rows.some((row) => row.length > MOST.cols) };
+  return { value: newTable(cells, { room }), room, cut: rows.length > FITS || rows.some((row) => row.length > MOST.cols) };
 }
 
 // ---- edits ----

@@ -45,7 +45,7 @@ beforeEach(() => {
   document.body.innerHTML = '<header><h1>Reading list</h1></header><main><ul id="books"><li>Dune</li></ul></main><input id="note">';
 });
 afterEach(() => {
-  app?.dispose();
+  app?.unmount();
   app = null;
   menubar.clear();
   delete window.clay;
@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 const OPTIONS = {
-  name: "reading",
+  id: "reading",
   workArea: "#books",
   commands: {
     "add-book": { label: "Add a book", icon: '<path d="M12 5v14M5 12h14"/>', keys: "Mod+K", editOnly: true, run: (at) => (state.books++, ran.push(["add-book", at.id])) },
@@ -101,8 +101,8 @@ test("keys belong to a field while somebody types in it, except where a command 
   press({ key: "k", ctrlKey: true }, note);
   press({ key: "f", ctrlKey: true }, note);
   expect(ran).toEqual(["search"]);
-  app.dispose();
-  await start({ listen: false });
+  app.unmount();
+  await start({ listenKeys: false });
   press({ key: "f", ctrlKey: true });
   expect(ran).toEqual(["search"]);
   const event = new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true });
@@ -137,18 +137,21 @@ test("clay.menubar puts other menus beside those of the app, and has the page ag
   expect(ran).toEqual([["export", "List"]]);
   await menubar.open("Help");
   expect(rows()).toEqual(["SearchCtrl+F", "AboutCtrl+E"]);
+  menubar.addMenu({ label: "Admin", locked: true, disabled() { return this.locked; }, items: ["search"] });
+  expect(await menubar.open("Admin")).toBe(false);
+  menubar.removeMenu("Admin");
   menubar.addMenu({ label: "Share", items: [{ label: "Copy link", run: () => {} }] }, { before: "View" });
   expect(topMenus()).toEqual(["List", "Share", "View", "Help"]);
   for (const name of ["Share", "View"]) menubar.removeMenu(name);
   expect(topMenus()).toEqual(["List", "View", "Help"]);
-  app.dispose();
+  app.unmount();
   // What another script added stays, without the rows that were commands of the app.
   expect(topMenus()).toEqual(["Help"]);
   await menubar.open("Help");
   expect(rows()).toEqual(["AboutCtrl+E"]);
   await start();
   expect(topMenus()).toEqual(["List", "View", "Help"]);
-  app.dispose();
+  app.unmount();
   menubar.set([{ label: "File", items: [{ label: "Print", run: () => {} }] }]);
   expect(topMenus()).toEqual(["File"]);
 });
@@ -188,8 +191,8 @@ test("a slip costs its own part, and the console says the closest right name", a
   ]);
   expect(tool("sort")).not.toBe(null);
   expect(tool("print").textContent).toBe("Print");
-  await expect(appKit.mount({ name: "Reading List", workArea: "#books" })).rejects.toThrow("pass a name of lowercase letters");
-  await expect(appKit.mount({ name: "reading", workArea: "#nothing" })).rejects.toThrow("pass workArea");
+  await expect(appKit.mount({ id: "Reading List", workArea: "#books" })).rejects.toThrow("pass an id of lowercase letters");
+  await expect(appKit.mount({ id: "reading", workArea: "#nothing" })).rejects.toThrow("pass workArea");
 });
 
 test("a script that runs twice leaves one app, and a second app leaves the first one's menus alone", async () => {
@@ -199,13 +202,13 @@ test("a script that runs twice leaves one app, and a second app leaves the first
   press({ key: "k", ctrlKey: true });
   expect(ran).toHaveLength(1);
   document.querySelector("main").insertAdjacentHTML("beforeend", '<section><div id="other"></div></section>');
-  const second = await appKit.mount({ name: "other", workArea: "#other", commands: { go: { label: "Go", run: () => {} } }, menus: [{ label: "Go", items: ["go"] }], toolbar: { groups: [["go"]] } });
+  const second = await appKit.mount({ id: "other", workArea: "#other", commands: { go: { label: "Go", run: () => {} } }, menus: [{ label: "Go", items: ["go"] }], toolbar: { groups: [["go"]] } });
   expect(topMenus()).toEqual(["List", "View"]);
   expect(warnings).toEqual(['clay.appKit.mount: a page has one menu bar, and "reading" has it, so "other" has no menus until that app is gone']);
   expect(tool("go")).not.toBe(null);
-  app.dispose();
+  app.unmount();
   expect(topMenus()).toEqual(["Go"]);
-  second.dispose();
+  second.unmount();
   expect(topMenus()).toEqual([]);
 });
 
@@ -223,7 +226,7 @@ test("what the page says to clay.menubar is for its own menus, and those of the 
   mode("view");
   expect(topMenus()).toEqual(["List", "View"]);
   mode("edit");
-  app.dispose();
+  app.unmount();
   expect(topMenus()).toEqual(["View", "Go"]);
   await menubar.open("View");
   expect(rows()).toEqual(["Fit"]);
@@ -233,14 +236,14 @@ test("what the page says to clay.menubar is for its own menus, and those of the 
 test("the menu bar is for the first app that has menus, also when its script runs again", async () => {
   document.querySelector("main").insertAdjacentHTML("beforeend", '<section><div id="other"></div></section><section><div id="third"></div></section>');
   menubar.set([{ label: "Help", items: [{ label: "About", run: () => {} }] }]);
-  const counter = await appKit.mount({ name: "counter", workArea: "#third", status: "Ready" });
+  const counter = await appKit.mount({ id: "counter", workArea: "#third", status: "Ready" });
   expect(topMenus()).toEqual(["Help"]);
   await start();
   expect(topMenus()).toEqual(["List", "View", "Help"]);
-  const second = await appKit.mount({ name: "other", workArea: "#other", commands: { go: { label: "Go", run: () => {} } }, menus: [{ label: "Go", items: ["go"] }] });
+  const second = await appKit.mount({ id: "other", workArea: "#other", commands: { go: { label: "Go", run: () => {} } }, menus: [{ label: "Go", items: ["go"] }] });
   await start();
   expect([topMenus(), deep(document, '[role="menubar"]').length]).toEqual([["List", "View", "Help"], 1]);
-  for (const gone of [app, second, counter]) gone.dispose();
+  for (const gone of [app, second, counter]) gone.unmount();
   expect(topMenus()).toEqual(["Help"]);
 });
 
@@ -249,7 +252,7 @@ test("on a phone the menus are in More, also when every tool has room", async ()
   const wide = window.innerWidth;
   window.innerWidth = 390;
   await start({ toolbar: { groups: [["add-book", "sort"]] } });
-  expect([app.layout(), tool("more").hidden]).toEqual(["phone", false]);
+  expect([app.layout(), tool("more").hidden]).toEqual(["narrow", false]);
   tool("more").click();
   expect(rows()).toEqual(["List", "View"]);
   window.innerWidth = wide;
@@ -271,7 +274,7 @@ test("with two apps on a page, a key is for the one it was pressed in, or the on
   const of = (name) => ({ [name]: { label: name, keys: "Delete", run: () => ran.push(name) } });
   await start({ commands: of("book") });
   document.querySelector("main").insertAdjacentHTML("afterend", '<section><div id="other"><i>Ann</i><button>Call</button></div></section>');
-  const second = await appKit.mount({ name: "other", workArea: "#other", commands: of("person") });
+  const second = await appKit.mount({ id: "other", workArea: "#other", commands: of("person") });
   press({ key: "Delete" }, document.querySelector("#other button"));
   press({ key: "Delete" }, document.querySelector("#books li"));
   document.querySelector("#other i").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
@@ -284,7 +287,7 @@ test("with two apps on a page, a key is for the one it was pressed in, or the on
   expect(ran).toEqual(["person", "book", "person", "person"]);
   press({ key: "Delete" }, heading);
   expect(ran).toHaveLength(4);
-  second.dispose();
+  second.unmount();
   press({ key: "Delete" });
   expect(ran.at(-1)).toBe("book");
 });
@@ -295,7 +298,7 @@ test("one wrong value costs its own part and not the app", async () => {
   await start({
     strips: "filters",
     commands: { ...OPTIONS.commands, gone: null, late: { label: "Late", value: async () => "x", run: () => {} }, odd: { label: () => "Odd", icon: document.createElement("i"), keys: "Mod+S", run: () => {} } },
-    toolbar: { groups: [["late", "odd", "sort"]], phoneTools: "sort" },
+    toolbar: { groups: [["late", "odd", "sort"]], narrowTools: "sort" },
     list: { entries: () => [null, { id: 1, label: "To read" }], current: 1, entryMenu: "remove-book" },
   });
   expect([topMenus(), tool("sort") !== null, tool("odd").textContent, deep(document, "[data-entry]").length]).toEqual([["List", "View"], true, "odd", 1]);
@@ -306,7 +309,7 @@ test("one wrong value costs its own part and not the app", async () => {
     expect.stringContaining('value of the command "late" is a promise'),
     'the label of the command "odd" has to be text; what changes goes in value',
     expect.stringContaining('the command "odd" has the icon "[object HTMLElement]", which is no drawing'),
-    "phoneTools has to be an array",
+    "narrowTools has to be an array",
     "entries of the list has an empty entry",
   ]);
   warnings = [];
@@ -400,7 +403,7 @@ test("a panel closes with its tool, with Escape and with a press outside, and on
   const button = document.createElement("button");
   const panelOf = (title) => one('[role="dialog"][aria-label="' + title + '"]');
   const openSort = () => app.openPanel({ command: "sort", title: "Sort by", content: button, onClose: () => ran.push("closed") });
-  const isOpen = () => [app.panel(), tool("sort").getAttribute("aria-pressed")];
+  const isOpen = () => [app.panelCommand(), tool("sort").getAttribute("aria-pressed")];
   await openSort();
   expect(panelOf("Sort by").contains(button)).toBe(true);
   expect(isOpen()).toEqual(["sort", "true"]);
@@ -414,15 +417,15 @@ test("a panel closes with its tool, with Escape and with a press outside, and on
   document.getElementById("note").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true }));
   expect([panelOf("Sort by"), ran]).toEqual([null, ["closed", "closed", "closed"]]);
   // Its tool closes it also where it hangs from something else and was opened with keys.
-  app.dispose();
+  app.unmount();
   await start({ commands: { about: { label: "About", keys: "Mod+I", run: () => app.openPanel({ command: "about", anchor: document.getElementById("books"), content: "x" }) } }, menus: [], toolbar: { groups: [["about"]] } });
   press({ key: "i", ctrlKey: true });
   await settle();
-  expect(app.panel()).toBe("about");
+  expect(app.panelCommand()).toBe("about");
   click(tool("about"));
   await settle();
-  expect(app.panel()).toBe(null);
-  app.dispose();
+  expect(app.panelCommand()).toBe(null);
+  app.unmount();
   await start();
   const { close } = await app.openPanel({ command: "sort", title: "About this book", content: "Dune <b>1965</b>", place: "dock", width: 320, onClose: () => ran.push("away") });
   const dock = one("[data-reading-dock]");
@@ -438,7 +441,7 @@ test("a dialog gives what its fields hold, and nothing when somebody cancels", a
   const form = document.createElement("div");
   form.innerHTML = '<label>Title <input name="title" required></label><label><input type="checkbox" name="read" checked> Read</label>';
   const ask = async () => {
-    const asked = app.openDialog({ title: "Add a book", content: form, confirmLabel: "Add", onConfirm: ({ title }) => title !== "Emma" });
+    const asked = app.openDialog({ title: "Add a book", content: form, confirmLabel: "Add", validate: ({ title }) => title !== "Emma" });
     asked.then((values) => ran.push(values));
     await settle();
   };
@@ -474,7 +477,7 @@ test("a dialog can start with values, says why the app keeps it open, and the ki
   const values = { title: "Emma", read: true, kind: "poems", list: 2, tags: ["lent"] };
   const button = () => deep(document, 'button[type="submit"]')[0];
   (async () => {
-    const given = await app.openDialog({ title: "Edit", content: form, values, confirmLabel: "Save", onConfirm: ({ title }) => (title === "Dune" ? "" : "Two books cannot have the same title.") });
+    const given = await app.openDialog({ title: "Edit", content: form, values, confirmLabel: "Save", validate: ({ title }) => (title === "Dune" ? "" : "Two books cannot have the same title.") });
     state.books = 7;
     ran.push(given);
   })();
@@ -501,7 +504,7 @@ test("while the app works on an answer nobody can write in the dialog, and when 
   const errors = jest.spyOn(console, "error").mockImplementation(() => {});
   await start();
   let fail = null;
-  const asked = app.openDialog({ title: "Add", content: Object.assign(document.createElement("input"), { name: "title", value: "Dune" }), confirmLabel: "Add", onConfirm: () => (fail ? true : new Promise((_, no) => (fail = no))) });
+  const asked = app.openDialog({ title: "Add", content: Object.assign(document.createElement("input"), { name: "title", value: "Dune" }), confirmLabel: "Add", validate: () => (fail ? true : new Promise((_, no) => (fail = no))) });
   await settle();
   const field = one('[role="dialog"] input');
   const button = one('button[type="submit"]');
@@ -541,7 +544,7 @@ test("a save has nothing of the kit, and the page has nothing of it when the app
   const copy = document.documentElement.cloneNode(true);
   cleanSaveCopy(copy);
   expect(copy.querySelector("body").innerHTML).toBe(before);
-  app.dispose();
+  app.unmount();
   expect(document.body.innerHTML).toBe(before);
   press({ key: "k", ctrlKey: true });
   expect(ran).toEqual([]);
@@ -566,16 +569,16 @@ test("a docked panel whose work area was away for a moment opens again at the fi
   const main = document.querySelector("main");
   app.run("about");
   await settle();
-  expect(app.panel()).toBe("about");
+  expect(app.panelCommand()).toBe("about");
   const was = main.innerHTML;
   main.innerHTML = "";
   app.refresh();
-  expect(app.panel()).toBe(null);
+  expect(app.panelCommand()).toBe(null);
   main.innerHTML = '<ul id="books"></ul>';
   app.refresh();
   app.run("about");
   await settle();
-  expect(app.panel()).toBe("about");
+  expect(app.panelCommand()).toBe("about");
 });
 
 test("what an app shows out of its own page stays in the file", async () => {
@@ -591,10 +594,10 @@ test("what an app shows out of its own page stays in the file", async () => {
   }
   await app.openPanel({ title: "About", content: document.getElementById("about") });
   expect(one('[role="dialog"] #about').hidden).toBe(false);
-  app.dispose();
+  app.unmount();
   expect(document.body.innerHTML).toBe(before);
   // So does what stands in a strip. One that is moved into it is said, because the file loses it.
-  await start({ strips: [{ name: "filters", content: document.getElementById("about") }, "more"] });
+  await start({ strips: [{ id: "filters", content: document.getElementById("about") }, "more"] });
   expect(words('[data-app-content="row"]')).toEqual(["Books for the winter", ""]);
   app.strip("more").append(document.createElement("input"), document.getElementById("form").content);
   expect([words('[data-app-content="row"]')[1], document.getElementById("form").innerHTML.length > 0]).toEqual(["Title", true]);
@@ -632,12 +635,12 @@ test("a dialog keeps what somebody wrote while the tools are drawn again, and no
   press({ key: "Escape" });
   await settle();
   expect([answers, dialogs()]).toEqual([[["Are you sure?", null]], ["Add a book"]]);
-  app.dispose();
+  app.unmount();
   await settle();
   expect(answers.at(-1)).toEqual(["Add a book", null]);
   expect(press({ key: "Tab" })).toBe(true);
   // A question that the page asks, and a menu, have them too when the app listens itself.
-  await start({ listen: false, commands: { ...OPTIONS.commands, clear: { label: "Clear", keys: "Delete", run: () => ran.push("clear") } } });
+  await start({ listenKeys: false, commands: { ...OPTIONS.commands, clear: { label: "Clear", keys: "Delete", run: () => ran.push("clear") } } });
   const own = (event) => app.handleKey(event);
   document.addEventListener("keydown", own);
   modal.html = "Give Dune away?";
@@ -656,7 +659,7 @@ test("a dialog keeps what somebody wrote while the tools are drawn again, and no
   // The page's own dialog has the keys too, whoever listens.
   document.body.insertAdjacentHTML("beforeend", "<dialog open><button>Close</button></dialog>");
   const passes = (event) => app.handleKey(event);
-  await start({ listen: false });
+  await start({ listenKeys: false });
   document.addEventListener("keydown", passes);
   press({ key: "f", ctrlKey: true }, document.querySelector("dialog button"));
   document.removeEventListener("keydown", passes);
@@ -824,6 +827,23 @@ test("an element of the app's own with a name and a value is a field of the dial
   await settle();
   one('button[type="submit"]').click();
   expect(await again).toEqual({ stars: "4", tags: ["old", "sad"], day: "May 1" });
+  // A value that is not there leaves such a field a list, which it has to be for the next one. What comes late fills only itself.
+  const form = Object.assign(document.createElement("div"), { innerHTML: '<input name="line"><later-line name="line"></later-line><many-tags name="tags"></many-tags>' });
+  const bill = async (values, change = () => {}) => {
+    const answer = app.openDialog({ title: "Bill", content: form, values, confirmLabel: "Save" });
+    await settle();
+    await change();
+    one('button[type="submit"]').click();
+    return answer;
+  };
+  const write = async () => {
+    form.firstChild.value = "Sourdough";
+    made("later-line", { value: "" });
+    await settle();
+  };
+  expect(await bill({ line: ["Bread", "Rolls"], tags: undefined }, write)).toEqual({ line: ["Sourdough", "Rolls"], tags: [] });
+  expect(await bill({ line: "Cake", tags: ["wood", "metal"] })).toMatchObject({ tags: ["wood", "metal"] });
+  expect(warnings).toEqual([]);
   // One that cannot have the keys leaves them with the button of the dialog.
   app.openDialog({ title: "Tags", content: document.createElement("many-tags"), confirmLabel: "Save" });
   await settle();
@@ -835,7 +855,7 @@ test("an element of the app's own with a name and a value is a field of the dial
 // each press. Or a panel that the app fills again as somebody types goes away.
 test("a second press on the page's own button closes its panel, and a panel that is filled again stays", async () => {
   await start();
-  const shown = async () => (await settle(), app.panel() === null ? [] : deep(document, '[data-app-content=""]').map((el) => el.textContent));
+  const shown = async () => (await settle(), app.panelCommand() === null ? [] : deep(document, '[data-app-content=""]').map((el) => el.textContent));
   const button = (title, { anchor, place } = {}) => {
     const el = Object.assign(document.createElement("button"), { onclick: () => app.openPanel({ title, anchor: anchor ?? el, place, content: title }) });
     (anchor ?? document.body).append(el);
@@ -897,7 +917,7 @@ test("a panel that is filled again or closed takes the keys from nobody who went
   ulysses.onclick = () => panel.close();
   for (const [row, open] of [[dune, "Dune"], [emma, "Emma"], [ulysses, undefined]]) {
     await go(row);
-    expect([app.panel() === null ? undefined : field().value, document.activeElement === row]).toEqual([open, true]);
+    expect([app.panelCommand() === null ? undefined : field().value, document.activeElement === row]).toEqual([open, true]);
     press({ key: "Delete" }, row);
   }
   expect(ran).toEqual(["Dune", "Emma", "Ulysses"]);
@@ -917,23 +937,52 @@ test("a press beside a panel is heard by the button under it, and by the field i
   const list = document.getElementById("books");
   await start({ onRefresh: () => (list.innerHTML = "<li><button>Lend</button></li>") });
   const lend = list.querySelector("button");
-  const field = Object.assign(document.createElement("input"), { onblur: () => ran.push("left the field") });
+  const field = Object.assign(document.createElement("input"), { oninput: () => ran.push("heard"), onblur: () => (ran.push("left the field"), app.refresh()) });
   await app.openPanel({ title: "Note", anchor: document.getElementById("note"), content: field, onClose: () => ran.push("closed") });
   await settle();
+  // The page is not told of what somebody types in the kit: it would look again, and put back what the field said.
+  const heard = () => ran.push("the page heard");
+  document.addEventListener("input", heard);
+  field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  document.removeEventListener("input", heard);
+  expect(ran.splice(0)).toEqual(["heard"]);
   const now = list.querySelector("button");
   for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) now.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true }));
   await settle();
-  expect([ran, app.panel(), now.isConnected]).toEqual([["left the field", "closed"], null, true]);
+  expect([ran, app.panelCommand(), now.isConnected]).toEqual([["left the field", "closed"], null, true]);
   now.click();
   await settle();
   expect([lend, now].map((el) => el.isConnected)).toEqual([false, false]);
-  // A docked one that is closed or filled again says it as well.
-  for (const go of [() => app.openPanel({ title: "Other", place: "dock", content: "x" }), () => press({ key: "Escape" }, field)]) {
+  // At the click the app can draw and find what it drew, and a right click is over when its menu comes.
+  for (const ends of [["pointerup", "mouseup", "click"], ["contextmenu"]]) {
+    press({ key: "x" });
+    await app.openPanel({ title: "Note", anchor: document.getElementById("note"), content: "x" });
+    await settle();
+    const old = list.querySelector("button");
+    old.addEventListener(ends.at(-1), () => (app.refresh(), ran.push(list.querySelector("button") !== old)));
     ran = [];
-    await app.openPanel({ title: "Note", place: "dock", content: field });
+    for (const type of ["pointerdown", "mousedown", ...ends]) old.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true }));
+    expect([ran, app.panelCommand()]).toEqual([[true], null]);
+    await settle();
+  }
+  // A press that moves drags something, and the app draws that as it goes.
+  press({ key: "x" });
+  await app.openPanel({ title: "Note", anchor: document.getElementById("note"), content: "x" });
+  await settle();
+  const card = list.querySelector("button");
+  const drawn = [["pointerdown", 10], ["pointermove", 12], ["pointermove", 20]].map(([type, clientX]) => {
+    card.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true, clientX }));
+    app.refresh();
+    return list.querySelector("button") !== card;
+  });
+  expect(drawn).toEqual([false, false, true]);
+  // A docked one that is closed or filled again says it as well, before the app is told that the panel is gone.
+  for (const go of [() => app.openPanel({ title: "Other", place: "dock", content: "x" }), () => press({ key: "Escape" }, field)]) {
+    await app.openPanel({ title: "Note", place: "dock", content: field, onClose: () => ran.push("closed") });
     field.focus();
+    ran = [];
     await go();
-    expect(ran).toEqual(["left the field"]);
+    expect(ran).toEqual(["left the field", "closed"]);
   }
 });
 
@@ -949,10 +998,11 @@ test("the button that opened a panel closes it, also when the page drew it anew 
   cards.addEventListener("focusin", (event) => (keysAt = event.target));
   const show = (place) => app.openPanel({ title: "Book", anchor: cards.querySelector(".more"), place, content: Object.assign(document.createElement("button"), { textContent: "Page " + side, onclick: () => (side++, show(place)) }) });
   const draw = () => {
-    cards.innerHTML = '<article id="b1"><label>Lent to <button class="more"><b>Ann</b></button></label></article>';
+    // Text that comes from Word brings such a tag.
+    cards.innerHTML = '<article id="b1"><o:p><label>Lent to <button class="more"><b>Ann</b></button></label></o:p></article>';
     cards.querySelector(".more").onclick = () => show(cards.dataset.place);
   };
-  const shown = async () => (await settle(), app.panel() === null ? [] : deep(document, '[data-app-content=""] button').map((el) => el.textContent));
+  const shown = async () => (await settle(), app.panelCommand() === null ? [] : deep(document, '[data-app-content=""] button').map((el) => el.textContent));
   await start({ onRefresh: draw });
   for (const place of ["below", "dock"]) {
     cards.dataset.place = place;
@@ -970,11 +1020,11 @@ test("the button that opened a panel closes it, also when the page drew it anew 
     await settle();
     app.openPanel({ title: "Book", anchor: cards.querySelector(".more"), place, content: "From a timer" });
     await settle();
-    expect(app.panel()).toBe("");
+    expect(app.panelCommand()).toBe("");
     keysAt = null;
     press({ key: "Escape" }, deep(document, '[data-app-content=""]')[0]);
     await settle();
-    expect([app.panel(), keysAt?.className]).toEqual([null, "more"]);
+    expect([app.panelCommand(), keysAt?.className]).toEqual([null, "more"]);
   }
   // So it is after a dialog of the app filled the panel, in a form with a field named "id", and where the cards change places.
   let order = ["b1", "b2"];
@@ -987,14 +1037,14 @@ test("the button that opened a panel closes it, also when the page drew it anew 
     }
   };
   cards.replaceChildren();
-  app.dispose();
+  app.unmount();
   await start();
   drawForms();
   const button = (id) => [...cards.querySelectorAll("button")].find((el) => el.textContent === id);
   const card = button("b1").parentElement;
   click(button("b1"));
   await settle();
-  const asked = app.openDialog({ title: "Lend", content: "To Ann", confirmLabel: "Lend", onConfirm: () => void fill(card, "Lent") });
+  const asked = app.openDialog({ title: "Lend", content: "To Ann", confirmLabel: "Lend", validate: () => void fill(card, "Lent") });
   await settle();
   click(one('button[type="submit"]'));
   await asked;
@@ -1002,7 +1052,7 @@ test("the button that opened a panel closes it, also when the page drew it anew 
   expect(words('[data-app-content=""]')).toEqual(["Lent"]);
   click(button("b1"));
   await settle();
-  expect(app.panel()).toBe(null);
+  expect(app.panelCommand()).toBe(null);
   click(button("b1"));
   await settle();
   order = ["b2", "b1"];
@@ -1018,6 +1068,25 @@ test("the button that opened a panel closes it, also when the page drew it anew 
   keysAt = null;
   press({ key: "Escape" }, one('[data-app-content=""]'));
   expect(keysAt?.textContent).toBe("2");
+  // Two lists of the page can use the same data-id, and the app can draw them anew before it opens the panel.
+  const drawLists = () => (cards.innerHTML = ["Out", "In"].map((name) => '<ul><li data-id="1" tabindex="0">' + name + "</li></ul>").join(""));
+  const row = (at) => cards.querySelectorAll("li")[at];
+  const openRow = async (at) => {
+    for (const type of ["pointerdown", "mousedown"]) row(at).dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true }));
+    drawLists();
+    await app.openPanel({ title: "Row", anchor: row(at), place: "dock", content: "Row " + at });
+    return words('[data-app-content=""]');
+  };
+  drawLists();
+  for (const [at, shown] of [[1, ["Row 1"]], [0, ["Row 0"]], [1, ["Row 1"]], [1, []]]) {
+    const now = await openRow(at);
+    expect({ at, now: app.panelCommand() === null ? [] : now }).toEqual({ at, now: shown });
+  }
+  await openRow(1);
+  drawLists();
+  keysAt = null;
+  press({ key: "Escape" }, one('[data-app-content=""]'));
+  expect(keysAt?.textContent).toBe("In");
   // What comes up beside a field while somebody types in it leaves the keys there.
   note.focus();
   app.openPanel({ title: "Found", anchor: note, content: Object.assign(document.createElement("button"), { textContent: "Dune" }) });
@@ -1040,18 +1109,19 @@ test("two quick presses open one dialog, and the app can take it away", async ()
 
 test("keys can be written as people write them, and a name that is no key runs nothing", async () => {
   const command = (id, keys) => [id, { label: id, keys, run: () => ran.push(id) }];
-  await start({ commands: { ...OPTIONS.commands, ...Object.fromEntries([command("cmd", "Cmd+Backspace"), command("control", "Control+Option+J"), command("space", "Space"), command("esc", "Esc"), command("slip", "Shfit+Y")]) } });
+  await start({ commands: { ...OPTIONS.commands, ...Object.fromEntries([command("cmd", "Cmd+Backspace"), command("control", "Control+Option+J"), command("space", "Space"), command("back", "Shift+Space"), command("esc", "Esc"), command("slip", "Shfit+Y")]) } });
   for (const key of ["Backspace", "j", "y"]) press({ key });
   expect(ran).toEqual([]);
   press({ key: "Backspace", ctrlKey: true });
   press({ key: "j", ctrlKey: true, altKey: true });
   press({ key: " " });
+  press({ key: " ", shiftKey: true });
   press({ key: "Escape" });
-  expect(ran).toEqual(["cmd", "control", "space", "esc"]);
+  expect(ran).toEqual(["cmd", "control", "space", "back", "esc"]);
   expect(warnings).toEqual(['clay.appKit.mount: the command "slip" has the keys "Shfit+Y", and "Shfit" is no key; did you mean "Shift"?']);
   // A button that has the focus is pressed, whatever a command says.
   press({ key: " " }, tool("sort"));
-  expect(ran).toHaveLength(4);
+  expect(ran).toHaveLength(5);
 });
 
 // Bugs: a key with inFields did nothing in a field of a strip, a panel's own key could not close it, and Ctrl+S was not
@@ -1060,7 +1130,7 @@ test("a command's keys work in a strip and in its panel as they do in the page",
   const field = document.createElement("input");
   const inPanel = document.createElement("input");
   await start({
-    strips: [{ name: "filters", content: field }],
+    strips: [{ id: "filters", content: field }],
     commands: {
       next: { label: "Next", keys: "ArrowDown", inFields: true, run: () => ran.push("next") },
       away: { label: "Away", keys: "x", run: () => ran.push("away") },
@@ -1081,9 +1151,9 @@ test("a command's keys work in a strip and in its panel as they do in the page",
   const toggle = async (target) => (press({ key: "i", ctrlKey: true }, target), settle());
   await toggle(document.body);
   press({ key: "ArrowDown" }, inPanel);
-  expect([app.panel(), ran]).toEqual(["about", ["next", "next"]]);
+  expect([app.panelCommand(), ran]).toEqual(["about", ["next", "next"]]);
   await toggle(one('[role="dialog"]'));
-  expect(app.panel()).toBe(null);
+  expect(app.panelCommand()).toBe(null);
 });
 
 test("a menu on a button of the page writes nothing on that button", async () => {
@@ -1118,7 +1188,7 @@ test("an answer that throws costs its own part, and is said once", async () => {
   await app.openPanel({ title: "Help", content: "Books" });
   expect(dialogs()).toEqual(["Help"]);
   await app.openPanel({ title: "About", content: "Books", onClose: () => state.orders.length });
-  app.dispose();
+  app.unmount();
   expect(document.querySelector("clay-editor-ui")).toBe(null);
   expect(errors.mock.calls.map(([text]) => text)).toEqual(['clay.appKit: items of the command "sort" did not answer', 'clay.appKit: items of the menu "Odd" did not answer', "clay.appKit: onClose of the panel threw an error, so the kit continued without it", "clay.appKit: onClose of the panel threw an error, so the kit continued without it"]);
 });
@@ -1282,7 +1352,7 @@ test("an item of the list has commands in its menu, which are told which one it 
 test("without menus of its own the kit draws those of the page, a row can be for editing only, and a signal ends it all", async () => {
   const before = document.body.innerHTML;
   const stop = new AbortController();
-  await start({ menus: undefined, signal: stop.signal, strips: ["filters", { name: "formula", editOnly: true }] });
+  await start({ menus: undefined, signal: stop.signal, strips: ["filters", { id: "formula", editOnly: true }] });
   menubar.set([{ label: "File", items: ["search"] }]);
   expect(topMenus()).toEqual(["File"]);
   await menubar.open("File");

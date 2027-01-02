@@ -13,14 +13,20 @@ import { SLIDE } from "./place.js";
 const MAIN_ONLY = /^(?:on|id$|data-notes$|tabindex$|aria-|slides-)/;
 const NOT_COPIED = /^(?:id|data-id|name|contenteditable|spellcheck|slides-.*)$/;
 
+// What a <template> holds is a page of its own, which a search of the page around it passes by.
+const pagesIn = (content) => [content, ...[...content.querySelectorAll("template")].flatMap((one) => pagesIn(one.content))];
+
 export function forOthers(html, { notes = false, also = null } = {}) {
   if (!also && !/<aside\b|<!--|data-kind\s*=\s*["']?(?:notes|comment)/i.test(html)) return html;
   const template = document.createElement("template");
   template.innerHTML = html;
-  const { content } = template;
-  const gone = [...content.querySelectorAll([notes ? PRIVATE + ':not([data-kind="notes"])' : PRIVATE, ...(also ? [also] : [])].join())];
-  const remarks = document.createTreeWalker(content, 128);
-  while (remarks.nextNode()) gone.push(remarks.currentNode);
+  const unseen = [notes ? PRIVATE + ':not([data-kind="notes"])' : PRIVATE, ...(also ? [also] : [])].join();
+  const gone = pagesIn(template.content).flatMap((page) => {
+    const remarks = document.createTreeWalker(page, 128);
+    const found = [...page.querySelectorAll(unseen)];
+    while (remarks.nextNode()) found.push(remarks.currentNode);
+    return found;
+  });
   if (!gone.length) return html;
   for (const node of gone) node.remove();
   return template.innerHTML;
@@ -35,7 +41,9 @@ export function makePicture(doc, use) {
   return picture;
 }
 
-export const lookOf = (main) => [...main.attributes].filter(({ name }) => !MAIN_ONLY.test(name)).map(({ name, value }) => [name, value]);
+// HTML has names that no script can set and no XML can hold, such as @click.
+export const NAME = /^[a-z_][\w.-]*$/i;
+export const lookOf = (main) => [...main.attributes].filter(({ name }) => NAME.test(name) && !MAIN_ONLY.test(name)).map(({ name, value }) => [name, value]);
 export function dress(picture, main) {
   for (const { name } of [...picture.attributes]) if (!/^(?:slot|slides-|aria-|inert)/.test(name)) picture.removeAttribute(name);
   for (const [name, value] of lookOf(main)) picture.setAttribute(name, value);
@@ -55,7 +63,7 @@ function rename(drawing, mark) {
 const inDrawing = (el) => el.closest("svg") !== null;
 
 function clean(node, gone, use) {
-  for (const el of node.querySelectorAll(gone)) el.remove();
+  for (const el of node.querySelectorAll(gone + ", [slides-player]")) el.remove();
   const mark = "-" + use + "-" + (node.getAttribute?.("data-id") ?? "");
   for (const drawing of node.querySelectorAll("svg:not(svg svg)")) rename(drawing, mark);
   // The line break that keeps an empty line open in the editor. In the file such a line is empty, and its list shows no mark.

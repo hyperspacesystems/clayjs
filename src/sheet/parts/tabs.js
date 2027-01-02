@@ -165,7 +165,7 @@ export function buildTabs({ win, theme, tone, commands, onSelectTab, onTabMenu, 
       if (id === "add-tab") addTabBtn.setDisabled(!commands.can(id));
     },
     setLayout(layout) {
-      const phone = layout === "phone";
+      const phone = layout === "narrow";
       pinStyle(addTabBtn, { width: phone ? "44px" : "28px", "min-width": phone ? "44px" : "28px" });
       pinStyle(hiddenTabsBtn, { "min-width": phone ? "44px" : "0" });
     },

@@ -1,24 +1,21 @@
+import { initialsOf } from "../lib/person-face.js";
 import { MAX_SHOWN, NAME_MS, createMoves, dotsOf, peersOf } from "../sync/peers.js";
 import { presence as presenceStore } from "../sync/presence-store.js";
 import { MAX_SELECTION_IDS, PRESENCE_VERSION } from "../sync/presence-target.js";
 
 // Where coworkers are in the deck: a ring in their color around what each has chosen on this slide, with their
 // name for two seconds after they move and while the pointer is over it, and a dot on the slide they are on.
-// This tab says where it is in ids, and never what somebody types. A host that does not say deck-awareness-v1
-// would refuse every place, so there nothing is sent and nothing is drawn.
+// This tab says where it is in ids, and never what somebody types. It is for a host that says deck-awareness-v1: any
+// other one would refuse every place.
 //   stage, typing
-//   extensions    what the host says it can do, or a promise of it
+//   showing()     { slide, click, leads } while this tab shows the deck: see follow.js
 //   onChange()    somebody came, went or moved
-const WORD = "deck-awareness-v1";
-const keyOf = (target) => (target ? [target.slide, target.ids, target.edit ? 1 : 0].join("|") : "");
+const keyOf = (target) => (target ? [target.slide, target.ids, target.edit ? 1 : 0, target.show].join("|") : "");
 
-export function createPresence({ stage, typing, extensions = [], onChange, store = presenceStore, win = window, clock = () => Date.now() }) {
-  let on = false;
-  let over = false;
+export function createPresence({ stage, typing, showing = () => null, onChange, store = presenceStore, win = window, clock = () => Date.now() }) {
   let sent = null;
   let peers = [];
   let dots = new Map();
-  let stopHearing = () => {};
   const moves = createMoves(keyOf, clock);
 
   function say(target) {
@@ -28,7 +25,9 @@ export function createPresence({ stage, typing, extensions = [], onChange, store
     store.setTarget(target);
   }
   function sync() {
-    if (!on || stage.now === null) return;
+    if (stage.now === null) return;
+    const shown = showing();
+    if (shown) return say({ kind: "deck", v: PRESENCE_VERSION, slide: shown.slide, ids: [], ...(shown.leads ? { show: shown.click } : {}) });
     const typed = typing.place?.slide === stage.now ? typing.place.obj : null;
     const ids = typed ? [typed] : stage.selection.ids().slice(0, MAX_SELECTION_IDS);
     say({ kind: "deck", v: PRESENCE_VERSION, slide: stage.now, ids, ...(typed ? { edit: true } : {}) });
@@ -41,30 +40,26 @@ export function createPresence({ stage, typing, extensions = [], onChange, store
     dots = dotsOf(peers, ({ slide }) => slide);
     if (before.length || peers.length) onChange();
   }
-  const onHide = () => on && say(null);
+  const onHide = () => say(null);
   const onShow = () => sync();
-
-  Promise.resolve(extensions).then((words) => {
-    if (over || !words?.includes(WORD)) return;
-    on = true;
-    stopHearing = store.subscribe(hear);
-    win.addEventListener("pagehide", onHide);
-    win.addEventListener("pageshow", onShow);
-    sync();
-  }, () => {});
+  const stopHearing = store.subscribe(hear);
+  win.addEventListener("pagehide", onHide);
+  win.addEventListener("pageshow", onShow);
+  sync();
 
   return {
     sync,
-    dots: (slide) => dots.get(slide) ?? [],
+    // Who is on a slide: [{ name, color, initials }].
+    dots: (slide) => (dots.get(slide) ?? []).map((one) => ({ ...one, initials: initialsOf(one.name) })),
+    // Who shows the deck to a room: [{ id, person, name, slide, click }].
+    presenters: () => peers.filter(({ target }) => target.show !== undefined).map(({ id, person, name, target }) => ({ id, person, name, slide: target.slide, click: target.show })),
+    isHere: (id) => peers.some((peer) => peer.id === id),
     // For the rings on this slide: [{ id, name, color, ids, edit, left }], where left is how long the name still shows.
     here: () => peers.filter(({ target }) => target.slide === stage.now).slice(0, MAX_SHOWN).map(({ id, name, color, target }) => ({ id, name, color, ids: target.ids, edit: Boolean(target.edit), left: NAME_MS - (clock() - moves.at({ id })) })),
     dispose() {
-      over = true;
       stopHearing();
       win.removeEventListener("pagehide", onHide);
       win.removeEventListener("pageshow", onShow);
-      if (!on) return;
-      on = false;
       store.setTarget(null);
       store.releaseTarget();
     },

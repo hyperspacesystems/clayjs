@@ -10,6 +10,8 @@ const ARROW_NEXT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256
 const FILES_ICON = '<svg xmlns="http://www.w3.org/2000/svg" class="clay-menu-nested-icon" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M213.66,66.34l-40-40A8,8,0,0,0,168,24H88A16,16,0,0,0,72,40V56H56A16,16,0,0,0,40,72V216a16,16,0,0,0,16,16H168a16,16,0,0,0,16-16V200h16a16,16,0,0,0,16-16V72A8,8,0,0,0,213.66,66.34ZM168,216H56V72h76.69L168,107.31v84.53c0,.06,0,.11,0,.16s0,.1,0,.16V216Zm32-32H184V104a8,8,0,0,0-2.34-5.66l-40-40A8,8,0,0,0,136,56H88V40h76.69L200,75.31Zm-56-32a8,8,0,0,1-8,8H88a8,8,0,0,1,0-16h48A8,8,0,0,1,144,152Zm0,32a8,8,0,0,1-8,8H88a8,8,0,0,1,0-16h48A8,8,0,0,1,144,184Z"/></svg>';
 export const TRACK = '<span class="clay-menu-track" aria-hidden="true"><span class="clay-menu-thumb"></span></span>';
 const NOTE_MS = 6000;
+// What belongs to the whole file, in two groups: an app's own File menu shows these too.
+const OF_THE_FILE = [["clay.new", "clay.duplicate", "clay.previous", "clay.earlier-drafts"], ["clay.download"]];
 let choiceCount = 0;
 
 // The first [clay-menu-slot] on the page holds the menu. With none, it floats in a corner.
@@ -333,7 +335,7 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
   }
 
   function grouped() {
-    const visible = (list) => list.filter((item) => item && itemAllowed(item.id));
+    const visible = (list) => list.filter((item) => item && !item.unlisted && itemAllowed(item.id));
     const inSection = (name) => visible([...items.values()].filter((item) => item.section === name));
     const extra = [...items.keys()].filter((id) => !slotted.has(id) && !items.get(id).section);
     const fixed = sections.map((ids) => visible((ids || extra).map((id) => items.get(id))));
@@ -384,12 +386,14 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
     keepOpen: Boolean(keepOpen),
   });
 
-  function addItem({ id, label, run, badge, keys, disabled, text, pair, href, section, quiet, nested, dismiss, toggle, checked, keepOpen, stepper, choice } = {}) {
+  // `unlisted`: not in this menu, only in an app's File menu.
+  function addItem({ id, label, run, badge, keys, disabled, text, pair, href, section, quiet, nested, unlisted, dismiss, toggle, checked, keepOpen, stepper, choice } = {}) {
     if (!id) return null;
     const item = clean({ id, label, run, badge, keys, disabled, href, keepOpen });
     if (section === "start" || section === "end") item.section = section;
     if (quiet) item.quiet = true;
     if (nested) item.nested = true;
+    if (unlisted) item.unlisted = true;
     if (stepper) {
       item.stepper = {
         label: String(stepper.label ?? ""),
@@ -428,6 +432,17 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
 
   function removeItem(id) {
     if (items.delete(id)) render();
+  }
+
+  // The items about the whole file that this menu has now, for an app's own File menu: { id, label, disabled, run }, and
+  // { type: "separator" } between the two groups.
+  function fileItems() {
+    const groups = OF_THE_FILE.map((ids) => ids.map((id) => items.get(id)).filter((item) => item && itemAllowed(item.id)).map(({ id, label, disabled, href, run }) => ({
+      id, label, disabled,
+      // The list they stand in here gives the focus back to where somebody was, which can be in a part of the app.
+      run: () => (href ? window.open(href, "_blank", "noopener") : run?.({ anchor: document.activeElement?.shadowRoot?.activeElement ?? document.activeElement })),
+    })));
+    return groups.filter((group) => group.length).flatMap((group, at) => (at ? [{ type: "separator" }, ...group] : group));
   }
 
   function note(text) {
@@ -548,5 +563,5 @@ export function createShell({ capsuleStart = "", sections = [null], icon = CLAYG
     return ui;
   }
 
-  return { root, goo, list, slot, embedded, skin, items, addItem, removeItem, render, open, close, isOpen, note, beforeOpen, focusedEl, mount, attach, opener: () => opener };
+  return { root, goo, list, slot, embedded, skin, items, addItem, removeItem, fileItems, render, open, close, isOpen, note, beforeOpen, focusedEl, mount, attach, opener: () => opener };
 }

@@ -144,7 +144,7 @@ const MicroModal = (() => {
     onClick (event) {
       if (
         event.target.hasAttribute(this.config.closeTrigger) ||
-        event.target.parentNode.hasAttribute(this.config.closeTrigger)
+        event.target.parentNode?.hasAttribute?.(this.config.closeTrigger)
       ) {
         event.preventDefault()
         event.stopPropagation()

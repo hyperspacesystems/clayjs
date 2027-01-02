@@ -25,20 +25,20 @@ import { drawnBy, isEditingMode } from "./menubar.js";
 console.info('clayjs: "app-kit" is not released yet');
 
 const NAMES = {
-  it: ["name", "workArea", "commands", "menus", "toolbar", "list", "strips", "status", "listen", "signal", "onRefresh", "onLayoutChange"],
+  it: ["id", "workArea", "commands", "menus", "toolbar", "list", "strips", "status", "listenKeys", "signal", "onRefresh", "onLayoutChange"],
   command: ["label", "icon", "keys", "run", "items", "disabled", "checked", "value", "editOnly", "inFields"],
-  toolbar: ["label", "groups", "foldOrder", "phoneTools", "phonePlace"],
+  toolbar: ["label", "groups", "foldOrder", "narrowTools", "narrowPlace"],
   menu: ["id", "label", "items", "disabled", "editOnly"],
   item: ["id", "label", "run", "items", "disabled", "checked", "danger", "font", "editOnly", "keys", "detail", "onSelect"],
   list: ["place", "label", "entries", "current", "onSelect", "onMove", "onAdd", "addLabel", "entryMenu"],
   page: ["id", "label", "detail"],
-  strip: ["name", "content", "editOnly"],
+  strip: ["id", "content", "editOnly"],
   status: ["text", "short"],
   notice: ["type", "actions"],
   action: ["label", "run"],
   openMenu: ["command", "anchor", "x", "y", "label", "items"],
   openPanel: ["command", "anchor", "title", "content", "width", "place", "onClose"],
-  openDialog: ["title", "content", "values", "width", "confirmLabel", "danger", "onConfirm", "signal"],
+  openDialog: ["title", "content", "values", "width", "confirmLabel", "danger", "validate", "signal"],
 };
 const FIELDS = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 // What Enter and Space press when it has the focus.
@@ -48,14 +48,15 @@ const OVER = "dialog, [role='dialog'], [role='alertdialog'], [role='menu']";
 const TOUCHES = ["pointerdown", "keydown", "click"];
 // Where Enter sends a form.
 const ENTERED = "input:not([type='button'], [type='submit'], [type='reset'], [type='image'], [type='file'], [type='color'])";
-const PHONE_TOOLS = 4;
+const NARROW_TOOLS = 4;
+const DRAG = 4; // pixels from where the press began
 // ClayJS has these itself while somebody edits: to save, and to go between editing and reading.
 const isTaken = ({ key, mod, ctrl, shift, alt }) => (mod || (ctrl && !isMacPlatform())) && !alt && (key === "s" || (key === "e" && shift));
 
 const answer = (value, ...given) => (typeof value === "function" ? value(...given) : value);
 
-const apps = []; // those on the page, in the order they came: { name, hasMenus, hasBar, takeBar, leaveBar, holds, dispose }
-let pressed = null; // the name of the app somebody pressed in last
+const apps = []; // those on the page, in the order they came: { name, hasMenus, hasBar, takeBar, leaveBar, holds, unmount }
+let pressed = null; // the id of the app somebody pressed in last
 
 // The app that an event happened in, from the inside out, as one can stand in the element around another.
 function appAt(event) {
@@ -73,8 +74,8 @@ function giveBar() {
 }
 
 async function mount(options = {}) {
-  const { name, workArea, toolbar = null, list = null, status = null, listen = true, signal = null, onRefresh = null, onLayoutChange = null } = givenTo(options);
-  if (!/^[a-z][a-z0-9-]*$/.test(name ?? "")) throw new TypeError('clay.appKit.mount: pass a name of lowercase letters, such as "reading-list"');
+  const { id: name, workArea, toolbar = null, list = null, status = null, listenKeys = true, signal = null, onRefresh = null, onLayoutChange = null } = givenTo(options);
+  if (!/^[a-z][a-z0-9-]*$/.test(name ?? "")) throw new TypeError('clay.appKit.mount: pass an id of lowercase letters, such as "reading-list"');
   // An element that a sync or the app itself replaced is found again by its id.
   const findArea = () => {
     const el = typeof workArea === "string" ? document.querySelector(workArea) : workArea?.isConnected || !workArea?.id ? workArea : document.getElementById(workArea.id);
@@ -88,7 +89,7 @@ async function mount(options = {}) {
   const specs = Object.fromEntries(Object.entries(options.commands ?? {}).filter(([id, spec]) => spec || slips.say(`the command "${id}" is empty`)).map(([id, spec]) => [id, givenTo(spec)]));
   const ids = Object.keys(specs);
   const menus = slips.listOf(options.menus, "menus");
-  const strips = slips.listOf(options.strips, "strips").map((strip) => (typeof strip === "string" ? { name: strip } : strip));
+  const strips = slips.listOf(options.strips, "strips").map((strip) => (typeof strip === "string" ? { id: strip } : strip));
   function known(id, where, call) {
     if (Object.hasOwn(specs, id)) return true;
     slips.say(`${where} names the command "${id}", which commands does not have${meant(id, ids)}`, call);
@@ -108,10 +109,10 @@ async function mount(options = {}) {
   }
   slips.names(options, NAMES.it, "it");
   slips.names(toolbar, NAMES.toolbar, "toolbar");
-  if (toolbar) slips.oneOf(toolbar.phonePlace ?? "top", ["top", "bottom"], "toolbar.phonePlace");
+  if (toolbar) slips.oneOf(toolbar.narrowPlace ?? "top", ["top", "bottom"], "toolbar.narrowPlace");
   slips.names(list, NAMES.list, "list");
   if (list) slips.oneOf(list.place ?? "side", ["side", "bottom"], "list.place");
-  for (const strip of strips) slips.names(strip, NAMES.strip, `the strip "${strip.name}"`);
+  for (const strip of strips) slips.names(strip, NAMES.strip, `the strip "${strip.id}"`);
   for (const menu of menus) {
     slips.names(menu, NAMES.menu, `the menu "${menu?.label}"`);
     checkItems(menu?.items);
@@ -171,7 +172,6 @@ async function mount(options = {}) {
   // The app's answer is not lost when the kit cannot draw what came of it.
   let pressing = false;
   function look() {
-    if (pressing) return;
     try {
       refresh();
     } catch (error) {
@@ -181,12 +181,17 @@ async function mount(options = {}) {
 
   // A press that closes a panel is also one on what is under it. An app that draws its page anew would take that away
   // before it is told of the click, so the kit looks again when the press is over.
-  function lookAfterPress() {
+  function lookAfterPress(begin) {
     const win = doc.defaultView;
-    const ends = ["click", "pointerup", "pointercancel"];
+    // A right click on a Mac has no end of its own.
+    const ends = ["click", "pointerup", "pointercancel", "contextmenu", "pointermove"];
     let timer = 0;
-    function onEnd({ type }) {
+    function onEnd({ type, clientX, clientY }) {
+      // A press that moves is a drag, which the app draws as it goes.
+      if (type === "pointermove") return void (Math.hypot(clientX - begin.clientX, clientY - begin.clientY) > DRAG && done());
       win.clearTimeout(timer);
+      // What the app does at the click can draw the page: the press has found what is under it by then.
+      pressing = type === "pointerup";
       // A finger that goes up sends its click a moment later, and a press that became a drag sends none.
       timer = win.setTimeout(done, type === "pointerup" ? 400 : 0);
     }
@@ -218,7 +223,7 @@ async function mount(options = {}) {
     list && import("../appkit/pages.js"),
     status !== null && import("../appkit/status.js"),
   ]);
-  const rows = new Map(strips.map((strip) => [strip.name, heardIn(tellOfMoves(contentBox(doc, strip.content, "row"), () => slips.say(`the strip "${strip.name}" was given an element of the page, which the file loses with the next save; give it as the strip's content, which is a copy`, "strip")))]));
+  const rows = new Map(strips.map((strip) => [strip.id, heardIn(tellOfMoves(contentBox(doc, strip.content, "row"), () => slips.say(`the strip "${strip.id}" was given an element of the page, which the file loses with the next save; give it as the strip's content, which is a copy`, "strip")))]));
   const commands = createCommands();
   for (const [id, spec] of Object.entries(specs)) {
     const { label = id, keys, inFields = false, checked, value, items } = spec;
@@ -284,7 +289,7 @@ async function mount(options = {}) {
     return !now || (now.frame.topHost.isConnected && now.frame.bottomHost.isConnected && overUI.host.isConnected && (!app.hasBar || now.frame.part("menus").menubar.isConnected));
   };
   function refresh() {
-    if (gone) return;
+    if (gone || pressing) return;
     // The app, or a sync, can draw the page again, and the tools with it.
     if (!inPlace()) return redraw();
     if (!now) return;
@@ -330,33 +335,37 @@ async function mount(options = {}) {
 
   // Where an element stands: by its id or its data-id, else by its number. A form with a field named "id" or "children"
   // answers with that field when it is asked for its own.
-  function placeOf(el, isKnown = false) {
+  function placeOf(el, isKnown = false, isExact = false) {
     const [id, dataId] = ["id", "data-id"].map((name) => el.getAttribute(name));
     if (id) return `[id=${JSON.stringify(id)}]`;
     if (!el.parentElement) return el.localName;
     let nth = 1;
     for (let at = el; (at = at.previousElementSibling); ) nth += 1;
-    const which = dataId ? `[data-id=${JSON.stringify(dataId)}]` : isKnown ? "" : `:nth-child(${nth})`;
-    return `${placeOf(el.parentElement, isKnown || Boolean(dataId))} > ${el.localName}${which}`;
+    const which = dataId ? `[data-id=${JSON.stringify(dataId)}]` : isKnown && !isExact ? "" : `:nth-child(${nth})`;
+    return `${placeOf(el.parentElement, isKnown || Boolean(dataId), isExact)} > ${el.localName.replace(/[^\w-]/g, "\\$&")}${which}`;
   }
   // A page draws its buttons anew, so each is known by where it stands too. Answers the one that is there now.
   function lasting(el) {
-    const place = el?.getRootNode() === doc ? placeOf(el) : "";
+    let place = el?.getRootNode() === doc ? placeOf(el) : "";
+    // Two lists of the page can use the same data-id.
+    if (place && doc.querySelectorAll(place).length > 1) place = placeOf(el, false, true);
     return () => (!place || el.isConnected ? el : doc.querySelector(place));
   }
   // A press on a label is one on its button.
   const buttonIn = (path) => path.map((el) => (el.localName === "label" ? el.control : el)).find((el) => el?.matches?.(PRESSED)) ?? null;
   // What somebody pressed last: the elements under it, and the button among them. A key that only types presses nothing.
-  let press = { path: [], button: () => null };
+  let press = { path: [], places: [], button: () => null };
   function onTouch(event) {
     // A click without a press before it comes from a key or a screen reader.
     if (event.type === "click" && event.detail > 0) return;
     const path = event.type === "keydown" && !["Enter", " "].includes(event.key) ? [] : event.composedPath();
-    press = { path, button: lasting(buttonIn(path)) };
+    press = { path, places: path.filter((el) => el.parentElement && el.getRootNode() === doc).map((el) => placeOf(el, false, true)), button: lasting(buttonIn(path)) };
   }
+  // An app can draw its page between the press and the panel, and then another element stands where somebody pressed.
+  const wasPressed = (el) => press.path.includes(el) || (el?.getRootNode?.() === doc && press.places.includes(placeOf(el, false, true)));
   const isField = (el) => Boolean(el?.matches?.(FIELDS));
   // What was pressed to open a panel: a button, or what the panel hangs from.
-  const pressedFor = (from) => press.button() ?? (press.path.includes(from) && !press.path.some(isField) ? from : null);
+  const pressedFor = (from) => press.button() ?? (wasPressed(from) && !press.path.some(isField) ? from : null);
 
   async function openPanel(given = {}) {
     slips.names(given, NAMES.openPanel, "it", "openPanel");
@@ -411,7 +420,7 @@ async function mount(options = {}) {
     placePanel(el, anchorRect(mine.from()) ?? { left: 8, right: 8, top: 8, bottom: 8, width: 0, height: 0 }, { width: mine.width ?? 300, beside, tall: 0 });
     const shut = (back, event = null) => {
       mine.close = () => {};
-      if (event?.type === "pointerdown") lookAfterPress();
+      if (event?.type === "pointerdown") lookAfterPress(event);
       stop();
       letGo(el);
       el.remove();
@@ -442,7 +451,7 @@ async function mount(options = {}) {
       getReturnFocus: () => backFrom(now.docked), onChange: layOut,
     });
     now.docked = mine;
-    now.dock.setLayout(frame.layout() === "phone" ? "phone" : "wide");
+    now.dock.setLayout(frame.layout() === "narrow" ? "narrow" : "wide");
     now.dock.open(name, { title: mine.title, content: mine.inside, width: mine.width, onClose: mine.over });
     mine.close = (back) => panel === mine && now?.dock?.close(back);
   }
@@ -456,7 +465,7 @@ async function mount(options = {}) {
   let asked = 0;
   async function openDialog(given = {}) {
     slips.names(given, NAMES.openDialog, "it", "openDialog");
-    const { title = "", content, values: filled = {}, width, confirmLabel = null, danger = false, onConfirm = null, signal: until = null } = givenTo(given);
+    const { title = "", content, values: filled = {}, width, confirmLabel = null, danger = false, validate = null, signal: until = null } = givenTo(given);
     if (until && typeof until.addEventListener !== "function") slips.say("pass the signal of an AbortController, controller.signal", "openDialog");
     const wide = pixels(width, 420, "openDialog");
     const mine = ++asked;
@@ -467,7 +476,7 @@ async function mount(options = {}) {
     return new Promise((resolve) => {
       const shell = bevelDialog({ zIndex: "2147482600", width: `${wide}px`, titled: true, theme });
       const inside = contentBox(doc, content);
-      if (!confirmLabel && (onConfirm || Object.keys(valuesOf(inside)).length)) slips.say("a dialog with fields or onConfirm needs a confirmLabel; without one it has only Close, and gives null", "openDialog");
+      if (!confirmLabel && (validate || Object.keys(valuesOf(inside)).length)) slips.say("a dialog with fields or validate needs a confirmLabel; without one it has only Close, and gives null", "openDialog");
       // The dialog is a form, where a plain button would be the one that Enter presses, also one that the app adds later.
       // In a form of the app's own such a button sends that form, as on any page, and never the dialog.
       const plain = () => inside.querySelectorAll("button:not([type])").forEach((button) => !inside.contains(button.form) && (button.type = "button"));
@@ -507,9 +516,9 @@ async function mount(options = {}) {
           values = valuesOf(inside);
           let said = true;
           try {
-            if (onConfirm) said = await called(onConfirm, values);
+            if (validate) said = await called(validate, values);
           } catch (error) {
-            console.error("clay.appKit.openDialog: onConfirm threw, so the dialog stays open", error);
+            console.error("clay.appKit.openDialog: validate threw, so the dialog stays open", error);
             said = "Something went wrong. Try again.";
           }
           explain(typeof said === "string" ? said : "");
@@ -573,7 +582,7 @@ async function mount(options = {}) {
     if (!now) return;
     const { frame, styles, area, boxed } = now;
     const around = area.parentElement;
-    const phone = frame.layout() === "phone";
+    const phone = frame.layout() === "narrow";
     const own = (part) => `clay-editor-ui[data-clay-ui="${name}-${part}"]`;
     const parent = `:has(> ${own("top")})`;
     const pages = frame.part("list");
@@ -616,10 +625,10 @@ ${grid}
     if (tools.length) {
       const inBar = (given, where) => given ? slips.listOf(given, where).filter((id) => known(id, where) && tools.includes(id)) : undefined;
       const spec = {
-        label: toolbar.label ?? "Tools", phonePlace: toolbar.phonePlace ?? "top",
+        label: toolbar.label ?? "Tools", narrowPlace: toolbar.narrowPlace ?? "top",
         groups: groups.map((group) => ({ ...group, tools: group.tools.map((id) => ({ command: id, icon: iconOf(id) })) })),
         foldOrder: inBar(toolbar.foldOrder, "foldOrder"),
-        phoneOrder: inBar(toolbar.phoneTools, "phoneTools") ?? tools.slice(0, PHONE_TOOLS),
+        narrowOrder: inBar(toolbar.narrowTools, "narrowTools") ?? tools.slice(0, NARROW_TOOLS),
       };
       builders.set("toolbar", (kit) => toolbarPart.buildToolbar({ ...kit, spec }));
     }
@@ -665,10 +674,10 @@ ${grid}
     const { builders, tools } = buildersFor(area, topMenus);
     const frame = createAppFrame({
       name, workArea: area, commands, parts: builders, menus: topMenus, openMenu: openMenuAt,
-      rows: { top: ["menus", "toolbar"], slots: [...rows.keys()], bottomStart: list ? "list" : null, bottomEnd: ["status"] },
+      rows: { top: ["menus", "toolbar"], strips: [...rows.keys()], bottomStart: list ? "list" : null, bottomEnd: ["status"] },
       getReturnFocus: () => from,
       onLayoutChange(layout) {
-        now?.dock?.setLayout(layout === "phone" ? "phone" : "wide");
+        now?.dock?.setLayout(layout === "narrow" ? "narrow" : "wide");
         layOut();
         tell(onLayoutChange, "onLayoutChange", layout);
       },
@@ -676,7 +685,7 @@ ${grid}
     // The list is beside the work, and the tools are above both.
     const pages = frame.part("list");
     if (pages?.host) area.before(pages.host);
-    for (const { name: strip, editOnly } of strips) if (!editOnly || isEditingMode()) frame.slot(strip).append(rows.get(strip));
+    for (const { id: strip, editOnly } of strips) if (!editOnly || isEditingMode()) frame.strip(strip).append(rows.get(strip));
     const style = doc.createElement("style");
     style.textContent = contentCss(theme);
     frame.topShadow.append(style);
@@ -693,7 +702,7 @@ ${grid}
       fillBar() {
         const bar = frame.part("menus");
         const shown = barMenus.filter(({ items }) => !Array.isArray(items) || items.some(stands)).map((entry) => ({ ...entry, disabled: isOff(entry) }));
-        const nameOf = (id) => (frame.layout() === "phone" && frame.part("toolbar")?.more) || bar.buttonOf(id);
+        const nameOf = (id) => (frame.layout() === "narrow" && frame.part("toolbar")?.more) || bar.buttonOf(id);
         topMenus.splice(0, topMenus.length, ...shown.map((entry) => ({ ...entry, items: () => readItems(entry.items, reader({ anchor: nameOf(entry.id), menu: entry.id }), `items of the menu "${entry.label}"`) })));
         bar?.setMenus(shown);
         // On a phone More holds the menus.
@@ -755,7 +764,7 @@ ${grid}
   // What is typed in a field of a strip or a panel stays in there, as a copy (editor-ui.js), and a command with
   // inFields hears that.
   function heardIn(box) {
-    if (listen) box.addEventListener("keydown", (event) => !event.composed && !event.defaultPrevented && handleKey(event));
+    if (listenKeys) box.addEventListener("keydown", (event) => !event.composed && !event.defaultPrevented && handleKey(event));
     return box;
   }
   function handleKey(event) {
@@ -766,14 +775,14 @@ ${grid}
     return commands.handleKey(event, { skip: at?.closest?.(FIELDS) ? ids.filter((id) => !specs[id].inFields) : [] });
   }
 
-  const heard = [["clay:modechange", redraw], ["clay:sync-applied", look], ["pointerdown", onPress], ["focusin", onPress], ...(listen ? [["keydown", onKey]] : [])];
+  const heard = [["clay:modechange", redraw], ["clay:sync-applied", look], ["pointerdown", onPress], ["focusin", onPress], ...(listenKeys ? [["keydown", onKey]] : [])];
   let release = null;
-  function dispose() {
+  function unmount() {
     if (gone) return;
     gone = true;
     for (const [type, fn] of heard) doc.removeEventListener(type, fn);
     for (const type of TOUCHES) doc.removeEventListener(type, onTouch, true);
-    signal?.removeEventListener("abort", dispose);
+    signal?.removeEventListener("abort", unmount);
     for (const close of [...dialogs]) close();
     panel?.close(hasKeys(panel));
     panel = null;
@@ -815,23 +824,23 @@ ${grid}
       if (now) redraw();
     },
     holds: (el) => el === overUI.host || Boolean(now && [now.area, now.frame.topHost, now.frame.bottomHost, now.area.parentElement, now.frame.part("menus")?.menubar].includes(el)),
-    dispose,
+    unmount,
   };
   // A script that runs twice leaves one app, in the place of the first.
   const before = apps.find((one) => one.name === name);
   apps.splice(before ? apps.indexOf(before) : apps.length, before ? 1 : 0, app);
-  before?.dispose();
+  before?.unmount();
   for (const [type, fn] of heard) doc.addEventListener(type, fn);
   for (const type of TOUCHES) doc.addEventListener(type, onTouch, true);
-  signal?.addEventListener("abort", dispose, { once: true });
+  signal?.addEventListener("abort", unmount, { once: true });
   giveBar();
   if (app.hasMenus && !app.hasBar) slips.say(`a page has one menu bar, and "${barOwner().name}" has it, so "${name}" has no menus until that app is gone`);
-  if (signal?.aborted) dispose();
+  if (signal?.aborted) unmount();
   else {
     try {
       draw();
     } catch (error) {
-      dispose();
+      unmount();
       throw error;
     }
   }
@@ -843,7 +852,7 @@ ${grid}
     handleKey,
     layout: () => now?.frame.layout() ?? null,
     // The command whose panel is open, "" for a panel without one, and null when none is open.
-    panel: () => (panel ? (panel.command ?? "") : null),
+    panelCommand: () => (panel ? (panel.command ?? "") : null),
     strip(strip) {
       if (!rows.has(strip)) slips.say(`there is no strip "${strip}"${meant(strip, [...rows.keys()])}`, "strip");
       return rows.get(strip) ?? null;
@@ -853,7 +862,7 @@ ${grid}
     openPanel,
     openDialog,
     openShortcuts,
-    dispose,
+    unmount,
   };
 }
 

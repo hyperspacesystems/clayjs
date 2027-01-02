@@ -10,6 +10,8 @@ const isInTemplate = (root, el) => [...root.querySelectorAll("template")].some((
 export function contentBox(doc, content, kind = "") {
   const box = doc.createElement("div");
   box.setAttribute("data-app-content", kind);
+  // A page that looks again at whatever is typed in it would do so for the kit's fields too, and put back their old words.
+  box.addEventListener("input", (event) => event.stopPropagation());
   box.append(...[content].flat().filter((part) => part != null && part !== false).map((part) => {
     if (part.localName === "template") return doc.importNode(part.content, true);
     if (!part.nodeType || !(doc.contains(part) || isInTemplate(doc, part))) return part;
@@ -77,14 +79,15 @@ export function valuesOf(box) {
 }
 
 // What a field says before anybody writes in it.
-const startOf = ({ options, defaultValue }) => (options ? ([...options].find((option) => option.defaultSelected) ?? [...options].find((option) => !option.matches(":disabled")))?.value : defaultValue) ?? "";
+const startOf = ({ options, defaultValue }) => (options ? ([...options].find((option) => option.defaultSelected) ?? [...options].find((option) => !option.matches(":disabled")))?.value : defaultValue);
 
 // The other way around: puts these values into the fields. Where several have one name, a single value is for the first,
 // and the fields that a list has nothing for, such as one that is off, say what they said at the start. Answers the names
 // that no field has.
-export function fillFields(box, values) {
+export function fillFields(box, values, library = null) {
   const left = new Set(Object.keys(values));
   for (const field of fieldsIn(box)) {
+    if (library && field.localName !== library) continue;
     const [name, type] = [nameOf(field), typeOf(field)];
     if (!Object.hasOwn(values, name)) continue;
     left.delete(name);
@@ -100,13 +103,16 @@ export function fillFields(box, values) {
     else if (type !== "file") {
       const takesList = field.multiple || Array.isArray(field.value);
       const list = inList || type || !takesList ? [value].flat() : [value];
-      field.value = list.length > at && at >= 0 ? (list[at] ?? "") : startOf(field);
+      // A library's field that holds a list goes on holding one.
+      field.value = (list.length > at && at >= 0 ? list[at] : startOf(field)) ?? (takesList ? [] : "");
     }
   }
   // An element whose library is still on its way is filled when it is there.
   for (const el of box.querySelectorAll("[name]")) {
     const name = nameOf(el);
-    if (el.localName.includes("-") && Object.hasOwn(values, name) && !customElements.get(el.localName)) customElements.whenDefined(el.localName).then(() => fillFields(box, { [name]: values[name] }));
+    if (!el.localName.includes("-") || !Object.hasOwn(values, name) || customElements.get(el.localName)) continue;
+    left.delete(name);
+    customElements.whenDefined(el.localName).then(() => fillFields(box, { [name]: values[name] }, el.localName));
   }
   return [...left];
 }

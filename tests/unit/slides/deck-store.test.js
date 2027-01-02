@@ -9,6 +9,7 @@ import seedWindowHelpers from "../../helpers/seed-window.cjs";
 import { RECORD, bytes, closeRooms, roomOf as roomFor, until } from "../../helpers/deck-room.js";
 import { codec, marking, splitting, spotOf, typing } from "../../../src/slides/deck-codec.js";
 import { createDeck } from "../../../src/slides/deck.js";
+import { inOrder } from "../../../src/slides/deck-doc.js";
 import { createHistory } from "../../../src/slides/history.js";
 import { mergeDecks } from "../../../src/slides/merge.js";
 import { sample } from "./deck-sample.mjs";
@@ -424,6 +425,42 @@ test("undo after two people moved one thing at once gives the other one's place,
   expect(people.map(({ left }) => left("b"))).toEqual(Array(2).fill([60, 20][1 - last]));
 });
 
+// Bugs it catches: somebody without a connection takes back what they added, and the words that a coworker wrote in it
+// meanwhile are gone from the file, with no word about it. Or a Redo after that is refused, and the other lines are gone.
+const TWO = Object.fromEntries([["q1", "x", "Thank the cook"], ["q2", "y", "Close at nine"]].map(([id, pos, text]) => [id, { props: { tag: "p", pos }, text, marks: [] }]));
+const withTwo = (props) => ({ t: "add", slide: "s1", obj: "n", value: { props, paras: TWO } });
+const PLACE = { slide: "s1", obj: "title", para: "p1", next: null };
+const pasted = () => ({ t: "batch", actions: [splitting("The quick brown fox", 19, "q2", { tag: "p", pos: "y" }, PLACE), { t: "add", slide: "s1", obj: "title", para: "q1", value: TWO.q1, before: "q2" }, typing("", 0, 0, "Close at nine", { ...PLACE, para: "q2" })] });
+test.each([
+  ["two pasted lines", "title", pasted(), ["p1", "q1"]],
+  ["two lines", "title", { t: "batch", actions: Object.entries(TWO).map(([para, value]) => ({ t: "add", slide: "s1", obj: "title", para, value })) }, ["p1", "q1"]],
+  ["the first speaker notes", "n", withTwo({ tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" }), ["q1"]],
+  ["a box", "n", withTwo({ tag: "div", pos: "x", "@class": "obj", "@data-kind": "box" }), ["q1", "q2"]],
+])("an undo of %s that comes late leaves what a coworker wrote in it meanwhile", async (_, obj, added, left) => {
+  const room = roomOf();
+  const [ana, ben] = [open(), open()];
+  const lives = [room.client(), room.client()];
+  const lost = jest.fn();
+  await Promise.all([ana, ben].map(({ deck }, at) => deck.join(lives[at], { lost })));
+  ana.deck.edit(added);
+  await room.settle(...lives);
+  const back = room.offline(lives[0]);
+  ben.deck.edit(typing("Thank the cook", 14, 0, " and the band", spotOf(ben.deck.view(), { slide: "s1", obj, para: "q1" })));
+  await room.settle(lives[1]);
+  expect(ana.deck.undo().ok).toBe(true);
+  back();
+  await room.settle(...lives);
+  const { paras } = room.file().slides.s1.objs[obj];
+  expect([paras.q1?.text, Object.keys(paras).sort()]).toEqual(["Thank the cook and the band", left]);
+  // The box is there with all its lines, so there is nothing to make again.
+  expect(ana.deck.redo().ok).toBe(!left.includes("q2"));
+  await room.settle(...lives);
+  const all = inOrder(room.file().slides.s1.objs[obj].paras).map(([, { text }]) => text);
+  expect(all.slice(-2)).toEqual(["Thank the cook and the band", "Close at nine"]);
+  expect(ben.deck.view()).toEqual(room.file());
+  expect(lost).not.toHaveBeenCalled();
+});
+
 // Bug it catches: the page saves what a person typed while the room was on its way, the room finds it
 // in the file, and then gets it from the tab as well: the word is there twice.
 test("what is typed before the room is there gets in once, and a save meanwhile leaves it to the room", async () => {
@@ -577,19 +614,53 @@ test("a step of several edits gives back what a coworker left, before them or be
     const lives = [room.client(), room.client()];
     await Promise.all(people.map(({ deck }, at) => deck.join(lives[at])));
     const [ana, ben] = people;
-    if (!between) ben.deck.edit(setX("b", 80));
-    nudge(ana.deck, { x: 41 });
     if (between) {
+      nudge(ana.deck, { x: 41 });
       await room.settle(...lives);
-      ben.deck.edit(setX("b", 80));
     }
+    // Ana does not know of an edit that the room has before hers.
+    const comeBack = room.offline(lives[0]);
+    ben.deck.edit(setX("b", 80));
+    await room.settle(lives[1]);
+    if (!between) nudge(ana.deck, { x: 41 });
     nudge(ana.deck, { x: 42 });
+    comeBack();
     await room.settle(...lives);
     expect(ben.left("b")).toBe(42);
     ana.deck.undo();
     await room.settle(...lives);
     expect({ between, x: ben.left("b"), more: ana.deck.canUndo() }).toEqual({ between, x: 80, more: false });
   }
+});
+
+// Bug it catches: somebody replaces a name everywhere, twice in one line, and a coworker deletes a box that had it too.
+// Undo says that the words were changed, and takes nothing back.
+test("words changed in many places come back where a coworker left them, also two in one line", () => {
+  const line = (id, text) => '<p data-id="' + id + '" data-pos="a">' + text + "</p>";
+  const { deck } = open('<main class="deck"><section class="slide" data-id="s1" data-pos="a">' + thing("one", 10, line("p1", "Acme and Acme")) + thing("two", 40, line("p2", "By Acme")) + thing("three", 70, line("p3", "Acme or Acme")) + "</section></main>");
+  const at = (obj, para) => ({ slide: "s1", obj, para });
+  const text = (obj) => Object.values(deck.view().slides.s1.objs[obj]?.paras ?? {}).map((one) => one.text).join();
+  const next = { ...deck.view() };
+  const edits = [["three", "p3", 8], ["three", "p3", 0], ["two", "p2", 3], ["one", "p1", 9], ["one", "p1", 0]].map(([obj, para, from]) => {
+    const action = typing(next.slides.s1.objs[obj].paras[para].text, from, 4, "Dunlin", spotOf(next, at(obj, para)));
+    codec.apply(next, action);
+    return action;
+  });
+  deck.edit(edits);
+  expect(["one", "two", "three"].map(text)).toEqual(["Dunlin and Dunlin", "By Dunlin", "Dunlin or Dunlin"]);
+  // A coworker's edits, which are no steps of this person's.
+  deck.edit({ t: "del", slide: "s1", obj: "two" }, { quiet: true });
+  deck.edit({ ...typing("Dunlin or Dunlin", 2, 1, "N", spotOf(deck.view(), at("three", "p3"))) }, { quiet: true });
+  expect(deck.undo().ok).toBe(true);
+  expect(["one", "two", "three"].map(text)).toEqual(["Acme and Acme", "", "DuNlin or Acme"]);
+
+  // The second edit of a line can be of what the first one put there.
+  const spot = { ...at("one", "p1"), next: null };
+  deck.edit([typing("Acme and Acme", 5, 0, "foo ", spot), typing("Acme foo and Acme", 6, 2, "ee", spot), { t: "set", slide: "s1", obj: "three", props: { x: 20 } }]);
+  expect(text("one")).toBe("Acme fee and Acme");
+  deck.edit({ t: "del", slide: "s1", obj: "three" }, { quiet: true });
+  expect(deck.undo().ok).toBe(true);
+  expect(text("one")).toBe("Acme and Acme");
 });
 
 // Bug it catches: the same with slides that are much alike, with one that was moved and changed, and in a file where only
@@ -732,6 +803,16 @@ test("in a deck with ids, a copy of a slide and one that took another's place ge
   expect(lines(cut)).toEqual(["Het plan: Meer brood op zondag", "Our weeks: In short", "How they go: " + weeks[0][2], "Costs: We spent 4 million on ovens"]);
   expect(Object.values(cut.view().slides).filter(({ props }) => props["@data-skip"]).map(({ objs }) => Object.values(objs)[0].text)).toEqual(["Het plan"]);
 
+  // Slides that build up a list say nearly the same, and with one put before them each is still itself.
+  const LIST = ["Mix the flour", "Let it rest", "Shape the loaves", "Bake them"];
+  const build = LIST.map((_, at) => ["How we bake", ...LIST.slice(0, at + 1)]);
+  const numbered = (slides) => inMain(...slides.map((things, at) => '<section class="slide" data-id="s' + (at + 1) + '">' + things.map((text, n) => '<p data-id="b' + n + '">' + text + "</p>").join("") + "</section>"));
+  for (const n of [2, 3, 4]) {
+    const { deck } = open(numbered(build));
+    deck.edit(typing(LIST[0], LIST[0].length, 0, " well", spotOf(deck.view(), { slide: "s" + n, obj: "b1" })));
+    expect(deck.merge({ document: pageOf(numbered([["Welcome"], ...build])), base: pageOf(numbered(build)) })()).toBe(true);
+    expect(lines(deck).flatMap((words, at) => (words.includes("well") ? [at] : []))).toEqual([n]);
+  }
   // It joins two slides, and both of their ids stay where they were.
   const parts = [["p", "Open at seven on Sundays"], ["q", "Two bakers and one person at the counter are enough"]].map(([id, words], at) => '<p data-id="' + id + '" data-pos="' + "cd"[at] + '">' + words + "</p>").join("");
   const hours = (more) => '<section class="slide" data-id="s1" data-pos="a"><h1 data-id="h" data-pos="a">Our hours</h1>' + more + "</section>";
@@ -752,8 +833,6 @@ test("in a deck with ids, a copy of a slide and one that took another's place ge
   expect(() => deck.merge({ document: pageOf(inMain(START, section(null, "Our team", "Maria bakes, Ben sells"), FOUR)), base: pageOf(from) })).toThrow(/same place/);
 });
 
-// Bug it catches: a slide with many pictures in it is larger than one edit in a room can be. Somebody deletes it, and no
-// undo ever brings it back.
 // Bug it catches: a coworker's edit arrives while the code that looked at the deck still runs, and the screen stays one
 // step behind until somebody does something.
 test("whoever hears of a change in a room sees the deck with that change", async () => {
@@ -773,6 +852,8 @@ test("whoever hears of a change in a room sees the deck with that change", async
   expect(heard).toBe("After");
 });
 
+// Bug it catches: a slide with many pictures in it is larger than one edit in a room can be. Somebody deletes it, and no
+// undo ever brings it back.
 test("a slide that is larger than a room takes at once comes back with an undo, and a larger thing says so", async () => {
   const photo = (id, size) => '<img class="obj" data-id="' + id + '" data-pos="' + id + '" src="data:image/png;base64,' + "A".repeat(size) + '" style="left:5%">';
   const room = roomOf('<main class="deck"><section class="slide" data-id="s1" data-pos="a">' + thing("title", 10, '<p data-id="p1" data-pos="a">Our trip</p>') + "</section></main>");
@@ -884,6 +965,37 @@ test("a word that was typed or taken out while a coworker typed before it goes b
   }
 });
 
+// Bug it catches: a coworker drags a box between two presses of an arrow key on it, or changes the words on both sides of
+// a word between two of its letters. The undo says that somebody changed it, takes nothing back, and is gone.
+test("what a coworker's edit cuts in two is undone as far as it goes, piece by piece", async () => {
+  const inner = SMALL.replace("The quick brown fox", "Old  end");
+  const typed = (who, ...edit) => who.deck.edit(typing(who.words(), ...edit, spotOf(who.deck.view(), TITLE)), { typing: true });
+  const nudge = (who) => who.deck.edit({ t: "set", slide: "s1", obj: "b", props: { x: who.left("b") + 1 } }, { typing: true });
+  const now = (who) => [who.words(), who.left("b")];
+  for (const [first, bens, second, after, undone] of [
+    [nudge, (ben) => ben.deck.edit({ t: "set", slide: "s1", obj: "b", props: { x: 70 } }), nudge, ["Old  end", 42], ["Old  end", 70]],
+    [(ana) => typed(ana, 4, 0, "o"), (ben) => [typed(ben, 0, 3, "New"), typed(ben, 6, 3, "now")], (ana) => typed(ana, 5, 0, "k"), ["New ok now", 40], ["New o now", 40]],
+  ]) {
+    const room = roomOf(inner);
+    const [ana, ben] = [open(inner), open(inner)];
+    const lives = [room.client(), room.client()];
+    await Promise.all([ana, ben].map(({ deck }, n) => deck.join(lives[n])));
+    first(ana);
+    await room.settle(...lives);
+    // Ana does not know of Ben's edit, which the room has before her second one.
+    const comeBack = room.offline(lives[0]);
+    bens(ben);
+    await room.settle(lives[1]);
+    second(ana);
+    comeBack();
+    await room.settle(...lives);
+    expect(now(ben)).toEqual(after);
+    expect(ana.deck.undo().ok).toBe(true);
+    await room.settle(...lives);
+    expect([ana, ben].map(now)).toEqual([undone, undone]);
+  }
+});
+
 // Bug it catches: the last letter of a word is refused, and the undo of the letters that are in the file goes with it.
 test("one refused edit of a step leaves the undo of the others", async () => {
   const room = roomOf();
@@ -893,8 +1005,13 @@ test("one refused edit of a step leaves the undo of the others", async () => {
   await ben.deck.join(lives[1]);
   ana.type("!");
   await room.settle(...lives);
-  ben.deck.edit({ t: "del", slide: "s1", obj: "title" });
+  // The box is gone at the host before Ana's letter gets there.
+  const back = room.offline(lives[0]);
   ana.type("?");
+  ben.deck.edit({ t: "del", slide: "s1", obj: "title" });
+  await lives[1].flush();
+  await until(() => !room.file().slides.s1.objs.title);
+  back();
   await room.settle(...lives);
   await until(() => !ana.deck.pending);
   ben.deck.undo();
@@ -903,6 +1020,42 @@ test("one refused edit of a step leaves the undo of the others", async () => {
   expect(ana.deck.undo().ok).toBe(true);
   await room.settle(...lives);
   expect(ben.words()).toBe("The quick brown fox");
+});
+
+// A line to the host can break without a sign, and a train has slow ones. The person sees an old slide then.
+// Bugs it catches: what came back was the slide as this tab had last seen it, and the coworker's saved words were gone;
+// and a slide that was deleted once more came back by itself.
+test.each([
+  ["in a room", {}],
+  ["in a room that had let go of this tab", { gone: true }],
+  ["on a host that saves by file", { byFile: true }],
+])("a slide that is deleted and taken back has the words that this tab had not seen, %s", async (_, { gone, byFile }) => {
+  for (const how of ["at once", "later", "at once, and deleted again", "at once, deleted again and taken back", "at once, and deleted again until it is in the file"]) {
+    const inner = SMALL.replace('data-pos="b"></section>', 'data-pos="b">' + thing("t2", 10, '<p data-id="p9" data-pos="a">Cut two meetings</p>') + "</section>");
+    const AT = { slide: "s2", obj: "t2", para: "p9" };
+    const said = (doc) => doc.slides.s2?.objs.t2.paras.p9.text;
+    const room = roomOf(inner, { byFile });
+    const tabs = [room.client(), room.client()];
+    const decks = tabs.map(() => open(inner).deck);
+    await Promise.all(decks.map((deck, at) => deck.join(tabs[at])));
+    decks[1].edit({ t: "set", slide: "s1", obj: "b", props: { x: 41 } });
+    await room.settle(...tabs);
+    await room.deafen(tabs[1], { gone });
+    decks[0].edit(typing(said(decks[0].view()), 16, 0, " and drop one", spotOf(decks[0].view(), AT)));
+    await tabs[0].flush();
+    expect(said(decks[1].view())).toBe("Cut two meetings");
+    decks[1].edit({ t: "del", slide: "s2" });
+    if (how === "later") await tabs[1].flush();
+    expect(decks[1].undo().ok).toBe(true);
+    const isGone = how.endsWith("again");
+    if (how.includes("deleted again")) expect(decks[1].redo().ok).toBe(true);
+    if (how.endsWith("file")) await tabs[1].flush().then(() => until(() => !decks[1].pending));
+    if (how.includes("again ") || how.includes("again until")) expect(decks[1].undo().ok).toBe(true);
+    await tabs[1].flush();
+    await until(() => !decks[1].pending);
+    const words = isGone ? undefined : "Cut two meetings and drop one";
+    expect({ how, file: said(room.file()), here: said(decks[1].view()) }).toEqual({ how, file: words, here: words });
+  }
 });
 
 test("an edit that came too late is told, and is no step to undo", async () => {

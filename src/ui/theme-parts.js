@@ -4,6 +4,8 @@
 // and both return nothing for no theme or the exact Bevel theme.
 
 export const themed = (theme) => !!theme && !theme.bevel;
+// The page's own color for something when its theme has one, else the one given.
+export const toneOf = (theme) => (token, fallback) => (themed(theme) && theme.tokens[token]) || fallback;
 
 const mix = (a, b, pct) => `color-mix(in srgb, ${a}, ${b} ${pct}%)`;
 const decl = (prop, value) => (value ? [`${prop}:${value}`] : []);

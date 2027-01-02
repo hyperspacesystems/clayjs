@@ -415,7 +415,7 @@ export function ownWorkbooks({ onRebuild = () => {} } = {}) {
   document.addEventListener("clay:save-saved", (event) => {
     for (const book of books.values()) book.saved(event.detail?.captureId);
   });
-  // Another open draft tab wrote this region: the live grid redraws from the new bytes.
+  // Another open draft tab wrote this region, or the menu brought another workbook: the live grid redraws from the new bytes.
   document.addEventListener("clay:drafts-region-external", (event) => {
     const selector = event.detail?.selector;
     if (!selector) return;
@@ -424,7 +424,7 @@ export function ownWorkbooks({ onRebuild = () => {} } = {}) {
       if (root.matches?.(selector)) {
         book.build();
         window.Sap?.flush?.();
-        onRebuild();
+        onRebuild({ another: event.detail.another ? root : null });
       }
     }
   });

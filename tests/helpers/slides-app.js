@@ -1,5 +1,10 @@
 import { createDeck } from "../../src/slides/deck.js";
-import { createSlidesApp } from "../../src/slides/app.js";
+import { LATER, createSlidesApp } from "../../src/slides/app.js";
+
+// The parts that the editor fetches on first use. Here they are ready, so a press does its work at once. Jest links
+// one module at a time.
+export const PARTS = {};
+for (const [name, load] of Object.entries(LATER)) PARTS[name] = await load();
 
 // The Slides editor on a page with these slides, and what a person does to it.
 export const slide = (id, pos, things, more = "") => '<section class="slide" data-id="' + id + '" data-pos="' + pos + '"' + more + ">" + things + "</section>";
@@ -14,11 +19,11 @@ export function fillBrowser() {
   document.elementFromPoint = () => null;
 }
 
-export function startEditor(slides, attributes = "", { after = "", ...more } = {}) {
+export function startEditor(slides, attributes = "", { after = "", ready = {}, ...more } = {}) {
   document.body.innerHTML = '<div id="work"><div deck><main class="deck"' + attributes + ">" + slides + "</main>" + after + "</div></div>";
   let app = null;
   const deck = createDeck(document.querySelector("[deck]"), { changed: (how) => app?.changed(how) });
-  app = createSlidesApp({ deck, ...more });
+  app = createSlidesApp({ deck, ready: { ...PARTS, ...ready }, ...more });
   return { app, deck };
 }
 

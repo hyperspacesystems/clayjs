@@ -3,11 +3,15 @@
 // an edit to one changes the other.
 import seedWindowHelpers from "../../helpers/seed-window.cjs";
 import { codec } from "../../../src/slides/deck-codec.js";
-import { inOrder } from "../../../src/slides/deck-doc.js";
+import { newChart } from "../../../src/slides/charts.js";
+import { DRAWN_FOR, inOrder } from "../../../src/slides/deck-doc.js";
 import { LAYOUTS } from "../../../src/slides/layouts.js";
 import { SHAPES, copySlide, copyThings, newSlide, notesOf, picture, placeAfter, relayout, shape, straightLine, textBox } from "../../../src/slides/make.js";
+import { mediaThing } from "../../../src/slides/media.js";
 import { SLIDE, boxOf, placing } from "../../../src/slides/place.js";
+import { emptyTable } from "../../../src/slides/tables.js";
 import { THEMES, themeProps } from "../../../src/slides/themes.js";
+import { safeProps } from "../../../src/slides/trust.js";
 import { sample } from "./deck-sample.mjs";
 
 const window_ = seedWindowHelpers.seedWindow({ name: "copies in a deck", full: 1000, routine: 100 });
@@ -93,6 +97,15 @@ test("every new thing, slide and theme is an edit the deck takes, and is the sam
   expect(inOrder(doc.slides.s1.objs).map(([id]) => id)).toEqual(Object.keys(things));
 });
 
+// Bug it catches: a slide that is pasted in another presentation loses a setting, such as letters that get smaller, because
+// the list of what a paste may hold is older than the setting.
+test("what the app makes keeps its settings when it is pasted in another tab", () => {
+  const film = { kind: "video", width: 320, height: 180, still: null };
+  const made = [textBox(), ...SHAPES.map(shape), straightLine("arrow"), picture({ src: "a.png", width: 10, height: 10 }), newChart("column"), emptyTable(2, 2), mediaThing("a.mp4", film), mediaThing("a.mp3", { kind: "audio" }), ...Object.keys(LAYOUTS).flatMap((layout) => [newSlide(layout), ...Object.values(newSlide(layout).objs)])];
+  const settings = (props) => Object.entries(props).filter(([name]) => name.startsWith("@data-") && name !== DRAWN_FOR);
+  for (const { props } of made) expect(settings(safeProps(props))).toEqual(settings(props));
+});
+
 test("a new place is right behind its neighbor, two people get different ones, and a list with no room is numbered anew", () => {
   const list = Object.fromEntries(["a", "b", "c"].map((pos, at) => ["n" + at, { props: { pos } }]));
   const order = (map) => inOrder(map).map(([id]) => id).join(" ");
@@ -126,7 +139,7 @@ test("another layout keeps every word, moves the boxes that have a place in it a
         const next = apply(doc, relayout({ slide: "s1" }, doc.slides.s1, to)).slides.s1;
         const all = Object.values(next.objs);
         expect(all.map(words).filter(Boolean).sort()).toEqual(Object.values(texts).sort());
-        for (const { role, x, y, w, h } of LAYOUTS[to]) expect(all.filter(({ props }) => props["@data-role"] === role).map(({ props }) => [props.x, props.y, props.w, props["css:min-height"]])).toEqual([[x, y, w, h + "%"]]);
+        for (const { role, x, y, w, h, middle } of LAYOUTS[to]) expect(all.filter(({ props }) => props["@data-role"] === role).map(({ props }) => [props.x, props.y, props.w, props["css:min-height"], props["@data-middle"] ?? undefined])).toEqual([[x, y, w, h + "%", middle ? "yes" : undefined]]);
         if (!Object.keys(texts).length) expect(all).toHaveLength(LAYOUTS[to].length);
         expect(next.props["@data-layout"]).toBe(to);
       }

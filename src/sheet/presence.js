@@ -127,7 +127,7 @@ export function createGridPresence({ ui, first, store = presenceStore, max = MAX
     if (!strip) return;
     const byTab = dotsOf(moves.newest(cursors), ({ tab }) => tab);
     for (const btn of strip.querySelectorAll("[data-tab-id]")) {
-      const colors = byTab.get(btn.getAttribute("data-tab-id")) ?? [];
+      const colors = (byTab.get(btn.getAttribute("data-tab-id")) ?? []).map(({ color }) => color);
       let dots = btn.querySelector(":scope > [data-presence-dots]");
       if (colors.length === 0) {
         dots?.remove();
@@ -158,7 +158,7 @@ export function createGridPresence({ ui, first, store = presenceStore, max = MAX
   function paintNames(inst = instance()) {
     if (disposed || !marks || !inst) return;
     const now = clock();
-    const phone = inst.chrome?.layout?.() === "phone";
+    const phone = inst.chrome?.layout?.() === "narrow";
     hovered = !phone && pointer ? (drawn.find(({ box }) => inside(box, pointer.x, pointer.y))?.id ?? null) : null;
     let wake = Infinity;
     const named = new Set();

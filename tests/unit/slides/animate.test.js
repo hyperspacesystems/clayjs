@@ -6,6 +6,7 @@
 import { createSlidesApp } from "../../../src/slides/app.js";
 import { clicksOf } from "../../../src/slides/clicks.js";
 import { createDeck } from "../../../src/slides/deck.js";
+import { PARTS } from "../../helpers/slides-app.js";
 
 const box = (id, pos, words, more = "") => '<div class="obj" data-id="' + id + '" data-pos="' + pos + '" data-kind="box"' + more + ' style="left:10%;top:10%;width:30%;height:20%">' + words.map((text, at) => '<p data-id="' + id + at + '" data-pos="' + "abc"[at] + '">' + text + "</p>").join("") + "</div>";
 const DECK = '<section class="slide" data-id="s1" data-pos="a">' + box("one", "a", ["First"]) + box("two", "b", ["Second"]) + box("list", "c", ["Milk", "Eggs", "Tea"]) + "</section>";
@@ -16,7 +17,7 @@ afterEach(() => app?.dispose());
 function start(slides = DECK) {
   document.body.innerHTML = '<div id="work"><div deck><main class="deck">' + slides + "</main></div></div>";
   deck = createDeck(document.querySelector("[deck]"), { changed: (how) => app?.changed(how) });
-  app = createSlidesApp({ deck });
+  app = createSlidesApp({ deck, ready: PARTS });
   app.commands.run("animate");
 }
 const panel = () => document.querySelector('[data-clay-ui="slides-dock"]').shadowRoot;
@@ -55,8 +56,16 @@ test("what somebody makes wait for a click comes in the order they did that, and
 
 test("a list comes line by line, also with a line that is added later", async () => {
   start();
-  await choose("list");
+  // Bug it catches: nobody knows that lines can come one at a time before they have found the other button.
+  const byLine = () => panel().querySelector('[data-animate="by-line"]');
+  await choose("one");
   await press("on-click");
+  expect([byLine().hidden, byLine().getAttribute("aria-disabled")]).toEqual([false, "true"]);
+  await press("on-click");
+  await choose("list");
+  expect(byLine().getAttribute("aria-disabled")).toBe("true");
+  await press("on-click");
+  expect(byLine().getAttribute("aria-disabled")).not.toBe("true");
   await press("by-line");
   expect(clicks()).toEqual([["list"], ["list1"], ["list2"]]);
   deck.edit({ t: "add", slide: "s1", obj: "list", para: "new", value: { props: { tag: "p", pos: "d" }, text: "Jam", marks: [] } });

@@ -55,7 +55,7 @@ function cursorEntries(source, range) {
  * @param {Object} [options]
  * @param {?IDBFactory} [options.factory]
  * @param {?typeof IDBKeyRange} [options.keyRange]
- * @returns {Promise<{readAll: Function, readParts: Function, change: Function, putRow: Function, close: Function}>}
+ * @returns {Promise<{readAll: Function, readNames: Function, readParts: Function, change: Function, putRow: Function, close: Function}>}
  */
 export function openDrafts({ factory = globalThis.indexedDB, keyRange = globalThis.IDBKeyRange, name = DB_NAME, timeout = OPEN_TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
@@ -120,6 +120,16 @@ function wrap(db, keyRange) {
     } catch (error) {
       throw failure(codeFor(error), error);
     }
+  }
+
+  // The names of a record's siblings of one kind (`<recordKey>:<kind>:<anything>`), with no text read.
+  function readNames(recordKey, kind) {
+    return new Promise((resolve, reject) => {
+      const prefix = `${recordKey}:${kind}:`;
+      const req = transaction(RECORDS, "readonly").objectStore(RECORDS).getAllKeys(keyRange.bound(prefix, prefix + "\uffff"));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(failure(codeFor(req.error), req.error));
+    });
   }
 
   // The parts of one region of one record, as a Map from part id to `{ rev, text }`.
@@ -231,5 +241,5 @@ function wrap(db, keyRange) {
     try { db.close(); } catch {}
   }
 
-  return { readAll, readParts, change, putRow, close };
+  return { readAll, readNames, readParts, change, putRow, close };
 }

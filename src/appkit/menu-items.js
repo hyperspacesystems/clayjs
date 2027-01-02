@@ -22,7 +22,8 @@ const tidy = (rows) => {
 //   editing   false leaves out what is only for editing
 //   call      runs what an item does: call(run, ...what it is given)
 //   ask       reads what can be a function: ask(value, its name)
-// what is the name of the list itself. Without rowOf, a `command` is a field like any other that a page has on its own items.
+// what is the name of the list itself. Without rowOf there are no commands: an item that names one is drawn by its own
+// label, and left out when it has none.
 export function readItems(source, { ctx = null, editing = true, mac = isMacPlatform(), rowOf = null, call = (fn, ...given) => fn(...given), ask = (value) => answer(value) } = {}, what = "items") {
   const given = ask(() => answer(source, ...(ctx ? [ctx] : [])), what);
   if (!Array.isArray(given)) return [];

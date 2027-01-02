@@ -9,6 +9,8 @@ import { dress, live, lookOf, makePicture, pictureCss } from "./copies.js";
 import { appear, transition } from "./morph.js";
 import { SLIDE } from "./place.js";
 import { openSpeaker } from "./speaker.js";
+import { playFilm, stopFilms } from "./youtube-player.js";
+import { pressedFilm } from "./youtube.js";
 
 // A deck shown to a room: one slide over the whole window, in full screen where the browser allows it, and its
 // things click by click. It reads the slides in the page, so it is the same for the person who makes the deck
@@ -23,6 +25,8 @@ export const TEXT = {
   speaker: "Presenter view",
   full: "Full screen",
   stop: "End slideshow",
+  follow: (name) => "Follow " + name,
+  follows: (name) => "Following " + name,
   silent: "This video or audio didn't load. Check your connection.",
   blocked: "Your browser blocked the presenter window. Allow pop-ups for this page, then open Presenter view again.",
 };
@@ -56,24 +60,24 @@ const css = (scale) => `@media screen {
 //   from       the slide to begin with, else the first one
 //   notes      the person may see the notes, so there is a speaker's window
 //   speaker    begins with the speaker's window
-//   skipped    a skipped slide can be shown by its number. For a reader it is not there at all
+//   onStep()   another slide, or another click: see place
 //   onEnd(id)  the show is over, and this slide was the last one on the screen
 // Null when there is no slide to show.
-export function startShow({ root, theme, from = null, notes = false, speaker: withSpeaker = false, skipped: withSkipped = false, onEnd = () => {} }) {
+export function startShow({ root, theme, from = null, notes = false, speaker: withSpeaker = false, onStep = () => {}, onEnd = () => {} }) {
   const doc = root.ownerDocument;
   const win = doc.defaultView;
   const main = () => root.querySelector(":scope > main");
   const skipped = (section) => section.getAttribute("data-skip") === "yes";
-  const sections = () => [...(main()?.children ?? [])].filter((el) => el.localName === "section" && el.hasAttribute("data-id") && (withSkipped || !skipped(el)));
+  const inDeck = () => [...(main()?.children ?? [])].filter((el) => el.localName === "section" && el.hasAttribute("data-id"));
+  // A skipped slide is not in the show at all, and has no number there.
+  const sections = () => inDeck().filter((section) => !skipped(section));
   const idOf = (section) => section.getAttribute("data-id");
   const find = (id) => sections().find((section) => idOf(section) === id) ?? null;
-  // The first slide that is not skipped, from a place on, or back from it.
-  const onward = (all, at) => all.slice(Math.max(0, at)).find((section) => !skipped(section)) ?? null;
-  const backward = (all, at) => all.slice(0, Math.max(0, at + 1)).findLast((section) => !skipped(section)) ?? null;
 
   let all = sections();
-  const begin = all.findIndex((section) => idOf(section) === from);
-  const first = onward(all, begin) ?? backward(all, begin);
+  const opened = inDeck();
+  const begin = opened.findIndex((section) => idOf(section) === from);
+  const first = all.find((section) => opened.indexOf(section) >= begin) ?? all.at(-1);
   if (!first) return null;
 
   let order = []; // the slides as they last stood, to know what is beside one that goes away
@@ -88,6 +92,8 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
   let dark = false;
   let typed = "";
   let speaker = null;
+  let leader = null; // a coworker who shows this deck too: { name, slide, click }
+  let follows = false; // and this screen shows what theirs does
   let over = false;
 
   // ---- the screen ----
@@ -135,7 +141,18 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
     ...(canFill ? { full: tool("full", toggleFull) } : {}),
     stop: tool("stop", stop),
   };
-  bar.append(buttons.back, count, ...Object.values(buttons).slice(1));
+  const along = bevelButton("", {
+    theme, variant: "tool",
+    onClick() {
+      follows = !follows;
+      if (follows) catchUp();
+      paint();
+      stage.focus({ preventScroll: true });
+    },
+    extra: ["height:34px", "max-width:220px", "overflow:hidden", "text-overflow:ellipsis", "white-space:nowrap"],
+  });
+  along.setAttribute("data-show", "follow");
+  bar.append(buttons.back, count, ...Object.values(buttons).slice(1), along);
   stage.append(slot, cover, status, note, bar);
   const ui = mountEditorUI({ name: "slides-show", content: stage, parent: doc.body, attributes: { "sap-ignore": "" } });
   ui.host.addEventListener("error", onSilent, true);
@@ -166,10 +183,15 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
     count.textContent = typed || (number === null ? "– / " : number + " / ") + all.length;
     stage.setAttribute("aria-label", TEXT.show);
     if (status.textContent !== where) status.textContent = where;
-    buttons.back.setDisabled(at !== END && click === 0 && !backward(all, number - 2));
+    buttons.back.setDisabled(at !== END && click === 0 && number === 1);
+    setShown(along, Boolean(leader), "inline-flex");
+    if (leader) along.setLabel((follows ? TEXT.follows : TEXT.follow)(leader.name));
+    along.setOn(follows);
+    along.setAttribute("aria-pressed", String(follows));
     setShown(cover, dark || at === END, "grid");
     cover.textContent = at === END && !dark ? TEXT.end : "";
     speaker?.sync();
+    onStep();
   }
 
   // ---- what is shown ----
@@ -183,7 +205,11 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
   }
   // A film or a sound that starts by itself does so when it can be seen, and every one stops when it cannot.
   const films = (within) => within?.querySelectorAll("video, audio") ?? [];
-  const quiet = (within) => films(within).forEach((el) => !el.paused && el.pause());
+  const linked = (within) => within?.querySelectorAll('figure[data-kind="video"]') ?? [];
+  const quiet = (within) => {
+    films(within).forEach((el) => !el.paused && el.pause());
+    stopFilms(within);
+  };
   const begun = new WeakSet();
   function play() {
     if (at === END) return quiet(picture);
@@ -198,7 +224,21 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
       begun.add(el);
       el.play()?.catch?.(() => {});
     }
+    // YouTube's player comes with the slide, and has a button of its own.
+    for (const el of linked(picture)) {
+      if (el.closest("[slides-hidden]")) {
+        begun.delete(el);
+        stopFilms(el);
+      } else if (!begun.has(el)) {
+        begun.add(el);
+        playFilm(el, { auto: el.getAttribute("data-play") === "auto" });
+      }
+    }
   }
+  // A press in that player takes the keys along, and the next key is for the show.
+  const keysBack = () => win.setTimeout(() => {
+    if (!over && doc.activeElement?.closest("[slides-player]")) stage.focus({ preventScroll: true });
+  });
   function onSilent({ target }) {
     if (!/^(?:video|audio)$/.test(target.localName) || !picture.contains(target) || target.closest("[slides-hidden]")) return;
     note.textContent = TEXT.silent;
@@ -269,8 +309,7 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
     all = sections();
     if (at !== END && !find(at)) {
       const was = order.indexOf(at);
-      const stays = (id) => all.find((section) => idOf(section) === id && !skipped(section));
-      const near = order.slice(was + 1).map(stays).find(Boolean) ?? order.slice(0, was).map(stays).findLast(Boolean) ?? onward(all, 0);
+      const near = order.slice(was + 1).map(find).find(Boolean) ?? order.slice(0, was).map(find).findLast(Boolean) ?? all[0];
       if (!near) return stop();
       show(near);
     } else if (at !== END) {
@@ -278,6 +317,7 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
       if (look !== lookNow() || !copyOf(section).isEqualNode(plain)) renew(section);
     }
     order = all.map(idOf);
+    if (follows) catchUp();
     paint();
   }
 
@@ -290,36 +330,56 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
     if (was) paint();
     return was;
   }
+  // To this click of the slide. The next one comes with its own movement.
+  function reach(to) {
+    const isNext = to === click + 1;
+    click = Math.min(to, clicks.length);
+    hide();
+    play();
+    if (isNext && clicks[click - 1]) appear(clicks[click - 1], win);
+    paint();
+  }
+  // To where the leader is. Their slide may not be here yet: then the page changes soon, and follow() comes back.
+  function catchUp() {
+    const to = find(leader.slide);
+    if (!to) return;
+    if (at === leader.slide) {
+      if (click === Math.min(leader.click, clicks.length)) return;
+      settle();
+      return reach(leader.click);
+    }
+    const isNext = at !== END && all.indexOf(to) === place() + 1;
+    show(to, leader.click, isNext ? to.getAttribute("data-transition") : null);
+  }
+  // Somebody who goes on by themselves no longer follows, and the bar shows the way back.
+  function alone() {
+    if (!follows) return;
+    follows = false;
+    wake();
+    paint();
+  }
   function next() {
+    alone();
     if (lit()) return;
     settle();
     if (at === END) return stop();
-    if (click < clicks.length) {
-      click += 1;
-      hide();
-      play();
-      appear(clicks[click - 1], win);
-      return paint();
-    }
-    const to = onward(all, place() + 1);
+    if (click < clicks.length) return reach(click + 1);
+    const to = all[place() + 1];
     if (to) return show(to, 0, to.getAttribute("data-transition"));
     at = END;
     play();
     paint();
   }
   function back() {
+    alone();
     if (lit()) return;
     settle();
-    if (at !== END && click > 0) {
-      click -= 1;
-      hide();
-      play();
-      return paint();
-    }
-    const to = at === END ? (find(last) ?? backward(all, all.length - 1)) : backward(all, place() - 1);
+    if (at !== END && click > 0) return reach(click - 1);
+    const to = at === END ? (find(last) ?? all.at(-1)) : all[place() - 1];
     if (to) show(to, Infinity);
   }
   function go(section) {
+    alone();
     lit();
     if (section) show(section);
   }
@@ -349,7 +409,7 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
   const KEYS = {
     ArrowRight: next, ArrowDown: next, PageDown: next, " ": next, Enter: next, n: next,
     ArrowLeft: back, ArrowUp: back, PageUp: back, Backspace: back, p: back,
-    Home: () => go(onward(all, 0)), End: () => go(backward(all, all.length - 1)),
+    Home: () => go(all[0]), End: () => go(all.at(-1)),
     b: darken, ".": darken, f: toggleFull, s: showSpeaker, Escape: stop, F5: () => {},
   };
   // The letters by their place on the keyboard, where that has others.
@@ -417,6 +477,12 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
   }
   function onClick(event) {
     const [target] = event.composedPath();
+    // The Tab key goes to a video's link, and Enter plays it.
+    const film = pressedFilm(target);
+    if (film) {
+      event.preventDefault();
+      return void playFilm(film, { auto: true });
+    }
     if (bar.contains(target) || target.closest?.(OWN_PRESS)) return target.closest?.("a[href]") && leaving();
     if (down?.swiped) return;
     // On a screen that is touched there is no other button for the way back.
@@ -469,7 +535,7 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
   function view() {
     const section = at === END ? null : find(at);
     if (!section) return { now: null, next: null, notes: find(last), dark };
-    const then = click < clicks.length ? { section, click: click + 1 } : ((to) => to && { section: to, click: 0 })(onward(all, place() + 1));
+    const then = click < clicks.length ? { section, click: click + 1 } : ((to) => to && { section: to, click: 0 })(all[place() + 1] ?? null);
     return { now: { section, click }, next: then, notes: section, number: place() + 1, total: all.length, dark };
   }
   function showSpeaker() {
@@ -498,6 +564,7 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
     [win, "keydown", onKey, true],
     [win, "resize", fit],
     [win, "pagehide", stop],
+    [win, "blur", keysBack],
     [doc, "fullscreenchange", onFull],
     [doc, "visibilitychange", stayAwake],
     ...(win.visualViewport ? [[win.visualViewport, "resize", onZoom]] : []),
@@ -540,11 +607,26 @@ export function startShow({ root, theme, from = null, notes = false, speaker: wi
   return {
     next, back, stop,
     speaker: showSpeaker,
+    // A coworker who shows this deck is here now, or nobody does (null). follow: this screen goes where they go.
+    lead(to, { follow: on = follows } = {}) {
+      leader = to;
+      follows = Boolean(to) && on;
+      if (follows) catchUp();
+      paint();
+    },
+    // What is on the screen, or was before the end: { slide, click }.
+    get place() {
+      return { slide: last, click };
+    },
     get at() {
       return at === END ? null : at;
     },
     get click() {
       return click;
+    },
+    // Whether this screen goes where the leader goes.
+    get follows() {
+      return follows;
     },
   };
 }

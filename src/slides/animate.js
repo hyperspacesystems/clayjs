@@ -3,6 +3,7 @@ import { bevelBox, bevelButton, bevelText, setShown } from "../ui/bevel-controls
 import { FONT_MONO, FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { ownStep, stepOf } from "./clicks.js";
 import { LAST, inOrder } from "./deck-doc.js";
+import { nameOf } from "./names.js";
 
 // The panel for what moves while a deck is shown: how the slide comes in, whether the chosen things wait for a
 // click, and the order of the clicks. What it changes is in clicks.js and morph.js.
@@ -20,7 +21,6 @@ export const TEXT = {
   earlier: "Move earlier",
   later: "Move later",
   remove: "Show from the start",
-  kinds: { image: "Image", video: "Video", audio: "Audio", table: "Table", chart: "Chart", line: "Line", shape: "Shape", box: "Text box" },
 };
 const KINDS = [[null, TEXT.none], ["fade", TEXT.fade], ["morph", TEXT.morph]];
 const STEP = "@data-step";
@@ -30,13 +30,6 @@ const ICONS = {
   later: line('<path d="m6 9.5 6 6 6-6"/>'),
   remove: line('<path d="M7 7l10 10M17 7 7 17"/>'),
 };
-
-const wordsOf = (node) => (node.paras ? Object.values(Object.fromEntries(inOrder(node.paras))).map(({ text = "" }) => text).join(" ") : (node.text ?? "")).replace(/\s+/g, " ").trim();
-export function nameOf(node) {
-  const words = wordsOf(node);
-  const kind = node.props["@data-kind"];
-  return words.slice(0, 60) || TEXT.kinds[node.props["@data-shape"] ? "shape" : kind] || TEXT.kinds.box;
-}
 
 // What waits for a click on a slide, in order: [[{ obj, para, node }, ...], ...]. What is in one list comes together.
 export function stepsOf(slide) {
@@ -53,7 +46,7 @@ export function stepsOf(slide) {
   return [...groups].sort(([a], [b]) => a - b).map(([, items]) => items);
 }
 
-export function animatePanel({ theme, stage, deck, onRefused }) {
+export function animatePanel({ theme, stage, picked, deck, onRefused }) {
   const column = (gap) => bevelBox("div", ["display:flex", "flex-direction:column", `gap:${gap}`], { theme });
   const quiet = (text) => bevelText("p", ["margin:0", `font:400 12.5px/1.45 ${FONT_SANS}`, `color:${TOKENS.muted}`], text, { theme, role: "mutedText" });
   const heading = (text) => bevelText("h3", ["margin:0", `font:600 13px/1.3 ${FONT_SANS}`], text, { theme });
@@ -77,7 +70,7 @@ export function animatePanel({ theme, stage, deck, onRefused }) {
   const el = column("20px");
 
   // ---- how the slide comes in ----
-  const kinds = KINDS.map(([kind, text]) => [kind, toggle("in-" + (kind ?? "none"), text, () => edit([set({}, { "@data-transition": kind })]))]);
+  const kinds = KINDS.map(([kind, text]) => [kind, toggle("in-" + (kind ?? "none"), text, () => edit(picked.ids().map((slide) => set({ slide }, { "@data-transition": kind }))))]);
   const row = bevelBox("div", ["display:flex", "flex-wrap:wrap", "gap:6px"], { theme });
   row.append(...kinds.map(([, button]) => button));
   const aboutMorph = quiet(TEXT.aboutMorph);
@@ -152,19 +145,19 @@ export function animatePanel({ theme, stage, deck, onRefused }) {
   el.append(part(TEXT.slide, row, aboutMorph), chosenPart, order);
 
   function sync() {
-    const now = stage.slide()?.props["@data-transition"] ?? null;
+    const [now, ...others] = new Set(picked.ids().map((id) => deck.view().slides[id].props["@data-transition"] ?? null));
     for (const [kind, button] of kinds) {
-      turn(button, kind === now);
+      turn(button, kind === now && !others.length);
       button.setDisabled(stage.now === null);
     }
-    setShown(aboutMorph, now === "morph");
+    setShown(aboutMorph, now === "morph" && !others.length);
     const all = free();
     setShown(nothing, !all.length);
     setShown(choices, all.length > 0, "flex");
     const waiting = all.length > 0 && all.every(waits);
     turn(onClick, waiting);
     const some = all.filter(lines);
-    setShown(byLine, waiting && some.length > 0, "inline-block");
+    byLine.setDisabled(!waiting || !some.length);
     turn(byLine, some.length > 0 && some.every(([, node]) => node.props[BY] === "line"));
     drawOrder();
   }

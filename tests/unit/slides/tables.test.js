@@ -149,6 +149,22 @@ test("with the whole table chosen, a text color is for every word, also one that
   expect(app.look.read().color).toBe("#1D5B79");
 });
 
+// Bug it catches: a long table takes the place of the empty box under the title, is too long for it with the smallest
+// letters too, and its last rows are below the slide.
+test("a pasted table takes the place of an empty box only when it fits in there", () => {
+  for (const [rows, fits] of [[8, true], [FITS, false]]) {
+    start("");
+    app.commands.run("new-slide");
+    app.stage.focus();
+    clipboard("paste", { "text/plain": Array.from({ length: rows }, (_, at) => "Row " + at + "\t" + at).join("\n") });
+    const things = Object.values(deck.view().slides[app.stage.now].objs);
+    const { y, "css:min-height": high } = things.find(({ grid }) => grid).props;
+    expect([y + parseFloat(high) <= 95, things.some(({ props }) => props["@data-role"] === "body")]).toEqual([true, !fits]);
+    app.dispose();
+    app = null;
+  }
+});
+
 test("cells from a spreadsheet become a table, with its numbers at the right", () => {
   start("");
   app.stage.focus();
@@ -328,6 +344,21 @@ test("Delete in the Edit menu is for the chosen cells, and never for the table a
   app.stage.leaveText();
   app.commands.run("delete-thing");
   expect(table()).toBeUndefined();
+});
+
+// Bug it catches: in Safari the Delete key does nothing to chosen cells. With the caret at the end of its cell the browser
+// has nothing to delete there, and tells the page nothing.
+test("the Delete key is for the chosen cells, also when the browser does nothing with it", () => {
+  start();
+  open("r2", "c2", "end");
+  expect(press("Delete").defaultPrevented).toBe(false);
+  for (const key of ["Delete", "Backspace"]) {
+    two(["r2", "c1"], ["r3", "c2"]);
+    expect(press(key).defaultPrevented).toBe(true);
+    expect(words()).toEqual([["Season", "Sales"], ["", ""], ["", ""]]);
+    app.commands.run("undo");
+    expect(words()[1]).toEqual(["Spring", "24"]);
+  }
 });
 
 test("undo brings the words of chosen cells back, also when a coworker deleted one of the rows", () => {

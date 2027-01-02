@@ -325,14 +325,14 @@ test("at phone width a cursor is an outline only, and a tap on it shows the name
     }
     return background;
   };
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
   store.receive({ people: [{ id: "p-ann", name: "Ann", you: false, canEdit: true, sessions: [cursor("ann", "s1", ["r2", "c2"])] }], anonymous: 0 });
   expect(marks(inst)[0].getAttribute("data-named")).toBe("false");
   expect(tint(marks(inst)[0])).toBe("none");
   inst.chrome.setLayout("wide");
   presence.sync();
   expect(tint(marks(inst)[0])).toContain("--sheet-presence-color");
-  inst.chrome.setLayout("phone");
+  inst.chrome.setLayout("narrow");
   presence.sync();
 
   const box = inst.cellsBox("s1", ["r2", "c2"], ["r2", "c2"]);

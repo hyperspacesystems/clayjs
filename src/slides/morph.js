@@ -40,13 +40,14 @@ function read(el, win) {
   const style = win.getComputedStyle(el);
   const turn = Number.parseFloat(style.rotate) || 0;
   const words = el.textContent.trim() !== "";
+  const fit = (el.dataset.fit && Number(style.getPropertyValue("--fit"))) || 1; // fit.js
   const inside = el.innerHTML.replace(/ data-(?:pos|step)="[^"]*"/g, "");
   return {
-    el, turn, words,
+    el, turn, words, fit,
     css: Object.fromEntries([...BOX, "fontSize", ...LOOK].map((name) => [name, style[name]])),
     // Two with the same key are one thing that changes its place and its size. A paragraph that breaks at
     // the same words on both slides does so all the way, because its box and its letters grow evenly.
-    key: JSON.stringify([el.localName, style.clipPath, el.getAttribute("src"), inside, !words ? null : turn ? [style.width, style.fontSize] : breaks(el)]),
+    key: JSON.stringify([el.localName, style.clipPath, el.getAttribute("src"), inside, !words ? null : turn ? [style.width, Number.parseFloat(style.fontSize) * fit] : breaks(el)]),
   };
 }
 
@@ -82,7 +83,9 @@ function morph(old, next, win, done) {
     if (!from) move(one.el, { opacity: 0 }, { opacity: one.css.opacity });
     else if (from.key === one.key) {
       const [a, b] = path(from, one, [...BOX, "fontSize", ...LOOK]);
-      move(one.el, { ...a, ...freeHeight }, { ...b, ...freeHeight });
+      // Its words are as small as they are on the new slide all the way, so the letters make up for that.
+      const fontSize = (Number.parseFloat(a.fontSize) * from.fit) / one.fit + "px";
+      move(one.el, { ...a, fontSize, ...freeHeight }, { ...b, ...freeHeight });
     } else {
       const [a, b] = path(from, one, placeOf(one));
       move(one.el, { ...a, opacity: 0 }, { ...b, opacity: one.css.opacity });

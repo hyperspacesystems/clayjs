@@ -26,7 +26,7 @@
  *     here, kept whole as a recovery copy when it is not. Nothing is merged on a guess.
  *
  * Stored rows (JSON text): K (the record, today's format), `K:meta`
- * `{gen, rev, reset, ended?, tabs: {tab: {seq, at}}, foreign, unit, recovery?}`, `K:v1base` (the
+ * `{gen, rev, reset, ended?, tabs: {tab: {seq, at}}, foreign, unit, recovery?, versions?}`, `K:v1base` (the
  * last record of another writer that was merged), `K:op:<tab>` (a chain a tab left at a
  * hide), `K:conflict:<id>` with `K:conflict` naming the latest, and `K:recovery:<mark>`.
  * `meta.unit` is the mark of the Block editor page the record holds (`unitMark`). A record
@@ -40,6 +40,13 @@
 export const LINEAGE = 32;
 // Recovery copies kept per draft, newest first.
 export const RECOVERY_KEEP = 8;
+// Undo ends with the page. So the draft as a visit found it stays, from the moment that visit changes it, as a
+// recovery row of its own kind (`K:recovery:version:<time>`): the list of earlier drafts shows it and restores it.
+// A visit begins with the first change after this long without one, however often the page loads. `meta.versions`
+// holds `{mark, size}` of each, oldest first.
+export const VISIT_GAP_MS = 30 * 60 * 1000;
+export const VERSION_KEEP = 8;
+export const VERSION_ROOM = 50 * 1024 * 1024; // characters in all of them together
 // A tab not heard from in this long is forgotten; a chain it still sends carries `acked`.
 export const TAB_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -208,7 +215,7 @@ export function commit(stored, { seed, newId, now, merge3, same, unitMark, marke
     if (reset.marker === meta.reset || meta.ended?.includes(reset.marker) || (reset.ends !== null && reset.ends < meta.gen)) continue;
     if (reset.ends !== meta.gen) {
       if (record) recover(snapshotRecord(record, partState));
-    }
+    } else delete meta.versions;
     const follows = typeof local?.reset === "string" ? local.reset === reset.marker
       : reset.ends === null || (Array.isArray(local?.ancestry) && local.ancestry.includes("root:" + reset.marker));
     if (isForeign(local) && foreignMark(local) !== meta.foreign && !follows) {
@@ -369,6 +376,7 @@ export function commit(stored, { seed, newId, now, merge3, same, unitMark, marke
     if (!found) throw new Error("That draft is no longer available. Open the list again.");
     if (recovery.type === "remove") {
       meta.recovery = (meta.recovery ?? []).filter((mark) => mark !== recovery.mark);
+      if (meta.versions) meta.versions = meta.versions.filter(({ mark }) => mark !== recovery.mark);
       out.dropped.push(recovery.mark);
       out.removedMark = recovery.mark;
       out.changed = true;
@@ -378,7 +386,7 @@ export function commit(stored, { seed, newId, now, merge3, same, unitMark, marke
       if (meta.recovery?.includes(recovery.mark)) meta.recovery = [recovery.mark, ...meta.recovery.filter((mark) => mark !== recovery.mark)];
       const currentSnap = record ? snapshotRecord(record, partState) : null;
       const alreadyKept = currentSnap && copies.some(([mark, copy]) => {
-        if (!meta.recovery?.includes(mark)) return false;
+        if (!meta.recovery?.includes(mark) && !meta.versions?.some((version) => version.mark === mark)) return false;
         const kept = recoveryRecord(copy, seed);
         return kept && same(currentSnap.data, kept.data) && same(unitOf(currentSnap), unitOf(kept)) && same(currentSnap.regionParts ?? null, kept.regionParts ?? null);
       });
@@ -430,13 +438,42 @@ const parse = (text) => {
   try { return JSON.parse(text); } catch { return null; }
 };
 
+// Brings `result.meta.versions` up to date, and answers with the text of the version that is new, if one is.
+function keepVersion(stored, result, room) {
+  const { meta, record } = result;
+  const before = stored.record;
+  const versions = room ? [...(meta.versions ?? [])] : [];
+  let text = null;
+  if (room && before && record && before.id !== record.id && !result.restoredCopy && stored.meta?.reset === meta.reset
+    && Date.parse(record.savedAt) - Date.parse(before.savedAt) >= VISIT_GAP_MS) {
+    text = JSON.stringify(snapshotRecord(before, stored.parts));
+    versions.push({ mark: "version:" + before.savedAt, size: text.length });
+  }
+  while (versions.length > VERSION_KEEP || (versions.length > 1 && versions.reduce((sum, { size }) => sum + size, 0) > VERSION_ROOM)) versions.shift();
+  if (versions.length) meta.versions = versions;
+  else delete meta.versions;
+  return text;
+}
+
 /**
  * Run `commit()` in one readwrite transaction and write what it returns. `input` is a
  * function, called inside the transaction once its reads are in, so what it reads from
  * `localStorage` (journal slots, the marker, the cache) is read at that moment.
  * Resolves on the transaction's `complete` event with `commit()`'s result.
+ *
+ * In a browser with no room left the versions go, and the change is saved.
  */
-export function transact(drafts, key, input, options) {
+export async function transact(drafts, key, input, options) {
+  const held = { versions: false };
+  try {
+    return await write(drafts, key, input, options, held, true);
+  } catch (error) {
+    if (error?.code !== "quota" || !held.versions) throw error;
+    return write(drafts, key, input, options, held, false);
+  }
+}
+
+function write(drafts, key, input, options, held, room) {
   return drafts.change(key, (raw) => {
     const storedParts = {};
     const existingPartKeys = new Map();
@@ -453,7 +490,13 @@ export function transact(drafts, key, input, options) {
     const result = commit(stored, { ...given, copies, chains: [...rows.map(([, chain]) => chain), ...(given.chains ?? [])] });
     const puts = [];
     const deletes = [];
-    if (result.changed) {
+    const had = (stored.meta?.versions ?? []).map(({ mark }) => mark);
+    const version = keepVersion(stored, result, room);
+    const versions = (result.meta.versions ?? []).map(({ mark }) => mark);
+    held.versions = had.length > 0 || version !== null;
+    if (version !== null) puts.push([recoveryKey(key, versions.at(-1)), version]);
+    for (const mark of had) if (!versions.includes(mark)) deletes.push(recoveryKey(key, mark));
+    if (result.changed || !room) {
       puts.push([metaKey(key), JSON.stringify(result.meta)]);
       if (result.record) puts.push([key, JSON.stringify(result.record)]); else if (stored.record) deletes.push(key);
       if (result.v1base) puts.push([key + ":v1base", JSON.stringify(result.v1base)]); else if (stored.v1base) deletes.push(key + ":v1base");

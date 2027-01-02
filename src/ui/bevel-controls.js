@@ -184,6 +184,7 @@ export function bevelButton(label, { variant = 'default', small = false, onClick
 
   b.setLabel = (text) => { span.textContent = text; };
   b.setDisabled = (disabled) => {
+    if (flags.disabled === !!disabled) return;
     flags.disabled = !!disabled;
     if (flags.disabled) b.setAttribute('aria-disabled', 'true');
     else b.removeAttribute('aria-disabled');

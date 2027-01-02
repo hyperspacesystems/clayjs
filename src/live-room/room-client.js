@@ -12,6 +12,20 @@ import { REAL_LIMITS } from "./core/limits.js";
 import { copyStore } from "./copy-store.js";
 
 const silent = new Proxy({}, { get: () => () => {} });
+
+// What takes an edit back is right only from the document the edit met, where a coworker's may have been first. The core
+// hands every edit it takes in to the codec, one by one or many at once when a tab joins a room again. So the codec the
+// core gets here tells what each edit of this tab was taken back with: keep(action, inverse).
+const watching = (codec, keep) =>
+  Object.create(codec, {
+    apply: {
+      value(doc, action) {
+        const done = codec.apply(doc, action);
+        if (done.inverse) keep(action, done.inverse);
+        return done;
+      },
+    },
+  });
 const SETTLED = new Set(["saved", "dropped", "recovered", "kept-refused", "unstored"]);
 const ADMITTED = new Set(["shared", "saved"]);
 const CLOSING_VERDICTS = new Set(["taken", "saved", "kept", "misfit"]);
@@ -85,7 +99,13 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
   // The store asks for a read when the host answered: the core's read retries unstored copies and
   // unwritten marks (`storeAgain`, `writeMarks`). It needs no new download of the page: the read
   // works on the file this tab holds.
-  const store = copyStore({ codec, fetch, query, remote: copies, retryMs: waitMs, wake: () => { tab.wake = true; nudge(); } });
+  // The edits of this tab as the room has them, each with its handle.
+  const own = new WeakMap();
+  const watched = watching(codec, (action, inverse) => {
+    const handle = own.get(action);
+    if (handle) handle.inverse ??= inverse;
+  });
+  const store = copyStore({ codec: watched, fetch, query, remote: copies, retryMs: waitMs, wake: () => { tab.wake = true; nudge(); } });
 
   const port = {
     read: () => file,
@@ -119,7 +139,7 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
   // else would wake the tab, and its edits would stay unsaved for the rest of the page load.
   function pump(work) {
     chain = chain
-      .then(() => (closed ? undefined : (useCodec(codec), work())))
+      .then(() => (closed ? undefined : (useCodec(watched), work())))
       .then(
         () => {
           failure = null;
@@ -160,14 +180,18 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
       if (room.base) mirror.base = room.base;
       mirror.floor = room.floor;
     }
-    room.tail.forEach((frame, i) => {
-      mirror.log[room.floor + i] ??= frame;
-    });
+    room.tail.forEach((frame, i) => mirror.log[room.floor + i] ?? enter(room.floor + i, frame));
+  }
+
+  function enter(at, frame) {
+    mirror.log[at] = frame;
+    if (frame.action && handles.has(frame.e)) own.set(frame.action, handles.get(frame.e));
   }
 
   // Everything the tab can do now, after the outside event that woke it.
   function drive() {
     if (closed) return;
+    useCodec(watched);
     // An establish held back for want of an edit is moot once another tab opened a room: answer it
     // as refused, so the core reads the room and attaches.
     // A viewer whose file changed while no room was open (a coworker saved, then the room closed)
@@ -190,16 +214,7 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
     while (true) {
       if (attached(env, tab) && mirror && tab.cursor < mirror.log.length) {
         const nextFrame = mirror.log[tab.cursor];
-        if (nextFrame && nextFrame.k !== "receipt" && nextFrame.action && handles.has(nextFrame.e) && tab.state?.wb && typeof codec?.apply === "function") {
-          const handle = handles.get(nextFrame.e);
-          if (!handle.inverse) {
-            try {
-              const beforeDoc = structuredClone(tab.state.wb);
-              const applied = codec.apply(beforeDoc, nextFrame.action);
-              if (applied?.inverse) handle.inverse = applied.inverse;
-            } catch {}
-          }
-        } else if (onAdmit && nextFrame && nextFrame.k !== "receipt" && nextFrame.action && !handles.has(nextFrame.e) && tab.state?.wb && (mirror.gen !== admitted.gen || nextFrame.seq > admitted.seq)) {
+        if (onAdmit && nextFrame && nextFrame.k !== "receipt" && nextFrame.action && !handles.has(nextFrame.e) && tab.state?.wb && (mirror.gen !== admitted.gen || nextFrame.seq > admitted.seq)) {
           admitted = { gen: mirror.gen, seq: nextFrame.seq };
           try {
             onAdmit(tab.state.wb, nextFrame.action, nextFrame.c);
@@ -422,7 +437,7 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
       } else if (event.type === "room" && mirror && event.gen === mirror.gen && event.at >= 0 && (event.at <= mirror.floor || mirror.log[event.at - 1] !== undefined)) {
         // An event whose predecessor never arrived (the stream dropped one) goes to the room read
         // below instead, which fills the hole.
-        mirror.log[event.at] = event.frame;
+        enter(event.at, event.frame);
         if (event.frame.k === "receipt") {
           spaceMarks += 1;
           mirror.base = { commit: event.frame.commit, etag: event.frame.etag, through: event.frame.through };
@@ -662,6 +677,13 @@ export function createFileClient({ page, codec, clientId, fetch, subscribe, limi
   let saveFails = 0;
   let unsubscribe = () => {};
   // File-only mode keeps copies for a person to read and copy (plan 09 section 3.7): no restore job.
+  // A save puts the edits of this tab on the file as it is now. They stay on their way until one gets in, so the last
+  // save says what each of them met.
+  const own = new WeakMap();
+  let saving = false;
+  const watched = watching(codec, (action, inverse) => {
+    if (saving && own.has(action)) own.get(action).inverse = inverse;
+  });
   const store = copyStore({ codec, fetch, query, remote: copies, retryMs: idleMs * 5, wake: () => pump(async () => { fileRefresh(env, tab); after(); }) });
 
   const port = {
@@ -809,7 +831,13 @@ export function createFileClient({ page, codec, clientId, fetch, subscribe, limi
     pump(async () => {
       await readFile();
       keepUnstorable();
-      fileSave(env, tab);
+      useCodec(watched);
+      saving = true;
+      try {
+        fileSave(env, tab);
+      } finally {
+        saving = false;
+      }
       if (!tab.io && tab.pending.length) saveFails += 1;
       // A save the core held back (a copy it had to judge first) is tried again.
       after();
@@ -848,6 +876,7 @@ export function createFileClient({ page, codec, clientId, fetch, subscribe, limi
       if (!tab.base) throw new Error("clay.liveRoom: wait for room.ready before submitting an edit");
       const id = fileEdit(env, tab, action);
       const handle = { state: "pending" };
+      own.set(action, handle);
       handle.admitted = Promise.resolve("local");
       handle.durable = new Promise((resolve) => (handle.settle = resolve));
       handles.set(id, handle);

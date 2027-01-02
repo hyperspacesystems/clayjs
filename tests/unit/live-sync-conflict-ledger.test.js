@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { until } from "../helpers/until.js";
+import { onRoomSaved, roomSaved } from "../../src/live/stream-bridge.js";
+import { recordPageEtag } from "../../src/live-room/browser.js";
 
 /**
  * The conflict ledger, driven through live sync: what an incoming frame wins
@@ -552,6 +554,176 @@ test("the disk lane releases the hold over the loss it keeps", async () => {
   expect(seen[0].conflictIds).toHaveLength(1);
   expect(conflicts.size).toBe(1);
   expect(save.isSaveConflicted()).toBe(false);
+  sync.stop();
+});
+
+// Another tab saves every second, and a version can take the place of one that waited. The host names that one.
+test.each([
+  ["before the later version is merged", false],
+  ["after the later version is merged", true],
+])("a later version answers a refusal that names the one before it, heard %s", async (_, late) => {
+  await settle('<p id="p">p0</p><p id="q">q0</p>');
+  const sync = startSync();
+  document.querySelector("#p").textContent = "mine";
+  await Promise.resolve();
+
+  let refuse;
+  const refused = new Promise((resolve) => (refuse = resolve));
+  global.fetch = jest.fn(async (...args) => {
+    if (String(args[0]).includes("/_/save")) await refused;
+    return refusingHost(...args);
+  });
+  const saving = save.savePage();
+  if (!late) {
+    refuse();
+    expect((await saving).msgType).toBe("conflict");
+  }
+  for (const n of [1, 2]) sync._enqueueExternal(diskDoc('<p id="p">p0</p><p id="q">q' + n + "</p>"), n, "E" + n);
+  const { html, seq, etag: stamp } = sync._pendingExternal;
+  expect(stamp).toBe("E2");
+  await sync._doApplyExternal(html, seq, stamp);
+  if (late) {
+    refuse();
+    expect((await saving).msgType).toBe("conflict");
+    await Promise.resolve();
+  }
+
+  expect(save.isSaveConflicted()).toBe(false);
+  expect(document.body.innerHTML).toContain('<p id="p">mine</p><p id="q">q2</p>');
+  sync.stop();
+});
+
+// A live room writes the file for everyone in it, and no frame brings that to the page: `roomSaved` only names the version.
+async function roomHost(inner) {
+  const host = { n: 0, inner, saves: 0, between: null };
+  host.etag = () => '"v' + host.n + '"';
+  host.write = (from, to) => {
+    expect(host.inner).toContain(from);
+    host.inner = host.inner.replace(from, to);
+    host.n++;
+    roomSaved(host.etag());
+  };
+  global.fetch = jest.fn(async (url, { method = "GET", headers = {}, body = "" } = {}) => {
+    const u = String(url);
+    if (u.includes("/_/meta")) return respond(200, META);
+    if (u.includes("/_/sync")) return respond(200, { success: true });
+    if (method === "POST" && !u.includes("/_/save")) return respond(404, "");
+    if (method === "GET") return respond(200, diskDoc(host.inner).replace("<html>", "<html documentetag='" + host.etag() + "'>"));
+    host.saves++;
+    host.between?.();
+    host.between = null;
+    if (headers["If-Match"] !== host.etag()) return respond(412, { code: "conflict", etag: host.etag() });
+    host.inner = /<body[^>]*>([\s\S]*)<\/body>/.exec(body)[1];
+    host.n++;
+    return respond(200, { msg: "Saved", etag: host.etag() });
+  });
+  // It says that a save may name the version it builds on.
+  await etag.seedEtag({ fresh: true });
+  etag.recordEtag(host.etag());
+  return host;
+}
+async function startInRoom() {
+  const sync = makeSync();
+  sync._resolveProfile = async () => {};
+  sync.connect = () => {};
+  sync.start("index.html");
+  sync._requestFrame = (run) => setTimeout(run);
+  await sync._ready;
+  return sync;
+}
+
+// Bugs it catches: whoever gives a shared presentation a new name is told that it changed elsewhere, and the name is never
+// saved. Or the name is saved over what somebody else changed in the page a moment ago.
+test.each([
+  ["before this tab saves", false, "q1"],
+  ["while this tab saves", true, "q2"],
+])("a save of the page keeps what a live room wrote %s", async (_, during, theirs) => {
+  await settle('<p id="p">p0</p><p id="q">q0</p>');
+  const host = await roomHost(document.body.innerHTML);
+  const sync = await startInRoom();
+  host.write("q0", "q1");
+  if (during) host.between = () => host.write("q1", "q2");
+  document.querySelector("#p").textContent = "mine";
+  await Promise.resolve();
+
+  await save.savePage();
+  await until(() => host.inner.includes("mine"), { timeout: 3 * THROTTLE_MS });
+
+  expect(host.inner).toBe('<p id="p">mine</p><p id="q">' + theirs + "</p>");
+  expect(document.body.innerHTML).toContain(host.inner);
+  expect(host.saves).toBe(during ? 2 : 1);
+  expect(save.isSaveConflicted()).toBe(false);
+  sync.stop();
+});
+
+// Bug it catches: this tab's own save of the room goes on top of a version in which a coworker gave the page a new name. The
+// tab then takes that version for its own, and its next save writes the old name back.
+test("a tab that did not have the page a room's save was built on does not have what it wrote either", async () => {
+  const told = [];
+  const stop = onRoomSaved((version) => told.push(version));
+  etag.recordEtag("E1");
+  await recordPageEtag("E3", "E2");
+  expect(etag.lastSeenEtag()).toBe("E1");
+  await recordPageEtag("E2", "E1");
+  stop();
+  expect(etag.lastSeenEtag()).toBe("E2");
+  expect(told).toEqual(["E3"]);
+});
+
+test("an earlier version leaves the hold of a refusal alone", async () => {
+  await settle('<p id="p">p0</p><p id="q">q0</p>');
+  const sync = startSync();
+  document.querySelector("#p").textContent = "mine";
+  await Promise.resolve();
+  refusalEtag = "E2";
+  global.fetch = jest.fn(refusingHost);
+  expect((await save.savePage()).msgType).toBe("conflict");
+
+  // The later one is heard of while the page takes the earlier one.
+  const version = (n) => diskDoc('<p id="p">p0</p><p id="q">q' + n + "</p>");
+  sync._enqueueExternal(version(1), 1, "E1");
+  sync._hearVersion("E2");
+  for (const n of [1, 2]) {
+    if (n === 2) sync._enqueueExternal(version(2), 2, "E2");
+    await sync._doApplyExternal(version(n), n, "E" + n);
+    expect(save.isSaveConflicted()).toBe(n === 1);
+  }
+  sync.stop();
+});
+
+// Bug it catches: this tab asks for the file before it saves, a coworker's save arrives by itself meanwhile, and then the
+// answer to the question, which is older, goes over it.
+test("a file that was read before a later version came in does not take that version's place", async () => {
+  await settle('<p id="p">p0</p><p id="q">q0</p>');
+  const host = await roomHost(document.body.innerHTML);
+  const sync = await startInRoom();
+  const ask = global.fetch;
+  let answer;
+  const asked = new Promise((resolve) => {
+    global.fetch = jest.fn(async (url, init = {}) => {
+      const response = await ask(url, init);
+      if ((init.method ?? "GET") !== "GET" || String(url).includes("/_/")) return response;
+      global.fetch = ask;
+      return new Promise((done) => (answer = () => done(response), resolve()));
+    });
+  });
+  host.write("q0", "q1");
+  document.querySelector("#p").textContent = "mine";
+  await Promise.resolve();
+  const saving = save.savePage();
+  await asked;
+  host.write("q1", "q2");
+  sync._enqueueExternal(diskDoc(host.inner), undefined, host.etag());
+  await until(() => document.body.textContent.includes("q2"));
+  const seen = [];
+  const watch = new MutationObserver(() => seen.push(document.querySelector("#q").textContent));
+  watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+  answer();
+  await saving;
+  await until(() => host.inner.includes("mine"), { timeout: 3 * THROTTLE_MS });
+  watch.disconnect();
+  expect(host.inner).toBe('<p id="p">mine</p><p id="q">q2</p>');
+  expect([host.saves, seen.filter((text) => text !== "q2")]).toEqual([1, []]);
   sync.stop();
 });
 

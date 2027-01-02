@@ -30,7 +30,7 @@ const GROUPS = [
     { command: "paint-format", label: "Paint format", icon: ICONS.paint },
   ] },
   { name: "number", tools: [
-    { command: "number-format", label: "Number format", kind: "value", value: "Automatic", phoneValue: "$%", minWidth: "84px" },
+    { command: "number-format", label: "Number format", kind: "value", value: "Automatic", narrowValue: "$%", minWidth: "84px" },
     { command: "currency", label: "Format as currency", icon: ICONS.currency },
     { command: "percent", label: "Format as percent", icon: ICONS.percent },
     { command: "decimals-less", label: "Fewer decimal places", icon: ICONS.decLess },
@@ -61,7 +61,7 @@ const GROUPS = [
     { command: "checkbox", label: "Insert checkbox", icon: ICONS.checkbox },
     { command: "chart", label: "Insert chart", icon: ICONS.chart },
     { command: "find", label: "Find and replace", icon: "search" },
-    { command: "insert-row", label: "Insert row", icon: ICONS.addRow, phoneOnly: true },
+    { command: "insert-row", label: "Insert row", icon: ICONS.addRow, narrowOnly: true },
   ] },
 ];
 
@@ -73,7 +73,7 @@ const FOLD_ORDER = [
   "font-family", "font-size", "italic", "redo",
 ];
 
-const TOOLBAR = { label: "Formatting and sheet tools", groups: GROUPS, foldOrder: FOLD_ORDER, phoneOrder: PHONE_ORDER };
+const TOOLBAR = { label: "Formatting and sheet tools", groups: GROUPS, foldOrder: FOLD_ORDER, narrowOrder: PHONE_ORDER };
 
 sheetParts.set("toolbar", (kit) => {
   const bar = buildToolbar({ ...kit, spec: TOOLBAR });

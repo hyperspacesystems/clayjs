@@ -1,22 +1,16 @@
-import { SWATCHES } from "../ui/bevel-menu.js";
-import { recentColors, rememberColor } from "../appkit/colors.js";
 import { COLOR_BAR, line } from "../appkit/icons.js";
+import { printPage } from "../dom/print-page.js";
 import { inOrder } from "./deck-doc.js";
 import { slidesOut, thingsOut } from "./clipboard.js";
-import { CHARTS, chartFrom, isChart, newChart } from "./charts.js";
-import { CHART_NAMES } from "./chart-panel.js";
+import { CHARTS, CHART_NAMES, isChart } from "./chart-kinds.js";
 import { copySlide, copyThings, newId, newSlide, placeAfter, relayout, shape, SHAPES, straightLine, textBox } from "./make.js";
 import { MOST, addColumn, addRow, cellsOf, colsOf, deleteColumns, deleteRows, draft, emptyTable, hasHeader, isTable, rowIds, setHeader } from "./tables.js";
-import { COLORS } from "./themes.js";
 
 // Everything a person can do in Slides, each declared once: the menus, the toolbar, More on a phone and the
 // keyboard all read this list. A label that Sheet has too is the same here.
 const FONTS = ["Arial", "Courier New", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana"];
 export const SIZES = [12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 128, 160];
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2];
-const WIDTHS = { thin: ["Thin", "0.15cqw"], medium: ["Medium", "0.3cqw"], thick: ["Thick", "0.6cqw"] };
-const STYLES = { solid: "Solid", dashed: "Dashed", dotted: "Dotted" };
-const COLOR_NAMES = { ink: "Text", soft: "Secondary text", accent: "Accent 1", second: "Accent 2", line: "Lines", bg: "Background" };
 const SHAPE_NAMES = { rect: "Rectangle", round: "Rounded rectangle", ellipse: "Oval", triangle: "Triangle", diamond: "Diamond", arrow: "Block arrow" };
 const LAYOUT_NAMES = { title: "Title slide", section: "Section header", "title-body": "Title and body", "two-columns": "Two columns", "title-picture": "Title and image", comparison: "Comparison", "big-number": "Big number", blank: "Blank" };
 const LINES = { none: "Line", arrow: "Arrow" };
@@ -45,7 +39,7 @@ const ALIGN_ICONS = { start: "align-left", center: "align-center", end: "align-r
 
 export const TOOLBAR = {
   label: "Toolbar",
-  phonePlace: "bottom",
+  narrowPlace: "bottom",
   groups: [
     { name: "history", tools: ["undo", "redo"] },
     { name: "slide", tools: ["new-slide"] },
@@ -54,18 +48,18 @@ export const TOOLBAR = {
     { name: "text", tools: ["bold", "italic", "underline", "text-color"] },
     { name: "look", tools: ["fill-color", "borders", "align"] },
     { name: "arrange", tools: ["arrange", "comment", "zoom"] },
-    { name: "phone", tools: [{ command: "add", phoneOnly: true }, { command: "text", phoneOnly: true }] },
+    { name: "phone", tools: [{ command: "add", narrowOnly: true }, { command: "text", narrowOnly: true }] },
   ],
   foldOrder: ["comment", "media", "chart", "borders", "fill-color", "underline", "line", "table", "arrange", "zoom", "align", "text-color", "font-family", "italic", "font-size", "bold", "shape", "picture", "text-box", "redo"],
-  phoneOrder: ["undo", "arrange"],
+  narrowOrder: ["undo", "arrange"],
 };
 
 const SEP = { type: "separator" };
 export const SLIDE_LABEL = "Slide";
 export const MENUS = [
-  ["file", "File", ["print", "print-notes", SEP, "clean-copy", "recovered-edits"]],
-  ["edit", "Edit", ["undo", "redo", SEP, "cut", "copy", "paste", "duplicate", "delete-thing", SEP, "select-all"]],
-  ["view", "View", ["present", "present-start", "speaker", SEP, "zoom", SEP, "notes", "comments", "theme", "format", "animate"]],
+  ["file", "File", ["pdf", "clean-copy", SEP, "print", "print-notes", SEP, "recovered-edits"]],
+  ["edit", "Edit", ["undo", "redo", SEP, "cut", "copy", "paste", "duplicate", "delete-thing", SEP, "select-all", SEP, "find-replace"]],
+  ["view", "View", ["present", "present-start", "speaker", "follow", SEP, "zoom", SEP, "notes", "comments", "theme", "format", "animate"]],
   ["insert", "Insert", ["text-box", "shape", "line", "picture", "table", "chart", "media", SEP, "link", "comment"]],
   ["slide", SLIDE_LABEL, ["new-slide", "duplicate-slide", "delete-slide", "skip-slide", SEP, "layout", "slide-color", "theme", "animate", SEP, "slide-up", "slide-down", SEP, "previous-slide", "next-slide"]],
   ["format", "Format", ["bold", "italic", "underline", "strikethrough", SEP, "font-family", "font-size", "text-color", SEP, "align", "bullets", "numbers", "indent", "outdent", SEP, "fill-color", "borders", SEP, "clear-format", "chart-options", "format"]],
@@ -76,7 +70,7 @@ const items = (id) => MENUS.find((menu) => menu.id === id).items;
 const ADD = ["new-slide", SEP, "text-box", "shape", "line", "picture", "table", "chart", "media"];
 // What a table in use can be given.
 const TABLE = ["row-above", "row-below", "column-left", "column-right", SEP, "delete-row", "delete-column", SEP, "header-row", "table-chart"];
-export const THING_MENU = ["cut", "copy", "paste", "duplicate", "delete-thing", SEP, "order-front", "order-forward", "order-backward", "order-back", SEP, "select-more", "group", "ungroup", "lock", SEP, "comment", "format", "animate"];
+const THING_MENU = ["cut", "copy", "paste", "duplicate", "delete-thing", SEP, "order-front", "order-forward", "order-backward", "order-back", SEP, "select-more", "group", "ungroup", "lock", SEP, "comment", "format", "animate"];
 // The menu of a table or a chart begins with what only it can do.
 export const thingMenu = (node) => [...(isTable(node) ? [...TABLE, SEP] : isChart(node) ? ["chart-options", SEP] : []), ...THING_MENU];
 export const GROUND_MENU = ["paste", "select-all", SEP, "comment", SEP, "new-slide", "layout", "slide-color", "theme", "animate"];
@@ -85,20 +79,24 @@ const SHOW_LABEL = "Slideshow";
 const SHOW_KEYS = [["Next", "→"], ["Previous", "←"], ["Go to a slide", "Number, then Enter"], ["Black screen", "B"], ["Presenter view", "S"], ["Full screen", "F"], ["End slideshow", "Esc"]];
 //   [title, commands, more rows as [label, keys]]
 export const SHORTCUTS = [
-  ["General", ["undo", "redo", "cut", "copy", "paste", "duplicate", "delete-thing", "select-all", "comment", "print", "shortcuts"]],
-  ["Slides", ["new-slide", "next-slide", "previous-slide"]],
+  ["General", ["undo", "redo", "cut", "copy", "paste", "duplicate", "delete-thing", "select-all", "find", "find-replace", "comment", "print", "shortcuts"]],
+  ["Slides", ["new-slide", "next-slide", "previous-slide"], [["Select a range of slides", "Shift+click"]]],
   [SHOW_LABEL, ["present", "present-start"], SHOW_KEYS],
   ["Text", ["bold", "italic", "underline", "strikethrough", "link", "clear-format", "larger", "smaller", "text-start", "text-center", "text-end", "text-justify", "bullets", "numbers", "indent", "outdent"], [["Next cell", "Tab"], ["Previous cell", "Shift+Tab"]]],
   ["Items on a slide", ["next-thing", "previous-thing", "open-thing", "leave-thing", "nudge-left", "nudge-left-finely", "order-front", "order-forward", "order-backward", "order-back", "group", "ungroup"]],
 ];
-export const SLIDE_MENU = ["new-slide", "duplicate-slide", "delete-slide", "skip-slide", SEP, "copy-slide", "layout", SEP, "slide-up", "slide-down"];
+export const SLIDE_MENU = ["new-slide", "duplicate-slide", "delete-slide", "skip-slide", SEP, "copy-slide", "select-slides", "layout", SEP, "slide-up", "slide-down"];
+const FOR_ALL = new Set(["duplicate-slide", "delete-slide", "skip-slide", "copy-slide", "slide-up", "slide-down"]);
 
+//   picked                   the slides that a command is for: picked.js
 //   menu(id, label, items)   opens a dropdown at a command's button
 //   panel(id)                opens or closes a docked panel, and panel() says which one is open
 //   present({ start, speaker })   starts the show
-//   pickPicture(), addMedia(), pickColor(done), openLink(), openShortcuts(), paste(), printNotes(), comment(),
-//   cleanCopy()
-export function defineTools({ commands, deck, stage, look, typing, app }) {
+//   colors(id, label, list)  the same for a menu of colors: list gets color-menus.js
+//   charts(run)              run gets charts.js
+//   pickPicture(), addMedia(), openLink(), openShortcuts(), paste(), printNotes(), comment(),
+//   cleanCopy(), find({ replace })
+export function defineTools({ commands, deck, stage, picked, look, typing, app }) {
   const { root } = deck;
   const win = root.ownerDocument.defaultView;
   const doc = root.ownerDocument;
@@ -131,47 +129,72 @@ export function defineTools({ commands, deck, stage, look, typing, app }) {
   // ---- slides ----
   const slides = () => stage.slides();
   const order = () => inOrder(deck.view().slides);
-  function addSlide(value, { after = stage.now, id = newId(), actions = [] } = {}) {
-    const { pos, moves } = placeAfter(deck.view().slides, after);
-    const done = edit([...actions, ...moves.map(([slide, to]) => ({ t: "set", slide, props: { pos: to } })), { t: "add", slide: id, value: { ...value, props: { ...value.props, pos } } }]);
-    if (done) stage.show(id);
-    return id;
+  const slideOf = (id) => deck.view().slides[id];
+  // Puts slides one after another behind `after`: [[id, value]] for new ones, and [[id]] for some that move.
+  function putAfter(after, entries) {
+    const { slides: before } = deck.view();
+    const moved = new Set(entries.map(([id]) => id));
+    const map = Object.fromEntries(Object.entries(before).filter(([id]) => !moved.has(id)));
+    const put = (id, value, pos) => (map[id] = { ...value, props: { ...value.props, pos } });
+    for (const [id, value] of entries) {
+      const { pos, moves } = placeAfter(map, after);
+      for (const [one, to] of moves) put(one, map[one], to);
+      put(id, value ?? before[id], pos);
+      after = id;
+    }
+    const isNew = ([id]) => !Object.hasOwn(before, id);
+    const all = Object.entries(map);
+    return [
+      ...all.filter((one) => !isNew(one) && one[1].props.pos !== before[one[0]].props.pos).map(([slide, { props }]) => ({ t: "set", slide, props: { pos: props.pos } })),
+      ...all.filter(isNew).map(([slide, value]) => ({ t: "add", slide, value })),
+    ];
   }
+  // entries are [[id, value]], and now is the one that opens.
+  function addSlides(entries, { now = entries[0][0], actions = [] } = {}) {
+    const done = edit([...actions, ...putAfter(picked.ids().at(-1) ?? null, entries)]);
+    if (done) picked.choose(entries.map(([id]) => id), now);
+    return done;
+  }
+  const addSlide = (value) => addSlides([[newId(), value]]);
   // Nobody wants a second title slide after the first.
   const ONCE = new Set(["title", "section"]);
   const layoutNow = () => stage.slide()?.props["@data-layout"];
   define("new-slide", "New slide", () => addSlide(newSlide(none() ? "title" : ONCE.has(layoutNow()) || !LAYOUT_NAMES[layoutNow()] ? "title-body" : layoutNow())), { keys: "Ctrl+M" });
   define("duplicate-slide", "Duplicate slide", () => {
-    const { id, value, actions } = copySlide(slideAt(), stage.slide());
-    addSlide(value, { id, actions });
+    const copies = picked.ids().map((slide) => [slide, copySlide({ slide }, slideOf(slide))]);
+    addSlides(copies.map(([, { id, value }]) => [id, value]), { now: copies.find(([slide]) => slide === stage.now)[1].id, actions: copies.flatMap(([, { actions }]) => actions) });
   }, { disabled: none });
-  define("delete-slide", "Delete slide", () => edit({ t: "del", ...slideAt() }), { disabled: () => slides().length < 2 });
-  define("skip-slide", "Skip slide", () => edit({ t: "set", ...slideAt(), props: { "@data-skip": stage.slide().props["@data-skip"] === "yes" ? null : "yes" } }), { disabled: none, checked: () => stage.slide()?.props["@data-skip"] === "yes" });
-  define("copy-slide", "Copy slide", () => app.copy(slidesOut([[stage.now, stage.slide()]])), { disabled: none });
-  // by is how many places on, among the slides.
-  function moveSlide(id, by) {
-    const all = slides();
-    const at = all.indexOf(id);
-    const to = Math.min(all.length - 1, Math.max(0, at + by));
-    if (at === -1 || to === at) return;
-    const others = all.filter((one) => one !== id);
-    const { [id]: moved, ...rest } = deck.view().slides;
-    const before = others[to];
-    const list = order().map(([one]) => one).filter((one) => one !== id);
-    const after = before === undefined ? (list.at(-1) ?? null) : (list[list.indexOf(before) - 1] ?? null);
-    const { pos, moves } = placeAfter(rest, after);
-    edit([...moves.map(([slide, next]) => ({ t: "set", slide, props: { pos: next } })), { t: "set", slide: id, props: { pos } }]);
+  define("delete-slide", "Delete slide", () => edit(picked.ids().map((slide) => ({ t: "del", slide }))), { disabled: () => slides().length <= picked.ids().length });
+  const isSkipped = (id) => slideOf(id).props["@data-skip"] === "yes";
+  const pickedSkipped = () => !none() && picked.ids().every(isSkipped);
+  define("skip-slide", "Skip slide", () => {
+    const to = pickedSkipped() ? null : "yes";
+    edit(picked.ids().map((slide) => ({ t: "set", slide, props: { "@data-skip": to } })));
+  }, { disabled: none, checked: pickedSkipped });
+  const pickedOut = (how) => slidesOut(picked.ids().map((id) => [id, slideOf(id)]), how);
+  define("copy-slide", "Copy slide", () => app.copy(pickedOut()), { disabled: none });
+  if (win.matchMedia?.("(any-pointer: coarse)").matches) define("select-slides", "Select more", () => picked.setAdding(!picked.adding), { disabled: none, checked: () => picked.adding });
+  // To where `at` of the others stand before them.
+  function moveSlides(ids, at) {
+    const isOther = (id) => !ids.includes(id);
+    const others = slides().filter(isOther);
+    if ([...others.slice(0, at), ...ids, ...others.slice(at)].every((id, place) => id === slides()[place])) return;
+    const list = order().map(([id]) => id).filter(isOther);
+    const after = others[at] === undefined ? list.at(-1) : list[list.indexOf(others[at]) - 1];
+    edit(putAfter(after ?? null, ids.map((id) => [id])));
   }
-  define("slide-up", "Move slide up", () => moveSlide(stage.now, -1), { disabled: () => none() || slides()[0] === stage.now });
-  define("slide-down", "Move slide down", () => moveSlide(stage.now, 1), { disabled: () => none() || slides().at(-1) === stage.now });
-  const allSkipped = () => slides().every((id) => deck.view().slides[id].props["@data-skip"] === "yes");
+  // How many of the others stand before the first one chosen, and before the last.
+  const before = (which) => slides().slice(0, slides().indexOf(picked.ids().at(which))).filter((id) => !picked.ids().includes(id)).length;
+  define("slide-up", "Move slide up", () => moveSlides(picked.ids(), before(0) - 1), { disabled: () => none() || before(0) === 0 });
+  define("slide-down", "Move slide down", () => moveSlides(picked.ids(), before(-1) + 1), { disabled: () => none() || before(-1) === slides().length - picked.ids().length });
+  const allSkipped = () => slides().every(isSkipped);
   const first = () => none() || slides()[0] === stage.now;
   const last = () => none() || slides().at(-1) === stage.now;
   define("next-slide", "Next slide", () => stage.step(1), { keys: ["PageDown", "ArrowDown", "ArrowRight"], local: true, disabled: last });
   define("previous-slide", "Previous slide", () => stage.step(-1), { keys: ["PageUp", "ArrowUp", "ArrowLeft"], local: true, disabled: first });
   define("first-slide", "First slide", () => stage.step(-Infinity), { keys: "Home", local: true, disabled: first });
   define("last-slide", "Last slide", () => stage.step(Infinity), { keys: "End", local: true, disabled: last });
-  const layouts = () => Object.entries(LAYOUT_NAMES).map(([name, label]) => ({ id: "layout-" + name, label, checked: layoutNow() === name, run: () => edit(relayout(slideAt(), stage.slide(), name)) }));
+  const layouts = () => Object.entries(LAYOUT_NAMES).map(([name, label]) => ({ id: "layout-" + name, label, checked: picked.ids().every((slide) => slideOf(slide).props["@data-layout"] === name), run: () => edit(picked.ids().flatMap((slide) => relayout({ slide }, slideOf(slide), name))) }));
   define("layout", "Layout", () => app.menu("layout", "Layout", layouts()), { disabled: none });
 
   // ---- new things ----
@@ -185,11 +208,13 @@ export function defineTools({ commands, deck, stage, look, typing, app }) {
   const lineKinds = () => Object.entries(LINES).map(([end, label]) => ({ id: "line-" + end, label, run: () => stage.add([[newId(), straightLine(end === "none" ? null : end)]]) }));
   define("line", "Line", () => app.menu("line", "Line", lineKinds()), { disabled: none, kind: "menu" });
   define("picture", "Image", () => app.pickPicture(), { disabled: none });
-  const addChart = (value) => {
-    stage.add([[newId(), value]]);
+  // make gets charts.js and answers the chart.
+  const addChart = (make) => app.charts((charts) => {
+    const room = stage.room() ?? undefined;
+    stage.add([[newId(), make(charts, room)]], { room });
     if (app.panel() !== "chart-options") app.panel("chart-options");
-  };
-  define("chart", "Chart", () => app.menu("chart", "Chart", CHARTS.map((type) => ({ id: "chart-" + type, label: CHART_NAMES[type], run: () => addChart(newChart(type)) }))), { disabled: none, kind: "menu" });
+  });
+  define("chart", "Chart", () => app.menu("chart", "Chart", CHARTS.map((type) => ({ id: "chart-" + type, label: CHART_NAMES[type], run: () => addChart(({ newChart }, room) => newChart(type, room)) }))), { disabled: none, kind: "menu" });
   define("chart-options", "Chart options", () => app.panel("chart-options"), { checked: () => app.panel() === "chart-options", disabled: () => app.panel() !== "chart-options" && !stage.chosen().some(([, node]) => isChart(node)) });
   define("media", "Video or audio", () => app.addMedia(), { disabled: none });
 
@@ -219,10 +244,13 @@ export function defineTools({ commands, deck, stage, look, typing, app }) {
   define("delete-row", "Delete row", inTable((more, { place, rows }) => deleteRows(more, place, rows)), { disabled: () => !table()?.rows.length });
   define("delete-column", "Delete column", inTable((more, { place, cols }) => deleteColumns(more, place, cols)), { disabled: () => !table()?.cols.length });
   define("header-row", "Header row", inTable((more, { place, node }) => setHeader(more, place, !hasHeader(node))), { disabled: () => !table(), checked: () => Boolean(table() && hasHeader(table().node)) });
-  define("table-chart", "Make a chart", () => addChart(chartFrom(table().node)), { disabled: () => !table() });
+  define("table-chart", "Make a chart", () => {
+    const { node } = table();
+    addChart(({ chartFrom }, room) => chartFrom(node, room));
+  }, { disabled: () => !table() });
   function addTable(cols, rows) {
-    const id = newId();
-    stage.add([[id, emptyTable(cols, rows)]]);
+    const [id, room] = [newId(), stage.room()];
+    stage.add([[id, emptyTable(cols, rows, room)]], { room });
     stage.openText(id);
   }
   define("table", "Table", () => app.menu("table", "Table", [{ type: "sizes", cols: 8, rows: 6, label: "New table", onSelect: addTable }, SEP, ...TABLE]), { disabled: none, kind: "menu" });
@@ -245,43 +273,11 @@ export function defineTools({ commands, deck, stage, look, typing, app }) {
     const [, name] = /^var\((--[\w-]+)\)$/.exec(value ?? "") ?? [];
     return name ? win.getComputedStyle(root.querySelector(":scope > main")).getPropertyValue(name).trim() || null : (value ?? null);
   }
-  const themeColors = () => COLORS.map(({ name, value }) => ({ value, hex: colorOf(value) ?? "#808080", label: COLOR_NAMES[name] }));
-  const palette = (current, pick) => {
-    const recent = recentColors(win).map((hex) => ({ hex, label: hex }));
-    return [
-      { type: "swatches", label: "Standard colors", colors: SWATCHES, current: current ?? "", onSelect: pick },
-      ...(recent.length ? [SEP, { type: "swatches", label: "Recent colors", colors: recent, current: current ?? "", onSelect: pick }] : []),
-    ];
-  };
-  // The theme's colors go first: what has one of them changes along with the theme.
-  const colors = (current, pick, reset) => [
-    { type: "swatches", label: "Theme colors", colors: themeColors(), current: current ?? "", onSelect: pick },
-    SEP,
-    ...palette(current, pick),
-    SEP,
-    { id: "custom-color", label: "Custom...", run: () => app.pickColor((hex) => (rememberColor(win, hex), pick(hex))) },
-    { id: "reset", label: reset, run: () => pick(null) },
-  ];
-  define("text-color", "Text color", () => app.menu("text-color", "Text color", colors(app.look().color, (to) => look.setWords("color", to), "Reset")), { kind: "menu", disabled: noWords });
-  define("fill-color", "Fill color", () => app.menu("fill-color", "Fill color", colors(app.look().fill, look.setFill, "No fill")), { kind: "menu", emptyColor: "transparent", disabled: () => !look.canFill() });
-  define("slide-color", "Background color", () => app.menu("slide-color", "Background color", colors(stage.slide().props["css:background"], (to) => edit({ t: "set", ...slideAt(), props: { "css:background": to } }), "Reset")), { disabled: none });
-  const borderRows = () => {
-    const [, width, style, color] = /^(\S+)\s+(\S+)\s+(.+)$/.exec(app.look().border ?? "") ?? [];
-    return [
-      { type: "swatches", label: "Theme colors", colors: themeColors(), current: color ?? "", onSelect: (to) => look.setBorder({ color: to }) },
-      SEP,
-      ...palette(color, (to) => look.setBorder({ color: to })),
-      SEP,
-      { id: "custom-color", label: "Custom...", run: () => app.pickColor((hex) => (rememberColor(win, hex), look.setBorder({ color: hex }))) },
-      SEP,
-      ...Object.entries(WIDTHS).map(([id, [label, to]]) => ({ id: "border-" + id, label, checked: width === to, run: () => look.setBorder({ width: to }) })),
-      SEP,
-      ...Object.entries(STYLES).map(([to, label]) => ({ id: "border-" + to, label, checked: style === to, run: () => look.setBorder({ style: to }) })),
-      SEP,
-      { id: "border-none", label: "No border", run: () => look.setBorder(null) },
-    ];
-  };
-  define("borders", "Border", () => app.menu("borders", "Border", borderRows()), { kind: "menu", emptyColor: "transparent", disabled: () => !look.canBorder() });
+  const colors = (id, label, more, list) => define(id, label, () => app.colors(id, label, list), { kind: "menu", ...more });
+  colors("text-color", "Text color", { disabled: noWords }, (menus) => menus.colors({ current: app.look().color, pick: (to) => look.setWords("color", to), reset: "Reset" }));
+  colors("fill-color", "Fill color", { emptyColor: "transparent", disabled: () => !look.canFill() }, (menus) => menus.colors({ current: app.look().fill, pick: look.setFill, reset: "No fill" }));
+  define("slide-color", "Background color", () => app.colors("slide-color", "Background color", (menus) => menus.colors({ current: stage.slide().props["css:background"], pick: (to) => edit(picked.ids().map((slide) => ({ t: "set", slide, props: { "css:background": to } }))), reset: "Reset" })), { disabled: none });
+  colors("borders", "Border", { emptyColor: "transparent", disabled: () => !look.canBorder() }, (menus) => menus.borders({ border: app.look().border, set: look.setBorder }));
   define("font-family", "Font", () => app.menu("font-family", "Font", [
     { id: "font-default", label: "Default", checked: !app.look().font, run: () => look.setWords("font", null) },
     SEP,
@@ -319,10 +315,14 @@ export function defineTools({ commands, deck, stage, look, typing, app }) {
   define("arrange", "Arrange", () => app.menu("arrange", "Arrange", items("arrange")), { kind: "menu", disabled: noThing });
   define("add", "Insert", () => app.menu("add", "Insert", ADD), { kind: "menu" });
   define("text", "Text", () => app.menu("text", "Text", items("format").slice(0, -2)), { kind: "menu", disabled: noWords });
-  define("print", "Print", () => win.print(), { hint: "Mod+P" });
+  define("find", "Find", () => app.find(), { keys: "Mod+F", disabled: none });
+  define("find-replace", "Find and replace", () => app.find({ replace: true }), { keys: { mac: "Mod+Shift+H", other: "Mod+H" }, disabled: none });
+  define("print", "Print", () => printPage(win), { hint: "Mod+P" });
   // together.js sets what this runs, while there is a room.
   commands.define("recovered-edits", { label: "Recovered edits" });
-  define("clean-copy", "Download a clean copy", () => app.cleanCopy());
+  commands.define("follow", { label: "Follow the presenter" });
+  define("clean-copy", "Download without notes and comments", () => app.cleanCopy());
+  define("pdf", "Download as PDF", () => app.pdf(), { disabled: allSkipped });
   define("print-notes", "Print with notes", () => app.printNotes(), { disabled: allSkipped });
 
   // ---- the show ----
@@ -332,8 +332,14 @@ export function defineTools({ commands, deck, stage, look, typing, app }) {
   define("shortcuts", "Keyboard shortcuts", () => app.openShortcuts(), { keys: "Mod+/" });
 
   return {
-    moveSlide,
+    moveSlides,
     addSlide,
+    pickedOut,
+    // A menu of slide commands says for how many slides they are: Delete 3 slides.
+    forPicked(items) {
+      const count = picked.ids().length;
+      return count < 2 ? items : items.map((one) => (FOR_ALL.has(one) ? { command: one, label: commands.label(one).replace("slide", count + " slides") } : one));
+    },
     alignIcon: (align) => ALIGN_ICONS[align] ?? "align-left",
     colorOf,
     // The things that a copy or a cut takes. A locked one stays, so a cut leaves it out.
@@ -342,9 +348,9 @@ export function defineTools({ commands, deck, stage, look, typing, app }) {
       return entries.length ? thingsOut(entries) : null;
     },
     // Answers the ids of the new ones.
-    pasteSlides: (entries, { moved = false } = {}) => entries.map(([, slide]) => {
-      const { id, value } = copySlide({}, slide, { moved });
-      return addSlide(value, { id });
-    }),
+    pasteSlides(entries, { moved = false } = {}) {
+      const made = entries.map(([, slide]) => copySlide({}, slide, { moved })).map(({ id, value }) => [id, value]);
+      return addSlides(made, { now: made.at(-1)[0] }) ? made.map(([id]) => id) : [];
+    },
   };
 }

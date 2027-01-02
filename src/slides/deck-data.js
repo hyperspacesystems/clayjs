@@ -31,6 +31,8 @@ import { BREAK, isText, typing } from "./deck-words.js";
 import { gridValue } from "./grid.js";
 import { LAYOUTS } from "./layouts.js";
 import { keyBetween, keysFor } from "./order-keys.js";
+import { filmOf } from "./youtube-html.js";
+import { pageOf } from "./youtube.js";
 
 export class DeckRefused extends Error {
   constructor(code, message) {
@@ -86,6 +88,8 @@ function objectData(id, obj) {
     const cols = inOrder(obj.grid.cols).map(([col]) => col);
     out.rows = rowsOf(obj.grid).map(([, row]) => cols.map((col) => wordsIn(row.cells[col])));
   }
+  const film = filmOf(obj);
+  if (film) return { ...out, src: pageOf(film), alt: film.title };
   return ["image", "video", "audio"].includes(kind) ? { ...out, ...sourceOf(obj) } : out;
 }
 
@@ -211,7 +215,7 @@ function paragraphs(text, props, newId) {
 
 const MADE = {
   box: ({ text = "", h, role }, slot, newId) => ({
-    props: { "@class": "obj", tag: "div", ...style(h), ...(slot.size ? { "css:font-size": slot.size + "cqw" } : {}) },
+    props: { "@class": "obj", tag: "div", ...style(h), ...(slot.size ? { "css:font-size": slot.size + "cqw" } : {}), ...(slot.middle ? { "@data-middle": "yes" } : {}), ...(role ? { "@data-fit": "shrink" } : {}) },
     paras: text || role ? paragraphs(text, { tag: slot.tag ?? "p", ...(slot.list ? { "@data-list": slot.list } : {}) }, newId) : {},
   }),
   image: ({ src, alt = "", h }) => ({ props: { "@class": "obj", tag: "img", "@src": src, "@alt": alt, ...(h === undefined ? {} : { h }) } }),
@@ -262,7 +266,6 @@ function slideValue(given, id, newId) {
   if (given.transition !== undefined && transition(given.transition)) props["@data-transition"] = given.transition;
   return { props, objs, rest: "" };
 }
-// Both people who write the first note of a slide at once make the same notes, not two.
 
 // ---- applying ----
 
@@ -380,6 +383,7 @@ export function deckPatch(doc, patch, { newId = newIds } = {}) {
     for (const key of ["src", "alt"]) {
       if (change[key] === undefined) continue;
       if (!["image", "video", "audio"].includes(kind)) refuse("bad_value", "a " + kind + " has no " + key);
+      if (filmOf(obj)) refuse("bad_value", "a video on YouTube keeps its " + key + "; change the link in the file's HTML");
       props["@" + key] = words(change[key], key);
     }
     if (Object.keys(props).length) run({ t: "set", ...place, props });

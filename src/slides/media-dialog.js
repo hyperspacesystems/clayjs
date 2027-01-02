@@ -2,20 +2,24 @@ import { mountDialog } from "../appkit/surfaces.js";
 import { bevelButton, bevelText, setShown } from "../ui/bevel-controls.js";
 import { bevelDialog } from "../ui/bevel-dialog.js";
 import { FONT_SANS, TOKENS } from "../ui/bevel.js";
-import { isFilm, openMedia } from "./media.js";
+import { isFilm } from "./files.js";
+import { openFilm, openMedia } from "./media.js";
 import { column, field, quiet } from "./panels.js";
 import { sourceHere } from "./trust.js";
+import { filmAt, pageOf } from "./youtube.js";
 
 // Adding a video or a sound: a file, where the page can store one, or the address of one on the web.
 export const TEXT = {
   title: "Add video or audio",
   file: "Choose a file",
   address: "Web address",
-  or: "Or use a file that is already on the web:",
-  only: "This presentation can't store video or audio files. Add the address of a file on the web.",
+  or: "Or enter the address of a YouTube video or a file on the web:",
+  only: "This presentation can't store video or audio files. Enter the address of a YouTube video or a file on the web.",
   add: "Add",
   trying: "Checking the address",
   none: "Enter the full address of a video or audio file, like https://example.com/video.mp4.",
+  kept: "YouTube doesn't let other pages show that video. It may be private, or the address may be wrong.",
+  away: "YouTube didn't answer. Check your connection, then try again.",
   page: "That's a page with a video on it, not a video file. Enter an address that ends in .mp4 or .webm.",
   cantPlay: "This browser can't play video or audio from that address.",
 };
@@ -74,12 +78,14 @@ export function openMediaDialog({ doc, theme, container, getReturnFocus, canStor
     if (found) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    const { src, why } = fileAddress(input.value);
+    const film = filmAt(input.value.trim());
+    const { src, why } = film ? { src: pageOf(film) } : fileAddress(input.value);
     if (!src) return void (message.textContent = why);
     const mine = ++asked;
     message.textContent = TEXT.trying;
-    const answer = await openMedia(src);
+    const answer = await (film ? openFilm(film) : openMedia(src));
     if (!open || mine !== asked) return;
+    if (answer?.why) return void (message.textContent = TEXT[answer.why]);
     const name = new URL(src, document.baseURI).pathname;
     if (!answer || (isFilm({ name, type: "" }) && answer.kind !== "video")) return void (message.textContent = TEXT.cantPlay);
     found = { src, answer };

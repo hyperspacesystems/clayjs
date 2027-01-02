@@ -19,11 +19,13 @@ const REPAIR_BANNER = "This sheet's markup has errors and is read-only until rep
 const RELOAD_BANNER = "This sheet was updated with a newer version. Reload to keep editing.";
 const RELOAD_UNSAVED_BANNER = "This sheet was updated with a newer version. Download your copy or reload to keep editing.";
 const books = ownWorkbooks({
-  onRebuild: () => {
+  onRebuild: ({ another = null } = {}) => {
     shell.restart();
     wrapGrids();
     if (ui) ui.restart();
     else if (mounted) ui = startInterface({ shell });
+    // What was done in the workbook before this one is not taken back here.
+    if (another) ui?.forgetSteps(another);
   },
 });
 sheetHooks.chartRedrawn = (table) => books.redrawn(table);
@@ -293,7 +295,7 @@ export async function joinRooms() {
     roomCode ??= await import("./room.js");
     const binding = roomCode.createRoomBinding(book, {
       notice: (text, action) => ui?.notice?.(text, action),
-      onLive: () => ui?.wentLive?.(book.root),
+      onLive: () => ui?.forgetSteps?.(book.root),
       onLeave: (reason, detail) => leaveRoom(reason, detail),
       reveal: (target) => ui?.reveal?.(target) ?? false,
       setConflicts: (targets) => ui?.setConflicts?.(targets),

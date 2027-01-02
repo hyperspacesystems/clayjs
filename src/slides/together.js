@@ -1,5 +1,4 @@
 import { hostMeta, hostMetaOutcome } from "../core/host-meta.js";
-import { createSaveChip } from "../live-room/ui/save-chip.js";
 
 // Editing together: this tab joins the document's room, the line at the bottom right says how the saving goes, and
 // edits that did not get in can be looked at. People edit from the start. Until the room is there their edits
@@ -78,7 +77,8 @@ export async function startTogether({ deck, app, clay, host, win = window, round
     if (deck.view().slides[slide].objs?.[obj]) app.stage.selection.set([obj]);
   }
 
-  function showChip() {
+  async function showChip() {
+    const { createSaveChip } = await import("../live-room/ui/save-chip.js");
     if (chip || over) return;
     chip = createSaveChip({ room: live, onOpenRecovery: openRecovered, onDownload: download, theme: frame.theme });
     frame.setRoomChip(chip.el);

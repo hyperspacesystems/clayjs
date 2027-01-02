@@ -9,12 +9,14 @@ import { isComposing } from "./keys.js";
 // What opens over an app: a dialog in the middle of the page, and a panel beside its button. Both
 // keep Tab inside and close on Escape and on a press outside, while nothing stands over them (standing.js).
 
-const STOPS = 'button, input, select, textarea, a[href], [tabindex="0"]';
-// A library draws its fields and buttons in elements of its own, and what has the keys now is one of them too.
+const STOPS = 'button, input:not([type="hidden"]), select, textarea, a[href], [tabindex="0"]';
+// A library draws its fields and buttons in elements of its own, or such an element takes the keys itself. What has the
+// keys now is one of them too.
 const stopsIn = (box, active) =>
-  [...box.querySelectorAll("*")].flatMap((el) => (el.shadowRoot ? stopsIn(el.shadowRoot, active) : el === active || (el.matches(STOPS) && el.tabIndex >= 0) ? [el] : [])).filter(
-    (el) => !el.disabled && !el.closest("[hidden]") && el.getAttribute("aria-disabled") !== "true",
-  );
+  [...box.querySelectorAll("*")].filter((el) => !el.disabled && !el.closest("[hidden]") && el.getAttribute("aria-disabled") !== "true").flatMap((el) => {
+    const inner = el.shadowRoot ? stopsIn(el.shadowRoot, active) : [];
+    return el === active || (!inner.length && el.matches(STOPS) && el.tabIndex >= 0) ? [el, ...inner] : inner;
+  });
 
 // Where Undo is for what somebody typed.
 const WRITTEN = "textarea, [contenteditable]:not([contenteditable='false']), input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'], [type='button'], [type='submit'])";

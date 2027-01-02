@@ -31,6 +31,15 @@ describe("share image vectors through parse5", () => {
   });
 });
 
+// Bug it catches: a draft slide in front is skipped, so no reader sees it, and the link's card shows its title and picture.
+it("a skipped slide gives the card neither its title nor its picture", () => {
+  const slide = (words, more = "") => `<section class="slide"${more}><h1>${words}</h1><img src="/_/uploads/${words}.png"></section>`;
+  const plan = resolveShareCard(parseDocument('<!doctype html><html><head><template share-image><h1 share-image-field="title"></h1><img share-image-field="image"></template></head><body><div deck><main class="deck">' + slide("Draft", ' data-skip="yes"') + slide("Plan") + "</main></div></body></html>"), options);
+  expect(JSON.stringify(plan)).toContain("Plan");
+  expect(JSON.stringify(plan)).toContain("/_/uploads/Plan.png");
+  expect(JSON.stringify(plan)).not.toContain("Draft");
+});
+
 describe("starters", () => {
   it.each(STARTER_ORDER.map((name) => [name]))("%s binds the title on its first h1", (name) => {
     const doc = parseDocument("<!doctype html><html><head>" + STARTER_HTML[name] + "</head><body><h1>Page heading</h1></body></html>");

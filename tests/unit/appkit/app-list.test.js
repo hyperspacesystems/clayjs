@@ -50,11 +50,11 @@ function open({ down = false } = {}) {
 test.each([["side by side", false], ["under one another", true]])("a page goes where the mark shows, for pages %s", (_, down) => {
   const { drag, size, onMove, holder } = open({ down });
   expect(drag("a", size * 2.8)).toBe(size * 3 - 2 + "px");
-  expect(onMove).toHaveBeenLastCalledWith("a", 2);
+  expect(onMove).toHaveBeenLastCalledWith("a", 2, 3);
   expect(drag("d", size * 0.2)).toBe("-2px");
-  expect(onMove).toHaveBeenLastCalledWith("d", -3);
+  expect(onMove).toHaveBeenLastCalledWith("d", -3, 0);
   expect(drag("b", size * 3.9)).toBe(size * 4 + "px");
-  expect(onMove).toHaveBeenLastCalledWith("b", 2);
+  expect(onMove).toHaveBeenLastCalledWith("b", 2, 4);
   expect(onMove).toHaveBeenCalledTimes(3);
   // Dropped where it was, on either side of itself, and a press that only shook.
   drag("b", size * 1.2);

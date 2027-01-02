@@ -2,22 +2,26 @@ import { bevelBox, bevelButton, bevelSurface, bevelText, setShown } from "../ui/
 import { FONT_SANS, TOKENS } from "../ui/bevel.js";
 import { set } from "../lib/hostile-css.js";
 import { resolveTheme } from "../ui/theme.js";
-import { themed } from "../ui/theme-parts.js";
+import { toneOf } from "../ui/theme-parts.js";
 import { mountEditorUI } from "../ui/editor-ui.js";
 import { watchKeyboard } from "./keyboard.js";
+import { LAZY_FAIL_MESSAGE, lazyModule } from "./lazy.js";
 
-export const PHONE_MAX = 760;
+export const NARROW_MAX = 760;
 export const COMPACT_MAX = 960;
 
 // The app's own width picks the layout, so an app in a narrow column acts like one on a phone.
 export function layoutFor(width) {
   if (!(width > 0)) return "wide";
-  return width < PHONE_MAX ? "phone" : width < COMPACT_MAX ? "compact" : "wide";
+  return width < NARROW_MAX ? "narrow" : width < COMPACT_MAX ? "compact" : "wide";
 }
 
 // The app's own line to the person: what happened, and up to two things to do about it, each
 // { label, run }: show(message, { label, run, secondary, calm, dismiss }).
-function buildNotice({ theme, name }) {
+function buildNotice({ theme, name, tone, sunk }) {
+  const warning = tone("danger", TOKENS.ox);
+  // On a page with its own colors: a little of its red on its own ground, under its own ink.
+  const warningGround = tone("background") && tone("text") ? `color-mix(in srgb, ${warning} 16%, ${tone("background")})` : TOKENS["ox-soft"];
   const text = bevelText("span", ["flex:1 1 auto", `font:500 12.5px/1.4 ${FONT_SANS}`, `color:${TOKENS.ox}`], "", { theme });
   const makeButton = (variant, attr) => {
     let act = null;
@@ -28,7 +32,7 @@ function buildNotice({ theme, name }) {
       btn,
       offer(choice, fallback = "") {
         act = choice?.run ?? choice?.onAction ?? null;
-        if (act) btn.textContent = choice.label || fallback;
+        if (act) btn.setLabel(choice.label || fallback);
         setShown(btn, Boolean(act), "inline-flex");
       },
     };
@@ -43,8 +47,7 @@ function buildNotice({ theme, name }) {
     "justify-content:space-between",
     "gap:10px",
     "padding:6px 10px",
-    `background:${TOKENS["ox-soft"]}`,
-    `border:1px solid ${TOKENS.ox}`,
+    `border:1px solid ${warning}`,
     "box-shadow:none",
   ], { theme });
   bar.setAttribute("role", "alert");
@@ -60,9 +63,9 @@ function buildNotice({ theme, name }) {
     const calm = Boolean(choice?.calm);
     const dismissable = choice?.dismiss ?? !calm;
     bar.setAttribute("role", !calm ? "alert" : dismissable ? "status" : "group");
-    set(bar, "background", calm ? TOKENS.sunk : TOKENS["ox-soft"]);
-    set(bar, "border-color", calm ? TOKENS["line-2"] : TOKENS.ox);
-    set(text, "color", calm ? TOKENS.ink : TOKENS.ox);
+    set(bar, "background", calm ? sunk : warningGround);
+    set(bar, "border-color", calm ? tone("border", TOKENS["line-2"]) : warning);
+    set(text, "color", tone("text", calm ? TOKENS.ink : TOKENS.ox));
     setShown(dismiss, dismissable, "inline-flex");
     text.textContent = message;
     action.offer(choice, "Fix");
@@ -90,7 +93,7 @@ function buildNotice({ theme, name }) {
 //   commands   createCommands()
 //   parts      Map of part name to builder. "menus" and "toolbar" (menus.js, toolbar.js) are wired
 //              to each other; every other builder is the app's own, or buildStatus (status.js)
-//   rows       { top: [names], slots: [names], bottomStart: name, bottomEnd: [names] }. A bottomStart part that
+//   rows       { top: [names], strips: [names], bottomStart: name, bottomEnd: [names] }. A bottomStart part that
 //              says it is `away` stands somewhere else in this layout, and needs no row
 //   options    what one part's builder is given beside the shared kit, by part name
 //   menus      [{ id, label, items }]: items is a list, or a function giving a list or a promise of
@@ -105,7 +108,7 @@ export function createAppFrame({ name, workArea, commands, parts, rows, options 
   const parent = workArea.parentElement ?? doc.body;
   const theme = resolveTheme({ live: true });
   // The page's own colors when it gives a theme, else Bevel's.
-  const tone = (token, fallback) => (themed(theme) && theme.tokens[token]) || fallback;
+  const tone = toneOf(theme);
   // A shade off the background, for the ground that a page or a slide stands on.
   const sunk = tone("background") && tone("text") ? `color-mix(in srgb, ${tone("text")} 6%, ${tone("background")})` : TOKENS.sunk;
   let layout = null;
@@ -129,13 +132,24 @@ export function createAppFrame({ name, workArea, commands, parts, rows, options 
 
   let ownMenu = null;
   let menuAnchor = null;
+  const dropdowns = lazyModule(() => import("../ui/bevel-menu.js"), () => notice.show(LAZY_FAIL_MESSAGE));
   const openDropdown = openMenu ?? (async (menu) => {
-    const { createMenu } = await import("../ui/bevel-menu.js");
-    ownMenu ??= createMenu({ container: topRoot, theme, getReturnFocus: () => getReturnFocus?.() ?? menuAnchor });
+    const part = await dropdowns.load();
+    if (!part) return false;
+    ownMenu ??= part.createMenu({ container: topRoot, theme, getReturnFocus: () => getReturnFocus?.() ?? menuAnchor });
     menuAnchor = menu.anchor;
     return ownMenu.open(menu);
   });
   const after = (value, fn) => (typeof value?.then === "function" ? value.then(fn) : fn(value));
+
+  // A menu is closed before what was chosen in it runs, and what that opens hangs where the menu was.
+  let chosenIn = null;
+  function topMenuClosed() {
+    const bar = part("menus");
+    chosenIn = bar?.openButton() ?? null;
+    queueMicrotask(() => (chosenIn = null));
+    bar?.opened(null);
+  }
 
   // A slow list (one that loads a tool first) gives way to a menu opened after it.
   let asked = 0;
@@ -152,7 +166,7 @@ export function createAppFrame({ name, workArea, commands, parts, rows, options 
         items: shown,
         focusFirst,
         onStep: (delta) => part("menus")?.step(delta, { fromId: id, open: true }),
-        onClose: () => part("menus")?.opened(null),
+        onClose: topMenuClosed,
       });
       return after(opened, (shown) => {
         part("menus")?.opened(shown ? id : null);
@@ -170,12 +184,12 @@ export function createAppFrame({ name, workArea, commands, parts, rows, options 
   const toolbar = part("toolbar");
   build("menus", { alone: !toolbar, menus, onOpenMenu: openTopMenu });
   const menubar = part("menus");
-  const { top, slots: slotNames = [], bottomStart = null, bottomEnd = [] } = rows;
+  const { top, strips: stripNames = [], bottomStart = null, bottomEnd = [] } = rows;
   for (const id of [...top, bottomStart, ...bottomEnd]) if (id && !built.has(id)) build(id);
 
-  const notice = buildNotice({ theme, name });
-  const slots = new Map(slotNames.map((slot) => [slot, doc.createElement("div")]));
-  topRoot.append(...top.map((id) => part(id)?.el).filter(Boolean), ...slots.values(), notice.el);
+  const notice = buildNotice({ theme, name, tone, sunk });
+  const strips = new Map(stripNames.map((strip) => [strip, doc.createElement("div")]));
+  topRoot.append(...top.map((id) => part(id)?.el).filter(Boolean), ...strips.values(), notice.el);
 
   const bottomRoot = bevelBox("div", [
     "display:flex",
@@ -219,7 +233,7 @@ export function createAppFrame({ name, workArea, commands, parts, rows, options 
   const bottomUI = mountEditorUI({ name: `${name}-bottom`, content: bottomRoot, parent, before: workArea.nextSibling, attributes });
   const menubarUI = menubar?.mount() ?? null;
   // The row a phone's tools can have at its bottom edge. Elsewhere they stand where the rows say.
-  const lowRow = toolbar?.phonePlace === "bottom" ? bevelBox("div", ["display:none", `color-scheme:${theme.scheme}`, `background:${tone("background", TOKENS.ground)}`, "padding-bottom:env(safe-area-inset-bottom)"], { theme }) : null;
+  const lowRow = toolbar?.narrowPlace === "bottom" ? bevelBox("div", ["display:none", `color-scheme:${theme.scheme}`, `background:${tone("background", TOKENS.ground)}`, "padding-bottom:env(safe-area-inset-bottom)"], { theme }) : null;
   const lowUI = lowRow && mountEditorUI({ name: `${name}-tools`, content: lowRow, parent, before: bottomUI.host.nextSibling, attributes });
   const toolbarNext = toolbar?.el.nextSibling;
   function placeToolbar(phone) {
@@ -238,8 +252,8 @@ export function createAppFrame({ name, workArea, commands, parts, rows, options 
     }
     layout = next;
     // A phone has no room for both, so its More button opens the menus.
-    menubar?.setShown(layout !== "phone" || !toolbar);
-    placeToolbar(layout === "phone");
+    menubar?.setShown(layout !== "narrow" || !toolbar);
+    placeToolbar(layout === "narrow");
     for (const made of laidOut) made.setLayout?.(layout);
     showBottom();
     if (notify) onLayoutChange?.(layout);
@@ -265,7 +279,7 @@ export function createAppFrame({ name, workArea, commands, parts, rows, options 
     sunk,
     doc,
     part,
-    slot: (slot) => slots.get(slot),
+    strip: (strip) => strips.get(strip),
     topRoot,
     bottomRoot,
     topHost: topUI.host,
@@ -279,13 +293,13 @@ export function createAppFrame({ name, workArea, commands, parts, rows, options 
     // The app's dropdown, for a tool that opens a menu and for a right click: { anchor, items } or { x, y, items }.
     openMenu: ({ items, ...menu }) => openDropdown({ ...menu, items: commands.rows(items) }),
     // One of the app's menus by its id, from its name in the bar, or from More on a phone.
-    openTop: (id, how) => openTopMenu(id, (layout !== "phone" || !toolbar ? menubar?.buttonOf(id) : null) ?? toolbar?.more ?? topRoot, how),
+    openTop: (id, how) => openTopMenu(id, (layout !== "narrow" || !toolbar ? menubar?.buttonOf(id) : null) ?? toolbar?.more ?? topRoot, how),
     layout: () => layout,
     setLayout: (next) => applyLayout(next),
     // Where a command's menu or panel hangs: its button, the open menu's name, More, or the app's own place.
     anchorFor: (id) =>
       toolbar?.button(id) ??
-      (layout !== "phone" || !toolbar ? menubar?.openButton() : null) ??
+      (layout !== "narrow" || !toolbar ? (menubar?.openButton() ?? chosenIn) : null) ??
       (toolbar?.more.hidden ? null : toolbar?.more) ??
       fallbackAnchor?.() ??
       topRoot,

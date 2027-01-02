@@ -700,17 +700,17 @@ export function isSaveConflicted() {
 /**
  * Live sync merged the version the host refused this tab over, and the tab now
  * holds that version's stamp, so the next save carries a stamp the host accepts.
- * Only that version answers the refusal: a frame with any other stamp (an older
- * save arriving late) leaves the hold alone. Autosave resumes, replaying one
+ * Only that version, or a later one, answers the refusal: `holds` says whether the
+ * tab has it. An older save arriving late leaves the hold alone. Autosave resumes, replaying one
  * missed save. On a manual-save page with unsaved work the root stays in
  * 'conflict' and the notice stays up until the person saves, since nothing has
  * been written yet. Not clay:save-saved: no save happened, and that event runs
  * every [onaftersave] handler. Either way clay:save-conflict-released fires, so a
  * notice can drop the refusal it was showing.
  */
-export function conflictResolvedBySync(etag) {
+export function conflictResolvedBySync(etag, holds = (refusedBy) => refusedBy === etag) {
   if (!conflictHold) return;
-  if (conflictEtag && etag !== conflictEtag) return;
+  if (conflictEtag && !holds(conflictEtag)) return;
   conflictHold = false;
   conflictEtag = null;
   ownedMergeHold = false;
@@ -1438,6 +1438,14 @@ function afterWait(wait, attempt) {
   });
 }
 
+// What a save waits for before its capture: the source map's install, and the version of the file
+// that a live room wrote while this page was open (live-sync.js). Null when there is nothing.
+let newestFile = null;
+export function setNewestFile(wait) {
+  newestFile = wait;
+}
+const beforeCapture = () => window.clay?.source?.ensureForSave?.() || newestFile?.() || null;
+
 function attemptSaveNow({ kind, permit = null }, callback = () => {}) {
   let explicit = kind === 'explicit';
 
@@ -1532,8 +1540,8 @@ function attemptSaveNow({ kind, permit = null }, callback = () => {}) {
       }
     }
 
-    // The source map asks a save to wait here: after the gates, before the capture.
-    const prepare = window.clay?.source?.ensureForSave?.();
+    // After the gates, so only a save that may write something waits.
+    const prepare = beforeCapture();
     if (prepare) return resolve(afterWait(prepare, () => attemptSaveNow({ kind, permit }, callback)));
 
     if (preparesSliced() && !prepDriver) {
@@ -1702,7 +1710,7 @@ export function savePageForce(callback = () => {}, { quietConflict = false, bloc
       return resolve(skipped);
     }
 
-    const prepare = window.clay?.source?.ensureForSave?.();
+    const prepare = beforeCapture();
     if (prepare) return resolve(afterWait(prepare, () => savePageForce(callback, { quietConflict, blockeditorFormatFloor, permit })));
 
     const wasOffline = !navigator.onLine;

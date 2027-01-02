@@ -89,7 +89,7 @@ export function createReferenceHost({ codecs, codec, room = true, keep = true, r
       const match = request.headers.get("if-match");
       if (match !== entry.etag) return json(412, { etag: entry.etag });
       return request.text().then((bytes) => {
-        if (room && rooms.ends(key, bytes)) return json(409, { etag: entry.etag, error: "this save is not the room's next commit" });
+        if (room && rooms.ends(key, bytes)) return json(409, { etag: entry.etag, code: "not-next-commit", error: "this save is not the room's next commit" });
         accept(key, bytes, "save");
         return json(200, { etag: entry.etag });
       });

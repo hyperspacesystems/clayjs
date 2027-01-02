@@ -1,6 +1,6 @@
 import { anchorRect, guardPanel, placePanel } from "../appkit/surfaces.js";
 import { a1, colIndex, rowIndex, tabTable } from "./commit.js";
-import { isKey, keyBetween } from "./format-commands.js";
+import { mintRuleId, placeAfter } from "./format-commands.js";
 import { commandArea, ownerOf, selectionBox } from "./selection.js";
 import { set } from "../lib/hostile-css.js";
 import {
@@ -105,23 +105,6 @@ export function canonRange(raw) {
   const parts = clean.split(":");
   if (parts.length === 2 && parts[0] === parts[1] && /^[A-Z]+\d+$/.test(parts[0])) return parts[0];
   return clean;
-}
-
-export function mintRuleId(rules, newId) {
-  const taken = new Set(rules.map((r) => r.id));
-  for (let tries = 0; tries < 100; tries++) {
-    const id = typeof newId === "function" ? newId("k") : `k${Date.now().toString(36)}${tries}`;
-    if (id && !taken.has(id)) return id;
-  }
-  return `k${Date.now().toString(36)}`;
-}
-
-export function nextRulePos(rules) {
-  let lastPos = null;
-  for (const r of rules) {
-    if (isKey(r.pos) && (lastPos === null || lastPos < r.pos)) lastPos = r.pos;
-  }
-  return keyBetween(lastPos, null);
 }
 
 // sapjs's cleanStyle orders declarations as font-weight, font-style, text-decoration, color, background-color
@@ -259,7 +242,7 @@ export function toggleCheckboxRule(ctx) {
 
   const rule = {
     id: mintRuleId(rules, ctx.win.Sap?.grid?.newId),
-    pos: nextRulePos(rules),
+    pos: placeAfter(rules),
     kind: "check",
     range: area,
   };
@@ -762,7 +745,7 @@ export function openDropdownPanel(ctx, anchor = null) {
     const rules = g.rules();
     const nextRule = {
       id: existing ? existing.id : mintRuleId(rules, ctx.win.Sap?.grid?.newId),
-      pos: existing ? existing.pos : nextRulePos(rules),
+      pos: existing ? existing.pos : placeAfter(rules),
       kind: "list",
       range: shownRange,
     };
@@ -1283,7 +1266,7 @@ export function openConditionalPanel(ctx, anchor = null) {
       if (!g) return close(true);
       const rules = g.rules();
       const id = editingRule ? editingRule.id : mintRuleId(rules, ctx.win.Sap?.grid?.newId);
-      const pos = editingRule ? editingRule.pos : nextRulePos(rules);
+      const pos = editingRule ? editingRule.pos : placeAfter(rules);
       const range = rangeInput.value.trim();
 
       let nextRule;

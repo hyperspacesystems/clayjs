@@ -8,11 +8,12 @@
 //   `page`, into the page as ClayJS saves it) and sends it to the host's save route with If-Match;
 // - room and copy routes go to the host with the document named by Document-URL;
 // - the stream is the one live sync holds open: `room` events, file pushes, and a host's flush.
-import { onStream, currentStream, onHostFlush } from "../live/stream-bridge.js";
+import { onStream, currentStream, onHostFlush, onPageVersion, roomSaved } from "../live/stream-bridge.js";
 import { saveToken } from "../core/host-attrs.js";
 import { STRIP_FROM_SAVE } from "../lib/region-policy.js";
 import { findRegion, spliceRegion } from "./region.js";
 import { connect, hasRoom, roomOf } from "./room-client.js";
+import { onSaveAccepted } from "../core/save-accepted.js";
 
 const PAGES_KEPT = 4;
 const STREAM_WAIT_MS = 10_000;
@@ -110,7 +111,7 @@ function documentEtag(html, answer) {
  * `page` builds the bytes a save sends from the region's new inner bytes and the page they build
  * on; without it the region is spliced into the page as the host served it.
  */
-export function browserTransport({ documentUrl = location.href.split("#")[0], fetch: send = (...args) => window.fetch(...args), page = null, onFlush = () => {}, onSaved = () => {}, token = saveToken } = {}) {
+export function browserTransport({ documentUrl = location.href.split("#")[0], fetch: send = (...args) => window.fetch(...args), page = null, onFlush = () => {}, onSaved = () => {}, onVersion = () => {}, token = saveToken } = {}) {
   const pages = new Map();
   const identity = { "Document-URL": documentUrl, "Page-URL": documentUrl };
   const credentials = () => (token() ? "omit" : "same-origin");
@@ -126,7 +127,10 @@ export function browserTransport({ documentUrl = location.href.split("#")[0], fe
     if (!answer.ok) return { answer };
     const html = await answer.text();
     const etag = documentEtag(html, answer);
-    if (etag) keep(etag, html);
+    if (etag) {
+      keep(etag, html);
+      onVersion(etag);
+    }
     return { html, etag };
   }
 
@@ -174,7 +178,7 @@ export function browserTransport({ documentUrl = location.href.split("#")[0], fe
       keep(etag, html);
       // The page's own save (clay.save) builds on the file this save wrote, not on the one before
       // it, or the person's next save outside the sheet is refused as a conflict with themselves.
-      onSaved(etag);
+      onSaved(etag, ifMatch);
     }
     return json(answer.status, { ...(data && typeof data === "object" ? data : {}), etag });
   }
@@ -196,7 +200,7 @@ export function browserTransport({ documentUrl = location.href.split("#")[0], fe
       try {
         const body = await answer.clone().json();
         const etag = typeof body?.etag === "string" ? body.etag : answer.headers.get("etag");
-        if (etag && !/^W\//i.test(etag.trim())) onSaved(etag);
+        if (etag && !/^W\//i.test(etag.trim())) onSaved(etag, ifMatch);
       } catch {}
     }
     return answer;
@@ -218,7 +222,9 @@ export function browserTransport({ documentUrl = location.href.split("#")[0], fe
         if (info.lane === "live") listener({ type: "file", etag: null });
       },
       event(type, data) {
-        if (type === "room" && data && typeof data === "object") listener({ type: "room", ...data });
+        if (type !== "room" || !data || typeof data !== "object") return;
+        if (data.frame?.k === "receipt" && typeof data.frame.etag === "string") onVersion(data.frame.etag);
+        listener({ type: "room", ...data });
       },
       message(data) {
         if (fileChanged(data)) listener({ type: "file", etag: typeof data.etag === "string" ? data.etag : null });
@@ -230,7 +236,15 @@ export function browserTransport({ documentUrl = location.href.split("#")[0], fe
     };
   }
 
-  return { fetch, subscribe };
+  return {
+    fetch,
+    subscribe,
+    // The page took this version in from elsewhere. What this tab read or wrote itself is known better.
+    learn(etag, html) {
+      if (etag && !pages.has(etag)) keep(etag, html);
+    },
+    regionOf: (etag) => findRegion(pages.get(etag) ?? "")?.inner ?? null,
+  };
 }
 
 // The room routes a frame `to` one client by the id its stream carries, so the room client uses
@@ -268,12 +282,17 @@ function streamClientId(ms, stopped) {
  * with a room, `file` on a host with the file contract, `unavailable` on any other host (edits
  * then stay in the tab).
  */
-// ClayJS's page ETag (core/etag.js), loaded when first needed: it reads the page as it loads.
-const recordPageEtag = (etag) => import("../core/etag.js").then((module) => module.recordEtag(etag));
+// ClayJS's page ETag (core/etag.js), loaded when first needed: it reads the page as it loads. A tab that
+// did not hold the version its room's save was built on does not hold what that save wrote either.
+export const recordPageEtag = (etag, base) =>
+  import("../core/etag.js").then(({ lastSeenEtag, recordEtag }) => ([null, base].includes(lastSeenEtag()) ? recordEtag(etag) : roomSaved(etag)));
 
-export function liveRoom(name, { codec, page = null, extras = null, documentUrl, fetch, discover = () => import("../core/host-meta.js").then((meta) => meta.hostMeta()), onSaved = recordPageEtag, ...timings } = {}) {
+const readPageEtag = () => import("../core/etag.js").then(({ lastSeenEtag }) => lastSeenEtag);
+
+export function liveRoom(name, { codec, page = null, extras = null, documentUrl, fetch, discover = () => import("../core/host-meta.js").then((meta) => meta.hostMeta()), onSaved = recordPageEtag, loadPageEtag = readPageEtag, ...timings } = {}) {
   if (!codec || typeof codec.apply !== "function" || typeof codec.read !== "function") throw new TypeError("clay.liveRoom: a room codec is required (read, write, apply, ...)");
   let inner = null;
+  let pageEtag = () => null;
   let mode = "connecting";
   let stop;
   const stopped = new Promise((resolve) => (stop = resolve));
@@ -283,16 +302,19 @@ export function liveRoom(name, { codec, page = null, extras = null, documentUrl,
     fetch,
     page,
     onSaved,
+    onVersion: roomSaved,
     // A host about to quit asks every open sheet to save what it holds; live sync then closes
     // the stream (stream-bridge.js hostFlush).
     onFlush: () => inner?.flush(),
   });
+  const offs = [onPageVersion(transport.learn), onSaveAccepted((html) => transport.learn(pageEtag(), html))];
   const ready = (async () => {
     const extensions = (await discover())?.extensions ?? [];
     if (!hasRoom(codec, extensions)) {
       mode = "unavailable";
       return;
     }
+    pageEtag = await loadPageEtag();
     const clientId = await streamClientId(extensions.includes(roomOf(codec)) ? Infinity : STREAM_WAIT_MS, stopped);
     if (clientId === null) {
       mode = "closed";
@@ -321,6 +343,9 @@ export function liveRoom(name, { codec, page = null, extras = null, documentUrl,
     flush: () => (inner ? inner.flush() : Promise.resolve({})),
     view: () => inner?.view() ?? null,
     committed: () => inner?.committed?.() ?? null,
+    // The region as it is in the version of the file that the page's next save builds on, or null when this tab never had
+    // that version. Such a save carries these bytes: older ones would undo a coworker's edit, whatever the host checks.
+    inPage: () => transport.regionOf(pageEtag()),
     admitted: () => inner?.admitted() ?? null,
     capture: (extra) => inner?.capture(extra) ?? null,
     notices: () => inner?.notices() ?? [],
@@ -339,6 +364,7 @@ export function liveRoom(name, { codec, page = null, extras = null, documentUrl,
     },
     close: async () => {
       stop();
+      for (const off of offs) off();
       await ready.catch(() => {});
       await inner?.close();
     },

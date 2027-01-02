@@ -29,17 +29,22 @@ export function showWords(el, { text, marks }) {
 
 const ONE = /^(?:br|img|svg)$/;
 const BLOCK = /^(?:li|dt|dd|p|div|pre|blockquote|td|th)$/;
+// The line feeds and spaces between two points in the file, which nobody sees.
+const BESIDE = /^(?:li|dt|dd|p|div|pre|blockquote|td|th|tr|ul|ol|dl|table|thead|tbody|tfoot|h[1-6])$/;
+const isBetween = (node) => node.nodeType === 3 && /^[ \t\r\n\f]*$/.test(node.data) && !node.parentNode?.closest?.("pre") && [node.previousSibling, node.nextSibling].some((one) => BESIDE.test(one?.localName));
 // The first thing in a point, or in the whole, starts where that starts.
-const startsWithIt = (node, root) => !node.previousSibling && (node.parentNode === root || BLOCK.test(node.parentNode.localName) || startsWithIt(node.parentNode, root));
+const isFirst = ({ previousSibling: one }) => !one || (isBetween(one) && isFirst(one));
+const startsWithIt = (node, root) => isFirst(node) && (node.parentNode === root || BLOCK.test(node.parentNode.localName) || startsWithIt(node.parentNode, root));
 function* pieces(root) {
-  const walk = root.ownerDocument.createTreeWalker(root, 5, { acceptNode: (node) => (node.parentNode.closest?.("svg") ? 2 : node.nodeType === 3 || ONE.test(node.localName) || BLOCK.test(node.localName) ? 1 : 3) });
+  const walk = root.ownerDocument.createTreeWalker(root, 5, { acceptNode: (node) => (node.parentNode.closest?.("svg") || isBetween(node) ? 2 : node.nodeType === 3 || ONE.test(node.localName) || BLOCK.test(node.localName) ? 1 : 3) });
   for (let node = walk.nextNode(); node; node = walk.nextNode()) yield [node, node.nodeType === 3 ? node.data.length : ONE.test(node.localName) || !startsWithIt(node, root) ? 1 : 0];
 }
 
 export function offsetIn(el, node, offset) {
   const range = el.ownerDocument.createRange();
   range.selectNodeContents(el);
-  range.setEnd(node, offset);
+  if (isBetween(node)) range.setEndBefore(node);
+  else range.setEnd(node, offset);
   const at = [...pieces(range.cloneContents())].reduce((sum, [, length]) => sum + length, 0);
   // Behind the extra <br> is still the end of the words.
   return Math.min(at, wordsOn(el)?.text.length ?? at);

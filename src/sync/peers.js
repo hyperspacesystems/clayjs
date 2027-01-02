@@ -39,7 +39,7 @@ export function createMoves(keyOf, clock = () => Date.now()) {
   };
 }
 
-// The colors of the people at each place, the last one to move first: Map of place to colors.
+// The people at each place, the last one to move first: Map of place to [{ name, color }].
 export function dotsOf(peers, placeOf) {
   const places = new Map();
   for (const peer of peers) {
@@ -47,5 +47,5 @@ export function dotsOf(peers, placeOf) {
     if (there.length < MAX_DOTS && !there.some(({ person }) => person === peer.person)) there.push(peer);
     places.set(placeOf(peer.target), there);
   }
-  return new Map([...places].map(([place, there]) => [place, there.map(({ color }) => color)]));
+  return new Map([...places].map(([place, there]) => [place, there.map(({ name, color }) => ({ name, color }))]));
 }
