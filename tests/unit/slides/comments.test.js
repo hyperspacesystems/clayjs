@@ -13,8 +13,8 @@ import { box, fillBrowser, press, settle, slide, startEditor } from "../../helpe
 const ADA = { id: "AAAAAAAAAAAAAAAAAAAAAA", name: "Ada Chen" };
 const SAM = { id: "BBBBBBBBBBBBBBBBBBBBBB", name: "Sam Ortiz" };
 const said = (id, pos, by, words) => '<p data-id="' + id + '" data-pos="' + pos + '" data-by="' + by + '" data-at="2026-12-30T10:00:00Z">' + words + "</p>";
-const thread = (id, words, more = "") => '<aside class="obj" hidden data-id="' + id + '" data-pos="~" data-kind="comment"' + more + ' style="left:50%;top:10%">' + words + "</aside>";
-const NOTES = '<aside class="obj" hidden data-id="s1n" data-pos="~" data-kind="notes"><p data-id="n1" data-pos="a">Say hello</p></aside>';
+const thread = (id, words, more = "") => '<div class="obj" hidden data-nosnippet data-id="' + id + '" data-pos="~" data-kind="comment"' + more + ' style="left:50%;top:10%">' + words + "</div>";
+const NOTES = '<div class="obj" hidden data-nosnippet data-id="s1n" data-pos="~" data-kind="notes"><p data-id="n1" data-pos="a">Say hello</p></div>';
 const NAMES = '<div clay-people hidden><data value="' + SAM.id + '">Sam Ortiz</data></div>';
 const DECK = slide("s1", "a", box("one", "a", "left:10%;top:10%;width:20%;height:20%", "First") + box("two", "b", "left:50%;top:10%;width:20%;height:20%", "Second")) + slide("s2", "b", box("three", "a", "left:10%;top:10%;width:30%;height:20%", "Third"));
 const TALKED = slide("s1", "a", box("one", "a", "left:10%;top:10%;width:20%;height:20%", "First") + thread("c1", said("c1a", "a", SAM.id, "Too long?"), ' data-on="one"') + NOTES) + slide("s2", "b", thread("c2", said("c2a", "a", SAM.id, "Cut this one")));

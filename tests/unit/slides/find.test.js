@@ -8,8 +8,8 @@ import { patternOf } from "../../../src/slides/find.js";
 import { box, fillBrowser, press, slide, startEditor, type } from "../../helpers/slides-app.js";
 
 const AT = "left:10%;top:10%;width:30%;height:20%";
-const NOTES = '<aside class="obj" hidden data-id="s1n" data-pos="~" data-kind="notes"><p data-id="n1" data-pos="a">Say the plan aloud</p></aside>';
-const COMMENT = '<aside class="obj" hidden data-id="s1c" data-pos="~" data-kind="comment"><p data-id="c1" data-pos="a">Is this plan final?</p></aside>';
+const NOTES = '<div class="obj" hidden data-nosnippet data-id="s1n" data-pos="~" data-kind="notes"><p data-id="n1" data-pos="a">Say the plan aloud</p></div>';
+const COMMENT = '<div class="obj" hidden data-nosnippet data-id="s1c" data-pos="~" data-kind="comment"><p data-id="c1" data-pos="a">Is this plan final?</p></div>';
 const TABLE = '<table class="obj" data-id="t" data-pos="b" data-kind="table" style="' + AT + '"><colgroup><col data-id="k1" data-pos="a"><col data-id="k2" data-pos="b"></colgroup><tbody><tr data-id="r1" data-pos="a"><td>Plan A</td><td>Cost</td></tr></tbody></table>';
 const DECK = slide("s1", "a", box("one", "a", AT, "The <b>plan</b> and a plan") + NOTES + COMMENT)
   + slide("s2", "b", box("two", "a", AT, "Nothing here"))

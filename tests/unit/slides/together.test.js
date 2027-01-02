@@ -80,7 +80,7 @@ test.each([["types", "Ask for help"], ["pastes", ""]])("when two people start th
   const line = (pos, text) => ({ props: { tag: "p", pos }, text, marks: [] });
   app.notes.field.focus();
   if (typed) type(typed);
-  sam.deck.edit({ t: "add", slide: "s1", obj: app.notes.place.obj, value: { props: { tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" }, paras: { q1: line("h", "Thank the cook"), q2: line("k", "Stop at ten") } } });
+  sam.deck.edit({ t: "add", slide: "s1", obj: app.notes.place.obj, value: { props: { tag: "div", pos: "~", "@data-kind": "notes", "@data-nosnippet": "", "@hidden": "" }, paras: { q1: line("h", "Thank the cook"), q2: line("k", "Stop at ten") } } });
   app.notes.field.dispatchEvent(Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { getData: (kind) => (kind === "text/plain" ? "Ask for help with the chairs\nBring tape\nBring glue".slice(typed.length) : "") } }));
   app.stage.leaveText();
   const both = ["Ask for help with the chairs|Bring tape|Bring glue", "Thank the cook|Stop at ten"];

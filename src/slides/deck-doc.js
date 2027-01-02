@@ -93,12 +93,15 @@ export const byPos = ([a, x], [b, y]) => {
 };
 export const inOrder = (map) => Object.entries(map).sort(byPos);
 
-// Notes, comments and every other hidden aside are pinned after everything a slide shows, in any order: no reader sees
-// them. Notes that somebody wrote by hand may say only what they are, in an element of any name: they are read as such
-// an aside. As a selector: PRIVATE.
+// Notes, comments and every hidden aside are pinned after everything a slide shows, in any order: no reader sees them.
+// Notes that somebody wrote by hand may say only what they are, in an element of any name: they are read as what
+// noteProps makes. As a selector: PRIVATE.
 export const LAST = "~";
 export const PRIVATE = ':is([data-kind="notes"], [data-kind="comment"], aside[hidden])';
 const NOTES = /^(?:notes|comment)$/;
+// A page's source has them, and data-nosnippet keeps their words out of Google's results. Google looks for it only on a
+// div, a span and a section.
+export const noteProps = (kind) => ({ tag: "div", pos: LAST, "@data-kind": kind, "@data-nosnippet": "", "@hidden": "" });
 const isNote = (node) => NOTES.test(node.attrs.get("data-kind") ?? "") && !VOID.has(node.tag);
 const isPrivate = (node) => isNote(node) || (node.tag === "aside" && node.attrs.has("hidden"));
 const pinned = (node) => isPrivate(node) || (node.tag === "aside" && node.attrs.get("data-pos") === LAST);
@@ -209,10 +212,10 @@ function pointsOf({ tag, inner }, level = 1) {
   return points.length && !points.includes(null) ? points.flat() : null;
 }
 
-function withLines(list, tag) {
+function withLines(list, areLines) {
   let counts = false;
   return list.flatMap((node) => {
-    const points = tag === "div" && isList(node) && !(counts && node.tag === "ol") ? pointsOf(node) : null;
+    const points = areLines && isList(node) && !(counts && node.tag === "ol") ? pointsOf(node) : null;
     const id = node.attrs.get("data-id");
     const pos = node.attrs.get("data-pos");
     const out = points?.map(([look, words], at) => ({
@@ -262,18 +265,18 @@ export function contentOf(tag, inner, id = "n", props = {}) {
   }
   if (!BOXES.has(tag)) return asWritten(tag, inner);
   // Words straight in a box are a line of it. A hidden aside of another kind can hold anything, such as data.
-  const said = tag === "aside" && NOTES.test(props["@data-kind"] ?? "");
-  const closed = tag === "aside" && !said && props["@hidden"] !== undefined;
+  const said = tag === "div" && NOTES.test(props["@data-kind"] ?? "");
+  const closed = tag === "aside" && props["@hidden"] !== undefined;
   const { things, rest } = apart(closed ? kids : solid(boxed(nodes(inner), line, { fit: said ? (words, direct) => direct || areWords(words) : areWords, among: IN_LINE })));
-  if (!rest && things.every((node) => PARAGRAPH.test(node.tag) || PARAGRAPH_LIKE.has(node.tag))) return { paras: keep(withLines(things, tag), paragraph, inside(id)) };
+  if (!rest && things.every((node) => PARAGRAPH.test(node.tag) || PARAGRAPH_LIKE.has(node.tag))) return { paras: keep(withLines(things, tag === "div" && !said), paragraph, inside(id)) };
   // Notes and comments are always lines, or what somebody types there would have no place in the file.
   return said ? { paras: keep([{ type: "element", tag: "div", attrs: new Map(), inner }], paragraph, inside(id)) } : asWritten(tag, inner);
 }
 // The notes and the comments are not for readers, also when whoever wrote them left that out.
 export function readObject(node, id) {
-  const tag = isNote(node) ? "aside" : node.tag;
-  const props = { ...propsOf(node.attrs, true), tag, ...(isPrivate(node) ? { "@hidden": "" } : {}) };
-  return { props, ...contentOf(tag, node.inner, id, props) };
+  const unseen = isNote(node) ? noteProps(node.attrs.get("data-kind")) : isPrivate(node) ? { "@hidden": "" } : {};
+  const props = { ...propsOf(node.attrs, true), tag: node.tag, ...unseen };
+  return { props, ...contentOf(props.tag, node.inner, id, props) };
 }
 
 // The elements of a list with the comments above each one, and what is left: scripts, and comments

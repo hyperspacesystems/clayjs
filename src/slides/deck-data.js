@@ -25,7 +25,7 @@
 // It gives { doc, actions, added, changed }: the actions are the codec's own, so a live room can take
 // them. It throws DeckRefused, with a code and a sentence for the caller, before anything is changed.
 import { codec, spotOf } from "./deck-codec.js";
-import { areNotes, boxNumber, boxValue, emptyCell, inOrder, isId, notesId, own, rowsOf } from "./deck-doc.js";
+import { areNotes, boxNumber, boxValue, emptyCell, inOrder, isId, noteProps, notesId, own, rowsOf } from "./deck-doc.js";
 import { decode, nodes } from "./deck-html.js";
 import { BREAK, isText, typing } from "./deck-words.js";
 import { gridValue } from "./grid.js";
@@ -50,7 +50,7 @@ const quoted = (value) => JSON.stringify(value) ?? String(value);
 
 const KINDS = { div: "box", img: "image", figure: "chart" };
 const kindOf = ({ props }) => props["@data-kind"] ?? KINDS[props.tag] ?? props.tag;
-const isAside = (obj) => ["notes", "comment"].includes(obj.props["@data-kind"]);
+const isNote = (obj) => ["notes", "comment"].includes(obj.props["@data-kind"]);
 
 // The words of HTML this file does not model, such as a list, on one line of its own.
 const BLOCK = new Set("address blockquote dd div dl dt figcaption figure h1 h2 h3 h4 h5 h6 hr li ol p pre section table td th tr ul".split(" "));
@@ -103,7 +103,7 @@ export function deckData(doc) {
         skip: slide.props["@data-skip"] === "yes",
         transition: slide.props["@data-transition"] ?? null,
         notes: objs.filter(([, obj]) => kindOf(obj) === "notes").flatMap(([, obj]) => linesOf(obj)).join("\n"),
-        objects: objs.filter(([, obj]) => !isAside(obj)).map(([key, obj]) => objectData(key, obj)),
+        objects: objs.filter(([, obj]) => !isNote(obj)).map(([key, obj]) => objectData(key, obj)),
       };
     }),
   };
@@ -241,7 +241,7 @@ function objectValue(given, slot, pos, newId) {
   return { ...made, props: { ...made.props, pos, x, y, w, ...(r ? { r } : {}), "@data-kind": kind, ...(given.role ? { "@data-role": given.role } : {}) } };
 }
 
-const NOTES = (paras) => ({ props: { "@data-kind": "notes", "@hidden": "", pos: "~", tag: "aside" }, paras });
+const NOTES = (paras) => ({ props: noteProps("notes"), paras });
 const WORD = /^[a-z][a-z-]{0,31}$/;
 const flag = (value) => (typeof value === "boolean" ? (value ? "yes" : null) : refuse("bad_value", "skip is true or false"));
 const transition = (value) => (value === null || (typeof value === "string" && WORD.test(value)) ? value : refuse("bad_value", 'transition is a word such as "morph" or "fade", or null'));
@@ -416,7 +416,7 @@ export function deckPatch(doc, patch, { newId = newIds } = {}) {
     touched.slides.add(slide);
     if (has("object")) {
       const obj = own(next.slides[slide].objs, change.object);
-      if (!obj || isAside(obj)) refuse("unknown_object", "object " + quoted(change.object) + " is not on slide " + quoted(slide) + ". Read the deck again to see what is on it.");
+      if (!obj || isNote(obj)) refuse("unknown_object", "object " + quoted(change.object) + " is not on slide " + quoted(slide) + ". Read the deck again to see what is on it.");
       const place = { slide, obj: change.object };
       touched.objects.add(slide + "/" + change.object);
       if (has("delete")) {

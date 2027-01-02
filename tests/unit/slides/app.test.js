@@ -166,7 +166,7 @@ test("notes are typed in under the slide, and are in it, hidden", () => {
   field.focus();
   type("Say hello first");
   const [, notes] = Object.entries(deck.view().slides.s1.objs).find(([id]) => id === "s1-notes");
-  expect(notes.props).toMatchObject({ tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" });
+  expect(notes.props).toMatchObject({ tag: "div", pos: "~", "@data-kind": "notes", "@data-nosnippet": "", "@hidden": "" });
   expect(field.textContent).toBe("Say hello first");
   type(", then wait");
   app.stage.show("s2");
@@ -225,7 +225,7 @@ test("speaker notes are never in a thing that shows, whatever that thing is call
   expect(app.notes.field.textContent).toBe("");
   app.notes.field.focus();
   type("Not the price");
-  const [thing, notes] = ["div", "aside"].map((tag) => new DOMParser().parseFromString(saved(), "text/html").querySelector("section > " + tag));
+  const [thing, notes] = ["box", "notes"].map((kind) => new DOMParser().parseFromString(saved(), "text/html").querySelector('section > [data-kind="' + kind + '"]'));
   expect([thing.textContent, notes.textContent, notes.hidden]).toEqual(["Notes for you", "Not the price", true]);
 });
 
@@ -420,8 +420,8 @@ const AWAY = slide("s1", "a",
   box("two", "b", "left:50%;top:10%;width:30%;height:20%", 'A <span class="hi">word</span> here') +
   '<div class="obj" data-id="list" data-pos="c" data-kind="box" style="left:10%;top:50%;width:30%"><ul data-id="u" data-pos="a"><li>Alpha</li><li>Beta <a href="b.html">two</a></li></ul></div>' +
   '<img class="obj" data-id="pic" data-pos="d" data-kind="image" src="/_/uploads/deck/dog.png" alt="A dog" style="left:50%;top:50%;width:20%;height:20%">' +
-  '<aside data-id="s1-notes" data-pos="~" data-kind="notes" hidden><p data-id="n1" data-pos="a">Say this</p></aside>' +
-  '<aside data-id="c1" data-pos="~" data-kind="comment" hidden><p data-id="c1p" data-pos="a">Between us</p></aside>' +
+  '<div data-id="s1-notes" data-pos="~" data-kind="notes" data-nosnippet hidden><p data-id="n1" data-pos="a">Say this</p></div>' +
+  '<div data-id="c1" data-pos="~" data-kind="comment" data-nosnippet hidden><p data-id="c1p" data-pos="a">Between us</p></div>' +
   '<aside hidden><p>An AI wrote this</p></aside>');
 
 // Bug it catches: private notes in the file of a client, or in the hands of any page that somebody pastes the slide in.
@@ -505,7 +505,7 @@ test("notes that come from elsewhere show at once, and what is typed goes on wit
   start();
   const { field } = app.notes;
   field.focus();
-  const value = { props: { tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" }, paras: { n1: { props: { tag: "p", pos: "a" }, text: "Greet everyone", marks: [] } } };
+  const value = { props: { tag: "div", pos: "~", "@data-kind": "notes", "@data-nosnippet": "", "@hidden": "" }, paras: { n1: { props: { tag: "p", pos: "a" }, text: "Greet everyone", marks: [] } } };
   deck.edit({ t: "add", slide: "s1", obj: "theirs", value });
   expect(field.textContent).toBe("Greet everyone");
   type(" first");
@@ -633,8 +633,8 @@ test("pasted words go in the empty box that is chosen, else in a box of their ow
 });
 
 test("a duplicated slide has the notes and none of the comments, and a slide that is cut and pasted has both", () => {
-  const ABOUT = '<aside data-id="c1" data-pos="~" data-kind="comment" data-on="one" hidden><p data-id="c1p" data-pos="a">Is this right?</p></aside>';
-  const NOTES = '<aside data-id="s1-notes" data-pos="~" data-kind="notes" hidden><p data-id="n1" data-pos="a">Say this</p></aside>';
+  const ABOUT = '<div data-id="c1" data-pos="~" data-kind="comment" data-nosnippet data-on="one" hidden><p data-id="c1p" data-pos="a">Is this right?</p></div>';
+  const NOTES = '<div data-id="s1-notes" data-pos="~" data-kind="notes" data-nosnippet hidden><p data-id="n1" data-pos="a">Say this</p></div>';
   start(slide("s1", "a", box("one", "a", "left:10%;top:10%;width:30%;height:20%", "One") + NOTES + ABOUT) + slide("s2", "b"));
   const kinds = (id) => Object.values(deck.view().slides[id].objs).map(({ props }) => props["@data-kind"]).filter((kind) => ["notes", "comment"].includes(kind)).sort();
   app.commands.run("duplicate-slide");
@@ -647,7 +647,7 @@ test("a duplicated slide has the notes and none of the comments, and a slide tha
 });
 
 test("a slide is copied from the list of slides with its notes", () => {
-  start(slide("s1", "a", box("one", "a", "left:10%;top:10%;width:30%;height:20%", "One") + '<aside data-id="s1-notes" data-pos="~" data-kind="notes" hidden><p data-id="n1" data-pos="a">Say this</p></aside>'));
+  start(slide("s1", "a", box("one", "a", "left:10%;top:10%;width:30%;height:20%", "One") + '<div data-id="s1-notes" data-pos="~" data-kind="notes" data-nosnippet hidden><p data-id="n1" data-pos="a">Say this</p></div>'));
   app.list.focus();
   const { data } = clipboard("copy");
   clipboard("paste", data);

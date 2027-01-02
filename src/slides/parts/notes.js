@@ -3,7 +3,7 @@ import { pageCss } from "../../ui/page-css.js";
 import { bevelBox, bevelButton, setShown } from "../../ui/bevel-controls.js";
 import { FONT_SANS, TOKENS } from "../../ui/bevel.js";
 import { mountEditorUI } from "../../ui/editor-ui.js";
-import { LAST, notesId } from "../deck-doc.js";
+import { noteProps, notesId } from "../deck-doc.js";
 import { notesOf, placeAfter, showsNotes } from "../make.js";
 
 // The speaker notes of the slide, under it. They are in the slide's own element in the file, hidden, and this
@@ -85,7 +85,7 @@ export function buildNotes({ doc, win, theme, tone, parent, before, stage, deck,
       if (typed && doc.activeElement === field) isSame ? begin("end") : field.blur();
     },
     // For the first words of notes: the thing they are in, with one line of them.
-    missing: ({ slide, obj }, { text, marks }, id) => (slide === shown?.slide && slide === stage.now && obj === newId() ? [{ t: "add", slide, obj, value: { props: { tag: "aside", pos: LAST, "@data-kind": "notes", "@hidden": "" }, paras: { [id]: { props: { tag: "p", pos: placeAfter({}, null).pos }, text, marks: marks ?? [] } } } }] : null),
+    missing: ({ slide, obj }, { text, marks }, id) => (slide === shown?.slide && slide === stage.now && obj === newId() ? [{ t: "add", slide, obj, value: { props: noteProps("notes"), paras: { [id]: { props: { tag: "p", pos: placeAfter({}, null).pos }, text, marks: marks ?? [] } } } }] : null),
     toggle() {
       open = !open;
       if (!open && shown && typing.place?.obj === shown.obj) typing.close();

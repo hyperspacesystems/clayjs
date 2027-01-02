@@ -1,5 +1,5 @@
 import { spotOf, typing } from "./deck-codec.js";
-import { LAST, inOrder } from "./deck-doc.js";
+import { inOrder, noteProps } from "./deck-doc.js";
 import { BREAK } from "./deck-words.js";
 import { newId, placeAfter } from "./make.js";
 import { linesIn } from "./paste.js";
@@ -47,7 +47,7 @@ const round = (value) => Math.round(Math.min(100, Math.max(0, value)) * 1000) / 
 export function startThread({ slide, on = null, x, y }, me, words, now = new Date()) {
   if (!clean(words)) return null;
   const id = newId();
-  const props = { tag: "aside", pos: LAST, "@data-kind": "comment", ...(on ? { [ON]: on } : {}), "@hidden": "", x: round(x), y: round(y) };
+  const props = { ...noteProps("comment"), ...(on ? { [ON]: on } : {}), x: round(x), y: round(y) };
   return { id, action: { t: "add", slide, obj: id, value: { props, paras: { [newId()]: said("a", me, words, now) } } } };
 }
 

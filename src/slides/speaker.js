@@ -155,8 +155,8 @@ export function openSpeaker({ doc, theme, main, view, onKey, back, next, stop, o
     draw(frames.now, seen.now, seen.dark);
     draw(frames.next, seen.next);
     count.textContent = seen.number ? seen.number + " / " + seen.total : "";
-    const aside = seen.notes?.querySelector(':scope > aside[data-kind="notes"]');
-    const said = aside?.textContent.trim() ? still(aside.cloneNode(true)).innerHTML : "";
+    const words = seen.notes?.querySelector(':scope > [data-kind="notes"]');
+    const said = words?.textContent.trim() ? still(words.cloneNode(true)).innerHTML : "";
     if (notes.said === said) return;
     notes.said = said;
     if (said) notes.innerHTML = said;

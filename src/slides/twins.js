@@ -27,7 +27,7 @@ function wordsIn(node, out = []) {
 }
 const look = ([id, node], words = wordsIn(node)) => {
   const all = words.join(" ").split(/\s+/).filter(Boolean);
-  return { id, node, tag: node.props.tag === "aside" ? "aside " + node.props["@data-kind"] : node.props.tag, text: all.join(" "), words: new Set(all) };
+  return { id, node, tag: node.props.pos === LAST ? LAST + node.props["@data-kind"] : node.props.tag, text: all.join(" "), words: new Set(all) };
 };
 const shared = (a, b) => (a.tag === b.tag ? [...a.words].filter((word) => b.words.has(word)).length : 0);
 const likeness = (a, b) => shared(a, b) / Math.max(a.words.size, b.words.size, 1);

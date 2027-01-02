@@ -13,7 +13,7 @@ import { startShow } from "../../../src/slides/show.js";
 
 const thing = (id, words, more = "") => '<div class="obj" data-id="' + id + '" data-kind="box"' + more + ">" + (words.startsWith("<") ? words : '<p data-id="' + id + 'p">' + words + "</p>") + "</div>";
 const section = (id, things, more = "") => '<section class="slide" data-id="' + id + '" data-pos="' + id + '"' + more + ">" + things + "</section>";
-const notes = (words) => '<aside data-id="n" data-kind="notes" data-pos="~" hidden=""><p data-id="np">' + words + "</p></aside>";
+const notes = (words) => '<div data-id="n" data-kind="notes" data-pos="~" data-nosnippet="" hidden=""><p data-id="np">' + words + "</p></div>";
 const DECK = [
   section("a", thing("a1", "Title") + thing("a2", "Second", ' data-step="5"') + thing("a3", "First", ' data-step="2"') + thing("a4", "With it", ' data-step="5"') + notes("Say hello")),
   section("b", thing("b1", "Hidden"), ' data-skip="yes"'),

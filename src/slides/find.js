@@ -1,7 +1,7 @@
 import { createFindBar } from "../appkit/find-bar.js";
 import { TOKENS } from "../ui/bevel.js";
 import { isChart } from "./chart-kinds.js";
-import { inOrder } from "./deck-doc.js";
+import { LAST, inOrder } from "./deck-doc.js";
 import { spotOf } from "./deck-codec.js";
 import { typing as retype } from "./deck-words.js";
 import { isMedia } from "./files.js";
@@ -47,7 +47,7 @@ export function createFinder({ frame, deck, view, stage, typing, notes, commands
     stage.slides().forEach((slide, page) => {
       const notesId = notesOf(slides[slide])?.[0];
       for (const [obj, node] of inOrder(slides[slide].objs)) {
-        if (isChart(node) || isMedia(node) || isYouTube(node) || (node.props.tag === "aside" && obj !== notesId)) continue;
+        if (isChart(node) || isMedia(node) || isYouTube(node) || (node.props.pos === LAST && obj !== notesId)) continue;
         const isLocked = node.props["@data-lock"] === "yes";
         const add = (more, { text }) => {
           const place = { slide, obj, ...more };

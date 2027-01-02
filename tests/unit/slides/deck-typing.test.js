@@ -358,7 +358,7 @@ test("a box with no line can be typed in, and only the first letter puts a line 
 // The notes of a slide are not in the deck until somebody writes in them.
 test("typing in a place the deck does not have yet makes the thing with its first letter", () => {
   const field = { slide: "s1", obj: "s1-notes" };
-  const missing = jest.fn((place, words, id) => [{ t: "add", ...place, value: { props: { tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" }, paras: { [id]: { props: { tag: "p", pos: "a" }, ...words } } } }]);
+  const missing = jest.fn((place, words, id) => [{ t: "add", ...place, value: { props: { tag: "div", pos: "~", "@data-kind": "notes", "@data-nosnippet": "", "@hidden": "" }, paras: { [id]: { props: { tag: "p", pos: "a" }, ...words } } } }]);
   const { deck, typing, view } = open(page(THREE), { missing });
   const host = document.body.appendChild(document.createElement("div"));
   host.setAttribute("tabindex", "0");
@@ -382,7 +382,7 @@ test("typing in a place the deck does not have yet makes the thing with its firs
 // behind that letter. Somebody who writes "inu" in empty notes in Safari gets い犬.
 test("an input method that starts in a place with no line yet goes on in the line it started in", () => {
   const field = { slide: "s1", obj: "s1-notes" };
-  const missing = (place, words, id) => [{ t: "add", ...place, value: { props: { tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" }, paras: { [id]: { props: { tag: "p", pos: "a" }, ...words } } } }];
+  const missing = (place, words, id) => [{ t: "add", ...place, value: { props: { tag: "div", pos: "~", "@data-kind": "notes", "@data-nosnippet": "", "@hidden": "" }, paras: { [id]: { props: { tag: "p", pos: "a" }, ...words } } } }];
   for (const where of ["box", "notes"]) {
     const { deck, typing, view, host: box } = open(page(""), { missing });
     const host = where === "box" ? box : document.body.appendChild(document.createElement("div"));

@@ -26,7 +26,7 @@ const whole = (text, from) => !/[\udc00-\udfff]/.test(text[from] ?? "");
 export function withNotes(random) {
   const made = sample(random);
   const line = (at) => ({ props: { tag: "p", pos: String(at) }, text: TEXTS[Math.floor(random() * TEXTS.length)], marks: [] });
-  const notes = (ids) => ({ props: { tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" }, paras: Object.fromEntries(ids.map((id, at) => [id, line(at)])) });
+  const notes = (ids) => ({ props: { tag: "div", pos: "~", "@data-kind": "notes", "@data-nosnippet": "", "@hidden": "" }, paras: Object.fromEntries(ids.map((id, at) => [id, line(at)])) });
   for (const slide of Object.values(made.doc.slides)) if (slide.objs && random() < 0.5) slide.objs.n1 = notes(["p1", "p2"].slice(Math.floor(random() * 3)));
   const at = () => ({ slide: SLIDES[Math.floor(random() * SLIDES.length)], obj: "n1" });
   const one = () => {

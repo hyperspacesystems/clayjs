@@ -42,8 +42,8 @@ export async function printWithNotes(root, { label = (number) => String(number) 
     const number = doc.createElement("p");
     number.textContent = label(at + 1);
     const notes = doc.createElement("div");
-    const aside = section.querySelector(':scope > aside[data-kind="notes"]');
-    if (aside) notes.append(...still(aside.cloneNode(true)).childNodes);
+    const words = section.querySelector(':scope > [data-kind="notes"]');
+    if (words) notes.append(...still(words.cloneNode(true)).childNodes);
     sheet.append(picture, number, notes);
     holder.append(sheet);
   });

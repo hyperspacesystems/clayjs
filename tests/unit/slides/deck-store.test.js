@@ -286,16 +286,17 @@ test("in a file without ids, what is not saved yet stays with the slide it was m
   }
 });
 
-// Bug it catches: an AI agent writes the file anew, without the comments and with speaker notes. An answer to a comment
-// that is not saved yet lands in the notes, and those can be for everybody.
-test("what somebody writes in a comment never gets into the notes of another version", () => {
-  const plain = (kind, words) => '<main class="deck"><section class="slide"><h1>Welcome</h1><aside data-kind="' + kind + '"><p>' + words + "</p></aside></section></main>";
-  const from = plain("comment", "Is this right?");
+// Bugs they catch: an AI agent writes the file anew, without the comments and with speaker notes, and an answer to a comment
+// that is not saved yet lands in the notes, which can be for everybody. Or it puts what the notes say in a box on the slide,
+// and what somebody still writes in the notes is there for the whole room.
+test.each([["comment", "Is this right?", "notes", "Greet everyone"], ["notes", "Greet everyone", "box", "Greet everyone"]])("what somebody writes in a %s that says %s never gets into the %s of another version", (kind, words, other, theirs) => {
+  const plain = (name, said) => '<main class="deck"><section class="slide"><h1>Welcome</h1><div data-kind="' + name + '"><p>' + said + "</p></div></section></main>";
+  const from = plain(kind, words);
   const { deck } = open(from);
   const [[slide, { objs }]] = Object.entries(deck.view().slides);
-  const obj = Object.keys(objs).find((id) => objs[id].props.tag === "aside");
+  const obj = Object.keys(objs).find((id) => objs[id].props["@data-kind"] === kind);
   deck.edit({ t: "add", slide, obj, para: "answer", value: { props: { tag: "p", pos: "b" }, text: "Never tell the client", marks: [] } });
-  expect(() => deck.merge({ document: pageOf(plain("notes", "Greet everyone")), base: pageOf(from) })).toThrow(/same place/);
+  expect(() => deck.merge({ document: pageOf(plain(other, theirs)), base: pageOf(from) })).toThrow(/same place/);
 });
 
 // Bug it catches: with no page to compare with, a tab that has nothing to save says it cannot merge.
@@ -434,7 +435,7 @@ const pasted = () => ({ t: "batch", actions: [splitting("The quick brown fox", 1
 test.each([
   ["two pasted lines", "title", pasted(), ["p1", "q1"]],
   ["two lines", "title", { t: "batch", actions: Object.entries(TWO).map(([para, value]) => ({ t: "add", slide: "s1", obj: "title", para, value })) }, ["p1", "q1"]],
-  ["the first speaker notes", "n", withTwo({ tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" }), ["q1"]],
+  ["the first speaker notes", "n", withTwo({ tag: "div", pos: "~", "@data-kind": "notes", "@data-nosnippet": "", "@hidden": "" }), ["q1"]],
   ["a box", "n", withTwo({ tag: "div", pos: "x", "@class": "obj", "@data-kind": "box" }), ["q1", "q2"]],
 ])("an undo of %s that comes late leaves what a coworker wrote in it meanwhile", async (_, obj, added, left) => {
   const room = roomOf();
@@ -716,7 +717,7 @@ test("a comment stays with what it is about when somebody counts the things of a
 test("the first notes that an AI and a person write at once are one set, the lines of one after those of the other", async () => {
   const notes = (id) => '<aside data-kind="notes"' + id + " hidden><p>From the AI</p><p>And more</p></aside>";
   const line = (pos, text) => ({ props: { tag: "p", pos }, text, marks: [] });
-  const mine = { t: "add", slide: "s1", obj: "s1-notes", value: { props: { tag: "aside", pos: "~", "@data-kind": "notes", "@hidden": "" }, paras: { q1: line("J", "From Ana"), q2: line("K", "Good bye") } } };
+  const mine = { t: "add", slide: "s1", obj: "s1-notes", value: { props: { tag: "div", pos: "~", "@data-kind": "notes", "@data-nosnippet": "", "@hidden": "" }, paras: { q1: line("J", "From Ana"), q2: line("K", "Good bye") } } };
   const said = (doc) => Object.values(doc.slides.s1.objs).filter((obj) => obj.props["@data-kind"] === "notes").map(({ paras }) => Object.entries(paras).sort(([a, x], [b, y]) => (x.props.pos + " " + a < y.props.pos + " " + b ? -1 : 1)).map(([, { text }]) => text).join(", "));
   const [ANA, AI] = ["From Ana, Good bye", "From the AI, And more"];
   for (const id of ["", ' data-id="s1-notes"', ' data-id="n1"']) {

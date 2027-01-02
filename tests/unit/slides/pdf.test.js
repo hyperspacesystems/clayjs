@@ -129,7 +129,7 @@ describe("Download as PDF", () => {
 
   // Bug it catches: somebody mails the PDF, and the comments and speaker notes of the team are in it, to be found by a search.
   test("has a page for each slide that is shown, with its words, and nothing of what readers don't see", async () => {
-    const more = '<aside hidden data-id="n" data-pos="~" data-kind="notes"><p data-id="np" data-pos="a">SECRET</p></aside>';
+    const more = '<div hidden data-nosnippet data-id="n" data-pos="~" data-kind="notes"><p data-id="np" data-pos="a">SECRET</p></div>';
     start(slide("s1", "a", box("one", "a", "left:1%", "First words") + box("beside", "b", "left:120%", "Beside") + more) + slide("s2", "b", box("two", "a", "left:1%", "Skipped"), ' data-skip="yes"') + slide("s3", "c", box("three", "a", "left:1%", "Third", ' data-step="1"')));
     app.commands.run("pdf");
     await until(() => files.length);

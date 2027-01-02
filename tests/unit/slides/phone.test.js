@@ -7,7 +7,7 @@
 import { expect, test } from "@jest/globals";
 import { box, fillBrowser, settle, slide, startEditor } from "../../helpers/slides-app.js";
 
-const DECK = slide("s1", "a", box("one", "a", "left:10%;top:10%;width:50%;height:20%", "First") + box("two", "b", "left:50%;top:50%;width:20%;height:10%", "Second") + '<aside class="obj" hidden data-id="s1n" data-pos="~" data-kind="notes"><p data-id="n1" data-pos="a">Say hello</p></aside>') + slide("s2", "b", box("three", "a", "left:10%;top:10%;width:30%;height:20%", "Third"));
+const DECK = slide("s1", "a", box("one", "a", "left:10%;top:10%;width:50%;height:20%", "First") + box("two", "b", "left:50%;top:50%;width:20%;height:10%", "Second") + '<div class="obj" hidden data-nosnippet data-id="s1n" data-pos="~" data-kind="notes"><p data-id="n1" data-pos="a">Say hello</p></div>') + slide("s2", "b", box("three", "a", "left:10%;top:10%;width:30%;height:20%", "Third"));
 
 let app = null;
 beforeAll(() => {

@@ -47,7 +47,7 @@ test("the samples hold every kind of action, on a deck that takes it", () => {
 // then the notes that a coworker wrote there meanwhile are gone.
 test("new speaker notes add their lines after those of the slide, and only those lines go back", () => {
   const line = (pos, text) => ({ props: { tag: "p", pos }, text, marks: [] });
-  const notes = (paras, tag = "notes") => ({ t: "add", slide: "s1", obj: "n", value: { props: { tag: "aside", pos: "~", "@data-kind": tag, "@hidden": "" }, paras } });
+  const notes = (paras, tag = "notes") => ({ t: "add", slide: "s1", obj: "n", value: { props: { tag: "div", pos: "~", "@data-kind": tag, "@data-nosnippet": "", "@hidden": "" }, paras } });
   const doc = deck.read('<main><section data-id="s1" data-pos="a"></section></main>').doc;
   const texts = () => inOrder(doc.slides.s1.objs.n?.paras ?? {}).map((id) => doc.slides.s1.objs.n.paras[id].text);
   const empty = { ...doc };
@@ -224,6 +224,9 @@ test("an ordinary list is read as lines with a place of their own, and stays a l
   const long = linesOf('<ul data-pos="b">' + "<li>x</li>".repeat(400) + '</ul><p data-pos="c">End</p>');
   expect(long.lines).toHaveLength(401);
   expect(Math.max(...[...long.out.matchAll(/data-pos="([^"]*)"/g)].map(([, place]) => place.length))).toBeLessThan(12);
+  // The field for the speaker notes shows them as they are written.
+  const { doc } = twice('<main class="deck"><section class="slide" data-id="s" data-pos="a"><div data-id="n" data-kind="notes" hidden><ul><li>Greet them</li><li>Show the oven</li></ul></div></section></main>');
+  expect(Object.values(doc.slides.s.objs.n.paras).map(({ html }) => html)).toEqual(["<li>Greet them</li><li>Show the oven</li>"]);
 });
 
 // Bug it catches: a part this version does not know, written by a later one or by hand, that is gone
@@ -622,12 +625,14 @@ test("words straight in notes, in a comment or in a box are a line of it, and al
   expect(out).toContain("<!-- from slide 3 -->");
 });
 
-// Bug it catches: notes that an AI wrote in a <div> show in the notes field, and are in the clean copy for a customer.
-test("notes and comments in an element of any name are read as hidden asides, and no reader sees them", () => {
-  const { doc, out } = twice('<main><section data-id="s1"><div data-id="title"><p>Our offer</p></div><div data-id="n" data-kind="notes"><p>Lowest price is 4,000</p></div><p data-id="c" data-kind="comment">Not in May</p></section></main>');
-  expect([parasOf(doc, "n"), parasOf(doc, "c")]).toEqual([["Lowest price is 4,000"], ["Not in May"]]);
-  for (const id of ["n", "c"]) expect(doc.slides.s1.objs[id].props).toMatchObject({ tag: "aside", pos: "~", "@hidden": "" });
-  expect(out.match(/<aside [^>]*hidden=""/g)).toHaveLength(2);
+// Bugs they catch: notes that an AI wrote in a <div> show in the notes field, and are in the clean copy for a customer. Or
+// Google quotes the notes of a public presentation under its link, because the mark against that is not there, or stands on
+// an element on which Google does not look for it.
+test("notes and comments in an element of any name are read as the one kind of element that no reader and no search result shows", () => {
+  const { doc, out } = twice('<main><section data-id="s1"><div data-id="title"><p>Our offer</p></div><div data-id="n" data-kind="notes"><p>Lowest price is 4,000</p></div><p data-id="c" data-kind="comment">Not in May</p><aside data-id="d" data-kind="comment" hidden><p>Ask Ana</p></aside></section></main>');
+  expect(["n", "c", "d"].map((id) => parasOf(doc, id))).toEqual([["Lowest price is 4,000"], ["Not in May"], ["Ask Ana"]]);
+  for (const id of ["n", "c", "d"]) expect(doc.slides.s1.objs[id].props.pos).toBe("~");
+  expect(out.match(/<div [^>]*data-nosnippet="" hidden=""/g)).toHaveLength(3);
 });
 
 // Bug it catches: a box with a note from its author in it (<!-- KPI -->), whose words two people cannot
