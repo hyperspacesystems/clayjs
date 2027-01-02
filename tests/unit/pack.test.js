@@ -193,6 +193,12 @@ describe("a download", () => {
     expect(unpack(saved[0].contents)).toBe(html);
   });
 
+  // Bug: an owner hands on a page with 200 strangers in it, and the note says "as one file" and names no entry.
+  test("counts what visitors added too", async () => {
+    const { said } = await start({ size: MB, page: html.replace('"claude" clay="live kept"', '"claude-visitors" clay="live kept no-copy-unless:owner"') });
+    expect(said).toEqual(["Downloaded sign-up.html with 200 saved entries."]);
+  });
+
   test("gives a zip with the photos as they were", async () => {
     // No picture can be drawn here, so the photos do not get smaller and the zip is the first answer.
     const { saved } = await start({ size: 9 * MB, answer: "first" });

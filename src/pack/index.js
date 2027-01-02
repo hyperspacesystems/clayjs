@@ -53,11 +53,13 @@ function withPublicClayjs(html, base, address) {
 
 const parserFor = async (html) => (/type\s*=\s*["']?(?:module|importmap)\b/i.test(html) ? (await import("../vendor/es-module-lexer.vendor.js")).parse : null);
 
-/** How many entries people added to a page that keeps its data for claude.ai's calls. */
+const KEPT = ["claude", "claude-visitors"];
+
+/** How many entries people added to a page that keeps its data for claude.ai's calls, with or without an account. */
 export function entriesIn(html) {
   let entries = 0;
   for (const { name, attrs, text } of tagsIn(html)) {
-    if (name !== "script" || attrs.merge?.value !== "claude" || !text) continue;
+    if (name !== "script" || !KEPT.includes(attrs.merge?.value) || !text) continue;
     try {
       const { docs, kv } = JSON.parse(html.slice(text.start, text.end));
       entries += Object.keys(docs ?? {}).length + Object.keys(kv ?? {}).length;

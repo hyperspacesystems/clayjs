@@ -436,6 +436,12 @@ export function keepStores({ html, stored, base = null, tracked = false, only = 
   return { html: replace(html, edits), stores };
 }
 
+/** The page without the tags of these names, for somebody who gets the file and not what is in them. */
+export function withoutStores(html, names) {
+  if (!names.some((name) => html.includes(name))) return html;
+  return replace(html, scriptTagsIn(html).filter((script) => names.includes(attr(script, 'merge'))).map((script) => cut(html, script)));
+}
+
 /** The page without its kept data and without the script line a host adds, to tell whether two versions are the same page. */
 export function pageOnly(html) {
   if (!/\bkept\b|\/artifact\.js/.test(html)) return html;

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import * as Y from '../../src/vendor/yjs.vendor.js';
 import { createRooms, liveTags, parseBy, serializeLive, stampOf } from '../../src/server/rooms/index.js';
-import { captureCheckpoint, isCheckpointCurrent, keepStores, needsAdoption, pageOnly, renderCheckpoint } from '../../src/server/checkpoint/index.js';
+import { captureCheckpoint, isCheckpointCurrent, keepStores, needsAdoption, pageOnly, renderCheckpoint, withoutStores } from '../../src/server/checkpoint/index.js';
 import { buildServerArtifact } from '../../scripts/build-server-artifact.mjs';
 import { buildServerCheckpoint } from '../../scripts/build-server-checkpoint.mjs';
 import { buildServerRooms } from '../../scripts/build-server-rooms.mjs';
@@ -254,7 +254,7 @@ test('built CJS and ESM entries load in plain Node without DOM globals', async (
     console.log(JSON.stringify([Object.keys(cjs).sort(), ['captureCheckpoint', 'renderCheckpoint', 'isCheckpointCurrent', 'needsAdoption'].every((name) => typeof esm[name] === 'function')]));
   `;
   const loaded = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: process.cwd(), encoding: 'utf8' }));
-  expect(loaded[0]).toEqual(['captureCheckpoint', 'isCheckpointCurrent', 'keepStores', 'needsAdoption', 'pageOnly', 'renderCheckpoint']);
+  expect(loaded[0]).toEqual(['captureCheckpoint', 'isCheckpointCurrent', 'keepStores', 'needsAdoption', 'pageOnly', 'renderCheckpoint', 'withoutStores']);
   expect(loaded[1]).toBe(true);
 });
 
@@ -408,6 +408,16 @@ describe('a new version of a page keeps the data people added', () => {
     expect([people(lastWeek), people(lastWeek, 'claude-visitors')]).toEqual(['early', 'ana tom eva']);
     const before = keepStores({ html: poll('Sheet', keptTag(votes('early'))), stored, only }).html;
     expect([people(before), people(before, 'claude-visitors')]).toEqual(['early', 'ana tom']);
+  });
+
+  // Bug: a tag that lost its words on somebody's desktop stays in the file that a stranger gets, with every name in it.
+  test('a page without the tag of the visitors is the same page and keeps the data of its owner', () => {
+    const bare = poll('Sheet', keptTag(votes('owner')));
+    const at = (tag) => bare.replace('</title>', '</title>' + tag);
+    const visitors = keptTag(votes('ana', 'tom'), { name: 'claude-visitors', words: 'live kept no-copy-unless:owner' });
+    const wordless = visitors.replace(/ clay="[^"]*"/, '');
+    expect(wordless).not.toBe(visitors);
+    expect([at(visitors), at(wordless), at(visitors + visitors), bare].map((html) => withoutStores(html, ['claude-visitors']))).toEqual([bare, bare, bare, bare]);
   });
 
   // Bug: visitors fill their tag, both tags together are more than a room holds, and the owner's next change is refused.
