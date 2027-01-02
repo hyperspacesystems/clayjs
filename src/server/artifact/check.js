@@ -1,4 +1,5 @@
-const SCRIPT = /<script(?=[\s/>]|$)([^>]*)(?:>([\s\S]*?)(?:<\/script(?=[\s/>])[^>]*(?:>|$)|$)|$)/gi;
+// Comments are passed, because a comment can name a script.
+const SCRIPT = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>]|$)([^>]*)(?:>([\s\S]*?)(?:<\/script(?=[\s/>])[^>]*(?:>|$)|$)|$)/gi;
 const CODE_TYPE = /^(?:|module|text\/babel|text\/jsx|(?:text|application)\/(?:java|ecma)script)$/i;
 export const NOT_MARKUP = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|template|textarea|title)(?=[\s/>]|$)[^>]*(?:>[\s\S]*?(?:<\/\1(?=[\s/>])[^>]*(?:>|$)|$)|$)/gi;
 export const META = /<meta\b[^>]*(?:>|$)/gi;
@@ -21,7 +22,7 @@ const OWN_STORAGE = /\bwindow\s*\.\s*storage\s*(?:\|\||\?\?)?=(?!=)/;
 
 export const scriptsIn = (html) =>
   [...html.matchAll(SCRIPT)]
-    .filter(([, attributes]) => !/\bsrc\s*=/i.test(attributes) && CODE_TYPE.test(/\btype\s*=\s*["']?([^"'\s>]*)/i.exec(attributes)?.[1] ?? ''))
+    .filter(([, attributes]) => attributes !== undefined && !/\bsrc\s*=/i.test(attributes) && CODE_TYPE.test(/\btype\s*=\s*["']?([^"'\s>]*)/i.exec(attributes)?.[1] ?? ''))
     .map(([, , code]) => code ?? '');
 
 // `keepsNames` leaves strings and the text of templates that can be a name or a path. Any other text goes, because a quote

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildServerArtifact } from '../../scripts/build-server-artifact.mjs';
 import { JSDOM } from 'jsdom';
-import { addArtifactLines, addVisitorsTag, artifactIn, insertionPoint } from '../../src/server/artifact/index.js';
+import { addArtifactLines, addVisitorsTag, artifactIn, insertionPoint, wordedVisitorsTag } from '../../src/server/artifact/index.js';
 
 const page = (body, head = '') => '<!doctype html><html><head><title>t</title>' + head + '</head><body>' + body + '</body></html>';
 const script = (code, attributes = '') => page('<script' + attributes + '>' + code + '</script>');
@@ -26,6 +26,7 @@ test.each([
   ['the object under another name', script('const c = window.claude; const ask = c?.use && await c.use("sample");'), { tag: false, calls: ['sample'] }],
   ['the object taken apart', script('const { claude } = window; await claude.use("user")'), { tag: false, calls: ['user'] }],
   ['a question mark in every place', script('window.claude?.use?.("downloads")'), { tag: false, calls: ['downloads'] }],
+  ['a call after a comment that names a script', page('<!-- see <script type="application/json"> --><script>await window.claude.use("db")</script>'), { tag: false, calls: ['db'] }],
   ['the older storage', script('const r = await window.storage.get("k", true);'), { tag: false, calls: ['storage'] }],
   ['the older complete()', script('const text = await window.claude.complete("hi");'), { tag: false, calls: ['complete'] }],
   ['a page that stops inside its last script', '<!doctype html><html><body><script>const db = await window.claude.use("db")', { tag: false, calls: ['db'] }],
@@ -126,6 +127,19 @@ describe('the two lines a host adds', () => {
   });
 
   // Bug: a new version of the page makes other calls, and the script goes on answering for the old ones.
+  // Bug: Claude tidies the tag, the host adds a second one, and the names in the first go along with every copy.
+  test('the tag of the visitors gets its words back, with what is in it, and one that has them is left alone', () => {
+    const own = addVisitorsTag(page('<p>hi</p>'));
+    const words = ' clay="live kept no-copy-unless:owner"';
+    expect(own).toContain('merge="claude-visitors"' + words + '>');
+    expect(wordedVisitorsTag(own)).toBe(own);
+    expect(wordedVisitorsTag(page('<!-- merge="claude-visitors" -->'))).toBe(page('<!-- merge="claude-visitors" -->'));
+    const filled = own.replace('{"docs":{},', '{"docs":{"a/b":{"n":"Ana $& </b>"}},').replace(words, words + ' live-at="a:1:0"');
+    expect(filled).not.toBe(own);
+    for (const lost of ['', ' clay="live"', " clay='kept' data-x"]) expect(wordedVisitorsTag(filled.replace(words, lost))).toBe(filled);
+    expect(wordedVisitorsTag(own.replace(/\{"docs".*?(?=<\/script>)/, '\n'))).toBe(own);
+  });
+
   test('the names of the calls are written again, and data that is there stays', () => {
     const full = addArtifactLines(page(CALL)).html.replace('{"docs":{}}', '{"docs":{"votes/ann":{"n":1}}}');
     expect(addArtifactLines(full, { calls: ['db', 'user'] })).toEqual({ html: full.replace('data-calls="db"', 'data-calls="db user"'), added: [], blocked: false });

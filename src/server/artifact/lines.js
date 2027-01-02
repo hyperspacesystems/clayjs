@@ -55,7 +55,9 @@ export function countsIn(value) {
 export const ARTIFACT_SCRIPT = /^(?:https?:)?\/\/clayjs\.com\/[\w.-]+\/artifact\.js(?:[?#]|$)/i;
 const SCRIPT_LINE = (calls) => `\n<script src="https://clayjs.com/v1/artifact.js" data-calls="${calls.join(' ')}"></script>`;
 const DATA_LINE = '\n<script type="application/json" merge="claude" clay="live kept">{"docs":{}}</script>';
-const VISITORS_LINE = `\n<script type="application/json" merge="${VISITORS}" clay="live kept no-copy-unless:owner">{"docs":{},"own":{"docs":{}}}</script>`;
+const VISITORS_OPENING = `<script type="application/json" merge="${VISITORS}" clay="live kept no-copy-unless:owner"`;
+const NO_ENTRIES = '{"docs":{},"own":{"docs":{}}}';
+const VISITORS_LINE = `\n${VISITORS_OPENING}>${NO_ENTRIES}</script>`;
 const CLAYJS = /(?:^|\/)clay(?:\.standalone)?\.js(?:[?#]|$)/i;
 
 /** The edit that takes one of the host's lines out, together with the line break the host put in front of it. */
@@ -109,6 +111,20 @@ export function addArtifactLines(html, { calls = artifactIn(html)?.calls ?? [] }
     added: [...(needsData ? ['data'] : []), ...(own.length ? [] : ['script'])],
     blocked: false,
   };
+}
+
+/**
+ * The page with each tag for what visitors send in as the host writes it. A tag that lost its words on the way through
+ * Claude or an editor is read by nobody, so what is in it stays in the page for good and goes along with every copy.
+ */
+export function wordedVisitorsTag(html) {
+  if (!html.includes(VISITORS)) return html;
+  return scriptsOf(html).filter(({ opening }) => attributeOf(opening, 'merge')?.trim() === VISITORS).reduceRight((text, { start, end, opening }) => {
+    const stamps = ['live-at', 'live-by'].map((name) => [name, attributeOf(opening, name)]).filter(([, value]) => value).map(([name, value]) => ` ${name}="${value}"`).join('');
+    const tag = opening.startsWith(VISITORS_OPENING) ? opening : VISITORS_OPENING + stamps + '>';
+    const rest = text.slice(start + opening.length, end);
+    return text.slice(0, start) + tag + (/^\s*<\/script/i.test(rest) ? NO_ENTRIES + rest.trimStart() : rest) + text.slice(end);
+  }, html);
 }
 
 /** The page with the tag that what visitors send in goes into. */

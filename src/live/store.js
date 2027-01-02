@@ -21,8 +21,9 @@ function readPath(root, path) {
   return node;
 }
 
-// A frame of more ops than this rebuilds the value once. Following it slot by slot takes the square of its length.
-const LARGE_FRAME = 256;
+// A frame of more ops than this rebuilds the value once. Following it slot by slot puts every later key back for each op.
+// A room sends 128 at most.
+const LARGE_FRAME = 64;
 
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const sameOp = (a, b) => serializeLive(a) === serializeLive(b);
