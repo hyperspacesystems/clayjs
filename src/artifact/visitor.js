@@ -14,7 +14,7 @@ export const isPassing = (status) => status === 0 || status >= 500 || status ===
 // What the page hears for a refusal of the host. Every other one means that the record or the place is not theirs. Most
 // pages take "invalid_argument" for "you may only look" and lock themselves, so an entry that is too long is not one.
 const HEARS = { full: "quota_exceeded", "too-large": "quota_exceeded", "bad-request": "invalid_argument", limited: "resource_exhausted" };
-const NOT_REACHED = "[COPY: the page could not be reached, so what you added was not kept; try again]";
+const NOT_REACHED = "The page could not be reached, so your entry was not kept. Check your connection and try again.";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
