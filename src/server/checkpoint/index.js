@@ -4,6 +4,7 @@ import { parseJsonRelaxed } from 'hyper-morph/json-parse';
 import { LIVE_LIMITS, cloneJson, formatBy, serializeLive, stampOf, textHash, unionRanges } from '../rooms/index.js';
 import { attr, scriptOf, scriptTagsIn, shortened, storeName, textOf, tokensOf } from '../rooms/live-data-tags.js';
 import { ARTIFACT_SCRIPT, countsIn, cut, insertionPoint } from '../artifact/lines.js';
+import { VISITORS } from '../../artifact/joined.js';
 import { blocksFromYValue } from '../../page/ybind/decode.js';
 import { YDecodeError } from '../../page/ybind/provider.js';
 import { MARKS, OPAQUE, canon, fragmentCleaner, renderBlocks } from '../../page/projection.js';
@@ -339,6 +340,20 @@ function merged(now, sent, from, how, count) {
   return now;
 }
 
+// An entry of a visitor and its lock are one thing in two places. An entry that was taken out since `from` stays out, also
+// when the new version changed it, and an entry that stays has the lock it is stored with. Or its author reads that it is
+// not theirs.
+function withLocks(next, now, from, count) {
+  const isGone = (path) => own(now.docs, path) === undefined && own(from?.docs, path) !== undefined;
+  const docs = Object.entries(next.docs ?? {});
+  const left = docs.filter(([path]) => !isGone(path));
+  count.added -= docs.length - left.length;
+  count.notUsed += docs.length - left.length;
+  const stays = Object.fromEntries(left);
+  const locks = Object.entries({ ...next.own?.docs, ...now.own?.docs }).filter(([path]) => own(stays, path) !== undefined);
+  return { ...next, docs: stays, ...((next.own || locks.length) && { own: { ...next.own, docs: Object.fromEntries(locks) } }) };
+}
+
 // The live tags of a page by name. A name can stand in a file twice.
 function storesOf(html) {
   const stores = new Map();
@@ -408,7 +423,9 @@ export function keepStores({ html, stored, base = null, tracked = false, only = 
       value = valueOf(html, tags);
       next = now ?? value;
       if (now !== null && value !== null) {
-        next = merged(now, value, proved ? valueOf(base, before) ?? undefined : undefined, { proved, tracked }, count);
+        const from = proved ? valueOf(base, before) ?? undefined : undefined;
+        next = merged(now, value, from, { proved, tracked }, count);
+        if (name === VISITORS) next = withLocks(next, now, from, count);
         fits = encoder.encode(serializeLive(next)).length <= LIVE_LIMITS.storeBytes;
         same = isDeepStrictEqual(now, next);
       } else if (now !== null && tags.length) count.notUsed += 1;

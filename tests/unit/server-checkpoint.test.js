@@ -410,6 +410,26 @@ describe('a new version of a page keeps the data people added', () => {
     expect([people(before), people(before, 'claude-visitors')]).toEqual(['early', 'ana tom']);
   });
 
+  // Bug: Ana takes her entry out while Claude writes "paid" beside it. It comes back without its lock, and she can never
+  // take it out again.
+  test('an entry of a visitor stays out once it was taken out, and one that stays keeps its lock', () => {
+    const list = (entries, locks = Object.keys(entries)) => ({ docs: entries, own: { docs: Object.fromEntries(locks.map((path) => [path, 'lock of ' + path])) } });
+    const page = (value, seq) => poll('Sheet', keptTag(value, { name: 'claude-visitors', words: 'live kept no-copy-unless:owner', seq }));
+    const [ana, tom] = [{ dish: 'Soup' }, { dish: 'Pie' }];
+    const paid = { ...ana, paid: true };
+    const base = page(list({ 's/ana': ana, 's/tom': tom }), 2);
+    const after = (stored, sent, more = {}) => {
+      const { html, stores } = keepStores({ html: page(sent, 2).replace(/ live-at="[^"]*"/, / live-at="[^"]*"/.exec(base)[0]), stored: page(stored, 4), base, ...more });
+      const { added, removed, notUsed } = stores['claude-visitors'];
+      return [kept(html, 'claude-visitors'), { added, removed, notUsed }];
+    };
+    const both = list({ 's/ana': paid, 's/tom': tom });
+    for (const more of [{}, { tracked: true }]) expect(after(list({ 's/tom': tom }), both, more)).toEqual([list({ 's/tom': tom }), { added: 0, removed: 0, notUsed: 1 }]);
+    expect(after(list({ 's/ana': { dish: 'Stew' }, 's/tom': tom }), list({ 's/tom': tom }), { tracked: true })[0]).toEqual(list({ 's/ana': { dish: 'Stew' }, 's/tom': tom }));
+    expect(after(list({ 's/ana': ana, 's/tom': tom }), list({ 's/tom': tom }), { tracked: true })[0]).toEqual(list({ 's/tom': tom }));
+    expect(after(list({ 's/ana': ana, 's/tom': tom }), { docs: { ...both.docs, 's/new': tom } })[0]).toEqual(list({ ...both.docs, 's/new': tom }, ['s/ana', 's/tom']));
+  });
+
   // Bug: a tag that lost its words on somebody's desktop stays in the file that a stranger gets, with every name in it.
   test('a page without the tag of the visitors is the same page and keeps the data of its owner', () => {
     const bare = poll('Sheet', keptTag(votes('owner')));
