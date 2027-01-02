@@ -8,6 +8,9 @@
 - Pages that load `clay.menubar` and set `clay-mode-switch="live"` on `<html>` now switch between view mode and edit mode without reloading. Before, loading `clay.menubar` forced a reload when switching modes.
 - `clay.menu.fileItems()` returns the page menu's current file actions (New, Duplicate, Previous, Earlier versions, and Download copy, where offered by the page and host) as `{ id, label, disabled, run }` items with a separator so an app such as Sheet can include them in its own File menu.
 - The File menu in Sheet now includes New workbook, Duplicate workbook, earlier workbooks, and download options. Before, these stood only in the Settings menu behind the gear icon, where they remain available too.
+- On hosts that support it, visitors to a page made with Claude can add entries without an account in the sections the owner opens, and edit or remove only their own entries. Hosts read and write these entries with `@panphora/clayjs/server/kept`.
+- Use Send to Agent (`clay.use("agent")`) from forms you open inside the hyperclay.com dashboard frame too. Before, it worked only at your own address and in Hyperclay Desktop.
+- Dark pages now get shared link preview images in their own dark colors.
 
 ### Changed
 - `clay.menubar` now shows `Mod+S` shortcuts as `⌘S` on a Mac and `Ctrl+S` elsewhere, instead of showing `Mod+S` as written. Shortcuts written as `⌘S` still appear unchanged.
@@ -45,6 +48,10 @@
 - When another program or an AI agent writes a Sheet workbook's HTML file on the host, an open tab where nobody is typing now shows the new values right away. Before, when the host closed the live room after that write, a tab where someone had typed earlier kept the old values on screen until they typed again or reloaded.
 - When a Sheet workbook's `sheet-commit` JSON script (the record of edits in the HTML file) is missing fields such as `lineage` or `epoch`, for example because a script or an AI agent wrote it by hand, ClayJS now treats the file as having no commit record yet so people can edit it as usual. Before, the workbook opened and let people type, but nothing anybody typed was ever saved and no message said so.
 - When the first edit in a Sheet workbook asks the host to open a live room and the host refuses (for example, because the HTML file is too large), the save status now shows an error after the second refusal and ClayJS keeps trying. Before, the status kept saying that it was saving.
+- Shared link preview images now keep letters whole at the end of a line. Before, letters at the edge of a line could be cut off.
+- A very long word in a shared link preview title now shrinks until it fits. Before, it ran past the edge of the image.
+- Shared link preview images now use the page's own accent color. Before, they often used the default accent color.
+- The message shown when Send is turned off for a folder no longer names hyperclay.com, so it fits own servers too. Before, it always named hyperclay.com.
 
 ## [1.38.0] - 2026-12-31
 
