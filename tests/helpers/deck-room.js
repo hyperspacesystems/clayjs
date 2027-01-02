@@ -73,9 +73,15 @@ export function roomOf(inner, { theirs = codec, byFile = false } = {}) {
     useCodec(codec);
     return parse(host.file("doc").bytes).state.wb;
   };
+  // Somebody puts another deck in the place of this one, an earlier version for example.
+  const replace = (inner) => host.outside("doc", serialize(RECORD, { wb: codec.read(inner).doc, seen: {}, lineage: [], cut: null, floor: -1 }), "restore");
+  // So many saves do not get to the host, and what somebody types is only in the room.
+  const holdSaves = (count) => {
+    for (let n = 0; n < count; n++) host.fault("drop", (request) => request.method === "POST" && request.url.includes("/_/save"));
+  };
   const settle = async (...clients) => {
     await Promise.all(clients.map((one) => one.flush()));
     await until(() => clients.every((one) => bytes(one.view()) === bytes(file())));
   };
-  return { host, client, offline, deafen, file, settle };
+  return { host, client, offline, deafen, file, settle, replace, holdSaves };
 }

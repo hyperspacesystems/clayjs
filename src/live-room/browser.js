@@ -11,7 +11,7 @@
 import { onStream, currentStream, onHostFlush, onPageVersion, roomSaved } from "../live/stream-bridge.js";
 import { saveToken } from "../core/host-attrs.js";
 import { STRIP_FROM_SAVE } from "../lib/region-policy.js";
-import { findRegion, spliceRegion } from "./region.js";
+import { REGIONS, findRegion, regionKind, spliceRegion } from "./region.js";
 import { connect, hasRoom, roomOf } from "./room-client.js";
 import { onSaveAccepted } from "../core/save-accepted.js";
 
@@ -106,13 +106,18 @@ function documentEtag(html, answer) {
 }
 
 /**
- * @param {{ documentUrl?: string, fetch?: typeof fetch,
+ * @param {{ kind?: string | null, documentUrl?: string, fetch?: typeof fetch,
  *   page?: ((inner: string, base: string) => string | Promise<string>) | null, onFlush?: () => unknown }} options
+ * `kind` is what the codec reads, one of REGIONS: a page that is something else has no region for it.
  * `page` builds the bytes a save sends from the region's new inner bytes and the page they build
  * on; without it the region is spliced into the page as the host served it.
  */
-export function browserTransport({ documentUrl = location.href.split("#")[0], fetch: send = (...args) => window.fetch(...args), page = null, onFlush = () => {}, onSaved = () => {}, onVersion = () => {}, token = saveToken } = {}) {
+export function browserTransport({ kind = null, documentUrl = location.href.split("#")[0], fetch: send = (...args) => window.fetch(...args), page = null, onFlush = () => {}, onSaved = () => {}, onVersion = () => {}, token = saveToken } = {}) {
   const pages = new Map();
+  const regionIn = (html) => {
+    const region = findRegion(html);
+    return kind && region?.codec !== kind ? null : region;
+  };
   const identity = { "Document-URL": documentUrl, "Page-URL": documentUrl };
   const credentials = () => (token() ? "omit" : "same-origin");
 
@@ -137,7 +142,7 @@ export function browserTransport({ documentUrl = location.href.split("#")[0], fe
   async function file() {
     const read = await readPage();
     if (read.answer) return read.answer;
-    const region = findRegion(read.html);
+    const region = regionIn(read.html);
     if (!region || !read.etag) return json(422, { error: "the page has no live room region or no document ETag" });
     return new Response(region.inner, { status: 200, headers: { etag: read.etag } });
   }
@@ -153,7 +158,7 @@ export function browserTransport({ documentUrl = location.href.split("#")[0], fe
       base = read.html;
     }
     const served = page ? base : savedPage(base);
-    const region = findRegion(served);
+    const region = regionIn(served);
     if (!region) return json(422, { error: "the page has no live room region" });
     const html = page ? await page(inner, base) : spliceRegion(served, region, inner);
     const saveAs = token();
@@ -243,7 +248,7 @@ export function browserTransport({ documentUrl = location.href.split("#")[0], fe
     learn(etag, html) {
       if (etag && !pages.has(etag)) keep(etag, html);
     },
-    regionOf: (etag) => findRegion(pages.get(etag) ?? "")?.inner ?? null,
+    regionOf: (etag) => regionIn(pages.get(etag) ?? "")?.inner ?? null,
   };
 }
 
@@ -297,7 +302,11 @@ export function liveRoom(name, { codec, page = null, extras = null, documentUrl,
   let stop;
   const stopped = new Promise((resolve) => (stop = resolve));
   const listeners = new Map();
+  // A page has one room, for what findRegion() finds in it. So the slides beside a workbook are saved with the page.
+  const kind = Object.hasOwn(REGIONS, codec.name) ? codec.name : null;
+  const isBeside = () => kind !== null && ![kind, null].includes(regionKind(document));
   const transport = browserTransport({
+    kind,
     documentUrl,
     fetch,
     page,
@@ -310,7 +319,7 @@ export function liveRoom(name, { codec, page = null, extras = null, documentUrl,
   const offs = [onPageVersion(transport.learn), onSaveAccepted((html) => transport.learn(pageEtag(), html))];
   const ready = (async () => {
     const extensions = (await discover())?.extensions ?? [];
-    if (!hasRoom(codec, extensions)) {
+    if (!hasRoom(codec, extensions) || isBeside()) {
       mode = "unavailable";
       return;
     }

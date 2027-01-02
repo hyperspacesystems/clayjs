@@ -37,13 +37,13 @@
   },
   "sheet.html": {
     "view": { "requests": 47, "depth": 22, "brotli": 260608, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
-    "edit": { "requests": 152, "depth": 61, "brotli": 656896, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
+    "edit": { "requests": 152, "depth": 61, "brotli": 657408, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
     "draft": { "requests": 129, "depth": 55, "brotli": 579584, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } }
   },
   "slides.html": {
     "view": { "requests": 52, "depth": 19, "brotli": 132096, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
-    "edit": { "requests": 170, "depth": 45, "brotli": 563200, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
-    "draft": { "requests": 148, "depth": 39, "brotli": 489472, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } }
+    "edit": { "requests": 170, "depth": 45, "brotli": 564224, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
+    "draft": { "requests": 148, "depth": 39, "brotli": 489984, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } }
   },
   "built": {
     "document.html": {
@@ -89,8 +89,8 @@
     },
     "slides.html": {
       "view": { "requests": 43, "depth": 3, "brotli": 66560, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
-      "edit": { "requests": 109, "depth": 3, "brotli": 268288, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
-      "draft": { "requests": 102, "depth": 3, "brotli": 252928, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } }
+      "edit": { "requests": 109, "depth": 3, "brotli": 268544, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } },
+      "draft": { "requests": 102, "depth": 3, "brotli": 253184, "css": { "requests": 0, "depth": 0 }, "fonts": { "requests": 0, "depth": 0 } }
     }
   },
   "visitorMenu": { "bootBrotli": 1024, "totalBrotli": 17920, "newRequests": 9 }

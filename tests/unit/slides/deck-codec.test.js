@@ -4,6 +4,7 @@
 // The deck codec for the ordered live room: the codec laws, decks that people and AI wrote going
 // through it, then two headless tabs on one deck through the reference host, which runs the real
 // room registry (src/server/rooms) and the real room client (src/live-room/room-client.js).
+import { jest } from "@jest/globals";
 import { readFileSync } from "node:fs";
 import jsdom from "jsdom";
 import seedWindowHelpers from "../../helpers/seed-window.cjs";
@@ -157,6 +158,8 @@ test("the example deck, written by hand, goes through the codec with every eleme
   expect(record.doc).toBe("doc0123456789abc");
   expect(inOrder(doc.slides)).toEqual(["k3f9", "r8nc", "v2sf"]);
   expect(doc.people).toEqual({ "person-ada": "Ada", "person-ben": "Ben" });
+  // An AI that tidies the page gives the names a class, and they are still the names.
+  expect(deck.read(EXAMPLE.replace("<div clay-people", '<div class="people" clay-people')).doc.people).toEqual(doc.people);
   expect(doc.props).toEqual({ "@class": "deck", "@data-ratio": "16:9", "@data-theme": "plain" });
   const { objs } = doc.slides.k3f9;
   expect(objs.t7qa).toMatchObject({ props: { tag: "div", x: 8, y: 30, w: 70, "css:min-height": "18%" }, paras: { p1xe: { props: { pos: "a0", tag: "h1" }, text: "Quarterly review", marks: [] } } });
@@ -942,6 +945,21 @@ test.each([["a room", ""], ["no room", ""], ["a room", "counted"], ["no room", "
   await w.settle();
   expect(w.words()).toBe("The very quick brown fox jumps");
   expect(Object.values(w.file().slides).map(({ objs }) => Object.values(objs)[0].text)).toContain("Agenda");
+});
+
+// Bug it catches: a program writes a long list or table anew without ids, and the host compares every line with every other
+// one: seconds of work in which it answers nobody, or more memory than it has.
+test("a long list that is written anew without ids keeps its lines, without a look at every pair of them", () => {
+  const LINES = 1000;
+  const list = (says, id) => deckOf('<div class="obj" data-kind="box"' + id("b1") + ">" + Array.from({ length: LINES }, (_, n) => "<p" + id("p" + n) + ">" + says + " line " + n + "</p>").join("") + "</div>");
+  const like = list("Old", (id) => ' data-id="' + id + '"');
+  const anew = list("New", () => "");
+  const looks = jest.spyOn(Set.prototype, "has");
+  const { slides } = deck.named(anew, like);
+  const count = looks.mock.calls.length;
+  looks.mockRestore();
+  expect(Object.entries(Object.values(slides)[0].objs.b1.paras).filter(([id, { text }]) => text === "New line " + id.slice(1)).length).toBe(LINES);
+  expect(count).toBeLessThan(50 * LINES);
 });
 
 // Bug it catches: a picture kept in the file that is larger than one message, so adding it, deleting

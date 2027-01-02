@@ -256,16 +256,50 @@ test("a host notice that the room's edits are unsaved shows on the status until 
 
 // Bug it catches: a tab that had typed before kept showing the old sheet after another program wrote the file and the room
 // ended, until its person typed again.
-test("a tab nobody types in shows the file that ended its room", async () => {
+// An agent's data write (the record as it was) comes as one notice: the file changed and the room is over.
+test.each([["another program's file", "7.00000007", 60], ["an agent's write", null, null]])("a tab nobody types in shows the file that ended its room: %s", async (_, gen, ms) => {
   const w = world();
   const ana = w.join("ana");
   await ana.ready;
   ana.submit(set("r1", "c1", "ana"));
   await ana.flush();
+  // The notices of the tab's own save are heard by then.
+  await new Promise((resolve) => setTimeout(resolve, 60));
   const { record, state } = parse(w.host.file("doc").bytes);
   state.wb.rows.r2.cells.c1 = "written elsewhere";
-  await w.host.arrive("doc", serialize({ ...record, gen: "7.00000007", epoch: 7, commit: "c00000000007", parent: record.commit, through: 0, room: "i7" }, { ...state, lineage: [[record.gen, record.through], ...state.lineage] }), new Promise((resolve) => setTimeout(resolve, 60)));
+  const told = gen ? { ...record, gen, epoch: 7, commit: "c00000000007", parent: record.commit, through: 0, room: "i7" } : record;
+  await w.host.arrive("doc", serialize(told, { ...state, ...(gen && { lineage: [[record.gen, record.through], ...state.lineage] }) }), ms && new Promise((resolve) => setTimeout(resolve, ms)));
   const { etag } = w.host.file("doc");
   await until(() => ana.view().rows.r2.cells.c1 === "written elsewhere");
   expect(w.host.file("doc").etag).toBe(etag);
+});
+
+// Bug it catches: an AI or a script wrote the page with a record that lacks a part. The page opened and took the typing, and
+// none of it ever got into the file, with no word about it.
+test.each(["gen", "epoch", "through", "seen", "lineage", "commit", "parent", "cut", "floor", "doc"])("a file whose record lacks its %s takes edits", async (part) => {
+  const w = world();
+  w.host.put("doc", w.host.file("doc").bytes.replace(/(id="commit">)(.*?)(<\/script>)/s, (_, before, text, after) => {
+    const { [part]: gone, ...rest } = JSON.parse(text);
+    expect(gone).not.toBe(undefined);
+    return before + JSON.stringify(rest) + after;
+  }));
+  const ana = w.join("ana");
+  await ana.ready;
+  const typed = ana.submit(set("r1", "c1", "ana"));
+  await until(() => w.cell("r1", "c1") === "ana");
+  expect(await ana.flush()).toEqual({ [typed.id]: "saved" });
+});
+
+// Bug it catches: the host has no room for the file (it is too large, say) and refuses the first edit again and again, and
+// the page says that it is saving.
+test("a host that refuses the first edit shows on the status until it takes it", async () => {
+  const w = world();
+  for (let n = 0; n < 4; n++) w.host.fault("full", (request) => request.url.includes("op=establish"));
+  const ana = w.join("ana");
+  await ana.ready;
+  const typed = ana.submit(set("r1", "c1", "ana"));
+  await until(() => ana.status.error);
+  expect(ana.status.error.message).toContain("413");
+  expect(await ana.flush()).toEqual({ [typed.id]: "saved" });
+  expect(ana.status.error).toBe(null);
 });

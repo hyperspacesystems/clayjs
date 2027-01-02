@@ -11,6 +11,9 @@ export const REGIONS = Object.freeze({
   deck: Object.freeze({ attribute: 'deck', record: 'deck-commit' }),
 });
 
+/** What an open page is: the first of REGIONS that it holds, as findRegion() finds it in the page's bytes, or null. */
+export const regionKind = (page) => Object.keys(REGIONS).find((kind) => page.querySelector(`[${REGIONS[kind].attribute}]`)) ?? null;
+
 const carries = (tag, attribute) => !tag.closing && tag.attrs.some(([name]) => name === attribute);
 
 // Calls onTag(tag, at) for every start and end tag from `from` on, in order, until it returns

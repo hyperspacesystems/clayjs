@@ -231,6 +231,22 @@ test("an edit that came too late is told, and closing the tab is stopped only wh
   await until(() => leaves());
 });
 
+// Bug it catches: somebody restores an earlier version or uploads the file while another person types. Their last words go
+// from the screen, and the line at the bottom says that everything is saved.
+test("when another version takes the place of this one, a line says where the last words are", async () => {
+  const room = roomOf(INNER);
+  const live = room.client();
+  await start(room, { clay: { ...clayOf(room), liveRoom: () => live } });
+  await until(() => chip()?.getAttribute("data-save-state") === "saved");
+  room.holdSaves(20);
+  deck.edit(typing("First", 5, 0, " of all", spotOf(deck.view(), { slide: "s1", obj: "one", para: "onep" })));
+  await until(() => live.status.pending === 0 && live.status.unsaved > 0);
+  const { backup } = await room.replace(INNER.replace("Second", "Other"));
+  await until(() => textOf("two") === "Other");
+  await until(() => !notice().hidden);
+  expect([backup, textOf("one"), notice().textContent]).toEqual([true, "First", expect.stringContaining("This presentation was replaced with another version.")]);
+});
+
 // Bug it catches: a slide goes away under somebody's hands with no word about it, and they think they did it.
 test("when a coworker deletes the slide somebody is on, a line says so until it is back", async () => {
   const room = roomOf(INNER);

@@ -341,7 +341,7 @@ function withOneNotes(things) {
 }
 
 function namesOf(node) {
-  if (node.tag !== "div" || !node.attrs.has("clay-people") || [...node.attrs.keys()].some((name) => name !== "clay-people" && name !== "hidden")) return null;
+  if (node.tag !== "div" || !node.attrs.has("clay-people")) return null;
   const names = {};
   for (const kid of solid(nodes(node.inner))) {
     const id = kid.attrs?.get("value");

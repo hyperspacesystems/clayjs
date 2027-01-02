@@ -288,7 +288,7 @@ export function createReferenceHost({ codecs, codec, room = true, keep = true, r
   // fetch(url, init): faults act here, around the host. "drop" loses the request before the host
   // sees it, "lose" lets the host act and loses the answer, "twice" delivers the request twice
   // and answers the second, "unknown" lets the host act and answers 503 (hyperclay's save-unknown:
-  // the file was written but its sync failed), "move" has another writer change the file just before the request
+  // the file was written but its sync failed), "full" refuses it, "move" has another writer change the file just before the request
   // (through the outside write step; by default bytes outside the tables, a title), so its ETag
   // no longer matches. "torn" and "blank" cut or empty the answer's body (a read back that does not
   // match).
@@ -297,6 +297,7 @@ export function createReferenceHost({ codecs, codec, room = true, keep = true, r
     const fault = faults.findIndex((one) => one.matches(request));
     const [{ kind, change } = {}] = fault >= 0 ? faults.splice(fault, 1) : [];
     if (kind === "drop") throw new TypeError("fetch failed: the request was dropped");
+    if (kind === "full") return json(413, { code: "too-large" });
     if (kind === "move") {
       const key = new URL(request.url).searchParams.get("page");
       const { bytes } = doc(key);
@@ -327,10 +328,10 @@ export function createReferenceHost({ codecs, codec, room = true, keep = true, r
     versions: (key) => doc(key).versions,
     outside,
     // A write that took the room with it: the host only heard of the new file, as a folder host does.
-    // It hears of it only after `noticed`, and until then a tab reads the new file from a room that is over.
-    async arrive(key, bytes, noticed) {
+    // With `noticed` it hears of it only then, and until then a tab reads the new file from a room that is over.
+    async arrive(key, bytes, noticed = null) {
       Object.assign(doc(key), { bytes, etag: `"e${++etags}"` });
-      push(key);
+      if (noticed) push(key);
       await noticed;
       const told = rooms.fileAccepted(key, { bytes, etag: doc(key).etag });
       broadcast(key, told.send);

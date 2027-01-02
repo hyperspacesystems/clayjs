@@ -198,15 +198,20 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
     // just before the host ended the room, loads the new file: the core loads a file only into a tab
     // with no sheet, and a tab with nothing unsettled loses nothing by loading again. The establish
     // can name the new file already, so what counts is the file the tab shows.
-    const stale = held && !mirror?.gen && file && file.etag !== tab.base.etag && !editing();
-    if (held && (mirror?.gen || stale)) {
+    const moot = () => {
+      const stale = held && !mirror?.gen && file && file.etag !== tab.base.etag && !editing();
+      if (!held || !(mirror?.gen || stale)) return false;
       const io = held;
       held = null;
       if (stale) tab.state = null;
       answers.push({ tab, io, status: 412 });
       deliver(env, answers.length - 1, false);
-    }
+      return true;
+    };
+    moot();
     if (!attached(env, tab) || tab.fetched || tab.wake) sync(env, tab);
+    // The write that ended the room was read just now, and the establish held for the next one.
+    if (moot()) sync(env, tab);
     // Work that arrived after the establish was held (a copy the read just found stored, a
     // coworker's frames to carry) sends it.
     if (held && editing()) releaseHeld();
@@ -336,7 +341,7 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
       if (status === 200 && !lost) {
         saveFails = 0;
         saveError = null;
-      } else if (!io.ask && (lost || status !== 412 || file?.etag === io.etag)) {
+      } else if (io.ask ? !lost && status !== 412 : lost || status !== 412 || file?.etag === io.etag) {
         saveFails += 1;
         if (!lost && status !== 412 && saveFails >= 2) {
           saveError = new Error(`the host refused the save (${status})`);

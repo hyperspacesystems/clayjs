@@ -6,6 +6,7 @@ import { hostMeta, hostMetaOutcome } from "../core/host-meta.js";
 const TEXT = {
   missed: (count) => (count === 1 ? "One of your changes wasn't saved" : count + " of your changes weren't saved") + " because someone else had changed the same part.",
   lost: "One of your changes wasn't saved because someone else changed that part first.",
+  replaced: "This presentation was replaced with another version. Your last changes aren't in it, but you can find them in version history.",
   outdated: "Slides was updated. Your changes are saved. Reload to keep editing.",
   kept: "Slides was updated, and some of your changes aren't saved. Download a copy, then reload.",
   apart: "The connection was lost, so some of your changes may not be saved. Download a copy, then reload.",
@@ -122,7 +123,11 @@ export async function startTogether({ deck, app, clay, host, win = window, round
 
   const { joined, missed, outdated, apart, left } = await deck.join(live, {
     giveUp: patience(),
-    lost: (state) => state === "dropped" && !over && frame.notice.show(TEXT.lost),
+    lost(state) {
+      // Somebody put another file in the place of this one, and the host kept the one with these edits as a version.
+      const replaced = state === "recovered" && live.notices().at(-1)?.kind === "restore";
+      if (!over && (replaced || state === "dropped")) frame.notice.show(replaced ? TEXT.replaced : TEXT.lost);
+    },
     closed(how) {
       stop();
       if (how.outdated) old(how.left);

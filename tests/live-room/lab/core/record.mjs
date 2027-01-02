@@ -10,7 +10,9 @@ export const serialize = (record, state, extras) => codec().write(state.wb, { ..
 // document id; a file whose record has no ledger (a template's placeholder `{"rev":1}`) reads as it.
 export const freshRecord = (doc = DOC) => ({ v: 2, doc, gen: "0.00000000", epoch: 0, commit: "c00000000000", parent: null, through: 0, lineage: [], cut: null, floor: -1, seen: {} });
 
-const hasLedger = (record) => record?.v === 2 && record.seen !== null && typeof record.seen === "object";
+// A record that somebody wrote by hand can lack a part too. A room cannot count on from it, so it is no ledger.
+const hasLedger = (record) =>
+  record?.v === 2 && Number.isInteger(record.epoch) && Array.isArray(record.lineage) && record.seen !== null && typeof record.seen === "object" && !Array.isArray(record.seen);
 
 export function parse(body) {
   const read = codec().read(body);

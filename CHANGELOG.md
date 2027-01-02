@@ -42,6 +42,9 @@
 - In the ClayJS menu's list of HTML files saved in the browser while trying an app on its website, the starting example now appears once when opened without changes. Before, opening it and changing nothing listed it twice.
 - Pressing Enter in Sheet's find line to finish a word in Japanese or Chinese input now only finishes the word. Before, it also jumped to the next match.
 - When a menu in Sheet fails to load, such as when the connection drops, Sheet now shows a message and opens it on the next press. Before, nothing happened.
+- When another program or an AI agent writes a Sheet workbook's HTML file on the host, an open tab where nobody is typing now shows the new values right away. Before, when the host closed the live room after that write, a tab where someone had typed earlier kept the old values on screen until they typed again or reloaded.
+- When a Sheet workbook's `sheet-commit` JSON script (the record of edits in the HTML file) is missing fields such as `lineage` or `epoch`, for example because a script or an AI agent wrote it by hand, ClayJS now treats the file as having no commit record yet so people can edit it as usual. Before, the workbook opened and let people type, but nothing anybody typed was ever saved and no message said so.
+- When the first edit in a Sheet workbook asks the host to open a live room and the host refuses (for example, because the HTML file is too large), the save status now shows an error after the second refusal and ClayJS keeps trying. Before, the status kept saying that it was saving.
 
 ## [1.38.0] - 2026-12-31
 

@@ -65,12 +65,12 @@ afterEach(async () => {
 });
 
 // A host that keeps the page around the deck, and Ana's tab on that page.
-async function opened({ byFile = false } = {}) {
+async function opened({ byFile = false, beside = "" } = {}) {
   const HOLE = "@@deck@@";
   const room = roomOf(SLIDES, { byFile });
   const file = () => room.host.file("doc");
   let page = '<!DOCTYPE html><html><head><title>T</title></head><body><p id="name">Untitled</p><div deck="">' + HOLE + "</div></body></html>";
-  const host = { room, isDown: false, isDeaf: false, saves: 0, html: () => page.replace(HOLE, () => file().bytes) };
+  const host = { room, isDown: false, isDeaf: false, saves: 0, html: () => page.replace(HOLE, () => file().bytes).replace("</body>", () => beside + "</body>") };
   host.slides = () => file().bytes;
   host.etag = () => file().etag;
   host.name = () => /id="name"[^>]*>([^<]*)</.exec(page)[1];
@@ -82,7 +82,9 @@ async function opened({ byFile = false } = {}) {
     if (pathname === "/_/meta") return new Response(JSON.stringify({ ...meta, document: { etag: file().etag } }), { status: 200 });
     if (pathname === "/_/sync/room") return room.host.fetch(pathname + (search ? search + "&" : "?") + "page=doc", { method, headers, body });
     if (pathname === "/_/save") {
-      const sent = await textOf(body);
+      const whole = await textOf(body);
+      host.besides = whole.includes(beside);
+      const sent = whole.replace(beside, "");
       const region = findRegion(sent);
       const answer = await room.host.fetch("/_/save?page=doc", { method: "POST", headers: { "if-match": new Headers(headers).get("if-match") }, body: region.inner });
       if (answer.status === 200) page = spliceRegion(sent, region, HOLE).replace(/<html[^>]*>/, "<html>");
@@ -212,4 +214,16 @@ test.each(HOSTS)("a new name that was refused is saved once the file can be read
   await until(() => host.name() === "Our week", 6000);
   expect(placesIn(host.room.file())).toEqual([10, 51]);
   expect(save.isSaveConflicted()).toBe(false);
+});
+
+// Bug it catches: on a page with a presentation and a budget in a Sheet, the slides vanish when the page opens, and the next
+// save writes the budget where the slides were. The page's one room is for the Sheet.
+test("slides beside a Sheet stay as they are and are saved with the page", async () => {
+  const host = await opened({ beside: '<div sheet-workbook=""><table><tbody><tr><td>Budget</td></tr></tbody></table></div>' });
+  expect(placesIn(deck.view())).toEqual([10, 40]);
+  expect(deck.edit(move("mine", 22))).toBe(true);
+  rename("Our week");
+  await until(() => host.name() === "Our week", 6000);
+  expect(placesIn(codec.read(host.slides()).doc)).toEqual([22, 40]);
+  expect(host.besides).toBe(true);
 });

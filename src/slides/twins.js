@@ -13,6 +13,10 @@ const ALIKE = 0.3;
 // How much alike two are that stand in different places, and how much less any other one is.
 const SURE = { alike: 0.5, more: 0.2 };
 const ON = "@data-on";
+// Above this many pairs, looking at each of them takes too long. Then only the ones that say the same, and those at the
+// same place, are twins.
+const PAIRS = 1e5;
+const tooMany = (count, ...lists) => count * Math.max(...lists.map(({ length }) => length)) > PAIRS;
 
 function wordsIn(node, out = []) {
   if (node.text) out.push(node.text);
@@ -63,6 +67,7 @@ function movedIds(mine, others, idOf) {
   const says = (i, j) => mine[i].text === others[j].text;
   const alike = (i) => likeness(mine[i], others[idOf(i)]) >= ALIKE || holds(mine[i], others[idOf(i)]);
   const stays = (i) => idOf(i) !== undefined && says(i, idOf(i));
+  if (tooMany(Math.max(mine.length, others.length) - mine.filter((_, i) => stays(i)).length, mine, others)) return new Set();
   const withId = new Map(mine.flatMap((_, i) => (idOf(i) === undefined ? [] : [[idOf(i), i]])));
   const out = new Set();
   let moved = 0;
@@ -98,7 +103,8 @@ function twinsOf(mine, others, isFree) {
   for (const [text, i] of once(mine, left())) if (text && i !== null && same.get(text) != null && mine[i].tag === others[same.get(text)].tag) pair(i, same.get(text));
 
   // Somebody can have moved one and changed a word of it. Slides that are all much alike say nothing about that.
-  for (const i of left()) {
+  const lone = left();
+  for (const i of tooMany(lone.length, mine, others) ? [] : lone) {
     const j = surest(i, others, mine);
     if (j !== null && !taken.has(j)) pair(i, j);
   }
@@ -115,6 +121,9 @@ function twinsOf(mine, others, isFree) {
 
 // The pairs of two runs that are most alike and in the same order, and between those the ones at the same place.
 function between(left, right, alikeOf, fits) {
+  const out = [];
+  const byPlace = ([a, b]) => a.length === b.length && a.forEach((i, n) => fits(i, b[n]) && out.push([i, b[n]]));
+  if (tooMany(left.length, right)) return byPlace([left, right]), out;
   const alike = left.map((i) => right.map((j) => {
     const part = alikeOf(i, j);
     return part < ALIKE ? 0 : part === 1 ? 2 : part;
@@ -123,11 +132,9 @@ function between(left, right, alikeOf, fits) {
   const best = Array.from({ length: left.length + 1 }, () => new Float64Array(right.length + 1));
   const both = (i, j) => (alike[i][j] ? alike[i][j] + best[i + 1][j + 1] : 0);
   for (let i = left.length - 1; i >= 0; i--) for (let j = right.length - 1; j >= 0; j--) best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], both(i, j));
-  const out = [];
   let rest = [[], []];
   const close = () => {
-    const [a, b] = rest;
-    if (a.length === b.length) a.forEach((i, n) => fits(i, b[n]) && out.push([i, b[n]]));
+    byPlace(rest);
     rest = [[], []];
   };
   for (let [i, j] = [0, 0]; i < left.length || j < right.length; ) {
