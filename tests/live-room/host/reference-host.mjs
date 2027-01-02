@@ -326,6 +326,16 @@ export function createReferenceHost({ codecs, codec, room = true, keep = true, r
     file: (key) => ({ bytes: doc(key).bytes, etag: doc(key).etag }),
     versions: (key) => doc(key).versions,
     outside,
+    // A write that took the room with it: the host only heard of the new file, as a folder host does.
+    // It hears of it only after `noticed`, and until then a tab reads the new file from a room that is over.
+    async arrive(key, bytes, noticed) {
+      Object.assign(doc(key), { bytes, etag: `"e${++etags}"` });
+      push(key);
+      await noticed;
+      const told = rooms.fileAccepted(key, { bytes, etag: doc(key).etag });
+      broadcast(key, told.send);
+      push(key);
+    },
     submit,
     fault(kind, matches = () => true, change = null) {
       faults.push({ kind, matches, change });

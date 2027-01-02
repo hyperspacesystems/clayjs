@@ -194,10 +194,11 @@ export function createRoomClient({ page, codec, clientId, fetch, subscribe, limi
     useCodec(watched);
     // An establish held back for want of an edit is moot once another tab opened a room: answer it
     // as refused, so the core reads the room and attaches.
-    // A viewer whose file changed while no room was open (a coworker saved, then the room closed)
-    // loads the new file: the core loads a file only into a tab with no sheet, and a tab with
-    // nothing unsettled loses nothing by loading again.
-    const stale = held && !mirror?.gen && file && file.etag !== held.etag && !editing();
+    // A viewer whose file changed while no room was open (a coworker saved, then the room closed), or
+    // just before the host ended the room, loads the new file: the core loads a file only into a tab
+    // with no sheet, and a tab with nothing unsettled loses nothing by loading again. The establish
+    // can name the new file already, so what counts is the file the tab shows.
+    const stale = held && !mirror?.gen && file && file.etag !== tab.base.etag && !editing();
     if (held && (mirror?.gen || stale)) {
       const io = held;
       held = null;

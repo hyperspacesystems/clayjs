@@ -253,3 +253,19 @@ test("a host notice that the room's edits are unsaved shows on the status until 
   expect(await ana.flush()).toEqual({ [typed.id]: "saved" });
   expect(ana.status.refused).toBe(null);
 });
+
+// Bug it catches: a tab that had typed before kept showing the old sheet after another program wrote the file and the room
+// ended, until its person typed again.
+test("a tab nobody types in shows the file that ended its room", async () => {
+  const w = world();
+  const ana = w.join("ana");
+  await ana.ready;
+  ana.submit(set("r1", "c1", "ana"));
+  await ana.flush();
+  const { record, state } = parse(w.host.file("doc").bytes);
+  state.wb.rows.r2.cells.c1 = "written elsewhere";
+  await w.host.arrive("doc", serialize({ ...record, gen: "7.00000007", epoch: 7, commit: "c00000000007", parent: record.commit, through: 0, room: "i7" }, { ...state, lineage: [[record.gen, record.through], ...state.lineage] }), new Promise((resolve) => setTimeout(resolve, 60)));
+  const { etag } = w.host.file("doc");
+  await until(() => ana.view().rows.r2.cells.c1 === "written elsewhere");
+  expect(w.host.file("doc").etag).toBe(etag);
+});
