@@ -217,16 +217,16 @@ export function buildList({ doc, win, theme, tone, sunk, parent, before, stage, 
     focus,
     setLayout(layout) {
       phone = layout === "narrow";
-      width = phone ? ROW : WIDE;
-      styles.set(css(width));
       set(scroller, "overflow", phone ? "auto hidden" : "hidden auto");
-      // On a system whose scrollbars take room, the list grows by the bar and the small slides keep theirs.
       set(scroller, "scrollbar-gutter", phone ? "auto" : "stable");
-      set(scroller, "width", phone ? "auto" : "max-content");
+      set(scroller, "width", phone ? "auto" : "168px");
       set(scroller, "padding", phone ? "6px 8px" : "10px 4px 10px 2px");
       set(scroller, "border-right", phone ? "none" : border);
       set(scroller, "border-top", phone ? border : "none");
       set(holder, "flex-direction", phone ? "row" : "column");
+      // A scrollbar that takes room takes it from the small slides, and the list stays as wide as the page expects.
+      width = phone ? ROW : WIDE - Math.max(0, scroller.offsetWidth - scroller.clientWidth - 1);
+      styles.set(css(width));
       sync();
     },
     dispose() {
