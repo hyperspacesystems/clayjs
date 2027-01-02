@@ -697,6 +697,19 @@ describe("a page that visitors may add to", () => {
     expect(host.requests.filter(({ method, path }) => method === "STREAM" || (method === "POST" && path !== "/_/entries"))).toEqual([]);
   });
 
+  // Bug: somebody votes on their phone, sees their vote, closes the tab at once, and the vote was never sent.
+  test("the first entry is on its way as soon as the visitor sees it", async () => {
+    const host = openTo();
+    const answer = host.answer;
+    host.answer = (request, own) => (request.path === "/_/form-token" ? pause(200).then(() => answer(request, own)) : answer(request, own));
+    const { db } = await openOn(host);
+    await db.doc("votes/v_1").get();
+    await pause(400);
+    db.doc("votes/v_1").set({ n: 1 });
+    await pause(20);
+    expect(host.requests.filter(({ path }) => path === "/_/entries").map(({ body, keepalive }) => [body.path, keepalive])).toEqual([["votes/v_1", true]]);
+  });
+
   // Bug: the owner takes a vote out, and it stays on the screen of whoever cast it, for as long as the page is open.
   test("a record that its owner took out leaves the screen of the visitor who added it", async () => {
     const host = openTo();

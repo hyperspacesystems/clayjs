@@ -32,3 +32,21 @@ test("Astra 8: a key set, deleted and set again in one frame keeps the room's ke
   expect(serializeLive(store.value)).toBe(serializeLive(store.authoritative));
   expect(Object.keys(store.handle.data ?? store.value)).toEqual(["b", "a"]);
 });
+
+// Bug: the owner takes out what a script added, and the tab that shows the page stands still for a minute.
+test("a frame that takes out thousands of records reaches an open page in a moment, and its own changes stay", () => {
+  const spam = Array.from({ length: 12_000 }, (_, i) => "f" + i);
+  const store = createStore({ name: "flood", value: { docs: Object.fromEntries([...spam, "good"].map((name) => [name, { dish: name }])) } });
+  const docs = store.value.docs;
+  store.handle.set(["docs", "mine"], { dish: "Pie" });
+  const heard = [];
+  store.onRebase((change) => heard.push(change));
+  const ops = spam.map((name) => ({ op: "del", path: ["docs", name] }));
+  const began = Date.now();
+  expect(store.rebaseOps(store.checkOps(ops))).toBe(true);
+  expect(Date.now() - began).toBeLessThan(3000);
+  expect(store.value).toEqual({ docs: { good: { dish: "good" }, mine: { dish: "Pie" } } });
+  expect(store.authoritative).toEqual({ docs: { good: { dish: "good" } } });
+  expect([store.value.docs === docs, store.pending.length, heard.length]).toEqual([true, 1, 1]);
+  expect(store.checkOps([...ops, { op: "set", path: ["list", 3], value: 1 }])).toBe(null);
+});

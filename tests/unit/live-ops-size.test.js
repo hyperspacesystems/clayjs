@@ -3,7 +3,10 @@
 // back. Nested lists and objects, adds, deletes, whole-value sets, escapes and
 // odd keys. Round 7 review, Opus test gap (only top-level set and del were
 // covered).
-import { applyTracked, cloneJson, serializeLive, sizeChange, undoTracked, validateOp } from "../../src/live/ops.js";
+import * as browser from "../../src/live/ops.js";
+import * as server from "../../src/server/rooms/live-data-ops.js";
+
+const { cloneJson, serializeLive, validateOp } = browser;
 
 const encoder = new TextEncoder();
 const bytes = (v) => encoder.encode(serializeLive(v)).length;
@@ -39,7 +42,9 @@ function randomPath(r, root) {
   return path.length ? path : [KEYS[Math.floor(r() * KEYS.length)]];
 }
 
-test("tracked bytes equal a recount after every op, and undo restores the text, over 20,000 random ops", () => {
+const both = [["browser", browser], ["server", server]];
+
+test.each(both)("tracked bytes equal a recount after every op, and undo restores the text, over 20,000 random ops: %s", (_name, { applyTracked, sizeChange, undoTracked }) => {
   let checked = 0;
   for (let seed = 1; seed <= 40; seed++) {
     const r = rng(seed);
@@ -67,4 +72,27 @@ test("tracked bytes equal a recount after every op, and undo restores the text, 
     }
   }
   expect(checked).toBeGreaterThan(10000);
+});
+
+test.each(both)("a frame of many ops on one object is taken back in its exact order: %s", (_name, { applyTracked, sizeChange, undoTracked }) => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const r = rng(seed);
+    let value = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i % 3 ? "k" + i : String(20 - i), i]));
+    const text = serializeLive(value);
+    let size = bytes(value);
+    const orders = new Map();
+    const done = [];
+    for (let i = 0; i < 20; i++) {
+      const keys = Object.keys(value);
+      const key = r() < 0.7 && keys.length ? keys[Math.floor(r() * keys.length)] : ["k1", "k2", "8", "new" + i][Math.floor(r() * 4)];
+      const rec = applyTracked(value, r() < 0.7 ? { op: "del", path: [key] } : { op: "set", path: [key], value: i }, orders);
+      if (!rec) continue;
+      size += sizeChange(rec, bytes, size);
+      done.push(rec);
+      expect(size).toBe(bytes(value));
+    }
+    expect(done.length).toBeGreaterThan(5);
+    for (const rec of done.reverse()) value = undoTracked(rec) ?? value;
+    expect(serializeLive(value)).toBe(text);
+  }
 });

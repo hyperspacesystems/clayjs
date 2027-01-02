@@ -1,5 +1,6 @@
-// The operation model behind clay.live stores: a verbatim copy of ClayJS's
-// src/live/ops.js. Keep the two identical; tests/fixtures/live-ops.json pins both.
+// The operation model behind clay.live stores, for the rooms: src/live/ops.js, and it keeps
+// the key order of an object for a whole frame. tests/fixtures/live-ops.json and
+// live-ops-size.test.js hold both to the same answers.
 // Every client and the server apply the same ops to the same value and get
 // byte-identical JSON, object key order included, so nothing here may depend
 // on timing or on where a value came from.
@@ -183,13 +184,16 @@ export function applyOps(root, ops) {
 // previous root), and at[key] is the one slot the op changed, at path. kind
 // says how: "put" replaced old, "add" made the slot (a new key, or an item
 // appended to a list of size items), "remove" took old out. For an object, keys
-// lists its keys before a remove, and empty says it had none before an add.
+// the number of its keys before a remove, index the place of the key among them,
+// and empty says it had none before an add.
 // Checks the op first, so a throw changes nothing.
-export function applyTracked(root, op) {
+// `orders` is for the ops of one frame: it keeps the key order of each object
+// they take keys out of, so many removes list the keys of a large object once.
+export function applyTracked(root, op, orders = new Map()) {
   checkOp(root, op);
   const { path } = op;
   if (path.length === 0) {
-    return { root: cloneJson(op.value), at: null, key: null, kind: "put", old: root, path: [], size: 0, keys: null, empty: false };
+    return { root: cloneJson(op.value), at: null, key: null, kind: "put", old: root, path: [], size: 0, keys: 0, index: 0, empty: false };
   }
   let at = root;
   let depth = path.length - 1;
@@ -208,9 +212,18 @@ export function applyTracked(root, op) {
   const had = list ? key < size : has(at, key);
   if (op.op === "del" && !had) return null;
   const kind = op.op === "del" ? "remove" : had ? "put" : "add";
-  const rec = { root, at, key, kind, old: had ? at[key] : undefined, path: path.slice(0, depth + 1), size, keys: null, empty: false };
-  if (!list && kind === "remove") rec.keys = Object.keys(at);
-  if (!list && kind === "add") rec.empty = isEmpty(at);
+  const rec = { root, at, key, kind, old: had ? at[key] : undefined, path: path.slice(0, depth + 1), size, keys: 0, index: 0, empty: false };
+  if (!list && kind === "remove") {
+    const keys = orders.get(at) ?? Object.keys(at);
+    rec.keys = keys.length;
+    rec.index = keys.indexOf(key);
+    keys.splice(rec.index, 1);
+    orders.set(at, keys);
+  }
+  if (!list && kind === "add") {
+    rec.empty = isEmpty(at);
+    orders.delete(at);
+  }
   applyOp(root, op);
   return rec;
 }
@@ -231,12 +244,12 @@ export function undoTracked(rec) {
     else at.splice(key, 0, old);
   } else if (kind === "put") setOwn(at, key, old);
   else if (kind === "add") delete at[key];
-  else if (rec.keys[rec.keys.length - 1] === key) setOwn(at, key, old);
   else {
     // Back in its place: every key after it is put back behind it.
-    const values = rec.keys.map((k) => (k === key ? old : at[k]));
-    for (const k of rec.keys) if (k !== key) delete at[k];
-    rec.keys.forEach((k, i) => setOwn(at, k, values[i]));
+    const after = Object.keys(at).slice(rec.index).map((k) => [k, at[k]]);
+    for (const [k] of after) delete at[k];
+    setOwn(at, key, old);
+    for (const [k, value] of after) setOwn(at, k, value);
   }
   return rec.root;
 }
@@ -251,7 +264,7 @@ export function sizeChange(rec, size, total) {
   const slot = list ? 0 : size(key) + 1;
   if (kind === "put") return size(at[key]) - size(old);
   if (kind === "add") return slot + size(at[key]) + ((list ? rec.size > 0 : !rec.empty) ? 1 : 0);
-  return -(slot + size(old)) - ((list ? rec.size : rec.keys.length) > 1 ? 1 : 0);
+  return -(slot + size(old)) - ((list ? rec.size : rec.keys) > 1 ? 1 : 0);
 }
 
 const samePath = (a, b) => a.length === b.length && a.every((s, i) => String(s) === String(b[i]));

@@ -21,6 +21,9 @@ function readPath(root, path) {
   return node;
 }
 
+// A frame of more ops than this rebuilds the value once. Following it slot by slot takes the square of its length.
+const LARGE_FRAME = 256;
+
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const sameOp = (a, b) => serializeLive(a) === serializeLive(b);
 
@@ -165,6 +168,14 @@ export function createStore({ name, value, ephemeral = false }) {
       }
     }
   }
+
+  const rebuilt = (ops) => {
+    try {
+      return applyOps(cloneJson(authoritative), ops);
+    } catch {
+      return null;
+    }
+  };
 
   // drop: [first, last], the pending ops with ids in that range are taken out
   // (an op the host refused); the others stay.
@@ -426,6 +437,7 @@ export function createStore({ name, value, ephemeral = false }) {
       } catch {
         return null;
       }
+      if (checked.length > LARGE_FRAME) return rebuilt(checked) ? checked : null;
       const done = track(authoritative, checked);
       if (!done) return null;
       untrack(done);
@@ -439,6 +451,10 @@ export function createStore({ name, value, ephemeral = false }) {
     // for what one path held. next is authoritative itself, changed in place by
     // later frames: a listener copies what it keeps; prev is its own copy.
     rebaseOps(ops, { source = "remote", confirmed = 0, through, frame = null, room = null, cause = null } = {}) {
+      if (ops.length > LARGE_FRAME) {
+        const next = rebuilt(ops);
+        return next ? rebase(next, { source, confirmed, through, frame, room, cause }) : false;
+      }
       const done = track(authoritative, ops);
       if (!done) return false;
       const kept = through === undefined ? pending.slice(confirmed) : pending.filter((entry) => entry.id > through);

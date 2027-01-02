@@ -900,8 +900,9 @@ export function createRooms({ now = Date.now, newEpoch = randomUUID, newGenerati
       };
       try {
         ops ??= frame.ops.map(validateOp);
+        const orders = new Map();
         for (const op of ops) {
-          const rec = applyTracked(value, op);
+          const rec = applyTracked(value, op, orders);
           if (!rec) continue;
           if (op.op === 'set' && isDeepStrictEqual(rec.old, rec.at === null ? rec.root : rec.at[rec.key])) {
             undoTracked(rec);

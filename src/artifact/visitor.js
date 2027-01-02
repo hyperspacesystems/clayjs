@@ -25,12 +25,20 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export function createVisitor({ places }) {
   const records = new Map();
   let token = null;
+  let coming = null;
+
+  const newToken = () => coming ??= (async () => {
+    const given = await fetch("/_/form-token", { credentials: "same-origin" });
+    if (given.ok) token = (await given.json()).token;
+    return given.status;
+  })().finally(() => { coming = null; });
+  // Asked for ahead, so that the first entry goes out at once. Many people vote and close the tab.
+  if (places.length) newToken().catch(() => {});
 
   async function ask(path, value) {
     if (!token) {
-      const given = await fetch("/_/form-token", { credentials: "same-origin" });
-      if (!given.ok) return { status: given.status };
-      token = (await given.json()).token;
+      const status = await newToken();
+      if (!token) return { status };
     }
     const body = JSON.stringify({ path, value, formToken: token });
     const response = await fetch("/_/entries", {
