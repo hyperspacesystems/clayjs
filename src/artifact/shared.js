@@ -3,8 +3,8 @@ import { applyOp, checkOp, cloneJson, diffOps, overlaps, sameLive, serializeLive
 import { createStore } from "../live/store.js";
 import { opsShelf, personalShelf, tellKeptHere } from "./browser.js";
 import { newId } from "./id.js";
+import { joined, STORE, VISITORS } from "./joined.js";
 
-export const STORE = "claude";
 const STORE_BYTES = 4 * 1024 * 1024; // LIVE_LIMITS.storeBytes in the room
 const FIRST_READ_MS = 1000;
 const PERSONAL = /^data\/users\//;
@@ -71,7 +71,7 @@ function withoutOps(known, before, ops) {
   return at(withOps(root(known), undo), [area, name]);
 }
 
-export function valueIn(tag) {
+function valueIn(tag) {
   try {
     const value = JSON.parse(tag.textContent);
     return isObject(value) ? value : {};
@@ -82,10 +82,21 @@ export function valueIn(tag) {
 
 /**
  * The data of the page: `docs` by path and `kv` by key. `where` says who keeps it: "starting" while nobody knows,
- * "room" (the host, for everybody), "viewer" (the host, and this person may only read) or "browser" (this browser only).
+ * "room" (the host, for everybody), "viewer" (the host, and this person is in no room) or "browser" (this browser only).
+ * What visitors sent in is a second tag and a store of its own, as long as a room keeps both.
  */
-export function createShared(tag) {
-  const store = createStore({ name: STORE, value: valueIn(tag) });
+export function createShared(tag, visitorsTag) {
+  // `ordered`: up to which change the host put this store's changes in order.
+  const sideOf = (name, value) => ({ store: createStore({ name, value }), ordered: 0, refusals: [] });
+  const own = sideOf(STORE, valueIn(tag));
+  const { store } = own;
+  let sent = null;
+  const sides = () => (sent ? [own, sent] : [own]);
+  // The locks of visitors' records that were taken out here, for a page that puts one back.
+  const taken = new Map();
+  // Somebody without an account whom the page takes entries from (visitor.js), and what the host last listed for them.
+  let visitor = null;
+  let listed = null;
   const personal = personalShelf();
   // What the page last saw of each record. A write is compared with that and not with the newest value, or it would take
   // back what others changed in between.
@@ -95,10 +106,8 @@ export function createShared(tag) {
   const waiting = new Set();
   // Every write since the oldest one that still waits.
   const written = [];
-  const refusals = [];
   const watchers = new Set();
   let where = "starting";
-  let ordered = 0;
   let telling = false;
   let count = 0;
   let known;
@@ -115,8 +124,8 @@ export function createShared(tag) {
     });
   }
 
-  const holds = (ops) => [...new Map(ops.map((op) => [JSON.stringify(op.path), op])).values()].every((op) => {
-    const value = at(store.authoritative, op.path);
+  const holds = ({ side, ops }) => [...new Map(ops.map((op) => [JSON.stringify(op.path), op])).values()].every((op) => {
+    const value = at(side.store.authoritative, op.path);
     return op.op === "del" ? value === undefined : value !== undefined && sameLive(value, op.value);
   });
   const askFirst = (event) => event.preventDefault();
@@ -142,6 +151,8 @@ export function createShared(tag) {
   }
 
   function send(write) {
+    if (where === "viewer" && visitor?.mayWrite && write.key.startsWith("docs/")) return sendEntry(write);
+    const { store } = write.side;
     write.first = store.mark + 1;
     try {
       if (where === "viewer") write.code = "permission_denied";
@@ -156,53 +167,97 @@ export function createShared(tag) {
     settleWrites();
   }
 
-  // A write is done when none of its changes waits any more. It is kept when somebody put them in order, and goes out
-  // again when nobody knows: the request was lost, and the room has no record of it. To set a value twice does no harm.
-  function settleWrites() {
-    const open = new Set(store.pendingEntries().map((entry) => entry.id));
-    for (const write of [...waiting]) {
-      if (write.last === null || [...open].some((id) => id >= write.first && id <= write.last)) continue;
-      const code = write.code ?? refusals.find(({ from, through }) => from <= write.last && through >= write.first)?.code;
-      if (!code && write.last > ordered && !holds(write.ops)) {
-        write.last = null;
-        queueMicrotask(() => sendAgain(write));
-        continue;
-      }
-      waiting.delete(write);
-      if (!code) write.resolve();
-      else {
-        write.code = code;
-        seen.set(write.key, withoutOps(seen.get(write.key), write.before, write.ops));
-        write.reject(failure(code, SAID[code]));
-      }
+  // The host takes the record of a visitor whole. What its owner changed in it since the page read it stays.
+  async function sendEntry(write) {
+    const path = write.key.slice("docs/".length);
+    const now = at(store.value, ["docs", path]);
+    const refused = visitor.put(path, at(withOps({ docs: now === undefined ? {} : { [path]: now } }, write.ops), ["docs", path]) ?? null);
+    list();
+    const no = await refused;
+    finish(write, no?.code, no?.message);
+    list();
+    tell();
+  }
+
+  /** What the host lists for somebody in no room, asked for at `asked`. The records on their way stay on top of it. */
+  function list(value = listed, asked = 0) {
+    listed = value;
+    store.rebase(visitor ? visitor.over(value, asked) : value, { through: store.mark });
+  }
+
+  function finish(write, code, message = SAID[code]) {
+    waiting.delete(write);
+    if (!code) write.resolve();
+    else {
+      write.code = code;
+      seen.set(write.key, withoutOps(seen.get(write.key), write.before, write.ops));
+      write.reject(failure(code, message));
     }
-    const [oldest] = waiting;
-    while (written.length && !(oldest?.no <= written[0].no)) written.shift();
-    if (!waiting.size) refusals.length = 0;
     if (waiting.size) window.addEventListener("beforeunload", askFirst);
     else window.removeEventListener("beforeunload", askFirst);
   }
 
-  const refuse = (code, from = 0, through = store.mark) => refusals.push({ code, from, through });
-  store.onDelivery(({ phase, code, from, through }) => {
-    if (phase === "echoed" || phase === "landed") ordered = Math.max(ordered, through);
-    if (phase === "refused") refuse(REFUSED[code] ?? "conflict", from, through);
-  });
-  store.onRebase(() => {
-    if (where === "starting") addOnly();
-    settleWrites();
-    tell();
-  });
-  store.handle.on("change", tell);
+  // A write is done when none of its changes waits any more. It is kept when somebody put them in order, and goes out
+  // again when nobody knows: the request was lost, and the room has no record of it. To set a value twice does no harm.
+  function settleWrites() {
+    const open = new Map(sides().map((side) => [side, side.store.pendingEntries().map((entry) => entry.id)]));
+    for (const write of [...waiting]) {
+      const { side } = write;
+      if (write.last === null || open.get(side)?.some((id) => id >= write.first && id <= write.last)) continue;
+      const code = write.code ?? side.refusals.find(({ from, through }) => from <= write.last && through >= write.first)?.code;
+      if (!code && write.last > side.ordered && !holds(write)) {
+        write.last = null;
+        queueMicrotask(() => sendAgain(write));
+        continue;
+      }
+      finish(write, code);
+    }
+    const [oldest] = waiting;
+    while (written.length && !(oldest?.no <= written[0].no)) written.shift();
+    if (!waiting.size) for (const side of sides()) side.refusals.length = 0;
+    if (waiting.size) window.addEventListener("beforeunload", askFirst);
+  }
 
-  function become(next) {
+  const refuse = (code, side = own, from = 0, through = side.store.mark) => side.refusals.push({ code, from, through });
+  function follow(side) {
+    side.store.onDelivery(({ phase, code, from, through }) => {
+      if (phase === "echoed" || phase === "landed") side.ordered = Math.max(side.ordered, through);
+      if (phase === "refused") refuse(REFUSED[code] ?? "conflict", side, from, through);
+    });
+    side.store.onRebase(() => {
+      if (where === "starting") addOnly();
+      settleWrites();
+      tell();
+    });
+    side.store.handle.on("change", tell);
+    return side;
+  }
+  follow(own);
+  if (visitorsTag) sent = follow(sideOf(VISITORS, valueIn(visitorsTag)));
+
+  // Whoever is in no room gets both tags as one list, from the file and from the host. Answers the writes that have to go
+  // out again: what was on its way into the second tag, and everything of a visitor.
+  function joinSides() {
+    const again = [...waiting].filter((write) => write.side === sent || visitor);
+    for (const write of again) Object.assign(write, { side: own, last: null });
+    if (sent) store.rebase(joined(store.authoritative, sent.store.authoritative));
+    sent = null;
+    return again;
+  }
+
+  /** `entries`: a visitor (visitor.js), for a page that takes entries from somebody without an account. */
+  function become(next, entries = null) {
     if (where === next) return;
+    visitor = entries;
+    const again = next === "room" ? [] : joinSides();
     where = next;
     if (next === "browser") keepHere();
     if (next === "viewer") {
+      listed = cloneJson(store.authoritative);
       refuse("permission_denied");
       store.rebase(store.authoritative, { through: store.mark });
     }
+    again.forEach(send);
     known();
     tell();
   }
@@ -216,7 +271,7 @@ export function createShared(tag) {
     const keep = (ops) => {
       try {
         shelf.add(ops);
-        ordered = store.mark;
+        own.ordered = store.mark;
         tellKeptHere();
       } catch (error) {
         refuse(error?.name === "QuotaExceededError" ? "quota_exceeded" : "unavailable");
@@ -230,8 +285,22 @@ export function createShared(tag) {
     window.addEventListener("storage", (event) => { if (event.key === shelf.key) show(); });
   }
 
-  const waits = (area, key) => !PERSONAL.test(key) && store.pending.some((op) => overlaps(op.path, [area, key]));
-  const value = (area, key) => (PERSONAL.test(key) ? personal.read()[area + "/" + key] : at(store.value, [area, key]));
+  const waits = (area, key) => !PERSONAL.test(key) && (Boolean(area === "docs" && visitor?.isSending(key)) || sides().some((side) => side.store.pending.some((op) => overlaps(op.path, [area, key]))));
+  // Where both tags hold a record, the one of the people who edit the page counts.
+  const holderOf = (area, key) => (area === "docs" && sent && at(store.value, [area, key]) === undefined && at(sent.store.value, [area, key]) !== undefined ? sent : own);
+  const value = (area, key) => (PERSONAL.test(key) ? personal.read()[area + "/" + key] : at(holderOf(area, key).store.value, [area, key]));
+  // A visitor's record is changed and taken out where it is, and put back there, so it stays the record of its author.
+  function sideFor(area, name, next, ops) {
+    const lock = ["own", "docs", name];
+    if (holderOf(area, name) === sent) {
+      const held = at(sent.store.value, lock);
+      if (next !== undefined || held === undefined) return { side: sent, ops };
+      taken.set(name, held);
+      return { side: sent, ops: [...ops, { op: "del", path: lock }] };
+    }
+    if (area !== "docs" || !sent || !taken.has(name) || value(area, name) !== undefined || next === undefined) return { side: own, ops };
+    return { side: sent, ops: [...ops, { op: "set", path: lock, value: taken.get(name) }] };
+  }
   // What the page may have started from when it writes a record.
   function basesOf(area, name) {
     const now = value(area, name);
@@ -256,12 +325,13 @@ export function createShared(tag) {
     if (now === undefined && next === undefined) return;
     // The page started from the one that makes the fewest changes. When both do, nobody's change is taken back.
     const { before, ops } = basesOf(area, name).map((base) => ({ before: base, ops: changesOf([area, name], base, next) })).reduce((best, each) => (each.ops.length < best.ops.length ? each : best));
-    if (next !== undefined && sizeOf(store.value) + sizeOf(next) - (now === undefined ? 0 : sizeOf(now)) > STORE_BYTES) throw failure("quota_exceeded", SAID.quota_exceeded);
+    const into = sideFor(area, name, next, ops);
+    if (next !== undefined && !visitor && sizeOf(into.side.store.value) + sizeOf(next) - (now === undefined ? 0 : sizeOf(now)) > STORE_BYTES) throw failure("quota_exceeded", SAID.quota_exceeded);
     seen.set(key, next === undefined ? undefined : cloneJson(next));
     maybeSeen.delete(key);
     if (!ops.length) return;
     const early = where === "starting" && at(store.authoritative, [area, name]) === undefined;
-    const write = { no: (count += 1), key, ops, before, early, last: null };
+    const write = { no: (count += 1), key, ...into, before, early, last: null };
     const done = new Promise((resolve, reject) => { Object.assign(write, { resolve, reject }); });
     waiting.add(write);
     written.push(write);
@@ -277,6 +347,9 @@ export function createShared(tag) {
   }
   async function lock(path, holder, ms) {
     await answered;
+    // A visitor is in no room that could put two claims in order. The host lets the first one have a new record.
+    const isFree = value("docs", path) === undefined;
+    if (visitor?.mayWrite) return { acquired: isFree, expiresAt: new Date(Date.now() + ms).toISOString(), ...(isFree && { holder }), version: 0 };
     const answer = ([, claim], acquired) => ({ acquired, expiresAt: new Date(claim.until).toISOString(), ...(acquired && { holder }), version: 0 });
     const [held] = claimsOn(path);
     if (held && held[1].holder !== holder) return answer(held, false);
@@ -296,12 +369,26 @@ export function createShared(tag) {
 
   return {
     store,
+    /** The stores the room keeps. */
+    get stores() {
+      return sides().map((side) => side.store);
+    },
+    /** The page's tags, for one that was not read yet when this script ran. */
+    fill(tag, visitorsTag) {
+      if (visitorsTag) sent = follow(sideOf(VISITORS, valueIn(visitorsTag)));
+      store.rebase(valueIn(tag));
+    },
     become,
+    list,
     /** Tells who looks at the page, `{ id, owner, writable, people }`, once the host said it. Only the first answer counts. */
     meet,
     met,
     get where() {
       return where;
+    },
+    /** Whether this person may add anything: whoever is in the room, and a visitor of a page that takes entries. */
+    get mayWrite() {
+      return where !== "viewer" || Boolean(visitor?.mayWrite);
     },
     /** Whether a write still waits for its answer. */
     get unfinished() {
@@ -311,6 +398,7 @@ export function createShared(tag) {
     soon: () => answered,
     keys: (area) => [
       ...Object.keys(store.value[area] ?? {}),
+      ...Object.keys((area === "docs" && sent?.store.value.docs) || {}).filter((key) => at(store.value, [area, key]) === undefined),
       ...Object.keys(personal.read()).filter((key) => key.startsWith(area + "/")).map((key) => key.slice(area.length + 1)),
     ],
     has: (area, key) => value(area, key) !== undefined,

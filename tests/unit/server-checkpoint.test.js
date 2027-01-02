@@ -399,6 +399,26 @@ describe('a new version of a page keeps the data people added', () => {
     expect(html).toContain('clay="live kept no-copy-unless:owner"');
   });
 
+  // Bug: the owner puts back the data of last week, and what visitors have sent in since is gone from the page.
+  test('data that takes the place of what is there leaves the tag of the visitors', () => {
+    const own = (name) => ({ name: 'claude-visitors', words: 'live kept no-copy-unless:owner', ...name });
+    const stored = poll('Sheet', keptTag(votes('owner')), keptTag(votes('ana', 'tom'), own()));
+    const only = ['claude-visitors'];
+    const lastWeek = keepStores({ html: poll('Sheet', keptTag(votes('early')), keptTag(votes('ana', 'eva'), own())), stored, only }).html;
+    expect([people(lastWeek), people(lastWeek, 'claude-visitors')]).toEqual(['early', 'ana tom eva']);
+    const before = keepStores({ html: poll('Sheet', keptTag(votes('early'))), stored, only }).html;
+    expect([people(before), people(before, 'claude-visitors')]).toEqual(['early', 'ana tom']);
+  });
+
+  // Bug: visitors fill their tag, both tags together are more than a room holds, and the owner's next change is refused.
+  test('a room takes both tags when both are full, and a change of the owner after that', () => {
+    const large = (letter) => ({ docs: Object.fromEntries(Array.from({ length: 95 }, (_, i) => ['votes/' + letter + i, { text: letter.repeat(40_000) }])) });
+    const rooms = createRooms();
+    const room = rooms.open('/poll.html', poll('Poll', keptTag(large('a')), keptTag(large('b'), { name: 'claude-visitors' })), { nodeId: 'n' });
+    expect([...room.stores.keys()]).toEqual(['claude', 'claude-visitors']);
+    expect(rooms.apply(room, 'tab', { name: 'claude', n: 1, ops: [{ op: 'set', path: ['docs', 'votes/owner'], value: { text: 'x'.repeat(100_000) } }], epoch: room.epoch }).seq).toBe(1);
+  });
+
   // Bug: a tag somebody broke by hand keeps the good data of every later version out.
   test('a stored tag that cannot be read gives way to one that can, and stays when nothing better comes', () => {
     const broken = poll('Poll', keptTag('{"docs":{"votes/a":', { stamped: false }));

@@ -42,7 +42,8 @@ const sizeOf = (value) => byteLength(serializeLive(value));
 export const LIVE_LIMITS = Object.freeze({
   opsPerFrame: 128,
   storeBytes: 4 * 1024 * 1024,
-  roomBytes: 6 * 1024 * 1024,
+  // Two full stores and their logs, so that what visitors send into a page never takes the place of its own people.
+  roomBytes: 10 * 1024 * 1024,
   liveBytes: 256 * 1024 * 1024,
   storesPerRoom: 16,
   rooms: 5000,

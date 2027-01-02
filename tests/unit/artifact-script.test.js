@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildArtifact } from "../../scripts/build-artifact.mjs";
 import { createRooms } from "../../src/server/rooms/index.js";
-import { createHost, dataTag, pageOf } from "../helpers/artifact-page.js";
+import { createHost, dataTag, pageOf, visitorsTag } from "../helpers/artifact-page.js";
 import { until } from "../helpers/until.js";
 
 // dist/artifact.js as it ships, in the pages of a fake browser, over the room code that hosts run.
@@ -597,6 +597,19 @@ describe("a write is kept, or the page hears that it is not", () => {
     expect([Object.keys(host.data.docs), later.warnings]).toEqual([["votes/ann", "votes/cem"], []]);
   }, 30_000);
 
+  // Bug: the owner opens the page to visitors and it moves to an address of its own. In the tab that is still open at the
+  // old one, everything they type from then on is never kept.
+  test("a tab whose page got another address is loaded again, once", async () => {
+    const host = hostOf();
+    const tab = await joined(await openOn(host));
+    host.answer = ({ path }) => (path === "/_/meta" ? { status: 409, body: { code: "moved" } } : undefined);
+    for (const source of [...host.streams.values()]) source.fail();
+    const reloads = () => tab.warnings.filter((text) => text.includes("navigation")).length;
+    await until(() => reloads() === 1, { timeout: 5000 });
+    await pause(1500);
+    expect(reloads()).toBe(1);
+  }, 10_000);
+
   // Bug: a reader sees his own vote on his screen and thinks that it counts.
   test("a person who may only read hears it, also when the right to write ends while the page is open", async () => {
     const reader = await openOn(hostOf({}, { writable: false }));
@@ -635,6 +648,161 @@ describe("somebody who may only read", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(other.requests).toHaveLength(2);
   }, 10_000);
+});
+
+describe("a page that visitors may add to", () => {
+  /** A host that takes entries from somebody without an account, and lists them as it did up to `late` ms ago. */
+  const openTo = ({ places = ["votes"], docs = {}, late = 0, say = () => undefined } = {}) => {
+    const host = hostOf({ value: { docs } }, { writable: false });
+    host.document = { entries: { places }, people: { me: { id: "v_1", name: "" } } };
+    host.tellsReaders = true;
+    host.taken = [];
+    let listed = JSON.stringify({ docs });
+    let token = 0;
+    host.answer = ({ path, method, body, query, headers }) => {
+      if (path === "/_/form-token") return { status: 200, body: { token: "t" + (token += 1) } };
+      if (path === "/_/sync/data" && query.get("store")) return headers["If-None-Match"] === listed ? { status: 304 } : { status: 200, body: JSON.parse(listed), etag: listed };
+      if (path !== "/_/entries" || method !== "POST") return undefined;
+      const other = say(body, host.taken.length);
+      if (other) return other;
+      host.taken.push([body.path, body.value]);
+      if (body.value === null) delete docs[body.path];
+      else docs[body.path] = body.value;
+      const now = JSON.stringify({ docs });
+      setTimeout(() => { listed = now; }, late);
+      return { status: 200, body: { ok: true } };
+    };
+    return host;
+  };
+  const look = (tab) => tab.window.document.dispatchEvent(new tab.window.Event("visibilitychange"));
+  const names = async (tab, path) => (await tab.db.collection(path).get()).docs.map((one) => one.id);
+
+  // Bug: a visitor's own vote is gone from the screen for two seconds, and they vote again.
+  test("a visitor sees what they added, also while the host still lists what was there before", async () => {
+    const host = openTo({ docs: { "votes/ann": { n: 1 } }, late: 400 });
+    const tab = await openOn(host);
+    const seen = [];
+    tab.db.collection("votes").onSnapshot((all) => seen.push(all.docs.map((one) => one.id).join()));
+    await tab.db.doc("votes/v_1").set({ n: 2 });
+    look(tab);
+    await pause(100);
+    await tab.db.doc("votes/ann").get();
+    expect(await names(tab, "votes")).toEqual(["ann", "v_1"]);
+    expect(seen.slice(seen.indexOf("ann,v_1")).every((each) => each === "ann,v_1")).toBe(true);
+    await tab.db.doc("votes/v_1").update({ why: "sun" });
+    await tab.db.doc("votes/v_1").delete();
+    look(tab);
+    await pause(100);
+    expect([await names(tab, "votes"), host.taken]).toEqual([["ann"], [["votes/v_1", { n: 2 }], ["votes/v_1", { n: 2, why: "sun" }], ["votes/v_1", null]]]);
+    expect(host.requests.filter(({ method, path }) => method === "STREAM" || (method === "POST" && path !== "/_/entries"))).toEqual([]);
+  });
+
+  // Bug: the owner takes a vote out, and it stays on the screen of whoever cast it, for as long as the page is open.
+  test("a record that its owner took out leaves the screen of the visitor who added it", async () => {
+    const host = openTo();
+    const tab = await openOn(host);
+    await tab.db.doc("votes/v_1").set({ n: 2 });
+    const answer = host.answer;
+    host.answer = (request, own) => (request.query?.get("store") ? { status: 200, body: { docs: {} }, etag: "later" } : answer(request, own));
+    await pause(2600);
+    look(tab);
+    await until(async () => (await names(tab, "votes")).length === 0);
+  });
+
+  // Bug: two fast clicks on a quiz send two answers, the first one arrives last, and the older answer is kept.
+  test("the changes of one record go out one after the other, and the last one stays", async () => {
+    const host = openTo();
+    let slow = true;
+    const answer = host.answer;
+    host.answer = (request, own) => {
+      if (request.path !== "/_/entries" || !slow) return answer(request, own);
+      slow = false;
+      return pause(300).then(() => answer(request, own));
+    };
+    const { db } = await openOn(host);
+    const first = db.doc("votes/v_1").set({ n: 1 });
+    await until(() => !slow);
+    await Promise.all([first, ...[2, 3].map((n) => db.doc("votes/v_1").set({ n }))]);
+    expect([host.taken, (await db.doc("votes/v_1").get()).data()]).toEqual([[["votes/v_1", { n: 1 }], ["votes/v_1", { n: 3 }]], { n: 3 }]);
+  });
+
+  // Bug: the page shows a sign-up that nobody kept, and its author does not come back to look.
+  test.each([
+    ["closed", 403, "permission_denied"], ["not-yours", 403, "permission_denied"], ["no-cookie", 403, "permission_denied"],
+    ["full", 409, "quota_exceeded"], ["too-large", 413, "quota_exceeded"],
+  ])("an entry the host does not take is off the screen, and the page and the person hear it: %s", async (code, status, said) => {
+    const host = openTo({ docs: { "votes/ann": { n: 1 } }, say: () => ({ status, body: { code, msg: "Said by the host" } }) });
+    const tab = await openOn(host);
+    expect([await failsWith(tab.db.doc("votes/ann").set({ n: 9 })), await failsWith(tab.db.doc("votes/v_1").set({ n: 1 }))]).toEqual([said, said]);
+    expect([await names(tab, "votes"), (await tab.db.doc("votes/ann").get()).data()]).toEqual([["ann"], { n: 1 }]);
+    await until(() => tab.warnings.length);
+    expect(tab.warnings).toEqual(["Said by the host"]);
+  });
+
+  // Bug: the page writes its own settings when it opens, that place is closed, and every visitor is greeted by a refusal.
+  test("a person who did nothing yet reads no refusal", async () => {
+    const tab = await openOn(openTo({ say: () => ({ status: 403, body: { code: "closed", msg: "Said by the host" } }) }));
+    tab.window.navigator.userActivation = { hasBeenActive: false };
+    expect([await failsWith(tab.db.doc("event/info").set({ n: 1 })), tab.warnings]).toEqual(["permission_denied", []]);
+    tab.window.navigator.userActivation = { hasBeenActive: true };
+    await failsWith(tab.db.doc("votes/v_1").set({ n: 1 }));
+    await until(() => tab.warnings.length === 1);
+  });
+
+  // Bug: fifty people vote in the same minute, the host asks some of them to wait, and their votes are lost.
+  test("an entry is sent again when the host is busy, not reached, or no longer takes the token", async () => {
+    const no = [{ status: 429, body: { code: "limited" }, retry: "1" }, { status: 0 }, { status: 400, body: { code: "form-token" } }];
+    const host = openTo({ say: () => no.shift() });
+    const { db } = await openOn(host);
+    await db.doc("votes/v_1").set({ n: 1 });
+    const tokens = host.requests.filter(({ path }) => path === "/_/entries").map(({ body }) => body.formToken);
+    expect([host.taken, tokens]).toEqual([[["votes/v_1", { n: 1 }]], ["t1", "t1", "t1", "t2"]]);
+  }, 10_000);
+
+  // Bug: the page hides its form from visitors, or shows them the controls of its owner.
+  test("a visitor may add and is no editor, from the first click on, and a page that takes nothing says so", async () => {
+    const mayDo = async (tab) => {
+      const user = await tab.claude.use("user");
+      return [await user.can("data.write"), await user.canEdit(), await user.isOwner(), await user.id()];
+    };
+    const host = openTo();
+    const answer = host.answer;
+    host.answer = (request, own) => (request.path === "/_/meta" ? pause(300).then(() => own(request)) : answer(request, own));
+    const tab = await openOn(host);
+    const early = tab.db.doc("votes/v_1").set({ n: 1 });
+    expect(await mayDo(tab)).toEqual([true, false, false, "v_1"]);
+    await early;
+    expect(host.taken).toEqual([["votes/v_1", { n: 1 }]]);
+    const claim = async (path) => (await tab.db.doc(path).acquire({ holder: "v_1" })).acquired;
+    expect([await claim("votes/v_1"), await claim("votes/free")]).toEqual([false, true]);
+    const shut = await openOn(openTo({ places: [] }));
+    expect([(await mayDo(shut))[0], await failsWith(shut.db.doc("votes/v_1").set({ n: 1 }))]).toEqual([false, "permission_denied"]);
+  });
+
+  // Bug: the owner corrects a name, the entry moves into the owner's data, and its author can never change it again.
+  test("an entry that the owner changes, takes out and puts back stays the entry of its author", async () => {
+    const host = hostOf({ tag: dataTag({ docs: { "votes/ann": { n: 1 } } }) + visitorsTag({ docs: { "votes/v_1": { n: 2 } }, own: { docs: { "votes/v_1": "lock" } } }) });
+    const [tab, other] = await twoTabs(host);
+    expect(await names(tab, "votes")).toEqual(["ann", "v_1"]);
+    await tab.db.doc("votes/v_1").update({ why: "sun" });
+    expect([host.data.docs, host.visitors]).toEqual([{ "votes/ann": { n: 1 } }, { docs: { "votes/v_1": { n: 2, why: "sun" } }, own: { docs: { "votes/v_1": "lock" } } }]);
+    await tab.db.doc("votes/v_1").delete();
+    expect(host.visitors).toEqual({ docs: {}, own: { docs: {} } });
+    await until(async () => (await names(other, "votes")).join() === "ann");
+    await tab.db.doc("votes/v_1").set({ n: 2 });
+    await tab.db.doc("votes/tom").set({ n: 3 });
+    expect([host.data.docs, host.visitors]).toEqual([{ "votes/ann": { n: 1 }, "votes/tom": { n: 3 } }, { docs: { "votes/v_1": { n: 2 } }, own: { docs: { "votes/v_1": "lock" } } }]);
+    await until(async () => (await names(other, "votes")).length === 3);
+  });
+
+  // Bug: the owner keeps a copy of the page, opens it from disk, and the sign-ups are not there.
+  test("a copy that is opened from disk shows what visitors added", async () => {
+    const host = hostOf({ tag: dataTag({ docs: { "votes/ann": { n: 1 } } }) + visitorsTag({ docs: { "votes/v_1": { n: 2 } }, own: { docs: { "votes/v_1": "lock" } } }) });
+    const tab = await openOn(host, { at: FILE });
+    await tab.db.doc("votes/v_1").update({ n: 5 });
+    const again = await openOn(host, { at: FILE, kept: tab.kept() });
+    expect([await names(again, "votes"), (await again.db.doc("votes/v_1").get()).data()]).toEqual([["ann", "v_1"], { n: 5 }]);
+  });
 });
 
 describe("a page with no host that keeps its data", () => {

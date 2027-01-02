@@ -18,7 +18,7 @@ function personOf(id, name = "") {
 }
 
 /** `claude.use("user")`: who looks at the page, and the people whose ids the page keeps. */
-export function createUser(shared, mayWrite) {
+export function createUser(shared, mayEdit) {
   // Many pages keep one record for each person, under this id, and let nobody without one add anything.
   async function id() {
     const met = await shared.met;
@@ -36,10 +36,11 @@ export function createUser(shared, mayWrite) {
   }
   return {
     id,
-    can: async (what) => what === "data.write" && mayWrite(),
+    // Whoever visits a page that takes entries may add to it and is no editor.
+    can: async (what) => what === "data.write" && ((await mayEdit()) || shared.mayWrite),
     isOwner,
-    canEdit: mayWrite,
-    me: async () => ({ ...(await own()), isOwner: await isOwner(), canEdit: await mayWrite() }),
+    canEdit: mayEdit,
+    me: async () => ({ ...(await own()), isOwner: await isOwner(), canEdit: await mayEdit() }),
     name: async () => (await own()).name,
     avatarUrl: async () => (await own()).avatarUrl,
     email: async () => null,

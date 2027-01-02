@@ -1,3 +1,4 @@
+import { STORE, VISITORS } from '../../artifact/joined.js';
 import { addressOf } from '../../pack/form.js';
 import { artifactIn, META, NOT_MARKUP } from './check.js';
 
@@ -38,11 +39,15 @@ export function insertionPoint(html) {
   }
 }
 
-// How many entries each collection holds: "votes/ann" counts for votes, and "polls/p1/votes/ann" for polls/votes.
+/** The name of the collection a path is in: "votes" for votes/ann, and "polls/votes" for polls/p1/votes/ann. */
+export const placeOf = (path) => path.split('/').filter((_part, i) => i % 2 === 0).join('/');
+export const isRecordPath = (path) => path.split('/').length % 2 === 0;
+
+/** How many entries each collection holds. */
 export function countsIn(value) {
   const counts = {};
   const add = (name) => { counts[name] = (Object.hasOwn(counts, name) ? counts[name] : 0) + 1; };
-  for (const path of Object.keys(value?.docs ?? {})) add(path.split('/').filter((_part, i) => i % 2 === 0).join('/'));
+  for (const path of Object.keys(value?.docs ?? {})) add(placeOf(path));
   for (const _key of Object.keys(value?.kv ?? {})) add('window.storage');
   return counts;
 }
@@ -50,6 +55,7 @@ export function countsIn(value) {
 export const ARTIFACT_SCRIPT = /^(?:https?:)?\/\/clayjs\.com\/[\w.-]+\/artifact\.js(?:[?#]|$)/i;
 const SCRIPT_LINE = (calls) => `\n<script src="https://clayjs.com/v1/artifact.js" data-calls="${calls.join(' ')}"></script>`;
 const DATA_LINE = '\n<script type="application/json" merge="claude" clay="live kept">{"docs":{}}</script>';
+const VISITORS_LINE = `\n<script type="application/json" merge="${VISITORS}" clay="live kept no-copy-unless:owner">{"docs":{},"own":{"docs":{}}}</script>`;
 const CLAYJS = /(?:^|\/)clay(?:\.standalone)?\.js(?:[?#]|$)/i;
 
 /** The edit that takes one of the host's lines out, together with the line break the host put in front of it. */
@@ -59,6 +65,12 @@ const attributeOf = (tag, name) => {
   const found = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
   return found ? found[1] ?? found[2] ?? found[3] : null;
 };
+
+const scriptsOf = (html) => [...html.matchAll(NOT_MARKUP)].filter(([, name]) => name?.toLowerCase() === 'script').map((found) => {
+  const [opening] = /^<script\b[^>]*>?/i.exec(found[0]);
+  return { start: found.index, end: found.index + found[0].length, src: addressOf(attributeOf(opening, 'src') ?? ''), opening };
+});
+const holds = (scripts, name) => scripts.some(({ opening }) => attributeOf(opening, 'merge') === name && /(?:^|\s)live(?:\s|$)/.test(attributeOf(opening, 'clay') ?? ''));
 
 // Whether a content policy in the page itself stops the script, or stops it from asking the host.
 function isBlocked(html) {
@@ -85,15 +97,11 @@ function isBlocked(html) {
  */
 export function addArtifactLines(html, { calls = artifactIn(html)?.calls ?? [] } = {}) {
   const names = calls.filter((name) => /^[a-z]+$/.test(name));
-  const scripts = [...html.matchAll(NOT_MARKUP)].filter(([, name]) => name?.toLowerCase() === 'script').map((found) => {
-    const [opening] = /^<script\b[^>]*>?/i.exec(found[0]);
-    return { start: found.index, end: found.index + found[0].length, src: addressOf(attributeOf(opening, 'src') ?? ''), opening };
-  });
+  const scripts = scriptsOf(html);
   if (!names.length || scripts.some(({ src }) => CLAYJS.test(src))) return { html, added: [], blocked: false };
   if (isBlocked(html)) return { html, added: [], blocked: true };
   const own = scripts.filter(({ src }) => ARTIFACT_SCRIPT.test(src));
-  const hasData = scripts.some(({ opening }) => attributeOf(opening, 'merge') === 'claude' && /(?:^|\s)live(?:\s|$)/.test(attributeOf(opening, 'clay') ?? ''));
-  const needsData = !hasData && (names.includes('db') || names.includes('storage'));
+  const needsData = !holds(scripts, STORE) && (names.includes('db') || names.includes('storage'));
   const bare = own.map((line) => cut(html, line)).reduceRight((text, { start, end }) => text.slice(0, start) + text.slice(end), html);
   const at = insertionPoint(bare);
   return {
@@ -101,4 +109,11 @@ export function addArtifactLines(html, { calls = artifactIn(html)?.calls ?? [] }
     added: [...(needsData ? ['data'] : []), ...(own.length ? [] : ['script'])],
     blocked: false,
   };
+}
+
+/** The page with the tag that what visitors send in goes into. */
+export function addVisitorsTag(html) {
+  if (holds(scriptsOf(html), VISITORS)) return html;
+  const at = insertionPoint(html);
+  return html.slice(0, at) + VISITORS_LINE + html.slice(at);
 }

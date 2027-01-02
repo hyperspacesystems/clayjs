@@ -375,13 +375,14 @@ function valueOf(html, tags) {
  *   carries the live-at stamp of that version.
  * @param {boolean} [options.tracked] - the new version was made out of `base` itself, by an edit of its text or by a
  *   desktop that keeps count, so an entry that is not in it was taken out
+ * @param {string[]} [options.only] - the names of the tags to join. Every other one is the new version's.
  * @returns {{ html: string, stores: Record<string, { kept: Record<string, number>, added: number, removed: number, putBack: number, notUsed: number, tooLarge?: true }> }}
  *   For each tag: how many entries every collection holds now (`kept`), and how many places in the data the new version
  *   changed (`added`), took out (`removed`), had left out and got back (`putBack`), or brought in vain because the stored
  *   page had changed there too (`notUsed`). `tooLarge`: both together are too large for a room, or nested too deep to
  *   join, so all of what is stored stays and nothing of the new data is used.
  */
-export function keepStores({ html, stored, base = null, tracked = false }) {
+export function keepStores({ html, stored, base = null, tracked = false, only = null }) {
   if (![html, stored].some((text) => /\bkept\b/.test(text ?? ''))) return { html, stores: {} };
   const held = storesOf(stored);
   const sent = storesOf(html);
@@ -389,7 +390,7 @@ export function keepStores({ html, stored, base = null, tracked = false }) {
   const stores = {};
   const edits = [];
   const absent = [];
-  for (const name of new Set([...held.keys(), ...sent.keys()])) {
+  for (const name of only ?? new Set([...held.keys(), ...sent.keys()])) {
     const old = held.get(name) ?? [];
     const tags = sent.get(name) ?? [];
     const before = started.get(name) ?? [];

@@ -24,7 +24,10 @@ export const scriptsIn = (html) =>
     .filter(([, attributes]) => !/\bsrc\s*=/i.test(attributes) && CODE_TYPE.test(/\btype\s*=\s*["']?([^"'\s>]*)/i.exec(attributes)?.[1] ?? ''))
     .map(([, , code]) => code ?? '');
 
-export function codeOnly(code) {
+// `keepsNames` leaves strings and the text of templates that can be a name or a path. Any other text goes, because a quote
+// or a picture in it would mislead whoever reads the names.
+const NAMES = /^[\w~:.@/-]{0,200}$/;
+export function codeOnly(code, { keepsNames = false } = {}) {
   const depths = [];
   const out = [];
   let last = '';
@@ -48,7 +51,8 @@ export function codeOnly(code) {
     return text;
   };
   const template = () => {
-    take(TEMPLATE_TEXT);
+    const text = take(TEMPLATE_TEXT);
+    if (keepsNames && NAMES.test(text)) put(text);
     if (code[at] === '$') {
       at += 2;
       put('${');
@@ -63,7 +67,7 @@ export function codeOnly(code) {
     if (char === '"' || char === "'") {
       const argument = ARGUMENT.test(last);
       const text = take(STRING);
-      put(argument && WORD.test(text) ? text : char + char);
+      put((argument && WORD.test(text)) || (keepsNames && NAMES.test(text.slice(1, -1))) ? text : char + char);
     } else if (char === '/') {
       if (take(COMMENT)) put(' ');
       else if (BEFORE_REGEX.test(last) && regex()) put('/x/');

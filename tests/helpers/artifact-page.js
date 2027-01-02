@@ -3,6 +3,7 @@ import { createRooms, ROOM_ERROR_STATUS } from "../../src/server/rooms/index.js"
 
 const SCRIPT = "https://clayjs.com/v1/artifact.js";
 export const dataTag = (value = { docs: {} }) => `<script type="application/json" merge="claude" clay="live kept">${JSON.stringify(value).replace(/</g, "\\u003c")}</script>`;
+export const visitorsTag = (value = { docs: {}, own: { docs: {} } }) => dataTag(value).replace('merge="claude"', 'merge="claude-visitors"');
 export const scriptLine = (calls = "db user") => `<script src="${SCRIPT}"${calls === null ? "" : ` data-calls="${calls}"`}></script>`;
 export const pageOf = ({ value, calls, tag = dataTag(value), body = "<p>poll</p>" } = {}) => `<!doctype html><html><head><title>Poll</title>${tag}${scriptLine(calls)}</head><body>${body}</body></html>`;
 
@@ -23,6 +24,7 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
     requests: [],
     streams: new Map(),
     get data() { return host.room.stores.get("claude")?.value; },
+    get visitors() { return host.room.stores.get("claude-visitors")?.value; },
   };
   const tell = (event) => { for (const source of [...host.streams.values()]) source.say("data", event); };
   host.receive = (client, frame) => {
@@ -77,11 +79,11 @@ export function createHost(html, { url = "https://poll.example/page.html", writa
           const { pathname: path, searchParams } = new URL(address, at);
           const request = { path, method, client: searchParams.get("client-id"), query: searchParams, body: body && JSON.parse(body), headers: rest.headers, keepalive: rest.keepalive ?? false, text: body ?? "" };
           host.requests.push(request);
-          const { status, body: said, etag = null } = await (host.answer(request, own) ?? own(request));
+          const { status, body: said, etag = null, retry = null } = await (host.answer(request, own) ?? own(request));
           request.status = status;
           if (status === 0) throw new TypeError("Failed to fetch");
           const text = JSON.stringify(said);
-          return { status, ok: status >= 200 && status < 300, headers: { get: (name) => (name === "ETag" ? etag : null) }, json: async () => win.JSON.parse(text) };
+          return { status, ok: status >= 200 && status < 300, headers: { get: (name) => ({ ETag: etag, "Retry-After": retry })[name] ?? null }, json: async () => win.JSON.parse(text) };
         };
         win.EventSource = class {
           static OPEN = 1;

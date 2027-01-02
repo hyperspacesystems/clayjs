@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildServerArtifact } from '../../scripts/build-server-artifact.mjs';
 import { JSDOM } from 'jsdom';
-import { addArtifactLines, artifactIn, insertionPoint } from '../../src/server/artifact/index.js';
+import { addArtifactLines, addVisitorsTag, artifactIn, insertionPoint } from '../../src/server/artifact/index.js';
 
 const page = (body, head = '') => '<!doctype html><html><head><title>t</title>' + head + '</head><body>' + body + '</body></html>';
 const script = (code, attributes = '') => page('<script' + attributes + '>' + code + '</script>');
@@ -114,6 +114,15 @@ describe('the two lines a host adds', () => {
     expect([added, blocked]).toEqual([['data', 'script'], false]);
     expect(shown.replace(/\n<script type="application\/json" merge="claude" clay="live kept">\{"docs":\{\}\}<\/script>\n<script src="https:\/\/clayjs\.com\/v1\/artifact\.js" data-calls="db"><\/script>/, '')).toBe(html);
     expect(addArtifactLines(shown)).toEqual({ html: shown, added: [], blocked: false });
+  });
+
+  // Bug: the switch goes on, and the page has no place for what visitors send in, or gets a second one each time.
+  test('the tag of the visitors stands behind the first one and in front of the script, once', () => {
+    const { html } = addArtifactLines(page(CALL));
+    const open = addVisitorsTag(html);
+    expect([...open.matchAll(/merge="([^"]*)"|src="([^"]*)"/g)].map(([, name, src]) => name ?? src)).toEqual(['claude', 'claude-visitors', 'https://clayjs.com/v1/artifact.js']);
+    expect(addVisitorsTag(open)).toBe(open);
+    expect(addArtifactLines(open)).toEqual({ html: open, added: [], blocked: false });
   });
 
   // Bug: a new version of the page makes other calls, and the script goes on answering for the old ones.

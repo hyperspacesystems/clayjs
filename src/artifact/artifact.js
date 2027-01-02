@@ -7,19 +7,20 @@ import { inAppWindow } from "../core/app-bridge.js";
 import { complete, sampleHere } from "./ask.js";
 import { createDb } from "./db.js";
 import { joinHost } from "./host.js";
+import { STORE, VISITORS } from "./joined.js";
 import { createUser } from "./people.js";
-import { createShared, STORE, valueIn } from "./shared.js";
+import { createShared } from "./shared.js";
 import { createStorage } from "./storage.js";
 
 // null for every other name, as the page expects where a call cannot work.
 function answers(shared) {
-  const mayWrite = async () => {
+  const mayEdit = async () => {
     await shared.soon();
     return shared.where !== "viewer";
   };
   const all = {
     db: createDb(shared),
-    user: createUser(shared, mayWrite),
+    user: createUser(shared, mayEdit),
     downloads: { save },
   };
   return async (name) => (name === "sample" ? sampleHere() : Object.hasOwn(all, name) ? all[name] : null);
@@ -38,8 +39,8 @@ async function save({ filename = "download", data }) {
 }
 
 function install(line) {
-  const dataTag = () => document.querySelector(`script[merge="${STORE}"][clay~="live"]`);
-  const shared = createShared(dataTag());
+  const dataTag = (name = STORE) => document.querySelector(`script[merge="${name}"][clay~="live"]`);
+  const shared = createShared(dataTag(), dataTag(VISITORS));
   window.claude = { use: answers(shared) };
 
   // A page that can use an older call and a newer one tries the older one first. window.storage then looks every few
@@ -53,7 +54,7 @@ function install(line) {
   if (dataTag() || document.readyState !== "loading") return joinHost(shared);
   // Somebody put the tag further down. The browser has not read it yet, and it holds the only data a plain file has.
   document.addEventListener("DOMContentLoaded", () => {
-    shared.store.rebase(valueIn(dataTag()));
+    shared.fill(dataTag(), dataTag(VISITORS));
     joinHost(shared);
   });
 }

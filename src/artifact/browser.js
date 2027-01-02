@@ -62,16 +62,18 @@ const address = document.currentScript?.src;
 // In a downloaded page this script is packed (src/pack/form.js), and nothing lies beside it.
 const packed = address?.startsWith("data:");
 const here = packed ? "https://clayjs.com/v1/" : address;
-let told = false;
-/** Says once that nobody else gets what is added here. ClayJS's toast is larger than this whole script, so it is fetched. */
-export async function tellKeptHere() {
-  if (told) return;
-  told = true;
+const told = new Set();
+/** Says something to the person, once while the page is open. ClayJS's toast is larger than this whole script, so it is fetched. */
+export async function tellOnce(text) {
+  if (told.has(text)) return;
+  told.add(text);
   try {
     const { toastPersistent } = await import(new URL("./src/ui/toast.js", here).href);
-    toastPersistent(NOTICE, "info");
+    toastPersistent(text, "info");
   } catch {
-    if (packed) alert(NOTICE);
-    else console.warn(NOTICE);
+    if (packed) alert(text);
+    else console.warn(text);
   }
 }
+/** Nobody else gets what is added here. */
+export const tellKeptHere = () => tellOnce(NOTICE);
