@@ -25,7 +25,7 @@ export const COPY = {
   delivery_uncertain: "Hyperclay Desktop could not confirm your agent received this. Check the agent session before pressing Send again.",
   expired: "Hyperclay Desktop did not pick this up within 7 days. Open Hyperclay Desktop and press Send again.",
   folder_downloads: "This folder has a downloaded HTML file not confirmed as yours. Confirm it in Hyperclay Desktop or move it on your computer.",
-  folder_off: "Send from hyperclay.com is off for this folder. Switch it on in Hyperclay Desktop Settings, Folders on your computer.",
+  folder_off: "Send from this server is off for this folder. Switch it on in Hyperclay Desktop Settings, Folders on your computer.",
   file_changed: "This HTML file changed after you pressed Send. Press Send again.",
   gesture_needed: "Press Confirm to continue with your passkey.",
   invalid_request: "Something went wrong on this page. Reload it and press Send again.",
