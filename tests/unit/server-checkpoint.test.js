@@ -251,11 +251,11 @@ test('built CJS and ESM entries load in plain Node without DOM globals', async (
     if (typeof window !== 'undefined' || typeof document !== 'undefined') throw Error('DOM globals present');
     const cjs = require('@panphora/clayjs/server/checkpoint');
     const esm = await import('@panphora/clayjs/server/checkpoint');
-    console.log(JSON.stringify([Object.keys(cjs).sort(), ['captureCheckpoint', 'renderCheckpoint', 'isCheckpointCurrent', 'needsAdoption'].every((name) => typeof esm[name] === 'function')]));
+    const names = ['captureCheckpoint', 'isCheckpointCurrent', 'keepStores', 'needsAdoption', 'pageOnly', 'renderCheckpoint', 'withoutStores'];
+    console.log(JSON.stringify([cjs, esm].map((api) => names.filter((name) => typeof api[name] !== 'function'))));
   `;
   const loaded = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: process.cwd(), encoding: 'utf8' }));
-  expect(loaded[0]).toEqual(['captureCheckpoint', 'isCheckpointCurrent', 'keepStores', 'needsAdoption', 'pageOnly', 'renderCheckpoint', 'withoutStores']);
-  expect(loaded[1]).toBe(true);
+  expect(loaded).toEqual([[], []]);
 });
 
 test('the built CJS and ESM entries derive and compare the same title the source does', async () => {

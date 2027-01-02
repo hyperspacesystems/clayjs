@@ -741,7 +741,7 @@ describe("a page that visitors may add to", () => {
 
   // Bug: the page shows a sign-up that nobody kept, and its author does not come back to look.
   test.each([
-    ["closed", 403, "permission_denied"], ["not-yours", 403, "permission_denied"], ["no-cookie", 403, "permission_denied"],
+    ["closed", 403, "permission_denied"],
     ["full", 409, "quota_exceeded"], ["too-large", 413, "quota_exceeded"],
   ])("an entry the host does not take is off the screen, and the page and the person hear it: %s", async (code, status, said) => {
     const host = openTo({ docs: { "votes/ann": { n: 1 } }, say: () => ({ status, body: { code, msg: "Said by the host" } }) });

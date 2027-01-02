@@ -42,11 +42,16 @@ test("a frame that takes out thousands of records reaches an open page in a mome
   const heard = [];
   store.onRebase((change) => heard.push(change));
   const ops = spam.map((name) => ({ op: "del", path: ["docs", name] }));
-  const began = Date.now();
-  for (let from = 0; from < ops.length; from += 128) expect(store.rebaseOps(store.checkOps(ops.slice(from, from + 128)))).toBe(true);
-  expect(Date.now() - began).toBeLessThan(3000);
+  const frames = Array.from({ length: Math.ceil(ops.length / 128) }, (_, i) => ops.slice(i * 128, (i + 1) * 128));
+  const timed = (work) => { const began = performance.now(); work(); return performance.now() - began; };
+  // The same frames, each on a new copy of the whole value: what a slow machine makes slow for both.
+  let copy = cloneJson(store.authoritative);
+  const plain = timed(() => { for (const frame of frames) copy = applyOps(cloneJson(copy), frame); });
+  const took = timed(() => { for (const frame of frames) expect(store.rebaseOps(store.checkOps(frame))).toBe(true); });
+  // About 4 with the frames taken at once, about 35 with each record on its own.
+  expect(took / plain).toBeLessThan(12);
   expect(store.value).toEqual({ docs: { good: { dish: "good" }, mine: { dish: "Pie" } } });
   expect(store.authoritative).toEqual({ docs: { good: { dish: "good" } } });
-  expect([store.value.docs === docs, store.pending.length, heard.length]).toEqual([true, 1, Math.ceil(ops.length / 128)]);
+  expect([store.value.docs === docs, store.pending.length, heard.length]).toEqual([true, 1, frames.length]);
   expect(store.checkOps([...ops, { op: "set", path: ["list", 3], value: 1 }])).toBe(null);
 });
