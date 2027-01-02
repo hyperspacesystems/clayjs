@@ -71,6 +71,53 @@ describe('starters fill the card at every title size', () => {
   }
 });
 
+const mounted = async (html, slots) => {
+  const page = await frame(html);
+  const plan = resolveShareCard(page, { ...vectors.options, ...slots });
+  const { look, rootVars } = await createShareRender(page).measure();
+  const card = await frame('<!doctype html><html><head><meta name="color-scheme" content="light"></head><body style="margin:0"></body></html>', CARD_WIDTH, CARD_HEIGHT);
+  const render = createShareRender(card);
+  const host = render.mount({ templateInner: findCardTemplate(page).innerHTML, plan, look, rootVars });
+  const result = await render.settle(host, 5000);
+  return { look, host, result, style: (sel) => card.defaultView.getComputedStyle(sel ? host.shadowRoot.querySelector(sel) : host) };
+};
+const pageOf = (name, title, { body = '', head = '' } = {}) => '<!doctype html><html><head><meta charset="utf-8"><title>' + title + '</title><meta name="description" content="Jogging by the quay.">' + head + STARTER_HTML[name] + '</head><body' + body + '><h1>' + title + '</h1><img src="' + PHOTO + '" alt=""></body></html>';
+
+describe('the letters of a headline', () => {
+  // Bug it catches: the tails of g, p and y cut off in the last line, and the marks of Arabic letters.
+  it('are shown whole while the text fits', async () => {
+    for (const name of STARTER_ORDER) expect((await mounted(pageOf(name, 'Gym log'))).style('h1').overflowY, name).to.equal('visible');
+  });
+  // Bug it catches: the tops of the next line, which the design hides, showing under a headline that is too long.
+  it('stay cut at the last line while the text does not fit', async () => {
+    for (const name of STARTER_ORDER) {
+      const { result, style } = await mounted(pageOf(name, 'Every tide table, campsite and bakery '.repeat(9)));
+      expect(result.clipped, name).to.include('title');
+      expect(style('h1').overflowY, name).to.not.equal('visible');
+    }
+  });
+  // Bug it catches: one long word running out of the card.
+  it('break inside one long word', async () => {
+    for (const name of STARTER_ORDER) expect((await mounted(pageOf(name, 'Donaudampfschifffahrtsgesellschaftskapitaen'))).result.overflow, name).to.deep.equal([]);
+  });
+});
+
+describe('the colors of a card', () => {
+  // Bug it catches: a dark page that gets a light beige card as soon as it has a picture.
+  it('with a picture are those of a dark page, and the design\'s own on a light page', async () => {
+    const dark = await mounted(pageOf('split-folio', 'Night shift', { body: ' style="background:#0f172a;color:#e2e8f0"' }));
+    expect([dark.style().backgroundColor, dark.style().color]).to.deep.equal(['rgb(15, 23, 42)', 'rgb(226, 232, 240)']);
+    const light = await mounted(pageOf('split-folio', 'Day shift', { body: ' style="background:#eef2ff;color:#1e1b4b"' }));
+    expect([light.style().backgroundColor, light.style().color]).to.deep.equal(['rgb(240, 236, 228)', 'rgb(31, 29, 26)']);
+  });
+  // Bug it catches: a grey frame, because the first variable named "primary" is almost white.
+  it('take the first named color that can be seen on the page, and darken a pale one only when it is the only one', async () => {
+    const accent = async (vars) => (await createShareRender(await frame('<!doctype html><html><head><style>:root{' + vars + '} body{background:#fff}</style></head><body></body></html>')).measure()).look['--share-page-accent'];
+    expect(await accent('--bar-primary:#f4f5f7;--brand:#172b4d')).to.equal('#172b4d');
+    expect(await accent('--brand:#f5b700')).to.match(/^#[0-9a-f]{6}$/i).and.not.equal('#f5b700');
+  });
+});
+
 describe('inherit-styles', () => {
   it('brings the page CSS in under the card, without its !important', async () => {
     const card = '<template share-image="vector" inherit-styles><style>h1 { color: rgb(20, 40, 60) }</style><h1 share-image-field="title"></h1></template>';

@@ -128,8 +128,8 @@ window.__shareRender = (function createShareRender(doc, fontHosts = FONT_HOSTS) 
       if (bgSet) look['--share-page-bg'] = offPure(hex(bg));
       if ((bgSet || style(body).color !== ua.color) && textColor) look['--share-page-text'] = offPure(hex(ensure(textColor, bgRef, 4.5)));
       const vars = rootCustomProperties();
-      const named = Object.keys(vars).find((n) => /accent|primary|brand|highlight/i.test(n) && colorOf(vars[n]));
-      let accent = named ? colorOf(vars[named]) : null;
+      const named = Object.keys(vars).filter((n) => /accent|primary|brand|highlight/i.test(n)).map((n) => colorOf(vars[n])).filter(Boolean);
+      let accent = named.find((c) => contrast(c, bgRef) >= 3) || null;
       if (!accent) {
         const a = first('body a[href]');
         if (a) { const c = style(a).color; if (c !== ua.link && c !== style(body).color) accent = parseRgb(c); }
@@ -138,6 +138,7 @@ window.__shareRender = (function createShareRender(doc, fontHosts = FONT_HOSTS) 
         const b = first('body button');
         if (b) { const c = style(b).backgroundColor; const p = parseRgb(c); if (p && p.a > 0 && c !== ua.buttonBg) accent = p; }
       }
+      if (!accent) accent = named[0];
       if (accent) look['--share-page-accent'] = offPure(hex(ensure(accent, bgRef, 3)));
       for (const k of Object.keys(vars)) if (k.startsWith('--share-page-') && vars[k]) look[k] = vars[k];
       return { look, rootVars: vars };
@@ -212,6 +213,8 @@ window.__shareRender = (function createShareRender(doc, fontHosts = FONT_HOSTS) 
     const vars = Object.entries(look).map(([k, v]) => k + ':' + v).join(';');
     host.setAttribute('style', 'position:absolute;left:0;top:0;width:1200px;height:630px;box-sizing:border-box;overflow:hidden;' + vars);
     for (const [k, v] of Object.entries(plan.hostAttrs || {})) host.setAttribute(k, v);
+    const ground = colorOf(look['--share-page-bg'] || '');
+    if (ground && ground.a > 0.5 && look['--share-page-text'] && lum(ground) < 0.18) host.setAttribute('data-dark-page', '');
     const root = host.attachShadow({ mode: 'open' });
     const base = doc.createElement('style');
     base.textContent = BASE_CSS;
@@ -254,6 +257,8 @@ window.__shareRender = (function createShareRender(doc, fontHosts = FONT_HOSTS) 
       if (el.hidden || el.localName === 'img') continue;
       const lh = parseFloat(win.getComputedStyle(el).lineHeight) || parseFloat(win.getComputedStyle(el).fontSize) * 1.2;
       if (el.scrollHeight - el.clientHeight > lh / 2 || el.scrollWidth - el.clientWidth > lh / 2) clipped.push(el.getAttribute('share-image-field') || el.getAttribute('share-field') || el.getAttribute('share-image-text') || el.getAttribute('share-text'));
+      // Text that fits shows the whole of its letters: a tight line height cuts the tail of a g, and a mark of an Arabic letter.
+      else el.style.overflow = 'visible';
     }
     const families = Array.from(doc.fonts).filter((f) => f.status === 'loaded').map((f) => f.family);
     return { width: r.width, height: r.height, overflow: overflow.slice(0, 5), clipped, brokenImages: broken.length, loadedFonts: Array.from(new Set(families)) };

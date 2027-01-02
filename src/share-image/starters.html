@@ -2,14 +2,15 @@
   <style>
     :host { --card-ground: #F0ECE4; --card-ink: #1F1D1A; --card-muted: #67625A; --card-line: #CFC8BB;
       background: var(--card-ground); color: var(--card-ink); display: grid; grid-template-columns: 56% 44%; font-family: var(--share-page-font-body, system-ui, sans-serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; }
+    :host([data-dark-page]) { --card-ground: var(--share-page-bg); --card-ink: var(--share-page-text); --card-muted: color-mix(in oklab, var(--card-ink) 64%, var(--card-ground)); --card-line: color-mix(in oklab, var(--card-ink) 20%, var(--card-ground)); }
     .text { display: flex; flex-direction: column; padding: 64px 60px 64px 72px; min-width: 0; }
     .site { font: 500 22px/1 var(--share-page-font-mono, ui-monospace, "SF Mono", Menlo, monospace); letter-spacing: .04em; color: var(--card-muted); }
-    .site::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 14px; vertical-align: -1px; background: var(--share-page-accent, #8C4633); }
+    .site::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-inline-end: 14px; vertical-align: -1px; background: var(--share-page-accent, #8C4633); }
     .main { margin: auto 0; padding-top: 28px; }
-    h1 { margin: 0; font: 600 66px/1.04 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.015em; text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+    h1 { margin: 0; padding-inline: .08em; margin-inline: -.08em; font: 600 66px/1.04 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.015em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
     :host([data-title-size="md"]) h1 { font-size: 52px; }
     :host([data-title-size="lg"]) h1 { font-size: 42px; line-height: 1.1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
-    p { margin: 22px 0 0; font-size: 26px; line-height: 1.4; color: var(--card-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+    p { margin: 22px 0 0; padding-inline: .08em; margin-inline: -.08em; font-size: 26px; line-height: 1.4; color: var(--card-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     .art { position: relative; border-inline-start: 1px solid var(--card-line); overflow: hidden; }
     .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     :host([data-missing-image]) { grid-template-columns: 1fr; }
@@ -74,6 +75,8 @@
       }
       h1 {
         margin: 0;
+        padding-inline: .08em;
+        margin-inline: -.08em;
         font-family: var(--share-page-font-heading, "Newsreader", Georgia, serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji");
         font-weight: 600;
         font-size: 66px;
@@ -92,6 +95,8 @@
 
       p {
         margin: 0;
+        padding-inline: .08em;
+        margin-inline: -.08em;
         font-size: 26px;
         line-height: 1.35;
         color: var(--card-muted);
@@ -215,6 +220,8 @@
       }
       h1 {
         margin: 0;
+        padding-inline: .08em;
+        margin-inline: -.08em;
         font-family: var(--share-page-font-heading, "Newsreader", Georgia, serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji");
         font-weight: 600;
         font-size: 64px;
@@ -233,6 +240,8 @@
 
       p {
         margin: 0;
+        padding-inline: .08em;
+        margin-inline: -.08em;
         font-size: 27px;
         line-height: 1.42;
         color: var(--card-muted);
@@ -267,10 +276,10 @@
     .cell:has(> [share-image-count-items][hidden]) { display: none; }
     .swatch { width: 40px; height: 40px; background: var(--share-page-accent, #3B6E8F); }
     .main { display: flex; flex-direction: column; justify-content: flex-end; padding: 40px 56px 48px; min-height: 0; }
-    h1 { margin: 0; font: 600 72px/1.03 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.02em; text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+    h1 { margin: 0; padding-inline: .08em; margin-inline: -.08em; font: 600 72px/1.03 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.02em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     :host([data-title-size="md"]) h1 { font-size: 56px; }
     :host([data-title-size="lg"]) h1 { font-size: 44px; }
-    p { margin: 20px 0 0; font-size: 26px; line-height: 1.4; color: var(--card-muted); max-width: 900px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    p { margin: 20px 0 0; padding-inline: .08em; margin-inline: -.08em; font-size: 26px; line-height: 1.4; color: var(--card-muted); max-width: 900px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
     :host([data-title-size="lg"]) p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
   </style>
   <div class="sheet">
@@ -294,10 +303,10 @@
     .inner { height: 100%; border: 1px solid var(--card-orn); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 56px 110px; gap: 22px; }
     .leaf { position: absolute; left: 50%; width: 260px; height: 70px; margin-left: -146px; color: var(--card-orn); background: var(--card-ground); padding: 0 16px; box-sizing: content-box; }
     .leaf.top { top: -35px; } .leaf.bot { bottom: -35px; }
-    h1 { margin: 0; font: 600 72px/1.06 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-block: .04em; }
+    h1 { margin: 0; padding-inline: .08em; margin-inline: -.08em; font: 600 72px/1.06 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-block: .04em; }
     :host([data-title-size="md"]) h1 { font-size: 56px; }
     :host([data-title-size="lg"]) h1 { font-size: 44px; line-height: 1.12; -webkit-line-clamp: 4; }
-    p { margin: 0; font-size: 26px; line-height: 1.4; color: var(--card-muted); text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    p { margin: 0; padding-inline: .08em; margin-inline: -.08em; font-size: 26px; line-height: 1.4; color: var(--card-muted); text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
     :host([data-title-size="lg"]) p { -webkit-line-clamp: 1; }
     .site { font: 500 22px/1.2 var(--share-page-font-mono, ui-monospace, "SF Mono", Menlo, monospace); letter-spacing: .04em; color: var(--card-muted); }
   </style>
@@ -318,10 +327,10 @@
       background: var(--card-ground); color: var(--card-ink); font-family: var(--share-page-font-body, system-ui, sans-serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; display: flex; flex-direction: column; padding: 64px 72px 56px; }
     .site { font: 500 22px/1.2 var(--share-page-font-mono, ui-monospace, "SF Mono", Menlo, monospace); letter-spacing: .04em; color: var(--card-muted); }
     .main { margin: auto 0; display: flex; flex-direction: column; gap: 22px; max-width: 1000px; }
-    h1 { margin: 0; font: 600 80px/1.06 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-block: .04em; }
+    h1 { margin: 0; padding-inline: .08em; margin-inline: -.08em; font: 600 80px/1.06 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-block: .04em; }
     :host([data-title-size="md"]) h1 { font-size: 60px; }
     :host([data-title-size="lg"]) h1 { font-size: 44px; line-height: 1.12; -webkit-line-clamp: 4; }
-    p { margin: 0; font-size: 26px; line-height: 1.4; color: var(--card-muted); text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    p { margin: 0; padding-inline: .08em; margin-inline: -.08em; font-size: 26px; line-height: 1.4; color: var(--card-muted); text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
     :host([data-title-size="lg"]) p { -webkit-line-clamp: 1; }
     .orn { display: block; width: 100%; height: 32px; color: var(--card-orn); flex: none; }
   </style>
@@ -339,10 +348,10 @@
     .site { font: 500 22px/1.2 var(--share-page-font-mono, ui-monospace, "SF Mono", Menlo, monospace); letter-spacing: .04em; color: var(--card-muted); }
     .site { display: flex; align-items: center; gap: 16px; }
     .site::before, .site::after { content: ""; width: 9px; height: 9px; background: var(--card-orn); transform: rotate(45deg); }
-    h1 { margin: 0; font: 600 68px/1.06 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-block: .04em; }
+    h1 { margin: 0; padding-inline: .08em; margin-inline: -.08em; font: 600 68px/1.06 var(--share-page-font-heading, "Iowan Old Style", Georgia, serif), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-block: .04em; }
     :host([data-title-size="md"]) h1 { font-size: 52px; }
     :host([data-title-size="lg"]) h1 { font-size: 42px; line-height: 1.12; -webkit-line-clamp: 4; }
-    p { margin: 0; font-size: 26px; line-height: 1.4; color: var(--card-muted); text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    p { margin: 0; padding-inline: .08em; margin-inline: -.08em; font-size: 26px; line-height: 1.4; color: var(--card-muted); text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
     :host([data-title-size="lg"]) p { -webkit-line-clamp: 1; }
   </style>
   <svg class="plate" viewBox="-2 -2 1004 474" aria-hidden="true"><g fill="var(--card-plate)" stroke="currentColor" stroke-width="2.5"><path transform="translate(0 0)" d="M34 0 H966 A34 34 0 0 0 1000 34 V436 A34 34 0 0 0 966 470 H34 A34 34 0 0 0 0 436 V34 A34 34 0 0 0 34 0Z"/></g><g fill="none" stroke="currentColor" stroke-width="1.2"><path transform="translate(12 12)" d="M29.2 0 H946.8 A29.2 29.2 0 0 0 976 29.2 V416.8 A29.2 29.2 0 0 0 946.8 446 H29.2 A29.2 29.2 0 0 0 0 416.8 V29.2 A29.2 29.2 0 0 0 29.2 0Z"/></g></svg>
